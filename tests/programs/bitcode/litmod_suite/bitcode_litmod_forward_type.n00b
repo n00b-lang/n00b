@@ -1,0 +1,15 @@
+func value() -> int {
+    return "ignored"'number
+}
+
+litmod<quotes> make_number, number(raw: string) -> int fail: string {
+    return 42
+}
+
+when comptime() {
+    require value() == 42
+}
+
+func run_test() {
+    require value() == 42
+}

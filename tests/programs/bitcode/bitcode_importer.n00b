@@ -1,0 +1,3 @@
+import bitcode_dep
+
+require 7 == 7

@@ -1,0 +1,6 @@
+import impl
+
+package shape {
+    export impl.Point
+    export impl.Secret
+}

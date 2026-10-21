@@ -1,0 +1,15 @@
+litmod<quotes> make_pair_bool_tuple, pair_bool_tuple(raw: string) -> Tuple[bool, int] fail: string {
+    return (true, 7)
+}
+
+func value() -> Tuple[bool, int] {
+    return "ignored"'pair_bool_tuple
+}
+
+when comptime() {
+    value()
+}
+
+func run_test() {
+    value()
+}

@@ -1,0 +1,16 @@
+litmod<quotes> identity_string, raw_nested(raw: string) -> string fail: string {
+    return raw
+}
+
+litmod<sequence> identity_array, bundle_nested(items: Array[string]) -> Array[string] fail: string {
+    return items
+}
+
+func value(x: string) -> Array[string] {
+    return ["static"'raw_nested, x]'bundle_nested
+}
+
+
+func run_test() {
+    value("dynamic")
+}

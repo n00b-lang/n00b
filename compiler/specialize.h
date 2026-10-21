@@ -1,0 +1,43 @@
+#ifndef N00BB_SPECIALIZE_H
+#define N00BB_SPECIALIZE_H
+
+#include "ir/ir.h"
+#include "lib/buffer.h"
+#include "lib/list.h"
+
+typedef ir_func_t *n00bb_ir_func_ptr_t;
+core_list_decl(n00bb_ir_func_ptr_t);
+
+typedef struct {
+    ir_func_t *generic;
+    ir_func_t *instance;
+    th_type *signature;
+} n00bb_specialization_t;
+core_list_decl(n00bb_specialization_t);
+
+typedef struct {
+    ir_module_t *requester;
+    ir_func_t *instance;
+} n00bb_specialization_request_t;
+core_list_decl(n00bb_specialization_request_t);
+
+typedef struct {
+    ir_func_t *generic;
+    th_type *signature;
+} n00bb_specialization_seed_t;
+
+typedef struct {
+    core_buffer_t message;
+    core_string_t module;
+    ir_span_t span;
+    bool located;
+} n00bb_specialization_failure_t;
+
+bool n00bb_specialize_calls(ir_ctx_t *context,
+    core_list_t(n00bb_ir_func_ptr_t) *functions,
+    const n00bb_specialization_seed_t *seeds, size_t seed_count,
+    core_list_t(n00bb_specialization_t) *instances,
+    core_list_t(n00bb_specialization_request_t) *requests,
+    n00bb_specialization_failure_t *failure);
+
+#endif

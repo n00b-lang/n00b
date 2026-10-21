@@ -1,0 +1,7 @@
+litmod<quotes> reject_text, reject(raw: string) -> string fail: string {
+    fail "bad literal"
+}
+
+func value() -> string {
+    return "hello"'reject
+}

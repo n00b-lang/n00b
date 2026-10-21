@@ -1,0 +1,11 @@
+type Pair {
+    left: 'A
+    right: 'B
+}
+
+func first(value: Pair[int, string]) -> int {
+    return value.left
+}
+
+let pair: Pair[int, string] = (left = 7, right = "seven")
+require first(pair) == 7

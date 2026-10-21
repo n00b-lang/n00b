@@ -1,0 +1,267 @@
+public alias Type_Kind = builtin.Type_Kind
+public alias Range = builtin.Range
+public alias String_Bits = builtin.String_Bits
+public alias Type_Record = builtin.Type_Record
+public alias Field_Record = builtin.Field_Record
+public alias Trace_Record = builtin.Trace_Record
+public alias Trace_Child_Record = builtin.Trace_Child_Record
+public alias Trace_Arm_Record = builtin.Trace_Arm_Record
+public alias Tag_Extractor_Record = builtin.Tag_Extractor_Record
+public alias Frame_Layout_Record = builtin.Frame_Layout_Record
+public alias Native_Frame_Record = builtin.Native_Frame_Record
+public alias Storage_Record = builtin.Storage_Record
+public alias Symbol_Record = builtin.Symbol_Record
+public alias Module_Record = builtin.Module_Record
+public alias Function_Record = builtin.Function_Record
+public alias Baked_Node_Record = builtin.Baked_Node_Record
+public alias Arm_Record = builtin.Arm_Record
+public alias Physical_Run_Record = builtin.Physical_Run_Record
+
+enum Tag_Kind {
+    invalid = 0, direct_bits = 1, pointer_null = 2, bitptr_depth = 3
+}
+
+enum Storage_Kind {
+    read_only = 1, writable = 2, tls = 3
+}
+
+public const type_flag_bits: u32 = 1 << 4
+
+record Array_Descriptor_Header layout(c) {
+    total_count:   u64
+    rank:          u32
+    flat_rank:     u32
+    flags:         u32
+    reserved_zero: u32
+}
+
+record Array_Value layout(c) {
+    data:       Ref[byte]?
+    descriptor: Ref[Array_Descriptor_Header]?
+}
+
+record Box_Value layout(c) {
+    extent:     u16
+    stride:     u16
+    type_field: u32
+    payload:    Ref[byte]?
+}
+
+record Bitptr_Value layout(c) {
+    base:       Ref[byte]?
+    type_index: u32
+    start_bit:  u16
+    end_bit:    u16
+}
+
+record Callback_Value layout(c) {
+    handler_function_index: u32
+    callback_type_index:    u32
+    environment:            Ref[byte]?
+}
+
+public const frame_sentinel:    u32  = 0x4230304e
+public const frame_root_offset: uint = 8
+
+public const type_flag_type_index: u32 = 1 << 6
+public const table_type:          u32 = 4
+public const table_function:      u32 = 14
+public const patch_index:         u32 = 1
+public const patch_box_type:      u32 = 2
+public const binding_const:       u32 = 3
+public const baked_immutable:     u32 = 1
+public const baked_array_backing: u32 = 2
+public const baked_foreign:       u32 = 4
+public const table_native:        u32 = 19
+public const type_flag_opaque:    u32 = 1 << 1
+public const extent_count_field:  u32 = 1
+public const extent_sentinel:     u32 = 2
+
+func type_at(index: u32) -> Ref[Type_Record]? {
+    return __abi_type(index)
+}
+
+func type_for(descriptor: typespec) -> Ref[Type_Record]? {
+    return __abi_type_for(descriptor)
+}
+
+func field_at(index: u32) -> Ref[Field_Record]? {
+    return __abi_field(index)
+}
+
+func arm_at(index: u32) -> Ref[Arm_Record]? {
+    return __abi_arm(index)
+}
+
+func physical_run_at(index: u32) -> Ref[Physical_Run_Record]? {
+    return __abi_physical_run(index)
+}
+
+func trace_at(index: u32) -> Ref[Trace_Record]? {
+    return __abi_trace(index)
+}
+
+func trace_child_at(index: u32) -> Ref[Trace_Child_Record]? {
+    return __abi_trace_child(index)
+}
+
+func trace_arm_at(index: u32) -> Ref[Trace_Arm_Record]? {
+    return __abi_trace_arm(index)
+}
+
+func tag_extractor_at(index: u32) -> Ref[Tag_Extractor_Record]? {
+    return __abi_tag_extractor(index)
+}
+
+func frame_layout_at(index: u32) -> Ref[Frame_Layout_Record]? {
+    return __abi_frame_layout(index)
+}
+
+func native_frame_at(fp: Ref[byte], low: Ref[byte],
+                            high: Ref[byte]) -> Ref[Native_Frame_Record]? {
+    return __abi_native_frame_at(fp, low, high)
+}
+
+func native_frame_root_offset(frame: Ref[Native_Frame_Record],
+                                     ordinal: u32) -> i32 {
+    return __abi_native_frame_root_offset(frame, ordinal)
+}
+
+func storage_count() -> u32 {
+    return __abi_storage_count()
+}
+
+func storage_at(index: u32) -> Ref[Storage_Record]? {
+    return __abi_storage(index)
+}
+
+func symbol_at(index: u32) -> Ref[Symbol_Record]? {
+    return __abi_symbol(index)
+}
+
+func module_at(index: u32) -> Ref[Module_Record]? {
+    return __abi_module(index)
+}
+
+func function_at(index: u32) -> Ref[Function_Record]? {
+    return __abi_function(index)
+}
+
+func baked_node_count() -> u32 {
+    return __abi_baked_node_count()
+}
+
+func baked_node_at(index: u32) -> Ref[Baked_Node_Record]? {
+    return __abi_baked_node(index)
+}
+
+func baked_node_address(index: u32) -> Ref[byte]? {
+    return __abi_baked_node_address(index)
+}
+
+func baked_address(address: uint) -> bool {
+    var index: u32 = 1
+    while index < baked_node_count() {
+        let row: Ref[Baked_Node_Record]? = baked_node_at(index)
+        let base: Ref[byte]? = baked_node_address(index)
+        if row != nil and base != nil {
+            let start: uint = __abi_ref_address(base.get())
+            if address >= start and address < start + cast[uint]row.get().byte_length {
+                return true
+            }
+        }
+        index += 1
+    }
+    return false
+}
+
+func storage_address(index: u32) -> Ref[byte]? {
+    return __abi_storage_address(index)
+}
+
+func string_backing_at(address: Ref[byte]) -> Ref[byte]? {
+    return __abi_string_backing_at(address)
+}
+
+func bytes(range: Range) -> Ref[byte]? {
+    return __abi_bytes(range.first, range.count)
+}
+
+func string_tag(address: Ref[byte]) -> u64 {
+    let bits: Ref[String_Bits] = unsafe_cast[Ref[String_Bits]] address
+    return bits.high >> 62
+}
+
+func string_length(address: Ref[byte]) -> uint {
+    let bits: Ref[String_Bits] = unsafe_cast[Ref[String_Bits]] address
+    if string_tag(address) == 0 {
+        return cast[uint](bits.high >> 56) & 15
+    }
+    return cast[uint](bits.high & 0x0fffffffffffffff)
+}
+
+func string_bytes(address: Ref[byte]) -> Ref[byte]? {
+    if string_tag(address) == 0 {
+        return address
+    }
+    return string_backing_at(address)
+}
+
+func range_index(range: Range, ordinal: u32) -> i64 {
+    return __abi_range_index(range.first, range.count, ordinal)
+}
+
+func first_component(row: Ref[Type_Record]) -> Ref[Type_Record]? {
+    let index: i64 = range_index(row.components, 0)
+    if index < 0 {
+        return nil
+    }
+    return type_at(cast[u32]index)
+}
+
+func reference_target(descriptor: typespec) -> Ref[Type_Record]? {
+    let reference: Ref[Type_Record]? = type_for(descriptor)
+    if reference != nil {
+        return first_component(reference.get())
+    }
+    return nil
+}
+
+func optional_reference_target(descriptor: typespec) -> Ref[Type_Record]? {
+    let option: Ref[Type_Record]? = type_for(descriptor)
+    if option != nil {
+        let reference: Ref[Type_Record]? = first_component(option.get())
+        if reference != nil {
+            return first_component(reference.get())
+        }
+    }
+    return nil
+}
+
+func size_bytes(row: Ref[Type_Record]) -> uint {
+    let alignment: uint = row.alignment_bytes
+    require alignment != 0
+    let whole: uint = row.size_bits / 8
+    var bytes: uint = whole
+    if row.size_bits % 8 != 0 {
+        bytes += 1
+    }
+    return (bytes + alignment - 1) / alignment * alignment
+}
+
+func alignment_bytes(row: Ref[Type_Record]) -> uint {
+    return row.alignment_bytes
+}
+
+func packed_array_stride_bits(row: Ref[Type_Record]) -> uint {
+    if row.flags & type_flag_bits != 0 {
+        return row.semantic_width_bits
+    }
+    let boolean: Ref[Type_Record]? = type_for(typeof(false))
+    if boolean != nil {
+        if boolean.get().typehash == row.typehash {
+            return 1
+        }
+    }
+    return 0
+}

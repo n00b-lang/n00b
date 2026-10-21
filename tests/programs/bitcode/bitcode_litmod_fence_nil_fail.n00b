@@ -1,0 +1,5 @@
+litmod<fence> fail_fence, noop(contents: string) -> nil fail: string {
+    fail "fence failed"
+}
+
+[- body -]'noop

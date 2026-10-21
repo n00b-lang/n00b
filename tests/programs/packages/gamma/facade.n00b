@@ -1,0 +1,5 @@
+import impl
+
+package gamma {
+    export impl.original as renamed
+}

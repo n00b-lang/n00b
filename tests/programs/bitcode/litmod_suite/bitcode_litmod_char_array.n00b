@@ -1,0 +1,20 @@
+litmod<sequence> identity_char_array, wrap(items: Array[char]) -> Array[char] fail: string {
+    return items
+}
+
+func static_values() -> Array[char] {
+    return ['a', 'b']'wrap
+}
+
+func dynamic_values(value: char) -> Array[char] {
+    return ['a', value]'wrap
+}
+
+when comptime() {
+    static_values()
+}
+
+func run_test() {
+    static_values()
+    dynamic_values('b')
+}

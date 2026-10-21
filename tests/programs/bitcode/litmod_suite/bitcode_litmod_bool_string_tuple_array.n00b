@@ -1,0 +1,16 @@
+litmod<sequence> identity, bundle(items: Array[Tuple[bool, string]]) -> Array[Tuple[bool, string]] fail: string {
+    return items
+}
+
+func values() -> Array[Tuple[bool, string]] {
+    return [(true, "a long first string"),
+                  (false, "a long second string")]'bundle
+}
+
+when comptime() {
+    values()
+}
+
+func run_test() {
+    values()
+}

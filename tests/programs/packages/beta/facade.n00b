@@ -1,0 +1,5 @@
+import impl
+
+package beta {
+    export impl
+}

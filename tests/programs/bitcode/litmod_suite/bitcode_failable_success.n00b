@@ -1,0 +1,16 @@
+func always(value: int) -> int fail: string {
+    return value
+}
+
+func caller() -> int fail: string {
+    return always(7)!
+}
+
+when comptime() {
+    let value = try {
+        = caller()!
+    } else e {
+        = 0
+    }
+    require value == 7
+}

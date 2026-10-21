@@ -1,0 +1,17 @@
+litmod<quotes> make_stamp, stamp(raw: string) -> int fail: string {
+    return 42
+}
+
+litmod<tuple> count_pair(items: Array[Tuple[int, int] | string]) -> int fail: string {
+    return 2
+}
+
+public func value() -> int {
+    return "dependency"'stamp
+}
+
+when comptime() {
+    require value() == 42
+    require ((1, 2), "three")'count_pair == 2
+} else {
+}

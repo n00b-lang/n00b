@@ -1,0 +1,5 @@
+import impl
+
+package litmod_import_dep {
+    export impl.value
+}

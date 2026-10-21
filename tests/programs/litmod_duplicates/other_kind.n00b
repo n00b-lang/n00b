@@ -1,0 +1,7 @@
+import provider
+
+litmod<int> stamp(repr: string) -> string fail: string {
+    return repr
+}
+
+require 7'stamp == "7"

@@ -1,0 +1,7 @@
+import hashing
+
+package hash {
+    export hashing.Hash
+    export hashing.hash
+    export hashing.xxh3_128
+}

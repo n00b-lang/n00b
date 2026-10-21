@@ -1,0 +1,19 @@
+func value() -> int {
+    return "ignored"'outer
+}
+
+litmod<quotes> make_outer, outer(raw: string) -> int fail: string {
+    return "ignored"'inner
+}
+
+litmod<quotes> make_inner, inner(raw: string) -> int fail: string {
+    return 42
+}
+
+when comptime() {
+    require value() == 42
+}
+
+func run_test() {
+    require value() == 42
+}

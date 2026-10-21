@@ -1,0 +1,19 @@
+litmod<quotes> make_outer_handler_dependency, outer_handler_dependency(raw: string) -> string fail: string {
+    return "an inner long string payload"'inner_handler_dependency
+}
+
+litmod<quotes> identity_handler_dependency, inner_handler_dependency(raw: string) -> string fail: string {
+    return raw
+}
+
+func observe(value: string) {
+    require true
+}
+
+when comptime() {
+    observe("ignored"'outer_handler_dependency)
+}
+
+func run_test() {
+    observe("ignored"'outer_handler_dependency)
+}

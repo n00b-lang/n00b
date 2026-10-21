@@ -1,0 +1,22 @@
+litmod<dict> build_dict, mirror(items: Array[Tuple[int, int]]) -> Array[Tuple[int, int]] fail: string {
+    return items
+}
+
+func static_dict() -> Array[Tuple[int, int]] {
+    return {1: 2, 3: 4}'mirror
+}
+
+func dynamic_dict(x: int) -> Array[Tuple[int, int]] {
+    return {x: 2, 3: 4}'mirror
+}
+
+func empty_dict() -> Array[Tuple[int, int]] {
+    return {}'mirror
+}
+
+
+func run_test() {
+    static_dict()
+    dynamic_dict(3)
+    empty_dict()
+}

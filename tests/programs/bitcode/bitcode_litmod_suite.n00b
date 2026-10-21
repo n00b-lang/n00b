@@ -1,0 +1,3 @@
+import litmod_suite
+
+litmod_suite.run_test()

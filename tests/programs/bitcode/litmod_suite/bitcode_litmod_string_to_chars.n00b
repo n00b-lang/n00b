@@ -1,0 +1,15 @@
+litmod<quotes> make_chars, chars(raw: string) -> Array[char] fail: string {
+    return "abc"'u32
+}
+
+func values() -> Array[char] {
+    return "ignored"'chars
+}
+
+when comptime() {
+    values()
+}
+
+func run_test() {
+    values()
+}

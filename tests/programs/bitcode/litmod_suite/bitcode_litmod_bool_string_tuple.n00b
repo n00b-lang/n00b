@@ -1,0 +1,15 @@
+litmod<quotes> make_pair, pair(raw: string) -> Tuple[bool, string] fail: string {
+    return (true, raw)
+}
+
+func value() -> Tuple[bool, string] {
+    return "a long string that needs a relocation"'pair
+}
+
+when comptime() {
+    value()
+}
+
+func run_test() {
+    value()
+}

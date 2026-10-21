@@ -1,0 +1,31 @@
+import internal.types
+import internal.encoding
+import internal.runebuf
+import internal.properties
+import internal.identifiers
+import internal.emoji
+import internal.casemap
+import internal.normalization
+import internal.segmentation
+import internal.linebreak
+import generated.versions
+
+package unicode {
+    export internal.types
+    export internal.encoding
+    export internal.runebuf
+    export internal.properties
+    export internal.identifiers
+    export internal.emoji
+    export internal.casemap
+    export internal.normalization
+    export internal.segmentation
+    export internal.linebreak
+    export builtin.encoding_of
+    export generated.versions.version
+    export package query
+    export package bidi
+    export package collation
+    export package idna
+    export package security
+}

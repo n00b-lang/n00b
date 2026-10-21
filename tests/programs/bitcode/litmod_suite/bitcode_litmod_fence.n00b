@@ -1,0 +1,12 @@
+litmod<fence> parse_raw, raw(contents: string) -> string fail: string {
+    return contents
+}
+
+func value() -> string {
+    return [- body -]'raw
+}
+
+
+func run_test() {
+    value()
+}

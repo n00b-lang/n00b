@@ -1,0 +1,20 @@
+litmod<sequence> identity_bool_tuple_array, bundle_bool_tuple_array(items: Array[Tuple[bool, int]]) -> Array[Tuple[bool, int]] fail: string {
+    return items
+}
+
+func static_values() -> Array[Tuple[bool, int]] {
+    return [(true, 7), (false, 8)]'bundle_bool_tuple_array
+}
+
+func dynamic_values(value: int) -> Array[Tuple[bool, int]] {
+    return [(true, value)]'bundle_bool_tuple_array
+}
+
+when comptime() {
+    static_values()
+}
+
+func run_test() {
+    static_values()
+    dynamic_values(9)
+}

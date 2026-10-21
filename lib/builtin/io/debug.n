@@ -1,0 +1,7 @@
+import string.core
+
+const stderr_fd: i32 = 2
+
+func raw_debug(s: string) -> nil {
+    string.core.__fd_write(stderr_fd, s)
+}

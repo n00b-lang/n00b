@@ -1,0 +1,8 @@
+litmod<fence> do_nothing, noop(contents: string) -> nil fail: string {
+    return
+}
+
+
+func run_test() {
+    [- body -]'noop
+}

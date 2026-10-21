@@ -1,0 +1,14 @@
+litmod<quotes> identity, raw(contents: string) -> string fail: string {
+    return contents
+}
+
+func observe(value: string) {
+    require true
+}
+
+when comptime() {
+    observe("hello"'raw)
+}
+
+func run_test() {
+}

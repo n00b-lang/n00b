@@ -1,0 +1,15 @@
+litmod<quotes> make_binary, binary_result(raw: string) -> string fail: string {
+    return "abc"'binary
+}
+
+func values() -> string {
+    return "ignored"'binary_result
+}
+
+when comptime() {
+    values()
+}
+
+func run_test() {
+    values()
+}

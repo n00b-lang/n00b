@@ -1,0 +1,8 @@
+func letters() -> Array[char] {
+    return "abc"'u32
+}
+
+
+func run_test() {
+    letters()
+}
