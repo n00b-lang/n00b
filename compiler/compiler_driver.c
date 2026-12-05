@@ -32,6 +32,7 @@ double n00bb_profile_seconds(void);
 #include "interface_summaries.h"
 #include "compiler_layout.h"
 #include "compiler_phases.h"
+#include "compiler_session.h"
 #include "compiler_abi_driver.h"
 #include "compiler_tu_interface.h"
 #include "abi_layout.h"
@@ -113,6 +114,8 @@ typedef struct {
     const n00bb_cache_t *cache;
     bool package_warnings;
     bool changed_files_only;
+    core_string_t quiet_path;
+    uint32_t quiet_lines;
 } warning_policy_t;
 
 static bool closed_world_build;
@@ -139,9 +142,19 @@ already_reported(const core_diagnostics_t *diagnostics,
     return false;
 }
 
+static bool
+quiet_warning(const warning_policy_t *policy, const core_diagnostic_t *item)
+{
+    return core_diag_is_advisory(item->severity) && policy->quiet_lines
+        && item->location.has_location
+        && item->location.line <= policy->quiet_lines
+        && core_string_eq(item->path, policy->quiet_path);
+}
+
 static void
 append_diagnostics(core_diagnostics_t *into, const core_diagnostics_t *from,
-                   bool keep_warnings, bool skip_reported)
+                   const warning_policy_t *policy, bool keep_warnings,
+                   bool skip_reported)
 {
     bool keep = true;
     for (size_t i = 0; i < core_diagnostics_count(from); i++) {
@@ -150,6 +163,7 @@ append_diagnostics(core_diagnostics_t *into, const core_diagnostics_t *from,
             || item->severity == CORE_DIAG_HELP;
         if (!attached)
             keep = (!core_diag_is_advisory(item->severity) || keep_warnings)
+                && !quiet_warning(policy, item)
                 && !(skip_reported && already_reported(into, item));
         if (keep) core_diagnostics_append(into, item);
     }
@@ -160,7 +174,7 @@ merge_unit_diagnostics(core_diagnostics_t *into,
                        const warning_policy_t *policy,
                        core_translation_unit_t *unit, bool local)
 {
-    append_diagnostics(into, core_translation_unit_diagnostics(unit),
+    append_diagnostics(into, core_translation_unit_diagnostics(unit), policy,
                        local || policy->package_warnings, false);
     n00bb_tu_state_t *state = tu_state(unit);
     if (!local || policy->changed_files_only || !policy->cache || !state
@@ -168,7 +182,7 @@ merge_unit_diagnostics(core_diagnostics_t *into,
         return;
     core_diagnostics_t *replayed = core_diagnostics_new();
     if (n00bb_cache_replay_warnings(policy->cache, unit, replayed))
-        append_diagnostics(into, replayed, true, true);
+        append_diagnostics(into, replayed, policy, true, true);
     core_diagnostics_free(replayed);
 }
 
@@ -311,7 +325,8 @@ static size_t printed_warnings;
 
 static void
 print_counted_diagnostics(const core_diagnostics_t *diagnostics,
-                          n00bb_diagnostic_filter_t *filter)
+                          n00bb_diagnostic_filter_t *filter,
+                          n00bb_resolver_t *resolver)
 {
     for (size_t i = 0; i < core_diagnostics_count(diagnostics); i++) {
         const core_diagnostic_t *item = core_diagnostics_at(diagnostics, i);
@@ -322,7 +337,8 @@ print_counted_diagnostics(const core_diagnostics_t *diagnostics,
                  || item->severity == CORE_DIAG_INTERNAL)
             printed_errors++;
     }
-    n00bb_print_diagnostics(diagnostics);
+    n00bb_print_diagnostics_from(diagnostics, n00bb_resolver_source_text,
+                                 resolver);
 }
 
 static void
@@ -3057,7 +3073,7 @@ run_locate_jobs(core_work_queue_t *queue, n00bb_resolver_t *resolver,
     else if (!analysis_owns_diagnostics && core_diagnostics_count(diags)) {
         fflush(stdout);
         n00bb_resolver_remap_diagnostics(resolver, diags);
-        print_counted_diagnostics(diags, nullptr);
+        print_counted_diagnostics(diags, nullptr, resolver);
     }
     core_diagnostics_free(diags);
     return success;
@@ -4574,9 +4590,10 @@ open_object_cache(n00bb_resolver_t *resolver, parse_cmdr_result_t *args,
     n00bb_cache_t *cache = nullptr;
     if (located) {
         core_string_t root = core_source_file_path(&source);
+        core_string_t text = n00bb_resolver_source_text(resolver, root);
         core_buffer_t libraries = {0};
         library_module_list(interfaces, interface_count, &libraries);
-        cache = n00bb_cache_open(root, args, target.triple, ir_context,
+        cache = n00bb_cache_open(root, text, args, target.triple, ir_context,
                                  locate_cached_module, resolver,
                                  core_buffer_string(&libraries));
         core_buffer_release(&libraries);
@@ -5015,132 +5032,169 @@ print_usage_diagnostic(n00bb_diag_t id, n00bb_text_t text, n00bb_args_t args)
     core_diagnostics_free(diagnostics);
 }
 
-int
-n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
+struct n00bb_compile_t {
+    parse_cmdr_result_t *args;
+    core_string_t argv0;
+    bool native_cpu;
+    core_string_t command;
+    int32_t input_count;
+    core_work_queue_t *queue;
+    core_diagnostics_t *cli_diagnostics;
+    locate_requests_t requests;
+    bool scheduled;
+    n00bb_resolver_t *resolver;
+    bool lex_command;
+    bool parse_command;
+    bool fmt_command;
+    bool normalize_fmt;
+    bool locate_only;
+    bool preprocess_command;
+    bool check_command;
+    bool lower_command;
+    bool build_command;
+    bool library_command;
+    bool emit_interface;
+    core_string_t interface_output;
+    bool options_valid;
+    core_string_t *native_roots;
+    int32_t native_root_count;
+    int32_t interface_count;
+    const th_env **linked_interfaces;
+    size_t linked_count;
+    bool show_tokens;
+    bool show_tree;
+    bool show_preprocessed;
+    bool show_symbols;
+    int64_t requested_jobs;
+    core_string_t *definitions;
+    core_string_t *syntax_preferences;
+    n00bb_ffi_t *ffi;
+    n00bb_module_generator_t generator_items[1];
+    n00bb_module_generators_t generators;
+    core_string_t module_modifiers[1];
+    n00bb_preprocessor_options_t preprocessor_options;
+    parse_grammar_t *grammar;
+    th_env *environment;
+    core_link_unit_t *link;
+    n00bb_link_analysis_t *link_analysis;
+    ir_ctx_t *ir_context;
+    th_ctx *types;
+    n00bb_cache_t *cache;
+    bool profile_compile;
+    double profile_tick;
+    bool needs_packages;
+    warning_policy_t warnings;
+    bool defer_analysis;
+    bool emit_program;
+    bool located;
+};
+
+static void
+profile_step(n00bb_compile_t *c, const char *phase)
 {
-    setvbuf(stdout, nullptr, _IOLBF, 0);
-    n00bb_invocation_t invocation;
-    n00bb_invocation_open(&invocation, argc, argv, argv0);
-    n00bb_config_load(&invocation);
-    n00bb_llvm_set_profiling(
-        n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE));
-    n00bb_llvm_set_opt_level(
-        (int)n00bb_setting_int(N00BB_KEY_DEV_OPT_LEVEL));
-    n00bb_install_crash_handler();
-    n00bb_toolchain_init(argv0);
-    bool handled = false;
-    int selected = n00bb_toolchain_select(&invocation, &handled);
-    if (!handled) {
-        n00bb_register_builtin_types();
-        selected = n00bb_cli_preflight(&invocation, &handled);
-    }
-    if (!handled && !parse_cmdr_result_ok(invocation.parsed)) {
-        n00bb_cli_report_errors(invocation.parsed);
-        selected = 2;
-        handled = true;
-    }
-    if (handled) {
-        n00bb_invocation_close(&invocation);
-        return selected;
-    }
-    parse_cmdr_result_t *args = invocation.parsed;
+    if (!c->profile_compile) return;
+    double now = n00bb_profile_seconds();
+    fprintf(stderr, "PROFILE %s %.3f\n", phase, now - c->profile_tick);
+    c->profile_tick = now;
+}
+
+n00bb_compile_t *
+n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
+                   const n00bb_compile_source_t *source)
+{
+    n00bb_compile_t *c = core_alloc(n00bb_compile_t);
+    *c = (n00bb_compile_t){.args = args, .argv0 = argv0};
+    printed_errors = 0;
+    printed_warnings = 0;
 
     closed_world_build = n00bb_setting_bool(N00BB_KEY_BUILD_LTO)
         && !parse_cmdr_flag_present(args,
                CORE_STRING_STATIC("--no-closed-world"));
     function_summaries_build = parse_cmdr_flag_present(args,
         CORE_STRING_STATIC("--function-summaries"));
-    bool requested_native = parse_cmdr_flag_present(args,
-        CORE_STRING_STATIC("--native"));
-    bool requested_generic = parse_cmdr_flag_present(args,
-        CORE_STRING_STATIC("--generic"));
-    if (requested_native && requested_generic) {
-        print_usage_diagnostic(N00B_DIAG_CONFLICTING_CPU_OPTIONS,
-            N00B_TEXT_NATIVE_AND_GENERIC_CANNOT_BE,
-            N00BB_NO_ARGS);
-        n00bb_invocation_close(&invocation);
-        return 2;
-    }
     core_target_desc_t output_target;
-    bool native_cpu = n00bb_setting_bool(N00BB_KEY_BUILD_NATIVE)
+    c->native_cpu = n00bb_setting_bool(N00BB_KEY_BUILD_NATIVE)
         && !n00bb_cross_target(&output_target);
 
-    core_string_t command = parse_cmdr_result_command(args);
-
-    int32_t input_count = parse_cmdr_arg_count(args);
-    if (core_string_eq(command, CORE_STRING_STATIC("check"))
-        && input_count > 1) {
-        int status = check_each_input(argc, argv, argv0, args, input_count);
-        n00bb_invocation_close(&invocation);
-        return status;
-    }
-    core_work_queue_t *queue = core_work_queue_new();
-    core_diagnostics_t *cli_diagnostics = core_diagnostics_new();
-    locate_requests_t requests = {
+    c->command = parse_cmdr_result_command(args);
+    c->input_count = parse_cmdr_arg_count(args);
+    c->queue = core_work_queue_new();
+    c->cli_diagnostics = core_diagnostics_new();
+    c->requests = (locate_requests_t){
         .ordered = core_list_new(locate_request_t),
-        .diagnostics = cli_diagnostics,
+        .diagnostics = c->cli_diagnostics,
     };
-    core_dict_init(&requests.by_job, nullptr, nullptr);
-    bool scheduled = true;
-    for (int32_t i = 0; i < input_count; i++) {
+    core_dict_init(&c->requests.by_job, nullptr, nullptr);
+    c->scheduled = true;
+    for (int32_t i = 0; i < c->input_count; i++) {
         core_string_t input = parse_cmdr_arg_str(args, i);
-        scheduled = add_locate_request(queue, &requests,
-            input.data ? input : CORE_STRING_STATIC("")) && scheduled;
+        c->scheduled = add_locate_request(c->queue, &c->requests,
+            input.data ? input : CORE_STRING_STATIC("")) && c->scheduled;
     }
 
-    size_t reported = core_diagnostics_count(cli_diagnostics);
-    n00bb_resolver_t *resolver = n00bb_resolver_new(argv0, cli_diagnostics);
-    if (!resolver) {
-        n00bb_report(cli_diagnostics, nullptr,
+    size_t reported = core_diagnostics_count(c->cli_diagnostics);
+    c->resolver = n00bb_resolver_new(argv0, c->cli_diagnostics);
+    if (!c->resolver) {
+        n00bb_report(c->cli_diagnostics, nullptr,
             N00B_DIAG_WORKING_DIRECTORY_UNAVAILABLE, (core_diag_location_t){},
             N00B_TEXT_CANNOT_DETERMINE_THE_CURRENT_DIRECTORY,
             N00BB_ARGS(ARG_ERRNO(errno)));
-        scheduled = false;
+        c->scheduled = false;
     }
-    else if (core_diagnostics_count(cli_diagnostics) > reported)
-        scheduled = false;
-    bool lex_command = core_string_eq(command, CORE_STRING_STATIC("lex"));
-    bool parse_command = core_string_eq(command, CORE_STRING_STATIC("parse"));
-    bool fmt_command = core_string_eq(command, CORE_STRING_STATIC("fmt"));
-    bool normalize_fmt = fmt_command && parse_cmdr_flag_present(args,
+    else if (core_diagnostics_count(c->cli_diagnostics) > reported)
+        c->scheduled = false;
+    else if (source && !n00bb_resolver_add_source(c->resolver, source->module,
+                                                  source->path, source->text)) {
+        n00bb_internal_error(c->cli_diagnostics, nullptr,
+            (core_diag_location_t){}, "registering an in-memory source",
+            "the module name is not valid or is already taken");
+        c->scheduled = false;
+    }
+    core_string_t command = c->command;
+    c->lex_command = core_string_eq(command, CORE_STRING_STATIC("lex"));
+    c->parse_command = core_string_eq(command, CORE_STRING_STATIC("parse"));
+    c->fmt_command = core_string_eq(command, CORE_STRING_STATIC("fmt"));
+    c->normalize_fmt = c->fmt_command && parse_cmdr_flag_present(args,
         CORE_STRING_STATIC("--normalize"));
-    bool locate_only = core_string_eq(command, CORE_STRING_STATIC("locate-tu"));
+    c->locate_only = core_string_eq(command,
+                                    CORE_STRING_STATIC("locate-tu"));
     bool show_ffi = parse_cmdr_flag_present(args,
         CORE_STRING_STATIC("--show-ffi"));
-    bool preprocess_command = show_ffi
+    c->preprocess_command = show_ffi
         || core_string_eq(command, CORE_STRING_STATIC("preprocess"));
-    bool check_command = !show_ffi
+    c->check_command = !show_ffi
         && core_string_eq(command, CORE_STRING_STATIC("check"));
-    bool lower_command = check_command || (!show_ffi
+    c->lower_command = c->check_command || (!show_ffi
         && core_string_eq(command, CORE_STRING_STATIC("lower")));
-    collect_located_diagnostics = check_command;
-    n00bb_cache_set_check_only(check_command);
-    bool build_command = !show_ffi
+    collect_located_diagnostics = c->check_command;
+    n00bb_cache_set_check_only(c->check_command);
+    c->build_command = !show_ffi
         && core_string_eq(command, CORE_STRING_STATIC("build"));
-    bool library_command = !show_ffi
+    c->library_command = !show_ffi
         && core_string_eq(command, CORE_STRING_STATIC("library"));
-    bool emit_interface = parse_cmdr_flag_present(args,
+    c->emit_interface = parse_cmdr_flag_present(args,
         CORE_STRING_STATIC("--emit-interface"));
-    core_string_t interface_output = emit_interface
+    c->interface_output = c->emit_interface
         ? parse_cmdr_flag_str(args,
             CORE_STRING_STATIC("--emit-interface")) : (core_string_t){0};
-    bool options_valid = true;
-    if (build_command && input_count > 1) {
+    c->options_valid = true;
+    if (c->build_command && c->input_count > 1) {
         core_list_t(core_string_t) extra = core_list_new(core_string_t);
-        for (int32_t i = 1; i < input_count; i++)
+        for (int32_t i = 1; i < c->input_count; i++)
             core_list_push(extra, parse_cmdr_arg_str(args, i));
-        n00bb_report(cli_diagnostics, nullptr, N00B_DIAG_BUILD_EXTRA_OPERANDS,
+        n00bb_report(c->cli_diagnostics, nullptr,
+            N00B_DIAG_BUILD_EXTRA_OPERANDS,
             (core_diag_location_t){}, N00B_TEXT_BUILD_EXTRA_OPERANDS,
             N00BB_ARGS(ARG_NAMES(extra.data, extra.len),
                        ARG_TEXT(parse_cmdr_arg_str(args, 0))));
-        n00bb_report_help(cli_diagnostics,
+        n00bb_report_help(c->cli_diagnostics,
             N00B_TEXT_BUILD_EACH_PROGRAM_SEPARATELY, N00BB_NO_ARGS);
         core_list_free(extra);
-        options_valid = false;
+        c->options_valid = false;
     }
     int32_t native_root_count = parse_cmdr_flag_value_count(args,
         CORE_STRING_STATIC("--native-root"));
-    core_string_t *native_roots = native_root_count
+    c->native_roots = native_root_count
         ? core_alloc_array(core_string_t, (size_t)native_root_count) : nullptr;
     int32_t named_root_count = 0;
     for (int32_t i = 0; i < native_root_count; i++) {
@@ -5148,238 +5202,249 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
             CORE_STRING_STATIC("--native-root"), i);
         int64_t alias = root.data ? core_string_find_byte(root, '=') : -1;
         if (alias < 0) {
-            native_roots[named_root_count++] = root;
+            c->native_roots[named_root_count++] = root;
             continue;
         }
         core_string_t qualified = core_string_slice(root, 0, (size_t)alias);
         core_string_t symbol = core_string_slice(root, (size_t)alias + 1,
             root.u8_bytes - (size_t)alias - 1);
         if (!n00bb_native_root_register(qualified, symbol)) {
-            n00bb_report(cli_diagnostics, nullptr,
+            n00bb_report(c->cli_diagnostics, nullptr,
                 N00B_DIAG_INVALID_NATIVE_ROOT, (core_diag_location_t){},
                 N00B_TEXT_NATIVE_ROOT_CANNOT_BE_REGISTERED,
                 N00BB_ARGS(ARG_TEXT(root)));
-            n00bb_report_help(cli_diagnostics,
+            n00bb_report_help(c->cli_diagnostics,
                 N00B_TEXT_WRITE_NATIVE_ROOT_MODULE_FUNCTION_2,
                 N00BB_NO_ARGS);
-            options_valid = false;
+            c->options_valid = false;
         }
     }
-    native_root_count = named_root_count;
-    if (emit_interface && !library_command) {
-        n00bb_report(cli_diagnostics, nullptr,
+    c->native_root_count = named_root_count;
+    if (c->emit_interface && !c->library_command) {
+        n00bb_report(c->cli_diagnostics, nullptr,
             N00B_DIAG_OPTION_REQUIRES_LIBRARY, (core_diag_location_t){},
             N00B_TEXT_EMIT_INTERFACE_ONLY_WORKS_WITH,
             N00BB_NO_ARGS);
-        options_valid = false;
+        c->options_valid = false;
     }
-    int32_t interface_count = parse_cmdr_flag_value_count(args,
+    c->interface_count = parse_cmdr_flag_value_count(args,
         CORE_STRING_STATIC("--link-interface"));
-    const th_env **linked_interfaces = interface_count
-        ? core_alloc_array(const th_env *, (size_t)interface_count) : nullptr;
-    for (int32_t i = 0; i < interface_count; i++) {
+    c->linked_interfaces = c->interface_count
+        ? core_alloc_array(const th_env *, (size_t)c->interface_count)
+        : nullptr;
+    for (int32_t i = 0; i < c->interface_count; i++) {
         core_string_t argument = parse_cmdr_flag_str_at(args,
             CORE_STRING_STATIC("--link-interface"), i);
         core_string_t path = argument.data ? argument
                                            : CORE_STRING_STATIC("");
         core_object_archive_error_t archive_error =
             CORE_OBJECT_ARCHIVE_OK;
-        linked_interfaces[i] = th_env_load(path, &archive_error);
-        if (!linked_interfaces[i]) {
+        c->linked_interfaces[i] = th_env_load(path, &archive_error);
+        if (!c->linked_interfaces[i]) {
             core_string_t reason =
                 core_object_archive_error_string(archive_error);
-            n00bb_report(cli_diagnostics, nullptr,
+            n00bb_report(c->cli_diagnostics, nullptr,
                 N00B_DIAG_INTERFACE_UNREADABLE, (core_diag_location_t){},
                 N00B_TEXT_CANNOT_LOAD_SEMANTIC_INTERFACE,
                 N00BB_ARGS(ARG_TEXT(path), ARG_TEXT(reason)));
-            options_valid = false;
+            c->options_valid = false;
         }
-        else if (build_command
-                 && !interface_has_library_ir(linked_interfaces[i])) {
-            n00bb_report(cli_diagnostics, nullptr,
+        else if (c->build_command
+                 && !interface_has_library_ir(c->linked_interfaces[i])) {
+            n00bb_report(c->cli_diagnostics, nullptr,
                 N00B_DIAG_INTERFACE_HAS_NO_CODE, (core_diag_location_t){},
                 N00B_TEXT_INTERFACE_HAS_NO_CODE,
                 N00BB_ARGS(ARG_TEXT(path)));
-            n00bb_report_help(cli_diagnostics,
+            n00bb_report_help(c->cli_diagnostics,
                 N00B_TEXT_BUILD_FROM_LIBRARY_SOURCES, N00BB_NO_ARGS);
-            options_valid = false;
+            c->options_valid = false;
         }
     }
-    bool show_tokens = lex_command || parse_cmdr_flag_present(
+    c->show_tokens = c->lex_command || parse_cmdr_flag_present(
         args, CORE_STRING_STATIC("--dump-tokens"));
-    bool show_tree = parse_command || parse_cmdr_flag_present(
+    c->show_tree = c->parse_command || parse_cmdr_flag_present(
         args, CORE_STRING_STATIC("--dump-tree"));
-    bool show_preprocessed = (preprocess_command && !show_ffi)
+    c->show_preprocessed = (c->preprocess_command && !show_ffi)
         || parse_cmdr_flag_present(
         args, CORE_STRING_STATIC("--dump-preprocessed"));
-    bool show_symbols = parse_cmdr_flag_present(
+    c->show_symbols = parse_cmdr_flag_present(
         args, CORE_STRING_STATIC("--dump-symbols"));
-    int64_t requested_jobs = n00bb_setting_int(N00BB_KEY_BUILD_JOBS);
-    if (requested_jobs < 0 || requested_jobs > 128) {
-        n00bb_report(cli_diagnostics, nullptr, N00B_DIAG_JOBS_OUT_OF_RANGE,
+    c->requested_jobs = n00bb_setting_int(N00BB_KEY_BUILD_JOBS);
+    if (c->requested_jobs < 0 || c->requested_jobs > 128) {
+        n00bb_report(c->cli_diagnostics, nullptr,
+            N00B_DIAG_JOBS_OUT_OF_RANGE,
             (core_diag_location_t){}, N00B_TEXT_JOBS_IS_OUTSIDE_0_TO,
-            N00BB_ARGS(ARG_NUMBER((long long)requested_jobs)));
-        scheduled = false;
+            N00BB_ARGS(ARG_NUMBER((long long)c->requested_jobs)));
+        c->scheduled = false;
     }
     n00bb_setting_id_t defines_key = N00BB_KEY_BUILD_DEFINES;
     size_t define_count = n00bb_setting_count(defines_key);
-    core_string_t *definitions = define_count
+    c->definitions = define_count
         ? core_alloc_array(core_string_t, define_count) : nullptr;
     for (size_t i = 0; i < define_count; i++)
-        definitions[i] = n00bb_setting_at(defines_key, i);
+        c->definitions[i] = n00bb_setting_at(defines_key, i);
     n00bb_setting_id_t preferences_key = N00BB_KEY_SYNTAX_PREFERENCES;
     size_t syntax_preference_count = n00bb_setting_count(preferences_key);
-    core_string_t *syntax_preferences = syntax_preference_count
+    c->syntax_preferences = syntax_preference_count
         ? core_alloc_array(core_string_t, syntax_preference_count)
         : nullptr;
     for (size_t i = 0; i < syntax_preference_count; i++)
-        syntax_preferences[i] = n00bb_setting_at(preferences_key, i);
-    n00bb_ffi_t *ffi = n00bb_ffi_new();
+        c->syntax_preferences[i] = n00bb_setting_at(preferences_key, i);
+    c->ffi = n00bb_ffi_new();
     core_target_desc_t ffi_target;
-    if (ffi && n00bb_output_target_profile(&ffi_target))
-        n00bb_ffi_set_target(ffi, ffi_target.triple);
+    if (c->ffi && n00bb_output_target_profile(&ffi_target))
+        n00bb_ffi_set_target(c->ffi, ffi_target.triple);
     n00bb_setting_id_t contract_dirs_key = N00BB_KEY_PATHS_CONTRACT_DIRS;
     for (size_t i = 0; i < n00bb_setting_count(contract_dirs_key); i++)
-        n00bb_ffi_add_contract_dir(ffi,
+        n00bb_ffi_add_contract_dir(c->ffi,
                                    n00bb_setting_at(contract_dirs_key, i));
-    const n00bb_module_generator_t generator_items[] = {
-        {CORE_STRING_STATIC("ffi"), n00bb_ffi_generate, ffi, n00bb_ffi_inputs},
+    c->generator_items[0] = (n00bb_module_generator_t){
+        CORE_STRING_STATIC("ffi"), n00bb_ffi_generate, c->ffi,
+        n00bb_ffi_inputs,
     };
-    const n00bb_module_generators_t generators = {
-        generator_items, sizeof(generator_items) / sizeof(generator_items[0]),
+    c->generators = (n00bb_module_generators_t){
+        c->generator_items,
+        sizeof(c->generator_items) / sizeof(c->generator_items[0]),
     };
-    const core_string_t module_modifiers[] = {CORE_STRING_STATIC("ffi")};
-    n00bb_preprocessor_options_t preprocessor_options = {
-        .definitions = definitions,
+    c->module_modifiers[0] = CORE_STRING_STATIC("ffi");
+    c->preprocessor_options = (n00bb_preprocessor_options_t){
+        .definitions = c->definitions,
         .definition_count = define_count,
-        .syntax_preferences = syntax_preferences,
+        .syntax_preferences = c->syntax_preferences,
         .syntax_preference_count = syntax_preference_count,
         .disable_syntax_warnings = !n00bb_setting_bool(
             N00BB_KEY_SYNTAX_WARNINGS),
         .release_mode = n00bb_setting_bool(
             N00BB_KEY_BUILD_RELEASE),
-        .module_modifiers = module_modifiers,
+        .module_modifiers = c->module_modifiers,
         .module_modifier_count = 1,
-        .module_literal_context = &generators,
+        .module_literal_context = &c->generators,
     };
-    parse_grammar_t *grammar = nullptr;
-    th_env *environment = nullptr;
-    core_link_unit_t *link = nullptr;
-    n00bb_link_analysis_t *link_analysis = nullptr;
-    ir_ctx_t *ir_context = ir_ctx_new();
-    th_ctx *types = ir_ctx_types(ir_context);
-    th_install_nfc(types);
-    n00bb_cache_t *cache = (build_command || check_command || normalize_fmt)
-        && scheduled
-        && options_valid && input_count == 1
-        ? open_object_cache(resolver, args, ir_context, linked_interfaces,
-                            (size_t)interface_count)
+    c->ir_context = ir_ctx_new();
+    c->types = ir_ctx_types(c->ir_context);
+    th_install_nfc(c->types);
+    c->cache = (c->build_command || c->check_command || c->normalize_fmt)
+        && c->scheduled
+        && c->options_valid && c->input_count == 1
+        ? open_object_cache(c->resolver, args, c->ir_context,
+                            c->linked_interfaces, (size_t)c->interface_count)
         : nullptr;
-    size_t linked_count = (size_t)interface_count
-        + n00bb_cache_interface_count(cache);
-    if (linked_count > (size_t)interface_count) {
+    c->linked_count = (size_t)c->interface_count
+        + n00bb_cache_interface_count(c->cache);
+    if (c->linked_count > (size_t)c->interface_count) {
         const th_env **combined = core_alloc_array(const th_env *,
-                                                   linked_count);
-        for (int32_t i = 0; i < interface_count; i++)
-            combined[i] = linked_interfaces[i];
-        for (size_t i = (size_t)interface_count; i < linked_count; i++)
-            combined[i] = n00bb_cache_interface(cache,
-                                                i - (size_t)interface_count);
-        core_free(linked_interfaces);
-        linked_interfaces = combined;
+                                                   c->linked_count);
+        for (int32_t i = 0; i < c->interface_count; i++)
+            combined[i] = c->linked_interfaces[i];
+        for (size_t i = (size_t)c->interface_count; i < c->linked_count; i++)
+            combined[i] = n00bb_cache_interface(c->cache,
+                i - (size_t)c->interface_count);
+        core_free(c->linked_interfaces);
+        c->linked_interfaces = combined;
     }
-    if (!locate_only) {
-        grammar = parse_grammar_new();
-        parse_grammar_set_error_recovery(grammar, false);
+    if (!c->locate_only) {
+        c->grammar = parse_grammar_new();
+        parse_grammar_set_error_recovery(c->grammar, false);
         core_string_t grammar_path = core_string_dup(
             n00bb_toolchain()->grammar);
         if (!grammar_path.data || !parse_bnf_load_file(
-                grammar_path, CORE_STRING_STATIC("module"), grammar)) {
+                grammar_path, CORE_STRING_STATIC("module"), c->grammar)) {
             core_string_t error = parse_bnf_error();
-            n00bb_report(cli_diagnostics, nullptr,
+            n00bb_report(c->cli_diagnostics, nullptr,
                 N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
                 (core_diag_location_t){},
                 N00B_TEXT_CANNOT_LOAD_THE_N00B_GRAMMAR,
                 N00BB_ARGS(ARG_TEXT(grammar_path)));
             if (error.u8_bytes)
-                n00bb_report_note(cli_diagnostics, N00B_TEXT_TEXT,
+                n00bb_report_note(c->cli_diagnostics, N00B_TEXT_TEXT,
                     N00BB_ARGS(ARG_TEXT(error)));
-            scheduled = false;
+            c->scheduled = false;
         }
         else {
-            parse_grammar_finalize(grammar);
-            if (!scan_grammar_lex_compiled(grammar)) {
+            parse_grammar_finalize(c->grammar);
+            if (!scan_grammar_lex_compiled(c->grammar)) {
                 core_string_t error = scan_lex_compile_error();
-                n00bb_report(cli_diagnostics, nullptr,
+                n00bb_report(c->cli_diagnostics, nullptr,
                     N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
                     (core_diag_location_t){},
                     N00B_TEXT_CANNOT_BUILD_THE_LEXER_FOR,
                     N00BB_ARGS(ARG_TEXT(grammar_path)));
                 if (error.u8_bytes)
-                    n00bb_report_note(cli_diagnostics, N00B_TEXT_TEXT,
+                    n00bb_report_note(c->cli_diagnostics, N00B_TEXT_TEXT,
                         N00BB_ARGS(ARG_TEXT(error)));
-                scheduled = false;
+                c->scheduled = false;
             }
         }
         core_free(grammar_path.data);
     }
-    bool profile_compile = n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE);
-    double profile_tick = profile_compile ? n00bb_profile_seconds() : 0;
-    bool needs_packages = preprocess_command || show_symbols
-        || (!locate_only && !lex_command && !parse_command
-            && (!fmt_command || normalize_fmt));
-    if (scheduled && options_valid && needs_packages
-        && !n00bb_resolver_prepare_packages(resolver)) {
-        n00bb_report(cli_diagnostics, nullptr, N00B_DIAG_PACKAGE_SCAN_FAILED,
+    c->profile_compile = n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE);
+    c->profile_tick = c->profile_compile ? n00bb_profile_seconds() : 0;
+    c->needs_packages = c->preprocess_command || c->show_symbols
+        || (!c->locate_only && !c->lex_command && !c->parse_command
+            && (!c->fmt_command || c->normalize_fmt));
+    if (c->scheduled && c->options_valid && c->needs_packages
+        && !n00bb_resolver_prepare_packages(c->resolver)) {
+        n00bb_report(c->cli_diagnostics, nullptr,
+            N00B_DIAG_PACKAGE_SCAN_FAILED,
             (core_diag_location_t){},
             N00B_TEXT_CANNOT_SCAN_THE_PACKAGE_DIRECTORIES,
             N00BB_ARGS(ARG_ERRNO(errno ? errno : EIO)));
-        n00bb_resolver_note_roots(resolver, cli_diagnostics);
-        scheduled = false;
+        n00bb_resolver_note_roots(c->resolver, c->cli_diagnostics);
+        c->scheduled = false;
     }
-    warning_policy_t warnings = {
-        .resolver = resolver,
-        .cache = cache,
+    c->warnings = (warning_policy_t){
+        .resolver = c->resolver,
+        .cache = c->cache,
         .package_warnings = n00bb_setting_bool(
             N00BB_KEY_WARNINGS_PACKAGE),
         .changed_files_only = parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--warn-changed-files-only")),
+        .quiet_path = source ? core_string_dup(source->path)
+                             : (core_string_t){0},
+        .quiet_lines = source ? source->quiet_lines : 0,
     };
-    bool located = scheduled && options_valid && run_locate_jobs(queue, resolver, &requests,
-        grammar, !locate_only, show_tokens,
-        !locate_only && !lex_command, show_tree,
-        needs_packages,
-        show_preprocessed, show_symbols,
-        lower_command || build_command || library_command
-            || normalize_fmt,
-        library_command,
-        build_command,
-        native_roots, (size_t)native_root_count,
-        linked_interfaces, linked_count, cache, &warnings,
-        &preprocessor_options,
-        ir_context, types, (size_t)requested_jobs, &environment, &link,
-        &link_analysis);
-    if (link_analysis) link_analysis->cache = cache;
+    return c;
+}
+
+bool
+n00bb_compile_lower(n00bb_compile_t *c)
+{
+    parse_cmdr_result_t *args = c->args;
+    c->located = c->scheduled && c->options_valid
+        && run_locate_jobs(c->queue, c->resolver, &c->requests,
+        c->grammar, !c->locate_only, c->show_tokens,
+        !c->locate_only && !c->lex_command, c->show_tree,
+        c->needs_packages,
+        c->show_preprocessed, c->show_symbols,
+        c->lower_command || c->build_command || c->library_command
+            || c->normalize_fmt,
+        c->library_command,
+        c->build_command,
+        c->native_roots, (size_t)c->native_root_count,
+        c->linked_interfaces, c->linked_count, c->cache, &c->warnings,
+        &c->preprocessor_options,
+        c->ir_context, c->types, (size_t)c->requested_jobs, &c->environment,
+        &c->link, &c->link_analysis);
+    n00bb_link_analysis_t *link_analysis = c->link_analysis;
+    if (link_analysis) link_analysis->cache = c->cache;
     if (parse_cmdr_flag_present(args, CORE_STRING_STATIC("--show-ffi"))
-        && !show_module_literal(resolver, CORE_STRING_STATIC("ffi"),
+        && !show_module_literal(c->resolver, CORE_STRING_STATIC("ffi"),
                parse_cmdr_flag_str(args, CORE_STRING_STATIC("--show-ffi")))) {
         core_string_t requested = parse_cmdr_flag_str(args,
             CORE_STRING_STATIC("--show-ffi"));
-        n00bb_report(cli_diagnostics, nullptr, N00B_DIAG_FFI_LITERAL_NOT_FOUND,
+        n00bb_report(c->cli_diagnostics, nullptr,
+            N00B_DIAG_FFI_LITERAL_NOT_FOUND,
             (core_diag_location_t){}, N00B_TEXT_NO_FFI_LITERAL_IS_NAMED,
             N00BB_ARGS(ARG_TEXT(requested)));
-        n00bb_report_help(cli_diagnostics, N00B_TEXT_NAME_AN_FFI_LITERAL_BY_ITS,
-            N00BB_NO_ARGS);
-        located = false;
+        n00bb_report_help(c->cli_diagnostics,
+            N00B_TEXT_NAME_AN_FFI_LITERAL_BY_ITS, N00BB_NO_ARGS);
+        c->located = false;
     }
-    if (located && fmt_command && !normalize_fmt)
-        located = n00bb_format_units(grammar, queue, &requests, args);
-    if (profile_compile) {
-        double now = n00bb_profile_seconds();
-        fprintf(stderr, "PROFILE jobs %.3f\n", now - profile_tick);
-        profile_tick = now;
-    }
-    if (located && link_analysis) {
+    if (c->located && c->fmt_command && !c->normalize_fmt)
+        c->located = n00bb_format_units(c->grammar, c->queue, &c->requests,
+                                        args);
+    profile_step(c, "jobs");
+    if (c->located && link_analysis) {
         link_analysis->dump_ranges = parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--dump-ranges"));
         link_analysis->effects_of = parse_cmdr_flag_str(args,
@@ -5397,27 +5462,18 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
         link_analysis->effects_why = parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--effects-why"));
     }
-    bool defer_analysis = (build_command || check_command)
-        && !library_command
+    c->defer_analysis = (c->build_command || c->check_command)
+        && !c->library_command
         && !parse_cmdr_flag_present(args,
                CORE_STRING_STATIC("--no-specialize"));
-    if (link_analysis) link_analysis->defer_program_analysis = defer_analysis;
-    deferred_analysis_t deferred = {
-        .grammar = grammar, .link = link,
-        .dump_control_flow = parse_cmdr_flag_present(args,
-            CORE_STRING_STATIC("--dump-control-flow")),
-        .dump_pdg = parse_cmdr_flag_present(args,
-            CORE_STRING_STATIC("--dump-pdg")),
-        .dump_summaries = parse_cmdr_flag_present(args,
-            CORE_STRING_STATIC("--dump-summaries")),
-    };
-    if (located && (lower_command || build_command
-                    || library_command || normalize_fmt))
-        located = lower_requests_to_ir(grammar, link,
-            link_analysis, ir_context, cli_diagnostics,
-            (!build_command
+    if (link_analysis) link_analysis->defer_program_analysis = c->defer_analysis;
+    if (c->located && (c->lower_command || c->build_command
+                       || c->library_command || c->normalize_fmt))
+        c->located = lower_requests_to_ir(c->grammar, c->link,
+            link_analysis, c->ir_context, c->cli_diagnostics,
+            (!c->build_command
                 && parse_cmdr_flag_present(args, CORE_STRING_STATIC("--dump-ir")))
-                || (lower_command && !check_command
+                || (c->lower_command && !c->check_command
                     && !parse_cmdr_flag_present(args,
                         CORE_STRING_STATIC("--dump-control-flow"))
                     && !parse_cmdr_flag_present(args,
@@ -5432,30 +5488,53 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
             parse_cmdr_flag_present(args,
                 CORE_STRING_STATIC("--dump-summaries")),
             parse_cmdr_flag_present(args, CORE_STRING_STATIC("--dump-layout")));
-    if (located && normalize_fmt)
-        located = n00bb_format_units(grammar, queue, &requests, args);
+    if (c->located && c->normalize_fmt)
+        c->located = n00bb_format_units(c->grammar, c->queue, &c->requests,
+                                        args);
+    return c->located;
+}
+
+bool
+n00bb_compile_analyze(n00bb_compile_t *c)
+{
+    parse_cmdr_result_t *args = c->args;
+    core_diagnostics_t *cli_diagnostics = c->cli_diagnostics;
+    core_link_unit_t *link = c->link;
+    n00bb_link_analysis_t *link_analysis = c->link_analysis;
+    n00bb_cache_t *cache = c->cache;
+    bool build_command = c->build_command;
+    bool check_command = c->check_command;
+    bool library_command = c->library_command;
+    bool emit_interface = c->emit_interface;
+    bool defer_analysis = c->defer_analysis;
+    bool located = c->located;
+    deferred_analysis_t deferred = {
+        .grammar = c->grammar, .link = link,
+        .dump_control_flow = parse_cmdr_flag_present(args,
+            CORE_STRING_STATIC("--dump-control-flow")),
+        .dump_pdg = parse_cmdr_flag_present(args,
+            CORE_STRING_STATIC("--dump-pdg")),
+        .dump_summaries = parse_cmdr_flag_present(args,
+            CORE_STRING_STATIC("--dump-summaries")),
+    };
     core_string_t header_output = parse_cmdr_flag_str(args,
         CORE_STRING_STATIC("--output"));
     if (located && header_output.data
-        && !n00bb_ffi_write_headers(ffi, header_output)) {
+        && !n00bb_ffi_write_headers(c->ffi, header_output)) {
         n00bb_report(cli_diagnostics, nullptr, N00B_DIAG_HEADER_WRITE_FAILED,
             (core_diag_location_t){}, N00B_TEXT_CANNOT_WRITE_THE_GENERATED_C,
             N00BB_ARGS(ARG_TEXT(header_output),
                        ARG_ERRNO(errno ? errno : EIO)));
         located = false;
     }
-    if (profile_compile) {
-        double now = n00bb_profile_seconds();
-        fprintf(stderr, "PROFILE lower %.3f\n", now - profile_tick);
-        profile_tick = now;
-    }
+    profile_step(c, "lower");
     if (located && library_command && emit_interface && link_analysis) {
         th_env *interface_environment = link_analysis->interface_environment;
         core_translation_unit_t *library_root = link
             ? core_link_unit_root(link, 0) : nullptr;
         located = interface_environment && library_root
             && n00bb_emit_abi_artifacts(link, link_analysis,
-                   !preprocessor_options.release_mode)
+                   !c->preprocessor_options.release_mode)
             && n00bb_register_library_abi(link, link_analysis)
             && register_library_ir(link_analysis,
                                    library_root->module.identifier)
@@ -5466,8 +5545,8 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
                 "could not archive the compile-time metadata");
     }
     if (located && library_command && emit_interface) {
-        core_string_t path = interface_output.data ? interface_output
-                                                   : CORE_STRING_STATIC("");
+        core_string_t path = c->interface_output.data ? c->interface_output
+                                                      : CORE_STRING_STATIC("");
         core_object_archive_error_t archive_error =
             CORE_OBJECT_ARCHIVE_OK;
         th_env *interface_environment = link_analysis
@@ -5485,7 +5564,6 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
             located = false;
         }
     }
-    bool abi_emitted = false;
     bool specialize = !parse_cmdr_flag_present(args,
         CORE_STRING_STATIC("--no-specialize"));
     bool emit_program = located && build_command;
@@ -5507,7 +5585,7 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
     if (!located && link_analysis && link_analysis->lowered_with_errors
         && specialize && (build_command || check_command)) {
         if (defer_analysis)
-            (void)n00bb_analyze_program(grammar, link, link_analysis,
+            (void)n00bb_analyze_program(c->grammar, link, link_analysis,
                                         deferred.dump_control_flow,
                                         deferred.dump_pdg,
                                         deferred.dump_summaries);
@@ -5567,23 +5645,30 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
     if (located && build_command
         && parse_cmdr_flag_present(args, CORE_STRING_STATIC("--dump-ir")))
         located = n00bb_dump_ir(link_analysis);
-    if (emit_program) {
-        if (profile_compile) {
-            double now = n00bb_profile_seconds();
-            fprintf(stderr, "PROFILE specialize %.3f\n", now - profile_tick);
-            profile_tick = now;
-        }
-    }
-    if (located && emit_program) {
+    if (emit_program) profile_step(c, "specialize");
+    c->emit_program = emit_program;
+    c->located = located;
+    return located;
+}
+
+bool
+n00bb_compile_emit(n00bb_compile_t *c)
+{
+    parse_cmdr_result_t *args = c->args;
+    core_diagnostics_t *cli_diagnostics = c->cli_diagnostics;
+    core_link_unit_t *link = c->link;
+    n00bb_link_analysis_t *link_analysis = c->link_analysis;
+    n00bb_ffi_t *ffi = c->ffi;
+    bool library_command = c->library_command;
+    bool emit_interface = c->emit_interface;
+    bool located = c->located;
+    bool abi_emitted = false;
+    if (located && c->emit_program) {
         located = n00bb_emit_abi_artifacts(link, link_analysis,
-            !preprocessor_options.release_mode);
-        if (profile_compile) {
-            double now = n00bb_profile_seconds();
-            fprintf(stderr, "PROFILE abi %.3f\n", now - profile_tick);
-            profile_tick = now;
-        }
+            !c->preprocessor_options.release_mode);
+        profile_step(c, "abi");
         core_string_t compiler_executable = located
-            ? core_os_executable_path(argv0) : (core_string_t){0};
+            ? core_os_executable_path(c->argv0) : (core_string_t){0};
         if (located) {
             core_list_t(n00bb_ir_func_ptr_t) *reachable =
                 &link_analysis->emitted_functions;
@@ -5634,22 +5719,18 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
         comptime_natives.inputs.select_context = &runtime_selection;
         if (located)
             located = n00bb_build_executable(link, link_analysis, args,
-                !preprocessor_options.release_mode, native_cpu,
+                !c->preprocessor_options.release_mode, c->native_cpu,
                 &comptime_natives.inputs, cli_diagnostics);
         core_free(compiler_executable.data);
         native_selection_release(&comptime_natives);
         native_selection_release(&runtime_natives);
-        if (profile_compile) {
-            double now = n00bb_profile_seconds();
-            fprintf(stderr, "PROFILE native %.3f\n", now - profile_tick);
-            profile_tick = now;
-        }
+        profile_step(c, "native");
     }
     if (located && library_command
         && parse_cmdr_flag_present(args, CORE_STRING_STATIC("--output"))) {
         if (!emit_interface)
             located = n00bb_emit_abi_artifacts(link, link_analysis,
-                !preprocessor_options.release_mode);
+                !c->preprocessor_options.release_mode);
         if (located && !emit_interface && parse_cmdr_flag_present(args,
                 CORE_STRING_STATIC("--dev-module-abi")))
             located = n00bb_write_module_abi_artifacts(link,
@@ -5663,69 +5744,149 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
     if (located && parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--dump-link-unit")))
         dump_link_unit(link);
-    if (located && !locate_only && !lex_command && !parse_command
-        && !preprocess_command && !lower_command && !fmt_command
+    if (located && !c->locate_only && !c->lex_command && !c->parse_command
+        && !c->preprocess_command && !c->lower_command && !c->fmt_command
         && !(library_command && emit_interface) && !abi_emitted
-        && !build_command) {
+        && !c->build_command) {
         n00bb_report(cli_diagnostics, nullptr,
             N00B_DIAG_COMMAND_NOT_IMPLEMENTED, (core_diag_location_t){},
             N00B_TEXT_N00B_IS_NOT_IMPLEMENTED_YET,
-            N00BB_ARGS(ARG_TEXT(command)));
+            N00BB_ARGS(ARG_TEXT(c->command)));
         located = false;
     }
+    c->located = located;
+    return located;
+}
 
-    bool diagnostics_deferred = lower_command || build_command
-        || library_command;
+int
+n00bb_compile_close(n00bb_compile_t *c)
+{
+    core_diagnostics_t *cli_diagnostics = c->cli_diagnostics;
+    n00bb_link_analysis_t *link_analysis = c->link_analysis;
+    bool diagnostics_deferred = c->lower_command || c->build_command
+        || c->library_command;
     if (diagnostics_deferred) {
         if (link_analysis) {
             core_translation_unit_t *root = link_analysis->units.len
                 ? link_analysis->units.data[0] : nullptr;
             for (size_t i = 0; i < link_analysis->units.len; i++) {
                 core_translation_unit_t *unit = link_analysis->units.data[i];
-                merge_unit_diagnostics(cli_diagnostics, &warnings, unit,
-                    n00bb_resolver_same_root(resolver, root, unit));
+                merge_unit_diagnostics(cli_diagnostics, &c->warnings, unit,
+                    n00bb_resolver_same_root(c->resolver, root, unit));
             }
         }
-        if (link)
+        if (c->link)
             core_diagnostics_merge(cli_diagnostics,
-                                   core_link_unit_diagnostics(link));
+                                   core_link_unit_diagnostics(c->link));
     }
 
-    core_link_unit_free(link);
-    th_env_free(environment);
+    core_link_unit_free(c->link);
+    th_env_free(c->environment);
     n00bb_diagnostic_filter_t *diagnostic_filter =
         n00bb_diagnostic_filter_take(link_analysis);
     core_diagnostics_set_filter(cli_diagnostics, n00bb_diagnostic_visible,
                                 diagnostic_filter);
     n00bb_link_analysis_free(link_analysis);
-    n00bb_cache_free(cache);
-    release_requests(queue, &requests);
-    for (int32_t i = 0; i < interface_count; i++)
-        th_env_free((th_env *)linked_interfaces[i]);
-    core_free(linked_interfaces);
-    core_free(native_roots);
+    n00bb_cache_free(c->cache);
+    release_requests(c->queue, &c->requests);
+    for (int32_t i = 0; i < c->interface_count; i++)
+        th_env_free((th_env *)c->linked_interfaces[i]);
+    core_free(c->linked_interfaces);
+    core_free(c->native_roots);
     if (core_diagnostics_count(cli_diagnostics)) {
-        n00bb_resolver_remap_diagnostics(resolver, cli_diagnostics);
-        print_counted_diagnostics(cli_diagnostics, diagnostic_filter);
+        n00bb_resolver_remap_diagnostics(c->resolver, cli_diagnostics);
+        print_counted_diagnostics(cli_diagnostics, diagnostic_filter,
+                                  c->resolver);
     }
-    if (!located && build_command && input_count >= 1) {
-        core_string_t input = parse_cmdr_arg_str(args, 0);
+    if (!c->located && c->build_command && c->input_count >= 1) {
+        core_string_t input = parse_cmdr_arg_str(c->args, 0);
         print_build_summary(input.data ? input : CORE_STRING_STATIC(""));
     }
-    int exit_status = located ? 0 : 1;
+    int exit_status = c->located ? 0 : 1;
     for (size_t i = 0; i < core_diagnostics_count(cli_diagnostics); i++)
         if (core_diagnostics_at(cli_diagnostics, i)->severity
             == CORE_DIAG_INTERNAL)
             exit_status = 3;
     core_diagnostics_free(cli_diagnostics);
     n00bb_diagnostic_filter_free(diagnostic_filter);
-    ir_ctx_free(ir_context);
-    parse_grammar_free(grammar);
-    n00bb_resolver_free(resolver);
-    core_work_queue_free(queue);
-    n00bb_ffi_free(ffi);
-    core_free(definitions);
-    core_free(syntax_preferences);
+    ir_ctx_free(c->ir_context);
+    parse_grammar_free(c->grammar);
+    n00bb_resolver_free(c->resolver);
+    core_work_queue_free(c->queue);
+    n00bb_ffi_free(c->ffi);
+    core_free(c->definitions);
+    core_free(c->syntax_preferences);
+    core_free(c->warnings.quiet_path.data);
+    core_free(c);
+    return exit_status;
+}
+
+n00bb_link_analysis_t *
+n00bb_compile_analysis(n00bb_compile_t *c)
+{
+    return c->link_analysis;
+}
+
+ir_ctx_t *
+n00bb_compile_ir_context(n00bb_compile_t *c)
+{
+    return c->ir_context;
+}
+
+int
+n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
+{
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    n00bb_invocation_t invocation;
+    n00bb_invocation_open(&invocation, argc, argv, argv0);
+    n00bb_config_load(&invocation);
+    n00bb_llvm_set_profiling(
+        n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE));
+    n00bb_llvm_set_opt_level(
+        (int)n00bb_setting_int(N00BB_KEY_DEV_OPT_LEVEL));
+    n00bb_install_crash_handler();
+    n00bb_toolchain_init(argv0);
+    bool handled = false;
+    int selected = n00bb_toolchain_select(&invocation, &handled);
+    if (!handled) {
+        n00bb_register_builtin_types();
+        selected = n00bb_cli_preflight(&invocation, &handled);
+    }
+    if (!handled && !parse_cmdr_result_ok(invocation.parsed)) {
+        n00bb_cli_report_errors(invocation.parsed);
+        selected = 2;
+        handled = true;
+    }
+    if (handled) {
+        n00bb_invocation_close(&invocation);
+        return selected;
+    }
+    parse_cmdr_result_t *args = invocation.parsed;
+
+    bool requested_native = parse_cmdr_flag_present(args,
+        CORE_STRING_STATIC("--native"));
+    bool requested_generic = parse_cmdr_flag_present(args,
+        CORE_STRING_STATIC("--generic"));
+    if (requested_native && requested_generic) {
+        print_usage_diagnostic(N00B_DIAG_CONFLICTING_CPU_OPTIONS,
+            N00B_TEXT_NATIVE_AND_GENERIC_CANNOT_BE,
+            N00BB_NO_ARGS);
+        n00bb_invocation_close(&invocation);
+        return 2;
+    }
+    int32_t input_count = parse_cmdr_arg_count(args);
+    if (core_string_eq(parse_cmdr_result_command(args),
+                       CORE_STRING_STATIC("check"))
+        && input_count > 1) {
+        int status = check_each_input(argc, argv, argv0, args, input_count);
+        n00bb_invocation_close(&invocation);
+        return status;
+    }
+    n00bb_compile_t *compile = n00bb_compile_open(args, argv0, nullptr);
+    n00bb_compile_lower(compile);
+    n00bb_compile_analyze(compile);
+    n00bb_compile_emit(compile);
+    int exit_status = n00bb_compile_close(compile);
     n00bb_invocation_close(&invocation);
     return exit_status;
 }
