@@ -65,6 +65,7 @@ core_list_decl(n00bb_manifest_candidate_t);
 
 typedef struct {
     core_string_t identifier;
+    core_string_t path;
     core_string_t text;
     core_string_t package;
     core_string_t package_namespace;
@@ -241,6 +242,7 @@ n00bb_resolver_free(n00bb_resolver_t *resolver)
     core_list_free(resolver->manifests);
     for (size_t i = 0; i < resolver->generated.len; i++) {
         core_free(resolver->generated.data[i].identifier.data);
+        core_free(resolver->generated.data[i].path.data);
         core_free(resolver->generated.data[i].text.data);
         core_free(resolver->generated.data[i].package.data);
         core_free(resolver->generated.data[i].package_namespace.data);
@@ -319,6 +321,33 @@ n00bb_resolver_add_generated(n00bb_resolver_t *resolver, core_string_t identifie
     }));
     pthread_mutex_unlock(&resolver->generated_lock);
     return true;
+}
+
+bool
+n00bb_resolver_add_source(n00bb_resolver_t *resolver, core_string_t identifier,
+                          core_string_t path, core_string_t text)
+{
+    if (!resolver || !th_name_syntax_valid(identifier) || !path.u8_bytes)
+        return false;
+    const n00bb_root_t *home = nullptr;
+    for (size_t i = 0; !home && i < resolver->roots.len; i++)
+        if (resolver->roots.data[i].is_default_package)
+            home = &resolver->roots.data[i];
+    pthread_mutex_lock(&resolver->generated_lock);
+    bool known = false;
+    for (size_t i = 0; !known && i < resolver->generated.len; i++)
+        known = core_string_eq(resolver->generated.data[i].identifier,
+                               identifier);
+    if (!known)
+        core_list_push(resolver->generated, ((n00bb_generated_module_t){
+            .identifier = core_string_dup(identifier),
+            .path = core_string_dup(path),
+            .text = core_string_dup(text),
+            .package = home ? core_string_dup(home->path) : (core_string_t){0},
+            .is_default_package = true,
+        }));
+    pthread_mutex_unlock(&resolver->generated_lock);
+    return !known;
 }
 
 static void
@@ -451,6 +480,21 @@ n00bb_resolver_generated_text(n00bb_resolver_t *resolver,
     return found;
 }
 
+core_string_t
+n00bb_resolver_source_text(void *context, core_string_t path)
+{
+    n00bb_resolver_t *resolver = context;
+    core_string_t text = {0};
+    if (!resolver || !path.data) return text;
+    pthread_mutex_lock(&resolver->generated_lock);
+    for (size_t i = 0; !text.data && i < resolver->generated.len; i++)
+        if (resolver->generated.data[i].path.data
+            && core_string_eq(resolver->generated.data[i].path, path))
+            text = resolver->generated.data[i].text;
+    pthread_mutex_unlock(&resolver->generated_lock);
+    return text;
+}
+
 n00bb_native_declarations_t
 n00bb_source_natives(const core_translation_unit_t *unit)
 {
@@ -468,9 +512,12 @@ read_generated_source(n00bb_resolver_t *resolver, core_string_t operand, core_so
         n00bb_generated_module_t *module = &resolver->generated.data[i];
         if (!core_string_eq(operand, module->identifier)) continue;
         core_buffer_t path = {0};
-        core_buffer_puts(&path, "<generated:");
-        core_buffer_append_string(&path, operand);
-        core_buffer_putc(&path, '>');
+        if (module->path.data) core_buffer_append_string(&path, module->path);
+        else {
+            core_buffer_puts(&path, "<generated:");
+            core_buffer_append_string(&path, operand);
+            core_buffer_putc(&path, '>');
+        }
         bool ok = core_source_file_init(source_out, core_buffer_string(&path),
                                         module->text);
         core_buffer_release(&path);

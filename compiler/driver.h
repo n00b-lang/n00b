@@ -22,6 +22,10 @@ bool n00bb_resolver_add_generated(n00bb_resolver_t *resolver,
                                   n00bb_native_declarations_t natives,
                                   n00bb_line_origins_t origins,
                                   core_string_t inputs);
+bool n00bb_resolver_add_source(n00bb_resolver_t *resolver,
+                               core_string_t identifier, core_string_t path,
+                               core_string_t text);
+core_string_t n00bb_resolver_source_text(void *resolver, core_string_t path);
 void n00bb_resolver_remap_diagnostics(n00bb_resolver_t *resolver,
                                       core_diagnostics_t *diagnostics);
 n00bb_native_declarations_t n00bb_source_natives(

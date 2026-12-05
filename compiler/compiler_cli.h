@@ -28,6 +28,9 @@ void n00bb_cli_report_errors(parse_cmdr_result_t *args);
 core_string_t n00bb_default_output_name(core_string_t input);
 core_diag_render_t n00bb_diag_render_options(void);
 void n00bb_print_diagnostics(const core_diagnostics_t *diagnostics);
+void n00bb_print_diagnostics_from(const core_diagnostics_t *diagnostics,
+                                  core_diag_source_fn source,
+                                  void *source_context);
 int n00bb_finish_command_diagnostics(core_diagnostics_t *diagnostics,
                                      int status);
 bool n00bb_print_completions(FILE *out, core_string_t shell);
