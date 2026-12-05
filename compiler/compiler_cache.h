@@ -40,6 +40,7 @@ void n00bb_symbol_use_key(core_buffer_t *out,
                           const parse_sym_entry_t *symbol);
 
 n00bb_cache_t *n00bb_cache_open(core_string_t root_path,
+                                core_string_t root_text,
                                 parse_cmdr_result_t *args,
                                 core_string_t triple, ir_ctx_t *ir_context,
                                 n00bb_cache_locate_fn locate,

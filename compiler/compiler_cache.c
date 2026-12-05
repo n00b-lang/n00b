@@ -663,6 +663,7 @@ struct n00bb_cache_t {
     core_string_t shared;
     core_string_t stdlib_root;
     core_string_t root_path;
+    core_string_t root_text;
     core_string_t triple;
     uint64_t compiler;
     core_buffer_t flags;
@@ -687,6 +688,18 @@ struct n00bb_cache_t {
     core_buffer_t libraries;
     core_dict_t *types_by_hash;
 };
+
+static bool
+read_source(const n00bb_cache_t *cache, core_string_t path, uint8_t **data,
+            size_t *length)
+{
+    if (!cache->root_text.data || !core_string_eq(path, cache->root_path))
+        return read_file(path, data, length);
+    *length = cache->root_text.u8_bytes;
+    *data = core_alloc_array(uint8_t, *length);
+    memcpy(*data, cache->root_text.data, *length);
+    return true;
+}
 
 static bool
 stdlib_path(const n00bb_cache_t *cache, core_string_t path)
@@ -944,7 +957,8 @@ entry_fresh(const n00bb_cache_t *cache, const cache_entry_t *entry,
         ok = (program || (module_has_key(cache, member->name, entry->key)
                           && !root))
             && (root || still_located(cache, name, path))
-            && (generated || read_file(path, &source, &source_bytes));
+            && (generated || read_source(cache, path, &source,
+                                         &source_bytes));
         const void *bytes = generated ? (made.data ? made.data : "")
                                       : (source ? (const void *)source : "");
         size_t length = generated ? made.byte_len : source_bytes;
@@ -1323,11 +1337,12 @@ scan_import_line(core_string_t line, core_list_t(core_string_t) *names)
 }
 
 static void
-scan_root_imports(core_string_t path, core_list_t(core_string_t) *names)
+scan_root_imports(const n00bb_cache_t *cache,
+                  core_list_t(core_string_t) *names)
 {
     uint8_t *bytes = nullptr;
     size_t length = 0;
-    if (!read_file(path, &bytes, &length)) return;
+    if (!read_source(cache, cache->root_path, &bytes, &length)) return;
     core_string_t text = core_string_borrow((const char *)bytes, length);
     for (size_t at = 0; at < text.u8_bytes;) {
         size_t end = at;
@@ -1395,7 +1410,7 @@ read_reachable_entries(n00bb_cache_t *cache)
         core_dict_put(&walk.by_module, name, (void *)i);
     }
     core_list_t(core_string_t) pending = core_list_new(core_string_t);
-    scan_root_imports(cache->root_path, &pending);
+    scan_root_imports(cache, &pending);
     push_module_name(&pending, CORE_STRING_STATIC("builtin"));
     if (!cache_check_only) {
         push_module_name(&pending, CORE_STRING_STATIC("sys.gc.alloc"));
@@ -1460,7 +1475,7 @@ read_record(n00bb_cache_t *cache)
     uint8_t *bytes = nullptr;
     size_t length = 0;
     bool starts = !cache_check_only
-        && read_file(cache->root_path, &bytes, &length)
+        && read_source(cache, cache->root_path, &bytes, &length)
         && core_string_find(core_string_borrow((const char *)bytes, length),
                CORE_STRING_STATIC(N00BB_COMPTIME_START_NAME)) >= 0;
     core_free(bytes);
@@ -1490,12 +1505,14 @@ read_record(n00bb_cache_t *cache)
 }
 
 n00bb_cache_t *
-n00bb_cache_open(core_string_t root_path, parse_cmdr_result_t *args,
+n00bb_cache_open(core_string_t root_path, core_string_t root_text,
+                 parse_cmdr_result_t *args,
                  core_string_t triple,
                  ir_ctx_t *ir_context, n00bb_cache_locate_fn locate,
                  void *locate_context, core_string_t libraries)
 {
-    if (!root_path.data || !root_path.u8_bytes || root_path.data[0] == '<'
+    if (!root_path.data || !root_path.u8_bytes
+        || (root_path.data[0] == '<' && !root_text.data)
         || !triple.data
         || n00bb_setting_bool(N00BB_KEY_DEV_NO_OBJECT_CACHE))
         return nullptr;
@@ -1503,9 +1520,17 @@ n00bb_cache_open(core_string_t root_path, parse_cmdr_result_t *args,
     if (!cache) return nullptr;
     core_dict_init_string(&cache->loaded_members);
     cache->root_path = canonical_path(root_path);
+    cache->root_text = core_string_dup(root_text);
     int64_t slash = cache->root_path.data
         ? core_string_rfind_byte(cache->root_path, '/') : -1;
-    cache->directory = slash >= 0
+    if (root_text.data) {
+        core_string_t cwd = core_os_current_directory();
+        cache->directory = cwd.data
+            ? n00bb_cache_mirror_directory(CORE_STRING_STATIC("obj"), cwd)
+            : (core_string_t){0};
+        core_free(cwd.data);
+    }
+    else cache->directory = slash >= 0
         ? n00bb_cache_mirror_directory(CORE_STRING_STATIC("obj"),
               core_string_slice(cache->root_path, 0,
                                 slash ? (size_t)slash : 1))
@@ -1513,6 +1538,7 @@ n00bb_cache_open(core_string_t root_path, parse_cmdr_result_t *args,
     if (!cache->directory.data) {
         core_dict_free(&cache->loaded_members);
         core_free(cache->root_path.data);
+        core_free(cache->root_text.data);
         core_free(cache);
         return nullptr;
     }
@@ -1595,8 +1621,9 @@ n00bb_cache_open(core_string_t root_path, parse_cmdr_result_t *args,
     }
     if (take_fill_lock(cache)) {
         n00bb_cache_free(cache);
-        return n00bb_cache_open(root_path, args, triple, ir_context, locate,
-                                locate_context, libraries);
+        return n00bb_cache_open(root_path, root_text, args, triple,
+                                ir_context, locate, locate_context,
+                                libraries);
     }
     return cache;
 }
@@ -1634,6 +1661,7 @@ n00bb_cache_free(n00bb_cache_t *cache)
     core_free(cache->shared.data);
     core_free(cache->stdlib_root.data);
     core_free(cache->root_path.data);
+    core_free(cache->root_text.data);
     core_free(cache->triple.data);
     core_free(cache);
 }

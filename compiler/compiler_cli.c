@@ -307,6 +307,8 @@ static const parse_cmdr_cmd_t COMMANDS[] = {
             BUILD_FLAGS, "module|file", 1, -1, false),
     COMMAND("run", "build a program and run it; arguments after -- go to it",
             RUN_FLAGS, "module|file", 1, 1, false),
+    COMMAND("repl", "start the interactive REPL",
+	    nullptr, "module|file", 0, 1, false),
     COMMAND("check", "report errors and warnings without building",
             LOWERING_FLAGS, "module|file", 1, -1, false),
     COMMAND("fmt", "format source files in place",

@@ -1,4 +1,5 @@
 #include "compiler_cli.h"
+#include "compiler_session.h"
 
 #include "cache_location.h"
 #include "config.h"
@@ -640,6 +641,146 @@ manage_command(const n00bb_invocation_t *invocation)
 }
 
 static bool
+repl_read_line(FILE *in, core_string_t *line)
+{
+    core_buffer_t *buf = core_buffer_empty();
+    char chunk[256];
+    bool got_any = false;
+    while (fgets(chunk, sizeof chunk, in)) {
+        got_any = true;
+        size_t len = strlen(chunk);
+        core_buffer_append(buf, chunk, len);
+        if (len && chunk[len - 1] == '\n') break;
+    }
+    if (!got_any) {
+        core_buffer_free(buf);
+        return false;
+    }
+    while (buf->byte_len && (buf->data[buf->byte_len - 1] == '\n'
+                             || buf->data[buf->byte_len - 1] == '\r'))
+        buf->data[--buf->byte_len] = '\0';
+    *line = core_buffer_take_string(buf);
+    return true;
+}
+
+static bool
+repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
+                   core_string_t text, uint32_t quiet_lines,
+                   char *program_path, core_diagnostics_t *d)
+{
+    n00bb_compile_source_t source = {
+        .module = CORE_STRING_STATIC("n00b_repl"),
+        .path = CORE_STRING_STATIC("<repl>"),
+        .text = text,
+        .quiet_lines = quiet_lines,
+    };
+    n00bb_compile_t *compile = n00bb_compile_open(build, argv0, &source);
+    n00bb_compile_lower(compile);
+    n00bb_compile_analyze(compile);
+    n00bb_compile_emit(compile);
+    if (n00bb_compile_close(compile)) return false;
+    char *program_args[] = {program_path, nullptr};
+    fflush(stdout);
+    fflush(stderr);
+    core_process_t child;
+    core_process_status_t status = {0};
+    int ran = core_process_start(
+        &(core_process_spec_t){.arguments = program_args}, &child);
+    if (ran)
+        n00bb_report(d, nullptr, N00B_DIAG_PROCESS_START_FAILED, nowhere,
+            N00B_TEXT_CANNOT_RUN_THE_BUILT_PROGRAM,
+            N00BB_ARGS(ARG_NATIVE(program_path), ARG_ERRNO(ran)));
+    else core_process_wait(child, &status);
+    return !ran && status.exited && !status.code;
+}
+
+static int
+repl_command(const n00bb_invocation_t *invocation)
+{
+    if (!parsed_or_report(invocation)) return 2;
+    char **argv = invocation->argv;
+    int at = invocation->command_at;
+    core_diagnostics_t *d = core_diagnostics_new();
+    core_string_t program = run_output_path(CORE_STRING_STATIC("repl"), d);
+    if (!program.data) return n00bb_finish_command_diagnostics(d, 1);
+    char *program_path = core_string_to_cstr(program);
+    core_free(program.data);
+
+    char **words = core_alloc_array(char *, (size_t)at + 4);
+    int count = 0;
+    for (int i = 0; i < at; i++) words[count++] = argv[i];
+    words[count++] = "build";
+    words[count++] = "n00b_repl";
+    words[count++] = "--output";
+    words[count++] = program_path;
+    parse_cmdr_result_t *build = parse_cmdr_parse(invocation->cli, count - 1,
+                                                  (const char **)words + 1);
+    if (!parse_cmdr_result_ok(build)) {
+        n00bb_cli_report_errors(build);
+        parse_cmdr_result_free(build);
+        core_free(words);
+        core_free(program_path);
+        core_diagnostics_free(d);
+        return 2;
+    }
+
+    printf("starting repl\n");
+    bool interactive = isatty(STDIN_FILENO);
+    core_buffer_t session = {0};
+    uint32_t lines = 0;
+    core_list_t(core_string_t) history = core_list_new(core_string_t);
+    core_string_t line;
+    int exit_status = 0;
+    for (;;) {
+        if (interactive) {
+            fputs("(n00b)> ", stdout);
+            fflush(stdout);
+        }
+        if (!repl_read_line(stdin, &line)) {
+            fputs("stdin read cancelled\n", stdout);
+            exit_status = 1;
+            break;
+        }
+        if (line.u8_bytes) core_list_push(history, core_string_dup(line));
+        if (core_string_starts_with(line, CORE_STRING_STATIC("/"))) {
+            if (core_string_eq(line, CORE_STRING_STATIC("/exit"))) {
+                fputs("exiting...\n", stdout);
+                core_free(line.data);
+                break;
+            }
+            core_free(line.data);
+            continue;
+        }
+        if (line.u8_bytes) {
+            size_t kept = session.byte_len;
+            if (lines) core_buffer_puts(&session, "\n");
+            core_buffer_append_string(&session, line);
+            if (repl_build_and_run(build, invocation->argv0,
+                                   core_buffer_string(&session), lines,
+                                   program_path, d))
+                lines++;
+            else {
+                session.byte_len = kept;
+                session.data[kept] = '\0';
+            }
+        }
+        core_free(line.data);
+        if (core_diagnostics_count(d)) {
+            n00bb_finish_command_diagnostics(d, 1);
+            d = core_diagnostics_new();
+        }
+    }
+    core_buffer_release(&session);
+    for (size_t i = 0; i < history.len; i++) core_free(history.data[i].data);
+    core_list_free(history);
+    parse_cmdr_result_free(build);
+    core_free(words);
+    core_free(program_path);
+    core_diagnostics_free(d);
+    return exit_status;
+}
+
+static bool
 existing_input(core_string_t word)
 {
     static const core_string_t suffixes[] = {
@@ -966,7 +1107,8 @@ n00bb_cli_preflight(n00bb_invocation_t *invocation, bool *handled)
         return n00bb_env_command(invocation->argv0);
     if (n00bb_invocation_command_is(invocation, CORE_STRING_STATIC("config"))) return n00bb_config_command();
     if (n00bb_invocation_command_is(invocation, CORE_STRING_STATIC("toolchain")) || n00bb_invocation_command_is(invocation, CORE_STRING_STATIC("cache")))
-        return manage_command(invocation);
+      return manage_command(invocation);
+    if (n00bb_invocation_command_is(invocation, CORE_STRING_STATIC("repl"))) return repl_command(invocation);
     if (settings_status) return settings_status;
     return check_build_request(invocation, handled);
 }
@@ -1006,8 +1148,17 @@ n00bb_diag_render_options(void)
 void
 n00bb_print_diagnostics(const core_diagnostics_t *diagnostics)
 {
-    core_string_t text = core_diagnostics_render(diagnostics,
-                                                 n00bb_diag_render_options());
+    n00bb_print_diagnostics_from(diagnostics, nullptr, nullptr);
+}
+
+void
+n00bb_print_diagnostics_from(const core_diagnostics_t *diagnostics,
+                             core_diag_source_fn source, void *source_context)
+{
+    core_diag_render_t options = n00bb_diag_render_options();
+    options.source = source;
+    options.source_context = source_context;
+    core_string_t text = core_diagnostics_render(diagnostics, options);
     if (text.data) {
         fwrite(text.data, 1, text.u8_bytes, stderr);
         core_free(text.data);
