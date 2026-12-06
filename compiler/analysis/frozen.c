@@ -67,9 +67,22 @@ view_parameter(th_ctx *types, const ir_value_t *value)
 }
 
 static bool
-lent_array_parameter(const ir_value_t *value)
+lent_array_parameter(n00bb_link_analysis_t *analysis, const ir_value_t *value)
 {
-    const th_param *formal = formal_of(value);
+    ir_func_t *function = value->kind == IR_VAL_PARAM ? value->owner : nullptr;
+    for (size_t depth = 0; function && depth < analysis->specializations.len; depth++) {
+        ir_func_t *source = function;
+        for (size_t s = 0; s < analysis->specializations.len; s++) {
+            const n00bb_specialization_t *specialization = &analysis->specializations.data[s];
+            if (specialization->instance != function) continue;
+            function = specialization->generic;
+            break;
+        }
+        if (source == function) break;
+    }
+    th_type *signature = function ? callable_signature(function->type) : nullptr;
+    const th_param *formal = signature && value->index < th_func_nparams(signature)
+        ? th_func_param(signature, value->index) : nullptr;
     th_type *type = formal && formal->type ? th_resolve(formal->type)
                                            : nullptr;
     uint64_t extent = 0;
@@ -78,10 +91,10 @@ lent_array_parameter(const ir_value_t *value)
 }
 
 static bool
-lends_arrays(const ir_func_t *function)
+lends_arrays(n00bb_link_analysis_t *analysis, const ir_func_t *function)
 {
     for (uint32_t p = 0; p < function->n_params; p++)
-        if (lent_array_parameter(function->params[p])) return true;
+        if (lent_array_parameter(analysis, function->params[p])) return true;
     return false;
 }
 
@@ -361,7 +374,7 @@ produced_root(frozen_walk_t *walk, ir_instr_t *in)
 }
 
 static const ir_value_t *
-lent_array_root(const ir_value_t *value)
+lent_array_root(n00bb_link_analysis_t *analysis, const ir_value_t *value)
 {
     core_list_t(n00bb_ir_value_ptr_t) pending =
         core_list_new(n00bb_ir_value_ptr_t);
@@ -372,7 +385,7 @@ lent_array_root(const ir_value_t *value)
     while (!found && pending.len) {
         const ir_value_t *at = pending.data[--pending.len];
         if (!at || !core_dict_add(&seen, (void *)at, (void *)at)) continue;
-        if (lent_array_parameter(at)) {
+        if (lent_array_parameter(analysis, at)) {
             found = at;
             continue;
         }
@@ -712,8 +725,8 @@ check_memory_write(n00bb_link_analysis_t *analysis,
     if (!kept.outlives || in_reference_parameter(target)) return true;
     frozen_root_t root = frozen_root(analysis, function, value, false);
     if (!root.parameter && !(frozen(root) && kept.writable)) {
-        const ir_value_t *array = lends_arrays(function)
-            ? lent_array_root(value) : nullptr;
+        const ir_value_t *array = lends_arrays(analysis, function)
+            ? lent_array_root(analysis, value) : nullptr;
         if (!array) return true;
         root = (frozen_root_t){.parameter = array, .array = true};
     }
@@ -881,8 +894,8 @@ check_call(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
             report_escape(analysis, unit, call, root, nullptr);
             return false;
         }
-        const ir_value_t *array = keeps_self && lends_arrays(function)
-            ? lent_array_root(argument) : nullptr;
+        const ir_value_t *array = keeps_self && lends_arrays(analysis, function)
+            ? lent_array_root(analysis, argument) : nullptr;
         if (array) {
             report_escape(analysis, unit, call,
                 (frozen_root_t){.parameter = array, .array = true}, nullptr);

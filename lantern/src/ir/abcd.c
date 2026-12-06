@@ -1162,6 +1162,7 @@ instruction_edges(query_t *q, const ir_instr_t *in, const ir_instr_t *at,
     ir_interval_t bounds = {0};
     switch (in->op) {
     case IR_OP_COPY:
+    case IR_OP_CONSUME:
         if (in->n_operands == 1 && ir_operand_local(&in->operands[0]))
             local_edges(a, in, edges);
         else if (left && value_bounds(a->f, left, &bounds))
@@ -2045,6 +2046,7 @@ clamped_result(ir_abcd_t *a, const ir_instr_t *in)
             && (x.seen.lo < type.lo || x.seen.hi > type.hi)) return true;
         return operand_clamped(a, in);
     case IR_OP_COPY:
+    case IR_OP_CONSUME:
     case IR_OP_PHI:
     case IR_OP_SELECT:
         return operand_clamped(a, in);

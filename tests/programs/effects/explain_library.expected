@@ -4,6 +4,7 @@ builtin.containers.dict.compare_key: (Entry['K, 'V], Entry['K, 'V]) -> Compariso
   allocates       a call to `Comparable.__cmp` (234:16)
   panics          here (239:9)
   noreturn        a call to `Comparable.__cmp` (234:16)
+  named           builtin.io.debug.debug
   param left      reader
   param right     reader
   detail          may_collect allocates_direct reinterprets
@@ -13,6 +14,7 @@ builtin.sort.sort_by: (modify Array['T], Comparator['T]) -> nil
   allocates       here (45:9)
   panics          here (42:9)
   noreturn        builtin.sort.order (68:28) -> a checked callback (21:14)
+  named           builtin.io.debug.debug  builtin.sort.order (68:28)
   checks          forbids_effect(by, impure)
   param items     writer
   param by        reader

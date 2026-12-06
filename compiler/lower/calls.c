@@ -1078,11 +1078,11 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                               "call target has no function declaration");
     if (!no_function_body && caller_state && caller_state->link_analysis->has_wrappers) {
         parse_tree_t *arguments = call_arguments_node(visit->grammar, call_node);
-        core_list_t(th_trait_requirement) bounds = n00bb_declared_bounds(symbol);
-        bool constrained = bounds.len != 0;
-        bool liftable = !constrained;
-        core_list_free(bounds);
-        if (arguments && constrained) {
+        bool liftable = false;
+        for (size_t w = 0; !liftable && w < lower->withs.len; w++)
+            for (size_t i = 0; !liftable && i < lower->withs.data[w].items.len; i++)
+                liftable = lower->withs.data[w].items.data[i].wrapper_context != nullptr;
+        if (arguments && !liftable) {
             n00bb_call_plan_t plan = {0};
             th_type *declared = th_resolve(n00bb_symbol_signature(symbol));
             if (n00bb_plan_call(&plan, visit->grammar, symbol, declared, arguments, 0)) {
