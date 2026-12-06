@@ -1,3 +1,0 @@
-func same(view left: 'T, view right: 'T) -> bool where 'T : Equal {
-    return left == right
-}

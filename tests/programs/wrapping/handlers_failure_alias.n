@@ -1,5 +1,0 @@
-object Item { value: uint }
-func reject(self: Item) -> nil fail: Item { fail self }
-wrapper Count { wrap required func reject { return next() } }
-let x = new[Count[Item]]()
-try { x.reject()! } fail(bare) { bare.value = 1 }

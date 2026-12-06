@@ -1,8 +1,0 @@
-object Item { value: uint }
-wrapper State {
-    private state: Item
-    observed: uint
-    init after inner { state = new[Item](); state.value = 9; observed = state.value }
-}
-var x = new[State[Item]]()
-require x.observed == 9

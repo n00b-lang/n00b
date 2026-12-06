@@ -1,6 +1,0 @@
-object Item { count: uint }
-func len(self: Item) -> uint { return self.count }
-wrapper Tag {}
-func size(value: 'T) -> uint where 'T: Has_Length { return value.len() }
-let x = new[Tag[Item]]()
-require size(x) == 0

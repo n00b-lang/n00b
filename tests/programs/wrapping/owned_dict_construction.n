@@ -1,2 +1,0 @@
-import modules.owned_dict_provider
-require modules.owned_dict_provider.exercise()

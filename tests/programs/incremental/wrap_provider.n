@@ -1,0 +1,19 @@
+object Item { value: 'T; number: int }
+func __init(self: Item['T], value: 'T, number: int = 2) {
+    self.value = value
+    self.number = number
+}
+func read(self: Item['T]) -> 'T { return self.value }
+func number(self: Item['T]) -> int { return self.number }
+func echo(self: Item['T], value: 'U) -> 'U { return value }
+wrapper Counted {
+    requires field number: int
+    calls: uint
+    wrap required func read as c {
+        require c.symbol.module == "wrap_provider" and c.symbol.name == "read"
+        calls += 1
+        return next()
+    }
+    wrap func echo { calls += 1; return next() }
+}
+func make(value: 'T) -> Counted[Item['T]] { return new[Counted[Item['T]]](value) }

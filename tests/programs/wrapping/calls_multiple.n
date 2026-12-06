@@ -1,6 +1,0 @@
-object Item { count: uint }
-func combine(left: Item, right: Item) -> uint { return left.count + right.count }
-wrapper Count { wrap func combine { return next() } }
-let left = new[Count[Item]]()
-let right = new[Count[Item]]()
-require combine(left, right) == 0

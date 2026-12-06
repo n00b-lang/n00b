@@ -1,5 +1,0 @@
-import shapes
-
-func user_value() -> int {
-    return shapes.twice(21)
-}

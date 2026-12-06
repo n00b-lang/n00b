@@ -51,20 +51,6 @@ let stable = new[Identity[Item]]()
 require viewed(stable, cast[uint] 3) == 3
 require viewed(stable, "readonly") == "readonly"
 
-func twice(self: Item, value: 'T) -> 'T { return value + value }
-wrapper AllocationLog {
- allocations: uint
- wrap required func twice where may_effect(allocates) { allocations += 1; return next() }
-}
-let allocation_watch = new[AllocationLog[Item]]()
-require allocation_watch.twice(cast[uint] 7) == 14
-require allocation_watch.allocations == 0
-require allocation_watch.twice("a") == "aa"
-require allocation_watch.allocations == 1
-
-require twice(new[Item](), cast[uint] 3) == 6
-require twice(new[Item](), "plain") == "plainplain"
-
 func trigger(self: Item, value: 'T) -> 'T { return value }
 wrapper Spawn {
  calls: uint

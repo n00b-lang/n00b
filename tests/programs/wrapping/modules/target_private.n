@@ -1,3 +1,0 @@
-import target_provider
-wrapper Count { wrap required func target_provider.secret { return next() } }
-require new[Count[target_provider.Item]]().get() == 4

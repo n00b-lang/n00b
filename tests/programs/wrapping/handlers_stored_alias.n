@@ -1,6 +1,0 @@
-object Item { value: uint }
-var saved: Item? = nil
-func save(self: Item) -> string { saved = self; return "ok" }
-wrapper Count { wrap required func save { return next() } }
-let x = new[Count[Item]]()
-require x.save() == "ok"

@@ -1,4 +1,0 @@
-wrapper Tagged {
-    requires field tag: uint
-    requires field tag: uint
-}

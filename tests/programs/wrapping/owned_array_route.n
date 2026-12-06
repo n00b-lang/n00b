@@ -1,2 +1,0 @@
-import modules.owned_array_provider
-require modules.owned_array_provider.exercise() == 8

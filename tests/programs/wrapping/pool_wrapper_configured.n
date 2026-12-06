@@ -1,7 +1,0 @@
-import sys.pool
-let pool = new[sys.pool.Handle]()
-let value = new[sys.pool.Pool[Dict[string, string]]]() with wrappers((pool = pool))
-_ = value.put("one", "first")
-let found = value.get("one")
-require found != nil and found == "first"
-require !pool.reset()

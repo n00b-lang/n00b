@@ -1,6 +1,0 @@
-object Item { value: uint }
-var leaked: Item? = nil
-wrapper Bad {
-    init after inner { leaked = self }
-}
-var x = new[Bad[Item]]()

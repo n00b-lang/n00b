@@ -1,6 +1,0 @@
-import sys.invariants
-import sys.locks
-import invariant_subject
-let item = new[sys.locks.Lock[sys.invariants.Invariant[invariant_subject.Pair]]]()
-func observe() { _ = item.value() }
-item.expose(callback[invariant_subject.Observer](ref observe))

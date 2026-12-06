@@ -1,9 +1,0 @@
-import sys.locks
-object Item { items: Array[uint] }
-func __init(self: Item) { self.items = new[Array[uint]](2) }
-func escaping(self: Item) -> Slice[uint] {
-    let data: Array[uint] = self.items
-    return new[Slice[uint]](data, 0, 2)
-}
-let value = new[sys.locks.Lock[Item]]()
-_ = value.escaping()

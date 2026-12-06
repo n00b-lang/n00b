@@ -1,5 +1,0 @@
-object Item { value: uint }
-object Resource { value: uint }
-func take(self: Item, consume value: 'T) -> 'T { return value }
-wrapper Layer { wrap func take { return next() } }
-func borrowed(self: Layer[Item], view value: Resource) -> Resource { return self.take(value) }

@@ -1,3 +1,0 @@
-import forward_provider
-var absent: forward_provider.Tag[forward_provider.Item]? = nil
-require absent == nil

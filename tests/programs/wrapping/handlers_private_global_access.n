@@ -1,2 +1,0 @@
-import handlers_private_globals
-let leaked = handlers_private_globals.events

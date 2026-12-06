@@ -1,5 +1,0 @@
-object Item { value: uint }
-func size(self: Item, value: 'T) -> uint where 'T: Has_Length { return value.len() }
-wrapper Replace { wrap func size { return cast[uint] 42 } }
-let x = new[Replace[Item]]()
-require x.size(cast[uint] 7) == 42

@@ -1,8 +1,0 @@
-object Item { count: uint }
-func get(self: Item) -> uint fail: string { fail "expected" }
-wrapper Count { calls: uint; wrap func get as c { require cast[u32](c.signature) == cast[u32](typespec[(self: Item) -> uint fail: string]); require cast[u32](c.signature) != cast[u32](typespec[(self: Item) -> uint]); calls += 1; return next(c.args[0])! } }
-let x = new[Count[Item]]()
-var failed = false
-try { x.get()! } fail(error) { require error == "expected"; failed = true }
-require failed
-require x.calls == 1

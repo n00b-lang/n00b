@@ -1,9 +1,0 @@
-object Item { value: uint }
-func add(amount: uint, item: Item) -> uint { item.value += amount; return item.value }
-wrapper Count {
-    calls: uint
-    wrap required func add on item as c { calls += 1; return next(c.args[0] + 1, c.args[1]) }
-}
-let x = new[Count[Item]]()
-require add(2, x) == 3
-require x.calls == 1

@@ -1,0 +1,121 @@
+import sys.env
+import sys.storage
+import sys.invariants
+import invariant_subject
+import guard_coordination
+
+func different_request(request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+    let witness: Ref['T]? = nil
+    return sys.storage.allocate(sys.storage.object_request(witness))
+}
+object Item {}
+wrapper Wrong_Request {
+    wrap call storage.allocate as c { return different_request(c.request) }
+}
+func wrong_request() { _ = new[Wrong_Request[Item]]() }
+func repeated_block() {
+    let witness: Ref[byte]? = nil
+    let request = sys.storage.object_request(witness)
+    let block = sys.storage.allocate(request)
+    var copied = __load_le_u64(unsafe_cast[Ref[byte]] (ref block))
+    _ = sys.storage.commit(request, block)
+    let duplicate = (unsafe_cast[Ref[sys.storage.Block[byte]]] (ref copied)).__value
+    _ = sys.storage.commit(request, duplicate)
+}
+func invariant_success() {
+    let item = new[sys.invariants.Invariant[invariant_subject.Pair]]()
+    item.corrupt_success()
+}
+func invariant_callback() {
+    let item = new[sys.invariants.Invariant[invariant_subject.Pair]]()
+    observed = item
+    item.expose(callback[invariant_subject.Observer](ref callback_observe))
+}
+var observed: sys.invariants.Invariant[invariant_subject.Pair]? = nil
+func callback_observe() { let item = observed; require item != nil; _ = item.value() }
+func invariant_typed_failure() {
+    let item = new[sys.invariants.Invariant[invariant_subject.Pair]]()
+    try { item.corrupt()!; require false } fail(error: string) { require error == "expected" }
+    _ = item.value()
+}
+func acquisition_failure() {
+    let first = new[guard_coordination.Probe](31)
+    let second = new[guard_coordination.Probe](32)
+    first.report = true
+    second.deny = true
+    let left = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = first))
+    let right = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = second))
+    guard_coordination.transfer(right, left)
+}
+callback Action { call() -> nil; handler() -> nil }
+var low: guard_coordination.Watch[guard_coordination.Item]? = nil
+func enter_low() { let target = low; require target != nil; target.put(1) }
+func enter(self: guard_coordination.Item, action: Action) { self.value += 1; action.call() }
+func order_failure() {
+    let low_probe = new[guard_coordination.Probe](41)
+    let high_probe = new[guard_coordination.Probe](42)
+    low = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = low_probe))
+    let high = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = high_probe))
+    high.enter(callback[Action](ref enter_low))
+}
+func get(self: Item) -> uint { return 1 }
+var held: Reentry[Item]? = nil
+func reenter() { let value = held; if value != nil { _ = value.get() } }
+wrapper Reentry { finalize { reenter() }; wrap required func get { return cast[uint] 2 } }
+let reentry_value = new[Reentry[Item]]()
+
+import sys.abi
+import sys.gc.alloc
+import sys.gc.core
+import sys.gc.heap
+import sys.gc.los
+import sys.gc.mutator
+import sys.memory
+
+record Context { client: Ref[byte]? }
+func release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    sys.memory.unmap(mapping, bytes)
+}
+func release_cycle() {
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let witness: Ref[Context]? = nil
+    let row = sys.abi.optional_reference_target(typeof(witness))
+    require row != nil
+    let trace = sys.abi.trace_at(row.__value.tracing_index)
+    require trace != nil
+    let context = sys.gc.los.allocate_locked(heap, mutator,
+        trace.__value.type_index, sys.abi.size_bytes(row), 128, false)
+    require context != nil
+    let bytes = sys.gc.los.mapping_bytes(1, 16)
+    let mapping = sys.memory.map_zeroed(bytes, 16)
+    require mapping != nil
+    let raw: sys.gc.core.Storage_Block = (mapping = mapping, mapped_bytes = bytes,
+        capacity = bytes, storage_pool = nil, zeroed = true, release = nil,
+        release_context = nil)
+    let handler = callback[sys.gc.core.Storage_Release](ref release)
+    let block = sys.gc.los.with_release(raw, handler, context = context)
+    let sample: byte = 0
+    let client = sys.gc.los.register_storage_locked(heap, mutator, block,
+        cast[u32](typeof(sample)), 1, 16, false)
+    require client != nil
+    let retained: Ref[Context] = unsafe_cast[Ref[Context]] context
+    retained.__value.client = client
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+}
+
+let args = sys.env.args()
+require args.len() == 2
+if args[1] == "request" { wrong_request() }
+elif args[1] == "block" { repeated_block() }
+elif args[1] == "invariant_success" { invariant_success() }
+elif args[1] == "invariant_callback" { invariant_callback() }
+elif args[1] == "invariant_failure" { invariant_typed_failure() }
+elif args[1] == "acquisition" { acquisition_failure() }
+elif args[1] == "order" { order_failure() }
+elif args[1] == "lifecycle" { held = reentry_value; __finalize(ref reentry_value) }
+elif args[1] == "cycle" { release_cycle() }
+else { require false }

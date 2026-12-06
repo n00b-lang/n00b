@@ -1,3 +1,0 @@
-import modules.owned_object_provider
-require modules.owned_object_provider.exercise(cast[uint] 37) == 5
-modules.owned_object_provider.exercise_finalization()

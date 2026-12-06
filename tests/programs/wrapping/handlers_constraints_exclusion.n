@@ -1,4 +1,0 @@
-object Item {}
-func keep(self: Item, value: 'T) -> 'T where 'T: != string { return value }
-wrapper W { wrap func keep { return "replacement" } }
-require new[W[Item]]().keep("bad") == "replacement"

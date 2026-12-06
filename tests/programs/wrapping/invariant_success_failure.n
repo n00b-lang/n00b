@@ -1,4 +1,0 @@
-import sys.invariants
-import invariant_subject
-let item = new[sys.invariants.Invariant[invariant_subject.Pair]]()
-item.corrupt_success()

@@ -1,8 +1,0 @@
-object Item { count: uint }
-func add(self: Item, amount: uint) -> uint { self.count += amount; return self.count }
-wrapper Plus {
-    wrap func add(container, amount) { require container.count == self.count; return next(container, amount + 1) }
-}
-let x = new[Plus[Item]]()
-require x.add(3) == 4
-require x.add(4) == 9

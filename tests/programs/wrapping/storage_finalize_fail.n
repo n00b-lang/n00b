@@ -1,7 +1,0 @@
-object Item {}
-func __finalize(consume self: Ref[Item]) {}
-var saved: Item? = nil
-wrapper Invalid {
-    wrap func storage.finalize { fail "no" }
-}
-let value = new[Invalid[Item]]()

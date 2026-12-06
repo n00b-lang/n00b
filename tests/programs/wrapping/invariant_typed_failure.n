@@ -1,7 +1,0 @@
-import sys.invariants
-import invariant_subject
-let item = new[sys.invariants.Invariant[invariant_subject.Pair]]()
-var caught = false
-try { item.corrupt()!; require false } fail(error: string) { require error == "expected"; caught = true }
-require caught
-_ = item.value()

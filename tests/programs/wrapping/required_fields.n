@@ -1,5 +1,0 @@
-object Item { tag: uint }
-object Generic { tag: 'Value }
-wrapper Tagged { requires field tag: uint }
-var x = new[Tagged[Item]]()
-var y = new[Tagged[Generic[uint]]]()

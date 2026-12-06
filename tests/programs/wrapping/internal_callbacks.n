@@ -19,6 +19,9 @@ wrapper Execution {
     wrap required call source(value) scope execution { calls += 1; return next(value + 10) }
 }
 let caller = callback[Read](ref handler)
+record Box { reader: Read }
+var supplied: Box
+supplied.reader = caller
 let implementation = new[Implementation[Item]]()
 require implementation.run(caller, 2) == 16
 require implementation.calls == 1
@@ -49,7 +52,6 @@ func stateful(self: Item, value: uint) -> uint {
 }
 require implementation.stateful(2) == 29
 require implementation.calls == 3
-record Box { reader: Read }
 func stored(self: Item, value: uint) -> uint {
     var box: Box
     box.reader = callback[Read](ref handler)
@@ -58,8 +60,6 @@ func stored(self: Item, value: uint) -> uint {
 require implementation.stored(2) == 13
 require implementation.calls == 4
 func stored_caller(self: Item, box: Box, value: uint) -> uint { return relay(box.reader, value) }
-var supplied: Box
-supplied.reader = caller
 require implementation.stored_caller(supplied, 2) == 3
 require implementation.calls == 4
 require execution.stored_caller(supplied, 2) == 13

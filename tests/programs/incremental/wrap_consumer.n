@@ -1,0 +1,23 @@
+import wrap_provider
+let a = wrap_provider.make(3)
+let b = wrap_provider.make("text")
+require a.read() == 3 and b.read() == "text"
+require a.echo("other") == "other" and b.echo(7) == 7
+require a.calls == 2 and b.calls == 2
+require a.number() == 2 and b.number() == 2
+
+object Arithmetic {}
+func twice(self: Arithmetic, value: 'T) -> 'T { return value + value }
+wrapper AllocationLog {
+ allocations: uint
+ wrap required func twice where may_effect(allocates) { allocations += 1; return next() }
+}
+let allocation_watch = new[AllocationLog[Arithmetic]]()
+require allocation_watch.twice(cast[uint] 7) == 14
+require allocation_watch.allocations == 0
+require allocation_watch.twice("a") == "aa"
+require allocation_watch.allocations == 1
+
+require twice(new[Arithmetic](), cast[uint] 3) == 6
+require twice(new[Arithmetic](), "plain") == "plainplain"
+

@@ -1,5 +1,0 @@
-object Item {}
-wrapper Invalid {
-    wrap required call storage.release { next(); next() }
-}
-let value = new[Invalid[Item]]()

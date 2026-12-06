@@ -1,6 +1,0 @@
-object Item {}
-wrapper Bad {
-    config(start: uint)
-    init before inner { config.start = 2 }
-}
-let value = new[Bad[Item]]() with wrappers((start = 1))
