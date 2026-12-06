@@ -1,1 +1,0 @@
-record SharedRecord { remote: int }

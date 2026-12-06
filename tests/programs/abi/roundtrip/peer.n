@@ -1,0 +1,3 @@
+import provider
+func offset() -> i64 { return 7 }
+func keep(value: provider.Point) -> provider.Point { return value }
