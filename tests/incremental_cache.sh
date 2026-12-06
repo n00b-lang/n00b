@@ -23,8 +23,10 @@ build() {
 
 case "$part" in
 source)
+    cp "$sources/../wrapping/internal_callbacks.n" internal_callbacks.n
     cat > all.n <<'PROGRAM'
 import wrap_consumer
+import internal_callbacks
 import generic_values
 import generic_fields
 import imported_traits
@@ -35,6 +37,7 @@ PROGRAM
     build first all.n
     build warm all.n
     grep -F 'reuse scc wrap_provider' "$tmp/warm.cache" >/dev/null
+    grep -F 'reuse scc internal_callbacks' "$tmp/warm.cache" >/dev/null
     grep -F 'reuse scc ping,pong' "$tmp/warm.cache" >/dev/null
     if grep -q '^program store scc\|^program store instance ' "$tmp/warm.cache"; then
         cat "$tmp/warm.cache" >&2
