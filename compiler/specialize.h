@@ -74,6 +74,9 @@ typedef struct {
     bool required_only;
 } n00bb_trait_binder_t;
 
+th_type *n00bb_concrete_call_signature(ir_instr_t *call, ir_func_t *target,
+    th_ctx *types, bool from_operands);
+
 bool n00bb_instantiate_function(ir_ctx_t *context, ir_func_t *function,
     th_type *signature, n00bb_specialization_t *instance, core_buffer_t *failure);
 
