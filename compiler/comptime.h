@@ -15,6 +15,7 @@ bool n00bb_comptime_run(n00bb_link_analysis_t *analysis,
                         core_diagnostics_t *diagnostics,
                         core_list_t(core_translation_unit_ptr_t) *baked,
                         bool *exited);
+void n00bb_comptime_prepare(n00bb_link_analysis_t *analysis);
 void n00bb_comptime_prune(n00bb_link_analysis_t *analysis,
                           core_translation_unit_t *const *units,
                           size_t count);

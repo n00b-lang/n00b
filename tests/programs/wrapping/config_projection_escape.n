@@ -1,0 +1,4 @@
+object Item { value: uint }
+wrapper Count { config(start: uint = 1) }
+let x = new[Count[Item]]()
+let raw = x.__wrap_config

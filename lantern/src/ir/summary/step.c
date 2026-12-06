@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "ir/shape.h"
 
 enum { LOAD_WHOLE = 1, LOAD_EXTRACTED = 2 };
 
@@ -12,10 +13,26 @@ allocate(pt_t *pt, const ir_instr_t *in, pt_set_t *into)
     uint32_t site  = allocation_site(pt, in);
     pt_set_t items = (pt_set_t){0};
     bool sequence = in->op == IR_OP_AGGREGATE || in->op == IR_OP_ARRAY_NEW
-        || in->op == IR_OP_ARRAY_NEW_USING;
-    const core_string_t *step = in->op == IR_OP_ARRAY_NEW ? &length_step
-                                                          : &element_step;
-    for (uint32_t o = 0; in->op != IR_OP_COPY && o < in->n_operands; o++) {
+        || in->op == IR_OP_ARRAY_NEW_USING || in->op == IR_OP_ARRAY_COPY_USING;
+    const core_string_t *step = in->op == IR_OP_ARRAY_NEW || in->op == IR_OP_ARRAY_NEW_USING
+        ? &length_step : &element_step;
+    uint32_t operands = in->op == IR_OP_ALLOC_USING ? 0 : in->n_operands;
+    if (in->op == IR_OP_ARRAY_NEW_USING) {
+        ir_shape_storage_t shape = {0};
+        operands = in->dest && ir_shape_storage(ir_value_shape(in->dest), &shape)
+            ? shape.flat_prefix_rank : 0;
+    }
+    if (in->op == IR_OP_ARRAY_COPY_USING) {
+        pt_set_t elements = {0};
+        if (pt_elements(pt, referenced(in, 0), &elements)) pt_load(pt, &elements, &items);
+        else for (size_t i = 0; i < elements.len; i++) set_add(pt, &items, elements.data[i]);
+        for (size_t i = 0; i < items.len; i++)
+            pt_add(pt, &pt->sites.data[site].contents, contents_key(site),
+                   item_under(&element_step, 1, false, items.data[i]));
+        core_list_free(elements);
+    }
+    for (uint32_t o = 0; in->op != IR_OP_COPY && in->op != IR_OP_ARRAY_COPY_USING
+            && o < operands; o++) {
         pt_read(pt, referenced(in, o), &items);
         for (size_t i = 0; i < items.len; i++)
             pt_add(pt, &pt->sites.data[site].contents, contents_key(site),
@@ -57,6 +74,7 @@ holds_nothing(ir_op_t op)
     case IR_OP_TYPENAME:
     case IR_OP_TYPE_OF:
     case IR_OP_TYPE_INDEX:
+    case IR_OP_FUNCTION_INDEX:
     case IR_OP_TRAIT_METHOD:
     case IR_OP_PARAM_PRESENT:
     case IR_OP_ARMTAG:
@@ -309,17 +327,38 @@ static bool
 argument_is(flow_query_t *q, const ir_instr_t *call, const ir_spath_t *path,
             const ir_splace_t *want)
 {
+    core_dict_t *paths = nullptr;
+    ir_spath_t *cached = nullptr;
+    bool found = false;
+    if (q->arguments) {
+        paths = core_dict_get(q->arguments, (void *)call, &found);
+        if (!found) {
+            paths = core_alloc(core_dict_t);
+            core_dict_init(paths, nullptr, nullptr);
+            core_dict_put(q->arguments, (void *)call, paths);
+        }
+        cached = core_dict_get(paths, (void *)path, &found);
+        if (found) return cached && covers_place(cached, want, q->leaf);
+    }
     pt_t             *pt    = q->pt;
     const ir_instr_t *at    = pt->at;
     pt_set_t          items = (pt_set_t){0};
     pt->at = call;
-    argument_items(pt, call, path->param, &items);
+    if (object_depth(path)) map_param_path(pt, call, path, &items);
+    else argument_items(pt, call, path->param, &items);
     for (size_t i = 0; i < items.len; i++)
         if (items.data[i].flow != PT_SAME || items.data[i].depth)
             items.len = 0;
     ir_spath_t mapped;
-    bool matches = definite_path(&items, &mapped)
-        && covers_place(&mapped, want, q->leaf);
+    bool definite = definite_path(&items, &mapped);
+    bool matches = definite && covers_place(&mapped, want, q->leaf);
+    if (paths) {
+        if (definite) {
+            cached = core_alloc(ir_spath_t);
+            *cached = mapped;
+        }
+        core_dict_put(paths, (void *)path, cached);
+    }
     core_list_free(items);
     pt->at = at;
     return matches;

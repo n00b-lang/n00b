@@ -1,0 +1,61 @@
+func emit(fd: i32, text: string) -> i32 { return __fd_write(fd, text) }
+func emit_bytes(fd: i32) {
+    let bytes: Array[u8] = [112, 111, 108, 105, 99, 121, 58, 98, 121, 116, 101, 115, 10]
+    require __fd_write_bytes(fd, bytes, 0, 13) == 13
+}
+
+var arguments: uint = 0
+func describe() -> string {
+    arguments += 1
+    return "policy:argument\n"
+}
+func shared() {
+    require emit(1, describe()) == 16
+    require emit(2, describe()) == 16
+    emit_bytes(1)
+    emit_bytes(2)
+}
+shared()
+if comptime() {
+    require arguments == 2
+    _ = emit(1, "policy:stdout\n")
+    _ = emit(2, "policy:stderr\n")
+    shared()
+}
+func failing() -> nil fail: string {
+    _ = emit(2, "policy:failure\n")
+    fail "expected"
+}
+if comptime() {
+    try { failing()! } fail(error: string) { require error == "expected" }
+}
+_ = emit(2, "policy:after explicit\n")
+func explicit_else() {
+    if !comptime() { return }
+    _ = emit(2, "policy:else\n")
+}
+explicit_else()
+func boolean_context(flag: bool) {
+    if comptime() and flag { _ = emit(2, "policy:and\n") }
+    if comptime() or flag { _ = emit(2, "policy:shared or\n") }
+}
+boolean_context(true)
+callback Output {
+    call(fd: i32, text: string) -> i32
+    handler(fd: i32, text: string) -> i32
+}
+func callback_context() {
+    let output = callback[Output](ref emit)
+    if comptime() { _ = output.call(2, "policy:callback\n") }
+}
+callback_context()
+func argument_failure() -> string fail: string { fail "argument" }
+try { _ = emit(1, argument_failure()!) } fail(error: string) { require error == "argument" }
+require __fd_write(-1, "invalid") < 0
+func constant_output() -> uint {
+    _ = emit(2, "policy:constant\n")
+    return 42
+}
+const answer: uint = constant_output()
+require answer == 42
+

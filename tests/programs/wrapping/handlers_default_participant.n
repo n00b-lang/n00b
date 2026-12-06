@@ -1,0 +1,17 @@
+var defaults: uint = 0
+object Item { value: uint }
+func __init(self: Item) { self.value = 5 }
+func initial(item: Item, amount: uint) -> uint { defaults += 1; return item.value + amount }
+func add(amount: uint, item: Item, more: uint = initial(item, amount)) -> uint { return amount + more }
+wrapper Count {
+    calls: uint
+    wrap required func add(amount, self, more) on item {
+        require defaults == 1
+        calls += 1
+        return next(amount + 1, self, more)
+    }
+}
+let x = new[Count[Item]]()
+require add(3, x) == 12
+require defaults == 1
+require x.calls == 1

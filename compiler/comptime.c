@@ -142,7 +142,7 @@ n00bb_comptime_needed(core_translation_unit_t *unit)
         return true;
     bool found = false;
     return ir_walk_reachable_functions(&initializer, 1, comptime_reads,
-                                       comptime_body, &found) && found;
+                                       comptime_body, &found, nullptr, nullptr) && found;
 }
 
 static bool
@@ -682,7 +682,6 @@ n00bb_comptime_run(n00bb_link_analysis_t *analysis,
 }
 
 typedef struct {
-    core_dict_t counts;
     core_dict_t writes;
     bool opaque;
     core_list_t(core_translation_unit_ptr_t) opaque_units;
@@ -697,19 +696,6 @@ unit_opaque(const touches_t *touches, core_translation_unit_t *unit)
             return true;
     }
     return false;
-}
-
-static void
-touch(touches_t *touches, const ir_global_t *global, uintptr_t weight)
-{
-    if (!global) {
-        touches->opaque = true;
-        return;
-    }
-    ir_global_t *identity = ir_global_identity(global);
-    uintptr_t count = (uintptr_t)core_dict_get(&touches->counts, identity,
-                                               nullptr);
-    core_dict_put(&touches->counts, identity, count + weight);
 }
 
 static void
@@ -758,7 +744,7 @@ touch_summary(void *context, const ir_func_t *target,
     (void)target;
     touches_t *touches = context;
     if (!summary || ir_summary_effect_bits(summary)
-            & (IR_SUMMARY_CALLS_UNKNOWN | IR_SUMMARY_CALLS_CALLBACKS)) {
+            & IR_SUMMARY_CALLS_UNKNOWN) {
         touches->opaque = true;
         return;
     }
@@ -768,7 +754,7 @@ touch_summary(void *context, const ir_func_t *target,
         if (path->root == IR_SPLACE_UNKNOWN) touches->opaque = true;
         else if (path->root == IR_SPLACE_GLOBAL
                  || path->root == IR_SPLACE_THREAD) {
-            touch(touches, path->global, 2);
+            if (!path->global) touches->opaque = true;
             if (path->flags & IR_SPATH_WRITE)
                 touch_write(touches, path->global);
         }
@@ -802,14 +788,15 @@ touch_function(ir_summaries_t *summaries, ir_func_t *function,
                 const ir_value_t *value =
                     ir_operand_referenced_value(&in->operands[k]);
                 if (!value || value->kind != IR_VAL_GLOBAL) continue;
-                touch(touches, value->global, 1);
+                if (!value->global) touches->opaque = true;
                 bool read = in->op == IR_OP_COPY
                     || (in->op == IR_OP_GLOBAL_STORE && k == 1);
                 if (!read && runtime && runtime[b])
                     touch_write(touches, value->global);
             }
-            if (in->op == IR_OP_CALLBACK_INVOKE) touches->opaque = true;
-            if (in->op == IR_OP_CALL && !comptime_only_call(in)
+            bool call = in->op == IR_OP_CALL
+                || in->op == IR_OP_CALLBACK_INVOKE;
+            if (call && !comptime_only_call(in)
                 && !ir_summary_call_callees(summaries, in, touch_summary,
                                             touches))
                 touches->opaque = true;
@@ -1080,11 +1067,11 @@ remove_dead(ir_summaries_t *summaries, ir_func_t *function,
 }
 
 static void
-remove_construction(ir_func_t *function, purity_t *purity)
+remove_construction(ir_func_t *function, core_dict_t *proof)
 {
     core_list_t(construction_instr_t) members =
         core_list_new(construction_instr_t);
-    core_dict_foreach(&purity->seen, item)
+    core_dict_foreach(proof, item)
         core_list_push(members, (ir_instr_t *)item->key);
     for (bool removed = true; removed;) {
         removed = false;
@@ -1113,8 +1100,6 @@ prunable_store(purity_t *purity, ir_module_t *module,
         ? target->global : nullptr;
     ir_global_t *identity = global ? ir_global_identity(global) : nullptr;
     if (!identity || identity->owner != module
-        || !identity->has_static_initializer
-        || identity->static_initializer->kind != IR_GLOBAL_INIT_PHASE_RESULT
         || ir_global_storage_duration(identity) == IR_STORAGE_DURATION_THREAD
         || (uintptr_t)core_dict_get(&touches->writes, identity, nullptr) != 1
         || !always_runs(function, in->block, true)
@@ -1175,35 +1160,59 @@ empty_function(ir_func_t *function)
 }
 
 static void
-prune_module(ir_summaries_t *summaries, ir_module_t *module,
-             touches_t *touches)
+prepare_module(n00bb_link_analysis_t *analysis, ir_module_t *module,
+                touches_t *touches)
 {
     ir_func_t *initializer = ir_func_find(module,
         CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME));
     for (uint32_t b = 0; !touches->opaque && initializer
          && b < initializer->n_blocks; b++) {
         ir_block_t *block = initializer->blocks[b];
-        for (uint32_t i = 0; i < block->n_instrs;) {
+        for (uint32_t i = 0; i < block->n_instrs; i++) {
             ir_instr_t *in = block->instrs[i];
-            purity_t purity = {.summaries = summaries,
+            if (in->op != IR_OP_GLOBAL_STORE) continue;
+            purity_t purity = {.summaries = analysis->summaries,
                                .pending = core_list_new(construction_value_t)};
             core_dict_init(&purity.seen, nullptr, nullptr);
             core_dict_init(&purity.objects, nullptr, nullptr);
-            bool pruned = prunable_store(&purity, module, initializer, in,
-                                         touches);
-            core_string_t name = pruned
-                ? ir_operand_value(&in->operands[0])->global->name
-                : (core_string_t){0};
-            pruned = pruned && ir_instr_erase(in);
-            if (pruned) {
-                if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
-                    fprintf(stderr, "PROFILE comptime-pruned %.*s\n",
-                            (int)name.u8_bytes, name.data);
-                remove_construction(initializer, &purity);
+            if (prunable_store(&purity, module, initializer, in, touches)) {
+                core_dict_t *proof = core_alloc(core_dict_t);
+                *proof = purity.seen;
+                core_dict_put(&analysis->comptime_pruning, in, proof);
+                purity.seen = (core_dict_t){0};
             }
             core_dict_free(&purity.seen);
             core_dict_free(&purity.objects);
             core_list_free(purity.pending);
+        }
+    }
+}
+
+static void
+prune_module(n00bb_link_analysis_t *analysis, ir_module_t *module)
+{
+    ir_func_t *initializer = ir_func_find(module,
+        CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME));
+    for (uint32_t b = 0; initializer && b < initializer->n_blocks; b++) {
+        ir_block_t *block = initializer->blocks[b];
+        for (uint32_t i = 0; i < block->n_instrs;) {
+            ir_instr_t *in = block->instrs[i];
+            core_dict_t *proof = core_dict_get(&analysis->comptime_pruning, in,
+                                               nullptr);
+            const ir_value_t *target = in->op == IR_OP_GLOBAL_STORE
+                    && in->n_operands == 2
+                ? ir_operand_value(&in->operands[0]) : nullptr;
+            ir_global_t *global = target && target->kind == IR_VAL_GLOBAL
+                ? ir_global_identity(target->global) : nullptr;
+            bool pruned = proof && global && global->has_static_initializer
+                && global->static_initializer->kind == IR_GLOBAL_INIT_PHASE_RESULT
+                && ir_instr_erase(in);
+            if (pruned) {
+                if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+                    fprintf(stderr, "PROFILE comptime-pruned %.*s\n",
+                            (int)global->name.u8_bytes, global->name.data);
+                remove_construction(initializer, proof);
+            }
             i = pruned ? 0 : i + 1;
         }
     }
@@ -1229,18 +1238,19 @@ prune_module(ir_summaries_t *summaries, ir_module_t *module,
 }
 
 void
-n00bb_comptime_prune(n00bb_link_analysis_t *analysis,
-                     core_translation_unit_t *const *units, size_t count)
+n00bb_comptime_prepare(n00bb_link_analysis_t *analysis)
 {
     touches_t touches = {
         .opaque_units = core_list_new(core_translation_unit_ptr_t),
     };
-    core_dict_init(&touches.counts, nullptr, nullptr);
+    core_list_t(core_translation_unit_ptr_t) prepared = core_list_new(core_translation_unit_ptr_t);
+    core_dict_init(&analysis->comptime_pruning, nullptr, nullptr);
     core_dict_init(&touches.writes, nullptr, nullptr);
     for (size_t i = 0; i < analysis->initializer_order.len; i++) {
         core_translation_unit_t *unit = analysis->initializer_order.data[i];
         n00bb_tu_state_t *state = tu_state(unit);
         if (!state || !state->ir_module || state->interface_module) continue;
+        core_list_push(prepared, unit);
         touches.opaque = false;
         touch_function(analysis->summaries, ir_func_find(state->ir_module,
             CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME)), &touches);
@@ -1250,14 +1260,23 @@ n00bb_comptime_prune(n00bb_link_analysis_t *analysis,
                                ir_func_at(state->ir_module, f), &touches);
         if (touches.opaque) core_list_push(touches.opaque_units, unit);
     }
-    for (size_t i = 0; i < count; i++) {
-        touches.opaque = unit_opaque(&touches, units[i]);
-        prune_module(analysis->summaries, tu_state(units[i])->ir_module,
-                     &touches);
+    for (size_t i = 0; i < prepared.len; i++) {
+        core_translation_unit_t *unit = prepared.data[i];
+        n00bb_tu_state_t *state = tu_state(unit);
+        touches.opaque = unit_opaque(&touches, unit);
+        prepare_module(analysis, state->ir_module, &touches);
     }
-    core_dict_free(&touches.counts);
+    core_list_free(prepared);
     core_dict_free(&touches.writes);
     core_list_free(touches.opaque_units);
+}
+
+void
+n00bb_comptime_prune(n00bb_link_analysis_t *analysis,
+                     core_translation_unit_t *const *units, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        prune_module(analysis, tu_state(units[i])->ir_module);
 }
 
 void

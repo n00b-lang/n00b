@@ -82,12 +82,20 @@ lease_defines(ir_summaries_t *escapes, core_dict_t *classes,
     if (storage_field(in)) return LEASE_ADDRESS;
     switch (in->op) {
     case IR_OP_COPY:
+    case IR_OP_CONSUME:
         return lease_class(classes, ir_operand_used_value(in, 0));
     case IR_OP_LOAD:
         return lease_class(classes, ir_operand_used_value(in, 0))
                 & LEASE_ADDRESS ? LEASE_HELD : 0;
     case IR_OP_CALL:
         return fresh_result(escapes, in) ? LEASE_SOURCE : 0;
+    case IR_OP_ARRAY_NEW:
+    case IR_OP_ARRAY_NEW_USING:
+    case IR_OP_ARRAY_COPY_USING:
+        return LEASE_SOURCE;
+    case IR_OP_AGGREGATE:
+        return in->dest && th_kind_of(th_resolve(in->dest->type)) == TH_SEQUENCE
+            ? LEASE_SOURCE : 0;
     default:
         return 0;
     }
@@ -149,7 +157,7 @@ lease_misuse(core_dict_t *classes, const ir_instr_t *in)
 {
     if (in->op == IR_OP_STORE) return store_misuse(classes, in);
     if (in->op == IR_OP_CALL) return call_misuse(classes, in);
-    if (in->op == IR_OP_COPY || in->op == IR_OP_INDEX
+    if (in->op == IR_OP_COPY || in->op == IR_OP_ARRAY_COPY_USING || in->op == IR_OP_INDEX
         || in->op == IR_OP_SEQUENCE_LENGTH)
         return (core_string_t){0};
     for (uint32_t o = 0; o < in->n_operands; o++)

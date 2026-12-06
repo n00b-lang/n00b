@@ -1,0 +1,7 @@
+object Item {}
+func source() -> uint { return 1 }
+func helper() -> uint { return source() }
+func run(self: Item) -> uint { return helper() }
+wrapper Body { wrap required call source scope body { return cast[uint] 7 } }
+let item = new[Body[Item]]()
+require item.run() == 1

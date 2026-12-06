@@ -1,0 +1,74 @@
+import internal.pool
+import internal.abi
+import internal.gc.alloc
+import internal.gc.core
+import internal.storage_types
+
+object Handle {
+    private page: Ref[byte]?
+}
+
+func __init(self: Handle) {
+    self.page = internal.pool.create_domain()
+    require self.page != nil
+}
+
+func __finalize(consume self: Ref[Handle]) {
+    let page: Ref[byte]? = self.__value.page
+    self.__value.page = nil
+    if page != nil {
+        internal.pool.retire_domain(page)
+    }
+}
+
+func allocate(self: Handle, bytes: uint) -> Ref[byte]? {
+    let page: Ref[byte]? = self.page
+    require page != nil
+    let memory: Ref[byte]? = internal.pool.allocate_in(page, bytes)
+    _ = __volatile_load(ref self)
+    return memory
+}
+
+func acquire_storage(self: Handle, bytes: uint) -> internal.gc.core.Storage_Block? {
+    let page: Ref[byte]? = self.page
+    require page != nil
+    let memory: Ref[byte]? = internal.pool.allocate_in(page, bytes)
+    _ = __volatile_load(ref self)
+    if memory == nil { return nil }
+    let block: internal.gc.core.Storage_Block = (mapping = memory,
+        mapped_bytes = bytes, capacity = internal.pool.capacity(memory),
+        storage_pool = page, zeroed = true, release = nil, release_context = nil)
+    return block
+}
+
+func allocate_managed(self: Handle, type_index: u32, byte_size: u64,
+                      alignment: u32,
+                      descriptor: Ref[internal.abi.Array_Descriptor_Header]? = nil) -> Ref[byte]? {
+    let page: Ref[byte]? = self.page
+    require page != nil
+    let memory: Ref[byte]? = internal.gc.alloc.allocate_runtime_in(page,
+        type_index, byte_size, alignment, descriptor)
+    _ = __volatile_load(ref self)
+    return memory
+}
+
+func reset(self: Handle) -> bool {
+    let page: Ref[byte]? = self.page
+    require page != nil
+    let cleared: bool = internal.pool.reset_domain(page)
+    _ = __volatile_load(ref self)
+    return cleared
+}
+
+func allocate(self: Handle, request: internal.storage_types.Request['T]) -> internal.storage_types.Block['T] {
+    let native = self.acquire_storage(request.storage_bytes())
+    require native != nil
+    return internal.storage_types.unsafe_block(request, native)
+}
+
+wrapper Pool {
+    config(pool: Handle = new[Handle]())
+    wrap required call storage.allocate as c {
+        return config.pool.allocate(c.request)
+    }
+}

@@ -1,6 +1,7 @@
 #include "abi_semantics.h"
 #include "abi_type_index.h"
 #include "compiler_cache.h"
+#include "compiler_wrap.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -443,7 +444,7 @@ add_dispatch(n00bb_abi_merged_rows_t *merged,
     return true;
 }
 
-static bool
+static ir_func_t *
 finalizer_instance(const n00bb_abi_semantics_t *facts, th_ctx *ctx,
                    th_type *reference)
 {
@@ -457,10 +458,10 @@ finalizer_instance(const n00bb_abi_semantics_t *facts, th_ctx *ctx,
                                         function->name)
                 ? th_func_param(function->type, 0) : nullptr;
             if (self && th_hash(ir_module_types(module), self->type)
-                    == wanted) return true;
+                    == wanted) return function;
         }
     }
-    return false;
+    return nullptr;
 }
 
 bool
@@ -677,8 +678,14 @@ n00bb_abi_link_semantic_rows(
                                          &function_index);
         if (!valid) break;
         row->finalizer_function_index = function_index;
+        ir_func_t *instance = finalizer_instance(facts, ctx, reference);
+        bool lifecycle = instance && ir_annot_get(&instance->annots, N00BB_WRAP_FINALIZER_KEY);
+        if (lifecycle) row->flags |= N00B_ABI_TYPE_FLAG_WRAPPER_LIFECYCLE;
         n00b_abi_type_v1 *fields = object_fields_row(merged, types, row);
-        if (fields) fields->finalizer_function_index = function_index;
+        if (fields) {
+            fields->finalizer_function_index = function_index;
+            if (lifecycle) fields->flags |= N00B_ABI_TYPE_FLAG_WRAPPER_LIFECYCLE;
+        }
     }
     if (valid) valid = add_specializations(merged, &specializations)
         && add_dispatch(merged, &dispatch, &entries);

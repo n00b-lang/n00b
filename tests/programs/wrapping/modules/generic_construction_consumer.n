@@ -1,0 +1,178 @@
+import internal_consumer
+import generic_construction_provider
+let x = generic_construction_provider.make(cast[uint] 3)
+require x.get() == 3
+require x.calls == 7
+require generic_construction_provider.get(x) == 3
+require x.calls == 8
+let y = generic_construction_provider.make("value")
+require y.get() == "value"
+require y.calls == 7
+require generic_construction_provider.get(y) == "value"
+require y.calls == 8
+
+import argument_helpers_provider
+wrapper HelperWatch {
+ reads: uint
+ writes: uint
+ wrap func where may_read(self) and !may_write(self) { reads += 1; return next() }
+ wrap func where may_write(self) { writes += 1; return next() }
+}
+let helpers = new[HelperWatch[argument_helpers_provider.Layer[argument_helpers_provider.Item]]]()
+require helpers.see() == 0
+require helpers.reads == 1
+require helpers.writes == 0
+require helpers.bump() == 1
+require helpers.reads == 1
+require helpers.writes == 1
+
+require x.echo("argument") == "argument"
+require x.calls == 9
+require y.echo(cast[uint] 12) == 12
+require y.calls == 9
+require generic_construction_provider.relay(cast[uint] 7, "relay") == "relay"
+require generic_construction_provider.relay("source", cast[uint] 13) == 13
+
+require x.size("sized") == 5
+require x.calls == 10
+require generic_construction_provider.measure(cast[uint] 3, "generic") == 7
+require generic_construction_provider.measure("source", "second") == 6
+
+let observed = generic_construction_provider.make_observed(cast[uint] 3)
+require observed.get() == 3
+require observed.echo("observed") == "observed"
+require observed.allocations == 1
+
+func owned_helpers() {
+ let wrapped = new[argument_helpers_provider.Layer[argument_helpers_provider.Item]]()
+ let held = new[argument_helpers_provider.Owned]()
+ held.value = 11
+ require wrapped.take(held) == 11
+ let retained = new[argument_helpers_provider.Owned]()
+ retained.value = 13
+ let answer = wrapped.keep(retained)
+ require answer.value == 13
+ let filling = new[argument_helpers_provider.Owned]()
+ filling.value = 17
+ var filled: uint
+ wrapped.fill(filled, filling)
+ require filled == 17
+ let mutable = new[argument_helpers_provider.Owned]()
+ mutable.value = 20
+ require wrapped.view_take(mutable) == 21
+}
+owned_helpers()
+
+func lifecycle() {
+ let wrapped = new[generic_construction_provider.Lifecycle[generic_construction_provider.Finalized]]()
+}
+lifecycle()
+require generic_construction_provider.lifecycle_sequence == 12
+
+require generic_construction_provider.noop_effects() == 0
+
+import guard_consumer
+
+import config_services_provider
+let service = new[config_services_provider.Service]()
+let with_service = new[config_services_provider.Using[config_services_provider.Item]]() with wrappers((service = service))
+require service.calls == 2
+require with_service.read() == 7
+require service.calls == 4
+
+import owned_fields_provider
+let items = [cast[uint] 3, cast[uint] 5]'array
+let storage_owner = new[owned_fields_provider.Holder](items)
+storage_owner.set(0, 7)
+require storage_owner.get(0) == 7
+require items[0] == 3
+
+import pool_context_provider
+import sys.pool
+let domains_before = sys.pool.domain_count()
+let pool = pool_context_provider.make_pool()
+require sys.pool.domain_count() == domains_before + 1
+let pooled_bytes = pool.allocate(32)
+require pooled_bytes != nil and !pool.reset()
+sys.pool.release(pooled_bytes)
+require pool.reset()
+
+import sys.gc.alloc
+import sys.gc.los
+let handoff_bytes = sys.gc.los.mapping_bytes(8, 128, pooled = true)
+let handoff_block = pool.acquire_storage(handoff_bytes)
+require handoff_block != nil
+let handoff_sample: byte = 0
+let handoff_value = sys.gc.alloc.register_runtime_storage(handoff_block,
+    cast[u32](typeof(handoff_sample)), 8, 128)
+require handoff_value != nil and !pool.reset()
+require __abi_ref_address(handoff_value) % 128 == 0
+require handoff_value.__value == 0
+
+import sys.gc.core
+func captured_release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    require context != nil
+    let count: Ref[uint] = unsafe_cast[Ref[uint]] context
+    count.__value += 1
+    sys.pool.release(mapping)
+}
+func exercise_captured_release(pool: sys.pool.Handle) {
+    let bytes = sys.gc.los.mapping_bytes(8, 128, pooled = true)
+    let native = pool.acquire_storage(bytes)
+    require native != nil
+    var count: uint = 0
+    let handler = callback[sys.gc.core.Storage_Release](ref captured_release)
+    let captured = pool_context_provider.capture(native, handler,
+        context = unsafe_cast[Ref[byte]] (ref count))
+    sys.gc.los.release_unregistered(captured)
+    require count == 1
+}
+exercise_captured_release(pool)
+
+import storage_routing_provider
+let routing_pool = new[sys.pool.Handle]()
+let routing_probe = new[storage_routing_provider.Probe]()
+let routed_first = storage_routing_provider.make("first", routing_pool, routing_probe)
+let routed_second = storage_routing_provider.make(cast[uint] 42, routing_pool, routing_probe)
+require routed_first.get() == "first"
+require routed_second.get() == 42
+require routing_probe.allocations == 4
+require !routing_pool.reset()
+
+import stateful_callback_provider
+require stateful_callback_provider.exercise() == 6
+
+require storage_routing_provider.array_probe() == 64
+
+import owned_array_provider
+require owned_array_provider.exercise() == 8
+
+let owned_helper_pool = new[sys.pool.Handle]()
+let owned_helper_probe = new[owned_array_provider.Probe]()
+let owned_helper = owned_array_provider.make_helper(cast[int] 29, 5, owned_helper_pool, owned_helper_probe)
+require owned_helper.size() == 5 and owned_helper.get(0) == 29
+require owned_helper_probe.calls > 0
+owned_array_provider.collect_backing()
+require owned_helper.get(0) == 29 and !owned_helper_pool.reset()
+
+import owned_object_provider
+require owned_object_provider.exercise(cast[uint] 37) == 5
+owned_object_provider.exercise_finalization()
+let owned_object_pool = new[sys.pool.Handle]()
+let owned_object_probe = new[owned_object_provider.Probe]()
+let owned_object = owned_object_provider.make(cast[int] 59, owned_object_pool, owned_object_probe)
+require owned_object.get() == 59 and owned_object_probe.calls == 5
+owned_object_provider.collect()
+require owned_object.get() == 59 and !owned_object_pool.reset()
+
+import owned_record_provider
+require owned_record_provider.exercise() == 10
+let owned_record_pool = new[sys.pool.Handle]()
+let owned_record_probe = new[owned_record_provider.Probe]()
+let owned_record = owned_record_provider.make(cast[int] 61, owned_record_pool, owned_record_probe)
+require owned_record.get() == 61 and owned_record_probe.calls == 4
+owned_record_provider.collect()
+require owned_record.get() == 61 and !owned_record_pool.reset()
+
+import owned_dict_provider
+require owned_dict_provider.exercise()

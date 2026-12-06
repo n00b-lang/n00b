@@ -1039,6 +1039,11 @@ n00bb_lower_cast(ir_lower_context_t *context, parse_visit_t *visit,
     th_type *target = spec ? parse_tree_type(spec) : nullptr;
     parse_sym_entry_t *trait = spec ? n00bb_cast_trait(visit->grammar, spec)
                                     : nullptr;
+    if (operand_count == 1 && operands && operands[0]
+        && (n00bb_wrapper_arguments_signature(operands[0]->type) || n00bb_wrapper_arguments_signature(target))
+        && (!target || !th_same_type(target, operands[0]->type)))
+        return lower_report(context, N00B_DIAG_WRAPPER_DECLARATION, span, N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a wrapper argument view cannot be cast to or from its storage representation"))));
     if (trait && operand_count == 1 && operands && operands[0]) {
         n00bb_lower_context_t *lower = context->user;
         core_buffer_t name = {0};

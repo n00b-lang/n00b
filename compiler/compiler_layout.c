@@ -1,5 +1,7 @@
 #include <string.h>
 #include "compiler_tu.h"
+#include "cached_body.h"
+#include "lib/dict.h"
 #include "compiler_link.h"
 #include "compiler_layout.h"
 #include "compiler_lower.h"
@@ -593,27 +595,40 @@ reject_unlowered_record_layout_requests(n00bb_link_analysis_t *analysis)
     return true;
 }
 
-static size_t
-analysis_module_count(const n00bb_link_analysis_t *analysis)
-{
-    return analysis->units.len + analysis->specializations.len;
-}
+typedef ir_module_t *layout_module_t;
+core_list_decl(layout_module_t);
 
-static ir_module_t *
-analysis_module_at(const n00bb_link_analysis_t *analysis, size_t index)
+static core_list_t(layout_module_t)
+analysis_modules(const n00bb_link_analysis_t *analysis)
 {
-    if (index < analysis->units.len)
-        return tu_state(analysis->units.data[index])->ir_module;
-    return analysis->specializations.data[index - analysis->units.len]
-        .instance->owner;
+    core_list_t(layout_module_t) modules = core_list_new(layout_module_t);
+    core_dict_t seen;
+    core_dict_init(&seen, nullptr, nullptr);
+    size_t units = analysis->units.len;
+    size_t instances = units + analysis->specializations.len;
+    size_t emitted = instances + analysis->emitted_functions.len;
+    size_t count = emitted + analysis->cached_functions.len;
+    for (size_t i = 0; i < count; i++) {
+        ir_func_t *function = i < units ? nullptr
+            : i < instances ? analysis->specializations.data[i - units].instance
+            : i < emitted ? analysis->emitted_functions.data[i - instances]
+            : analysis->cached_functions.data[i - emitted];
+        function = function ? n00bb_cached_body(function) : nullptr;
+        ir_module_t *module = i < units ? tu_state(analysis->units.data[i])->ir_module
+            : function ? function->owner : nullptr;
+        if (module && core_dict_add(&seen, module, 1)) core_list_push(modules, module);
+    }
+    core_dict_free(&seen);
+    return modules;
 }
 
 bool
 publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
 {
     bool valid = true;
-    for (size_t u = 0; valid && u < analysis_module_count(analysis); u++) {
-        ir_module_t *module = analysis_module_at(analysis, u);
+    core_list_t(layout_module_t) modules = analysis_modules(analysis);
+    for (size_t u = 0; valid && u < modules.len; u++) {
+        ir_module_t *module = modules.data[u];
         if (!module) { valid = false; break; }
         for (size_t f = 0; valid && f < ir_func_count(module); f++) {
             ir_func_t *function = ir_func_at(module, f);
@@ -780,120 +795,129 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
         } while (valid && progress);
         core_list_free(pending);
     }
+    core_list_free(modules);
     return valid;
+}
+
+static bool
+publish_module_variant_layouts(n00bb_link_analysis_t *analysis, ir_module_t *module)
+{
+    for (size_t f = 0; f < ir_func_count(module); f++) {
+        ir_func_t *function = ir_func_at(module, f);
+        th_type *channels[] = {
+            th_func_ret(function->type),
+            th_func_error(function->type),
+        };
+        for (size_t c = 0; c < sizeof(channels) / sizeof(*channels);
+             c++) {
+            if (!channels[c] || !th_is_closed(ir_module_types(module),
+                                             channels[c])) continue;
+            bool handled = false;
+            if (!n00bb_abi_publish_direct_layout(module,
+                    channels[c], &analysis->target, &handled))
+                return false;
+        }
+        for (size_t p = 0; p < th_func_nparams(function->type); p++) {
+            const th_param *parameter = th_func_param(function->type, p);
+            bool handled = false;
+            if (parameter && parameter->type
+                && th_is_closed(ir_module_types(module), parameter->type)
+                && !n00bb_abi_publish_direct_layout(module,
+                    parameter->type, &analysis->target, &handled))
+                return false;
+        }
+        for (size_t b = 0; b < function->n_blocks; b++) {
+            ir_block_t *block = function->blocks[b];
+            for (size_t x = 0; x < block->n_instrs; x++) {
+                ir_instr_t *instruction = block->instrs[x];
+                th_type *type = instruction->dest
+                    ? instruction->dest->type : nullptr;
+                if (!type || !th_is_closed(ir_module_types(module),
+                                           type)) continue;
+                bool handled = false;
+                if (!n00bb_abi_publish_direct_layout(module, type,
+                        &analysis->target, &handled)) return false;
+            }
+        }
+    }
+    th_type *failed_type = nullptr;
+    if (!n00bb_abi_publish_interned_direct_layouts(module,
+            &analysis->target, &failed_type)) return false;
+    core_list_t(uint32_t) pending = core_list_new(uint32_t);
+    size_t seen = 0;
+    bool progress;
+    do {
+        progress = false;
+        for (; seen < ir_type_count(module); seen++)
+            core_list_push(pending, (uint32_t)seen);
+        size_t kept = 0;
+        for (size_t p = 0; p < pending.len; p++) {
+            uint32_t i = pending.data[p];
+            th_type *type = ir_type_at(module, i);
+            bool variant = false;
+            if (!th_named_info(type, nullptr, &variant, nullptr)
+                || !variant
+                || ir_layout_final(module, type,
+                                   analysis->target.triple)) continue;
+            pending.data[kept++] = i;
+            th_type *definition = ir_type_definition(module, type);
+            if (!definition || th_kind_of(definition) != TH_RECORD)
+                continue;
+            size_t count = th_record_len(definition);
+            if (!count || count >= UINT32_MAX) continue;
+            n00bb_abi_variant_arm_t *arms = core_alloc_array(
+                n00bb_abi_variant_arm_t, count);
+            if (!arms) {
+                core_list_free(pending);
+                return false;
+            }
+            bool ready = true;
+            for (size_t j = 0; ready && j < count; j++) {
+                const th_member *member = th_record_member(
+                    definition, j);
+                th_type *child = member && member->type
+                    ? th_apply_subst(ir_module_types(module),
+                                     member->type) : nullptr;
+                bool handled = false;
+                ready = member && member->name.data && child
+                    && n00bb_abi_publish_direct_layout(module,
+                        child, &analysis->target, &handled)
+                    && ir_layout_final(module, child,
+                                       analysis->target.triple);
+                if (ready) arms[j] = (n00bb_abi_variant_arm_t){
+                    .name = member->name,
+                    .type = child,
+                    .ordinal = (uint32_t)j,
+                };
+            }
+            if (ready) {
+                bool published = n00bb_abi_publish_variant_layout(
+                    module, type, &analysis->target, arms, count);
+                core_free(arms);
+                if (!published) {
+                    core_list_free(pending);
+                    return false;
+                }
+                progress = true;
+            }
+            else core_free(arms);
+        }
+        pending.len = kept;
+        progress = progress || seen < ir_type_count(module);
+    } while (progress);
+    core_list_free(pending);
+    return true;
 }
 
 bool
 publish_interned_variant_layouts(n00bb_link_analysis_t *analysis)
 {
-    for (size_t u = 0; u < analysis_module_count(analysis); u++) {
-        ir_module_t *module = analysis_module_at(analysis, u);
-        for (size_t f = 0; f < ir_func_count(module); f++) {
-            ir_func_t *function = ir_func_at(module, f);
-            th_type *channels[] = {
-                th_func_ret(function->type),
-                th_func_error(function->type),
-            };
-            for (size_t c = 0; c < sizeof(channels) / sizeof(*channels);
-                 c++) {
-                if (!channels[c] || !th_is_closed(ir_module_types(module),
-                                                 channels[c])) continue;
-                bool handled = false;
-                if (!n00bb_abi_publish_direct_layout(module,
-                        channels[c], &analysis->target, &handled))
-                    return false;
-            }
-            for (size_t p = 0; p < th_func_nparams(function->type); p++) {
-                const th_param *parameter = th_func_param(function->type, p);
-                bool handled = false;
-                if (parameter && parameter->type
-                    && th_is_closed(ir_module_types(module), parameter->type)
-                    && !n00bb_abi_publish_direct_layout(module,
-                        parameter->type, &analysis->target, &handled))
-                    return false;
-            }
-            for (size_t b = 0; b < function->n_blocks; b++) {
-                ir_block_t *block = function->blocks[b];
-                for (size_t x = 0; x < block->n_instrs; x++) {
-                    ir_instr_t *instruction = block->instrs[x];
-                    th_type *type = instruction->dest
-                        ? instruction->dest->type : nullptr;
-                    if (!type || !th_is_closed(ir_module_types(module),
-                                               type)) continue;
-                    bool handled = false;
-                    if (!n00bb_abi_publish_direct_layout(module, type,
-                            &analysis->target, &handled)) return false;
-                }
-            }
-        }
-        th_type *failed_type = nullptr;
-        if (!n00bb_abi_publish_interned_direct_layouts(module,
-                &analysis->target, &failed_type)) return false;
-        core_list_t(uint32_t) pending = core_list_new(uint32_t);
-        size_t seen = 0;
-        bool progress;
-        do {
-            progress = false;
-            for (; seen < ir_type_count(module); seen++)
-                core_list_push(pending, (uint32_t)seen);
-            size_t kept = 0;
-            for (size_t p = 0; p < pending.len; p++) {
-                uint32_t i = pending.data[p];
-                th_type *type = ir_type_at(module, i);
-                bool variant = false;
-                if (!th_named_info(type, nullptr, &variant, nullptr)
-                    || !variant
-                    || ir_layout_final(module, type,
-                                       analysis->target.triple)) continue;
-                pending.data[kept++] = i;
-                th_type *definition = ir_type_definition(module, type);
-                if (!definition || th_kind_of(definition) != TH_RECORD)
-                    continue;
-                size_t count = th_record_len(definition);
-                if (!count || count >= UINT32_MAX) continue;
-                n00bb_abi_variant_arm_t *arms = core_alloc_array(
-                    n00bb_abi_variant_arm_t, count);
-                if (!arms) {
-                    core_list_free(pending);
-                    return false;
-                }
-                bool ready = true;
-                for (size_t j = 0; ready && j < count; j++) {
-                    const th_member *member = th_record_member(
-                        definition, j);
-                    th_type *child = member && member->type
-                        ? th_apply_subst(ir_module_types(module),
-                                         member->type) : nullptr;
-                    bool handled = false;
-                    ready = member && member->name.data && child
-                        && n00bb_abi_publish_direct_layout(module,
-                            child, &analysis->target, &handled)
-                        && ir_layout_final(module, child,
-                                           analysis->target.triple);
-                    if (ready) arms[j] = (n00bb_abi_variant_arm_t){
-                        .name = member->name,
-                        .type = child,
-                        .ordinal = (uint32_t)j,
-                    };
-                }
-                if (ready) {
-                    bool published = n00bb_abi_publish_variant_layout(
-                        module, type, &analysis->target, arms, count);
-                    core_free(arms);
-                    if (!published) {
-                        core_list_free(pending);
-                        return false;
-                    }
-                    progress = true;
-                }
-                else core_free(arms);
-            }
-            pending.len = kept;
-            progress = progress || seen < ir_type_count(module);
-        } while (progress);
-        core_list_free(pending);
-    }
-    return true;
+    core_list_t(layout_module_t) modules = analysis_modules(analysis);
+    bool ok = true;
+    for (size_t i = 0; ok && i < modules.len; i++)
+        ok = publish_module_variant_layouts(analysis, modules.data[i]);
+    core_list_free(modules);
+    return ok;
 }
 
 static bool

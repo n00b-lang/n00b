@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 #include "comptime.h"
 
 static void
@@ -47,7 +48,7 @@ collect_phase_reachable_function(ir_func_t *function, void *raw);
 static ir_func_t *
 reachable_function_body(ir_func_t *function, void *raw);
 static bool
-walk_reachable_functions(const n00bb_link_analysis_t *analysis,
+walk_reachable_functions(n00bb_link_analysis_t *analysis,
                          core_list_t(n00bb_ir_func_ptr_t) *roots,
                          core_list_t(n00bb_ir_func_ptr_t) *reachable,
                          core_list_t(n00bb_ir_func_ptr_t) *cached);
@@ -57,7 +58,7 @@ static void
 suggest_program_function(core_diagnostics_t *diagnostics, core_string_t name,
     core_list_t(core_translation_unit_ptr_t) *initializer_order);
 static bool
-polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function);
+polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function, core_dict_t *concrete_specializations);
 static bool
 attach_cached_initializers(n00bb_link_analysis_t *analysis,
                            core_translation_unit_t *unit,
@@ -508,7 +509,8 @@ collect_phase_reachable_function(ir_func_t *function, void *raw)
         core_list_push(*collection->functions, function);
     else if (collection->cached && function->n_blocks)
         core_list_push(*collection->cached, function);
-    return true;
+    ir_func_t *body = n00bb_cached_body(function);
+    return body == function || collect_phase_reachable_function(body, raw);
 }
 
 static ir_func_t *
@@ -519,7 +521,7 @@ reachable_function_body(ir_func_t *function, void *raw)
 }
 
 static bool
-walk_reachable_functions(const n00bb_link_analysis_t *analysis,
+walk_reachable_functions(n00bb_link_analysis_t *analysis,
                          core_list_t(n00bb_ir_func_ptr_t) *roots,
                          core_list_t(n00bb_ir_func_ptr_t) *reachable,
                          core_list_t(n00bb_ir_func_ptr_t) *cached)
@@ -529,7 +531,7 @@ walk_reachable_functions(const n00bb_link_analysis_t *analysis,
     reachable_collection_t collection = {reachable, cached, analysis->cache};
     return ir_walk_reachable_functions(roots->data, roots->len,
         collect_phase_reachable_function, reachable_function_body,
-        &collection);
+        &collection, n00bb_trait_call_targets, analysis);
 }
 
 ir_func_t *
@@ -608,8 +610,8 @@ suggest_program_function(core_diagnostics_t *diagnostics, core_string_t name,
     core_list_free(candidates);
 }
 
-static bool
-collect_program_roots(
+bool
+n00bb_collect_program_roots(
     n00bb_link_analysis_t *analysis,
     core_list_t(core_translation_unit_ptr_t) *initializer_order,
     core_diagnostics_t *diagnostics,
@@ -721,7 +723,7 @@ build_reachable_functions(
     core_diagnostics_t *diagnostics)
 {
     core_list_t(n00bb_ir_func_ptr_t) roots = {0};
-    if (!collect_program_roots(analysis, initializer_order, diagnostics,
+    if (!n00bb_collect_program_roots(analysis, initializer_order, diagnostics,
                                &roots)) return false;
     bool ok = walk_reachable_functions(analysis, &roots,
                                        &analysis->reachable_functions,
@@ -749,13 +751,14 @@ n00bb_runtime_functions(n00bb_link_analysis_t *analysis,
                         core_list_t(n00bb_ir_func_ptr_t) *out)
 {
     core_list_t(n00bb_ir_func_ptr_t) roots = {0};
-    if (!collect_program_roots(analysis, &analysis->initializer_order,
+    if (!n00bb_collect_program_roots(analysis, &analysis->initializer_order,
                                nullptr, &roots)) return false;
     collect_emission_roots(analysis, &roots, false);
     n00bb_comptime_function_roots(analysis, &roots);
     *out = core_list_new(n00bb_ir_func_ptr_t);
     bool ok = ir_walk_reachable_functions(roots.data, roots.len,
-        collect_any_function, reachable_function_body, out);
+        collect_any_function, reachable_function_body, out,
+        n00bb_trait_call_targets, analysis);
     core_list_free(roots);
     return ok;
 }
@@ -781,10 +784,65 @@ n00bb_boxed_signature_position(ir_module_t *module, th_type *type)
                           || th_kind_of(definition) == TH_INDIRECTION);
 }
 
-static bool
-polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function)
+bool
+n00bb_concrete_specialization_required(ir_func_t *function, core_dict_t *memo)
 {
+    core_list_t(n00bb_ir_func_ptr_t) pending = core_list_new(n00bb_ir_func_ptr_t);
+    core_dict_t visited;
+    core_dict_init(&visited, nullptr, nullptr);
+    core_list_push(pending, function);
+    bool required = false;
+    for (size_t p = 0; !required && p < pending.len; p++) {
+        ir_func_t *current = pending.data[p];
+        if (!current || !core_dict_add(&visited, current, current)) continue;
+        uintptr_t cached = (uintptr_t)core_dict_get(memo, current, nullptr);
+        if (cached) { required = cached == 2; continue; }
+        if (ir_annot_bool(&current->annots, N00BB_WRAP_SPECIALIZE_KEY)) { required = true; break; }
+        th_ctx *types = ir_module_types(current->owner);
+        for (uint32_t b = 0; !required && b < current->n_blocks; b++)
+            for (uint32_t i = 0; !required && i < current->blocks[b]->n_instrs; i++) {
+                ir_instr_t *call = current->blocks[b]->instrs[i];
+                if (call->op == IR_OP_TYPE_OF && call->n_operands == 1) {
+                    ir_value_t *value = ir_operand_value(&call->operands[0]);
+                    if (value && !th_is_closed(types, value->type)
+                        && !n00bb_boxed_signature_position(current->owner, value->type)) {
+                        required = true;
+                        break;
+                    }
+                }
+                if (call->op != IR_OP_CALL) continue;
+                th_type *signature = ir_instr_call_signature(call);
+                if (signature && th_is_closed(types, signature)) continue;
+                ir_func_t *target = n00bb_direct_call_target(call);
+                target = target ? n00bb_cached_body(target) : nullptr;
+                if (target) core_list_push(pending, target);
+            }
+    }
+    if (required) core_dict_put(memo, function, (void *)(uintptr_t)2);
+    else core_dict_foreach(&visited, entry) core_dict_put(memo, entry->key, (void *)(uintptr_t)1);
+    core_dict_free(&visited);
+    core_list_free(pending);
+    return required;
+}
+
+static bool
+polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function, core_dict_t *concrete_specializations)
+{
+    if (n00bb_concrete_specialization_required(function, concrete_specializations)) return false;
     th_ctx *types = ir_module_types(module);
+    for (uint32_t b = 0; b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *selection = function->blocks[b]->instrs[i];
+            if (selection->op != IR_OP_TRAIT_METHOD) continue;
+            th_type *contract = selection->n_operands >= 2
+                && selection->operands[0].kind == IR_OPD_NAME
+                && selection->operands[1].kind == IR_OPD_NAME
+                ? n00bb_trait_contract_named(types, selection->operands[0].name) : nullptr;
+            bool method = false;
+            for (size_t m = 0; contract && m < th_trait_len(contract); m++)
+                method |= core_string_eq(th_trait_method(contract, m)->name, selection->operands[1].name);
+            if (!method) return false;
+        }
     th_type **variables = nullptr;
     size_t count = th_free_vars(types, function->type, &variables);
     th_type *result = th_func_ret(function->type);
@@ -809,8 +867,14 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
                        core_list_t(n00bb_ir_func_ptr_t) *roots,
                        bool generated_whole)
 {
-    for (size_t i = 0; i < analysis->specializations.len; i++)
-        core_list_push(*roots, analysis->specializations.data[i].instance);
+    core_dict_t concrete_specializations;
+    core_dict_init(&concrete_specializations, nullptr, nullptr);
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        ir_func_t *function = analysis->specializations.data[i].instance;
+        if (th_is_closed(ir_module_types(function->owner), function->type)
+            || !ir_annot_bool(&function->annots, N00BB_WRAP_SPECIALIZE_KEY))
+            core_list_push(*roots, function);
+    }
     for (size_t i = 0; i < analysis->boxed_hooks.addresses.len; i++)
         core_list_push(*roots,
             analysis->boxed_hooks.addresses.data[i].function);
@@ -824,6 +888,9 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
             core_source_file_path(&unit->source));
         bool root = state && state->link && !state->initializer_excluded
             && unit == core_link_unit_root(state->link, 0);
+        bool reused = state && state->interface_module && !generated;
+        bool keep_generic = generated_whole || !analysis->closed_world
+            || reused;
         ir_module_t *module = unit_module(state);
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *declared = ir_func_at(module, j);
@@ -840,7 +907,7 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
                                 function->type))
                 core_list_push(*roots, function);
             else if (function && function->n_blocks && value_method
-                && !analysis->closed_world
+                && keep_generic
                 && core_string_starts_with(function->name,
                        CORE_STRING_STATIC("__n00bb_dispatch_")))
                 core_list_push(*roots, function);
@@ -850,12 +917,18 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
             ir_func_t *function = ir_func_at(module, j);
             ir_func_t *body = function ? n00bb_cached_body(function) : nullptr;
             if (body && body->n_blocks
+                && !(analysis->closed_world && !reused
+                    && ir_annot_bool(&body->annots,
+                                     N00BB_WRAP_DEFAULT_FACTORY_KEY))
                 && (th_is_closed(ir_module_types(body->owner), body->type)
-                    || (!analysis->closed_world
-                        && polymorphic_backup_lowerable(body->owner, body))))
+                    || (keep_generic
+                        && (reused || !ir_annot_bool(&body->annots,
+                                                   N00BB_WRAP_DEFAULT_FACTORY_KEY))
+                        && polymorphic_backup_lowerable(body->owner, body, &concrete_specializations))))
                 core_list_push(*roots, body);
         }
     }
+    core_dict_free(&concrete_specializations);
 }
 
 static bool

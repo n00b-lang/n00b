@@ -1,0 +1,19 @@
+object Item { value: uint }
+func fill(self: Item, out target: uint, modify amount: uint) { target = 5; amount += 1 }
+func patch(args) { args[2] += 2 }
+wrapper Count { wrap func fill as c { patch(c.args); return next() } }
+wrapper Replace { wrap func fill as c { patch(c.args) } }
+func run() {
+ let x = new[Count[Item]]()
+ var amount: uint = 3
+ var target: uint
+ x.fill(target, amount)
+ require target == 5
+ require amount == 6
+ let y = new[Replace[Item]]()
+ var other: uint
+ y.fill(other, amount)
+ require other == 7
+ require amount == 8
+}
+run()

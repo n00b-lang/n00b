@@ -1,4 +1,5 @@
 #include "compiler_tu_interface.h"
+#include "compiler_wrap.h"
 #include "compiler_cache.h"
 #include "compiler_link.h"
 #include "abi_layout.h"
@@ -1598,6 +1599,12 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
             entry->bit_offset = bit_offset;
             entry->bit_width = bit_width;
         }
+        if (entry->is_field && n00bb_wrap_declaration(type_symbol)
+            && (core_string_eq(entry->name, CORE_STRING_STATIC("__wrap_inner"))
+                || core_string_eq(entry->name, CORE_STRING_STATIC("__wrap_config"))
+                || core_string_eq(entry->name, CORE_STRING_STATIC("__wrap_life"))
+                || core_string_eq(entry->name, CORE_STRING_STATIC("__wrap_domain"))))
+            entry->visibility = CORE_STRING_STATIC("private");
     }
     core_free(order);
     core_free(positions);
@@ -1778,7 +1785,7 @@ interface_root_package(n00bb_interface_context_t *loader,
 static bool
 materialize_interface_module_symbols(n00bb_interface_context_t *loader,
                                      core_translation_unit_t *unit,
-                                     core_string_t *failure)
+                                     core_string_t *failure, bool *outdated_wrapper)
 {
     if (failure) *failure = CORE_STRING_STATIC("unknown interface declaration error");
     n00bb_tu_state_t *state = tu_state(unit);
@@ -2025,11 +2032,24 @@ materialize_interface_module_symbols(n00bb_interface_context_t *loader,
                 else if (declaration.type_shape_kind ==
                          TH_ENV_TYPE_SHAPE_ALIAS)
                     symbol->type = declaration.type_shape;
-                else if (declaration.kind == TH_ENV_DECLARATION_TRAIT)
-                    symbol->type = declaration.contract &&
-                            th_kind_of(th_resolve(declaration.contract))
-                                == TH_TRAIT
-                        ? declaration.contract : nullptr;
+                else if (declaration.kind == TH_ENV_DECLARATION_TRAIT) {
+                    th_type *contract = declaration.contract
+                        ? th_resolve(declaration.contract) : nullptr;
+                    if (contract && th_kind_of(contract) == TH_RECORD) {
+                        size_t count = th_record_len(contract);
+                        th_member *methods = core_alloc_array(th_member, count);
+                        for (size_t m = 0; m < count; m++)
+                            methods[m] = *th_record_member(contract, m);
+                        symbol->type = th_trait(state->types,
+                            declaration.qualified_name, methods, count,
+                            nullptr, 0);
+                        core_free(methods);
+                    }
+                    else
+                        symbol->type = contract
+                            && th_kind_of(contract) == TH_TRAIT
+                            ? contract : nullptr;
+                }
                 else {
                     symbol->type = th_name(state->types,
                                            origin->declaration);
@@ -2071,6 +2091,37 @@ materialize_interface_module_symbols(n00bb_interface_context_t *loader,
                     : declaration.type_shape_kind == TH_ENV_TYPE_SHAPE_OBJECT
                         ? CORE_STRING_STATIC("object")
                         : CORE_STRING_STATIC("type");
+                size_t wrapper_size = 0;
+                const uint8_t *wrapper = interface_owned_metadata(loader,
+                    TH_ENV_METADATA_TYPE, declaration.qualified_name,
+                    CORE_STRING_STATIC("n00b.wrapper-declaration"), N00BB_WRAP_METADATA_VERSION,
+                    &wrapper_size);
+                bool old_wrapper = false;
+                for (uint32_t version = 1; !wrapper && version < N00BB_WRAP_METADATA_VERSION; version++)
+                    if (interface_owned_metadata(loader, TH_ENV_METADATA_TYPE,
+                            declaration.qualified_name, CORE_STRING_STATIC("n00b.wrapper-declaration"), version, nullptr)) {
+                        old_wrapper = true;
+                        break;
+                    }
+                if (old_wrapper) {
+                    *outdated_wrapper = true;
+                    if (failure) *failure = CORE_STRING_STATIC("interface wrapper metadata is incompatible; rebuild the defining library");
+                    return false;
+                }
+                if (wrapper && !n00bb_wrap_restore(unit, symbol, wrapper, wrapper_size)) {
+                    if (failure) *failure = CORE_STRING_STATIC(
+                        "interface type has invalid wrapper metadata");
+                    return false;
+                }
+                size_t field_requirements_size = 0;
+                const uint8_t *field_requirements = interface_owned_metadata(loader,
+                    TH_ENV_METADATA_TYPE, declaration.qualified_name,
+                    CORE_STRING_STATIC("n00b.wrapper-requirements"), N00BB_WRAP_METADATA_VERSION, &field_requirements_size);
+                if (field_requirements && !n00bb_wrap_restore_fields(unit, symbol,
+                        field_requirements, field_requirements_size)) {
+                    if (failure) *failure = CORE_STRING_STATIC("interface wrapper has invalid field requirements");
+                    return false;
+                }
                 size_t layout_size = 0;
                 const uint8_t *layout = interface_owned_metadata(loader,
                     TH_ENV_METADATA_TYPE, declaration.qualified_name,
@@ -2190,7 +2241,9 @@ materialize_interface_module_symbols(n00bb_interface_context_t *loader,
                 }
             }
             if (!symbol->type) {
-                if (failure) *failure = CORE_STRING_STATIC("could not instantiate interface type");
+                if (failure) *failure = interface_metadata_failure(state,
+                    declaration.qualified_name, (core_string_t){0},
+                    CORE_STRING_STATIC("could not instantiate interface type"));
                 return false;
             }
         }
@@ -2292,8 +2345,9 @@ restore_semantic_unit(void *context, core_translation_unit_t *unit)
     n00bb_tu_state_t *state = tu_state(unit);
     if (state->interface_module) {
         core_string_t failure = {0};
+        bool outdated_wrapper = false;
         bool restored = materialize_interface_module_symbols(loader, unit,
-                                                             &failure);
+                                                             &failure, &outdated_wrapper);
         if (restored && (!restore_interface_litmods(loader, unit)
                          || !restore_interface_litmod_aliases(loader, unit))) {
             restored = false;
@@ -2309,6 +2363,12 @@ restore_semantic_unit(void *context, core_translation_unit_t *unit)
             core_string_t module = unit->module.identifier;
             core_string_t reason = failure.data ? failure
                 : CORE_STRING_STATIC("its symbols could not be read");
+            if (outdated_wrapper) {
+                n00bb_report(diagnostics, unit, N00B_DIAG_STALE_DESCRIPTION,
+                    (core_diag_location_t){0}, N00B_TEXT_CANNOT_LOAD_SEMANTIC_INTERFACE,
+                    N00BB_ARGS(ARG_TEXT(module), ARG_TEXT(reason)));
+                return false;
+            }
             n00bb_internal_error(diagnostics, unit, (core_diag_location_t){0},
                 "loading module interfaces",
                 "could not restore the interface of module `%.*s`: %.*s",

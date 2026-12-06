@@ -1,0 +1,13 @@
+object Item { value: uint }
+func get(self: Item) -> uint { return self.value }
+wrapper Tag {}
+wrapper Inspect {
+    wrap required func get as c {
+        require c.symbol.module == "descriptors_metadata_nested"
+        require c.symbol.name == "get"
+        require c.site.line == 2
+        require cast[u32](c.signature) == cast[u32](typespec[(self: Tag[Item]) -> uint])
+        return next()
+    }
+}
+require new[Inspect[Tag[Item]]]().get() == 0

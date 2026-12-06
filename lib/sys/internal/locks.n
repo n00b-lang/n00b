@@ -1,5 +1,6 @@
 import internal.threads
 import internal.clock
+import internal.guard_protocol
 
 const mutex_unlocked: u32 = 0
 const mutex_locked:   u32 = 1
@@ -103,6 +104,22 @@ func mutex_lock(mutex: Ref[Mutex]) {
     while true {
         futex_park(ref mutex.__value.state, mutex_locked, wait_slice_ns,
                    mutex.__value.collector)
+        if mutex_fast(mutex, me) {
+            __atomic_fetch_sub(ref mutex.__value.should_wake, 1)
+            return
+        }
+    }
+}
+
+func mutex_lock_collector(mutex: Ref[Mutex]) {
+    require mutex.__value.collector
+    let me: u64 = self_tag()
+    if mutex_fast(mutex, me) {
+        return
+    }
+    __atomic_fetch_add(ref mutex.__value.should_wake, 1)
+    while true {
+        internal.threads.futex_wait(ref mutex.__value.state, mutex_locked, wait_slice_ns)
         if mutex_fast(mutex, me) {
             __atomic_fetch_sub(ref mutex.__value.should_wake, 1)
             return
@@ -408,4 +425,57 @@ func rw_unlock(lock: Ref[Rw_Lock], all: bool = false) {
         rw_readers_adjust(lock, false)
     }
     rw_wake(lock)
+}
+
+record Rw_Request {
+    lock: Ref[Rw_Lock]
+    mode: uint
+}
+
+func read_lock(lock: Ref[Rw_Lock]) -> Rw_Request {
+    return (lock = lock, mode = 1)
+}
+
+func write_lock(lock: Ref[Rw_Lock]) -> Rw_Request {
+    return (lock = lock, mode = 2)
+}
+
+func guard_domain(self: Rw_Request) -> uint {
+    return cast[uint](cast[u32](typespec[Rw_Request]))
+}
+
+func guard_key(self: Rw_Request) -> uint {
+    return __abi_ref_address(self.lock)
+}
+
+func guard_mode(self: Rw_Request) -> uint { return self.mode }
+
+func guard_merge(self: Rw_Request, left: uint, right: uint) -> uint {
+    if left < 1 or left > 2 or right < 1 or right > 2 { return 0 }
+    if left == 2 or right == 2 { return 2 }
+    return 1
+}
+
+func guard_acquire(self: Rw_Request, mode: uint) -> bool {
+    let slot: uint = rw_find(self.lock)
+    if slot == rw_records {
+        var available: bool = false
+        var i: uint = 0
+        while i < rw_records {
+            if held_rw[i] == 0 { available = true; break }
+            i += 1
+        }
+        if !available { return false }
+    } else {
+        if self.lock.__value.nonrecursive or (mode == 2 and held_write[slot] == 0) {
+            return false
+        }
+    }
+    if mode == 1 { rw_read_lock(self.lock); return true }
+    if mode == 2 { rw_write_lock(self.lock); return true }
+    return false
+}
+
+func guard_release(self: Rw_Request, mode: uint) {
+    rw_unlock(self.lock)
 }

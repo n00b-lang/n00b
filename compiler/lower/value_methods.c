@@ -720,6 +720,15 @@ n00bb_generate_dispatch_adapters(n00bb_link_analysis_t *analysis)
             && th_func_error(target_type))
             th_var_bind(adapter_failure,
                         th_resolve(th_func_error(target_type)));
+        th_type *declared = symbol->type ? th_resolve(symbol->type) : nullptr;
+        th_type *result = adapter_type && th_kind_of(adapter_type) == TH_FUNCTION
+            ? th_resolve(th_func_ret(adapter_type)) : nullptr;
+        th_type *expected = declared && th_kind_of(declared) == TH_FUNCTION
+            ? th_resolve(th_func_ret(declared)) : nullptr;
+        if (result && th_kind_of(result) == TH_VAR && !th_var_ref(result)
+            && expected && th_is_closed(ir_module_types(adapter->owner), expected))
+            th_var_bind(result, expected);
+        if (adapter && adapter->n_blocks) continue;
         ok = target && target->n_blocks
             && n00bb_dispatch_adapter_body(unit, analysis->ir_context,
                                            adapter, target, receiver)

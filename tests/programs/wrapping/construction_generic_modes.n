@@ -1,0 +1,33 @@
+var defaults: uint = 0
+func initial() -> uint { defaults += 1; return 7 }
+object Resource { value: uint }
+object Item { held: 'T; number: uint }
+func __init(self: Item['T], consume held: 'T, out target: uint, modify amount: uint, number: uint = initial()) {
+    self.held = held
+    self.number = number
+    target = number
+    amount += 1
+}
+func get(self: Item['T]) -> uint { return self.number }
+wrapper Count {
+    calls: uint
+    init before inner { calls = defaults }
+    wrap required func get { calls += 1; return next() }
+}
+func make(consume held: 'T, out target: uint, modify amount: uint) -> Count[Item['T]] {
+    return new[Count[Item['T]]](held, target, amount)
+}
+func run() {
+    let held = new[Resource]()
+    held.value = 3
+    var target: uint
+    var amount: uint = 2
+    let x = make(held, target, amount)
+    require target == 7
+    require amount == 3
+    require defaults == 1
+    require x.calls == 1
+    require x.get() == 7
+    require x.calls == 2
+}
+run()

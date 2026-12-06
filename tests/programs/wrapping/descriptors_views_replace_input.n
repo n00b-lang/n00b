@@ -1,0 +1,6 @@
+object Item { value: uint }
+func get(self: Item) -> uint { return self.value }
+func patch(args) { args[0] = new[Item]() }
+wrapper Layer { wrap func get as c { patch(c.args); return next() } }
+let x = new[Layer[Item]]()
+_ = x.get()

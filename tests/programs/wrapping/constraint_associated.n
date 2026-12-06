@@ -1,0 +1,5 @@
+trait Reader { func get(view self: 'C) -> 'V }
+object Item { count: uint }
+func get(view self: Item) -> uint { return self.count }
+wrapper Readable where 'Inner: Reader[uint] { }
+let x = new[Readable[Item]]()

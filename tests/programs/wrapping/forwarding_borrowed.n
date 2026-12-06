@@ -1,0 +1,9 @@
+object Item { count: uint }
+object Resource { value: uint }
+func take(self: Item, consume held: Resource) -> uint { self.count += held.value; return self.count }
+wrapper Tag {}
+func run(view held: Resource) -> uint {
+    let x = new[Tag[Item]]()
+    return x.take(held)
+}
+let answer = run(new[Resource]())

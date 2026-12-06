@@ -1,0 +1,16 @@
+import internal.locks
+import internal.guards
+
+wrapper Lock {
+    private gate: internal.locks.Rw_Lock
+    init before inner {
+        gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
+        internal.locks.rw_lock_init(ref gate)
+    }
+    wrap func where may_write(self) with internal.locks.write_lock(ref gate) {
+        return next()
+    }
+    wrap func where may_read(self) and !may_write(self) with internal.locks.read_lock(ref gate) {
+        return next()
+    }
+}

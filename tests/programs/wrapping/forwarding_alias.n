@@ -1,0 +1,5 @@
+object Item { count: uint }
+func escape(self: Item) -> Item { return self }
+wrapper Tag {}
+let x = new[Tag[Item]]()
+let bare = x.escape()

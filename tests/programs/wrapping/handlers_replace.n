@@ -1,0 +1,6 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Replace { wrap func get { return 17 } }
+wrapper Forward { wrap func get { return next(self) + 2 } }
+require new[Replace[Item]]().get() == 17
+require new[Forward[Item]]().get() == 2

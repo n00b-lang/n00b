@@ -1,0 +1,17 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+func put(self: Item, value: uint) { self.count = value }
+func constant(self: Item) -> uint { return 7 }
+wrapper Watch {
+    reads: uint
+    writes: uint
+    wrap func where may_read(self) and not may_write(self) { reads += 1; return next() }
+    wrap func where may_write(self) { writes += 1; return next() }
+}
+let x = new[Watch[Item]]()
+require x.get() == 0
+x.put(8)
+require x.get() == 8
+require x.constant() == 7
+require x.reads == 2
+require x.writes == 1

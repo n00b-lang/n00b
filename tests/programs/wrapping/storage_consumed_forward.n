@@ -1,0 +1,12 @@
+import sys.storage
+func cancel(request: sys.storage.Request[byte], consume block: sys.storage.Block[byte]) {
+    sys.storage.discard(request, block)
+}
+func run() {
+    let witness: Ref[byte]? = nil
+    let request = sys.storage.object_request(witness)
+    let block = sys.storage.allocate(request)
+    cancel(request, block)
+    _ = sys.storage.commit(request, block)
+}
+run()

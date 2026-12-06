@@ -620,6 +620,7 @@ heap_site(pt_t *pt, const ir_instr_t *call, const ir_summary_t *callee,
     core_list_push(pt->sites, ((pt_site_t){
         .key = key, .contents = (pt_set_t){0}, .aliases = (alias_list_t){0},
         .type = heap ? heap->type : nullptr, .elements = heap && heap->elements,
+        .retained = heap && heap->retained,
         .call = call, .origin = origin}));
     core_dict_put(&pt->heap_sites, key, (void *)site);
     return (uint32_t)site;

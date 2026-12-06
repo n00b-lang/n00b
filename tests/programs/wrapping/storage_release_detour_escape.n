@@ -1,0 +1,10 @@
+import sys.storage
+object Item {}
+var saved: sys.storage.Allocation[Item]? = nil
+wrapper Invalid {
+    wrap required call storage.release(consume allocation: sys.storage.Allocation[Item]) as c {
+        saved = c.allocation
+        next()
+    }
+}
+let value = new[Invalid[Item]]()

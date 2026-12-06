@@ -1,0 +1,4 @@
+object Item { value: uint }
+wrapper Tag { tag: uint }
+let bare = new[Item]()
+var x = cast[Tag[Item]] bare

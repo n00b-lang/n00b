@@ -1,0 +1,4 @@
+object Item { count: uint }
+wrapper Tag { private hidden: uint }
+let x = new[Tag[Item]]()
+let escaped = x.hidden

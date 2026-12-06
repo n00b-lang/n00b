@@ -1,4 +1,5 @@
 #include "box_calls.h"
+#include "comptime.h"
 #include "abi_type_index.h"
 #include "n00b-abi-v1.h"
 #include "cached_body.h"
@@ -1962,6 +1963,7 @@ n00bb_rewrite_box_operations(n00bb_link_analysis_t *analysis)
         .floating = n00bb_linked_unit_module(analysis,
             CORE_STRING_STATIC("builtin.floating")),
     };
+    if (!analysis->boxes_rewritten) n00bb_comptime_prepare(analysis);
     analysis->boxes_rewritten = true;
     if (!calls.runtime && !calls.floating) return true;
     core_dict_init(&calls.emitted, nullptr, nullptr);

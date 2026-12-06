@@ -3,6 +3,7 @@
 
 #include "preprocessor.h"
 #include "compiler_tu.h"
+#include "compiler_wrap.h"
 #include "compiler_lower.h"
 #include "diagnostics.h"
 #include <stdarg.h>
@@ -195,6 +196,7 @@ typedef struct {
     core_list_t(pp_module_t) modules;
     core_list_t(size_t) module_stack;
     const n00bb_preprocessor_options_t *options;
+    bool debug_validated;
     bool cycle_warning_emitted;
     bool type_only;
     struct tm utc_time;
@@ -2667,6 +2669,170 @@ typedef struct {
     core_list_t(pp_walk_frame_t) frames;
 } pp_walk_t;
 
+static core_string_t
+debug_format(pp_context_t *ctx)
+{
+    return ctx->options && ctx->options->debug_format.data ? ctx->options->debug_format
+        : CORE_STRING_STATIC("debug: %{topic}: %{message}\n");
+}
+
+static bool
+debug_error(pp_context_t *ctx, parse_tree_t *at, core_string_t message)
+{
+    pp_error(ctx, at, N00B_DIAG_DEBUG_CHANNEL, N00B_TEXT_TEXT, N00BB_ARGS(ARG_TEXT(message)));
+    return false;
+}
+
+static bool
+debug_selected(pp_context_t *ctx, parse_tree_t *at, core_string_t topic, bool *enabled)
+{
+    bool baseline = false, selected = false, explicit = false;
+    for (size_t f = 0; ctx->options && f < ctx->options->debug_topic_count; f++) {
+        core_string_t list = ctx->options->debug_topics[f];
+        for (size_t start = 0; start <= list.u8_bytes;) {
+            size_t end = start;
+            while (end < list.u8_bytes && list.data[end] != ',') end++;
+            size_t left = start, right = end;
+            while (left < right && (list.data[left] == ' ' || list.data[left] == '\t')) left++;
+            while (right > left && (list.data[right - 1] == ' ' || list.data[right - 1] == '\t')) right--;
+            bool include = left == right || list.data[left] != '-';
+            if (left < right && (list.data[left] == '+' || list.data[left] == '-')) left++;
+            if (left == right)
+                return debug_error(ctx, at, CORE_STRING_STATIC("--debug requires nonempty comma-separated topics"));
+            core_string_t name = core_string_slice(list, left, right - left);
+            if (core_string_eq(name, CORE_STRING_STATIC("all"))) baseline = include;
+            else if (core_string_eq(name, topic)) { selected = include; explicit = true; }
+            if (end == list.u8_bytes) break;
+            start = end + 1;
+        }
+    }
+    *enabled = explicit ? selected : baseline;
+    return true;
+}
+
+static bool
+debug_validate(pp_context_t *ctx, parse_tree_t *at)
+{
+    if (ctx->debug_validated) return true;
+    bool ignored;
+    if (!debug_selected(ctx, at, (core_string_t){0}, &ignored)) return false;
+    core_string_t format = debug_format(ctx);
+    for (size_t i = 0; i + 1 < format.u8_bytes; i++) {
+        if (format.data[i] != '%' || format.data[i + 1] != '{') continue;
+        size_t size = i + 8 <= format.u8_bytes && !memcmp(format.data + i, "%{topic}", 8) ? 8
+            : i + 10 <= format.u8_bytes && !memcmp(format.data + i, "%{message}", 10) ? 10 : 0;
+        if (!size) return debug_error(ctx, at,
+            CORE_STRING_STATIC("--debug-format supports only %{topic} and %{message} substitutions"));
+        i += size - 1;
+    }
+    ctx->debug_validated = true;
+    return true;
+}
+
+static parse_tree_t *
+debug_argument(pp_context_t *ctx, parse_tree_t *node, size_t *index)
+{
+    if (!node || core_tree_is_leaf(node)) return nullptr;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        parse_tree_t *child = core_tree_child(node, i);
+        if (is_name(ctx->grammar, child, "expression")) {
+            if (!*index) return child;
+            (*index)--;
+        } else {
+            parse_tree_t *found = debug_argument(ctx, child, index);
+            if (found) return found;
+        }
+    }
+    return nullptr;
+}
+
+static parse_tree_t *
+debug_call(pp_context_t *ctx, parse_tree_t *node)
+{
+    if (!node || core_tree_is_leaf(node)) return nullptr;
+    if (is_name(ctx->grammar, node, "postfix-expr")
+        && core_string_eq(builtin_name(ctx, node), CORE_STRING_STATIC("__debug_emit"))) return node;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        parse_tree_t *found = debug_call(ctx, core_tree_child(node, i));
+        if (found) return found;
+    }
+    return nullptr;
+}
+
+static bool
+debug_replace_message(pp_context_t *ctx, parse_tree_t *node, size_t *index, parse_tree_t *message)
+{
+    if (!node || core_tree_is_leaf(node)) return false;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        parse_tree_t *child = core_tree_child(node, i);
+        if (is_name(ctx->grammar, child, "expression")) {
+            if (!*index) {
+                parse_tree_free(core_tree_remove_child(node, i));
+                return core_tree_insert_child_at(node, i, message);
+            }
+            (*index)--;
+        } else if (debug_replace_message(ctx, child, index, message)) return true;
+    }
+    return false;
+}
+
+static bool
+replace_debug(pp_context_t *ctx, parse_visit_t *visit, parse_tree_t *node)
+{
+    if (builtin_argument_count(ctx, node) != 2)
+        return debug_error(ctx, node, CORE_STRING_STATIC("debug(topic, message) requires two positional arguments"));
+    parse_tree_t *args = parse_tree_find_direct_child_by_nt_name(ctx->grammar, node, CORE_STRING_STATIC("call-args"));
+    size_t first = 0, second = 1;
+    parse_tree_t *channel = debug_argument(ctx, args, &first);
+    parse_tree_t *message = debug_argument(ctx, args, &second);
+    pp_value_t topic;
+    if (!channel || !message || !validate_expr_forms(ctx, channel) || !eval_expr(ctx, channel, &topic)) return false;
+    if (topic.kind != PP_STRING)
+        return debug_error(ctx, channel, CORE_STRING_STATIC("the debug topic must be a preprocessor string"));
+    bool enabled;
+    if (!debug_selected(ctx, node, topic.as.string, &enabled)) return false;
+    if (visit->node != node) {
+        if (!enabled) visit->remove = true;
+        return true;
+    }
+    core_string_t quoted_topic = format_string_literal(topic.as.string);
+    core_string_t quoted_format = format_string_literal(debug_format(ctx));
+    core_buffer_t source = {0};
+    if (enabled) core_buffer_printf(&source, "__debug_emit(%.*s, nil, %.*s)\n",
+        (int)quoted_topic.u8_bytes, quoted_topic.data, (int)quoted_format.u8_bytes, quoted_format.data);
+    else core_buffer_puts(&source, "__debug_emit(nil, nil, nil)\n");
+    parse_tree_t *tree = n00bb_wrap_parse_tree(ctx->grammar, core_buffer_string(&source));
+    parse_tree_t *call = debug_call(ctx, tree);
+    parse_tree_t *replacement = call ? parse_tree_clone(call) : nullptr;
+    parse_tree_free(tree);
+    core_buffer_release(&source);
+    core_free(quoted_topic.data);
+    core_free(quoted_format.data);
+    if (!replacement) { pp_internal(ctx, node, "could not rewrite debug expression"); return false; }
+    if (!enabled) {
+        size_t index = 0;
+        parse_tree_t *nil = debug_argument(ctx, replacement, &index);
+        while (nil && !is_name(ctx->grammar, nil, "postfix-expr") && core_tree_num_children(nil) == 1)
+            nil = core_tree_child(nil, 0);
+        parse_tree_t *erased = nil ? parse_tree_clone(nil) : nullptr;
+        parse_tree_free(replacement);
+        replacement = erased;
+    }
+    parse_token_info_t *site = parse_tree_find_first_terminal(node);
+    if (replacement && site) anchor_synthetic_tokens(replacement, site, site);
+    if (replacement && enabled) {
+        parse_tree_t *copied = parse_tree_clone(message);
+        size_t index = 1;
+        if (!copied || !debug_replace_message(ctx, replacement, &index, copied)) {
+            parse_tree_free(copied); parse_tree_free(replacement); replacement = nullptr;
+        }
+    }
+    if (!replacement) { pp_internal(ctx, node, "could not preserve debug message"); return false; }
+    visit->replace = replacement;
+    visit->revisit_replacement = true;
+    return true;
+}
+
 static parse_visit_outcome_t
 preprocess_prepare(parse_visit_t *visit)
 {
@@ -2703,6 +2869,20 @@ preprocess_prepare(parse_visit_t *visit)
         || is_name(ctx->grammar, node, "value-body")
         || is_name(ctx->grammar, node, "try-body");
     frame->binding_mark = ctx->bindings.len;
+
+    if (is_name(ctx->grammar, node, "expression-stmt")) {
+        parse_tree_t *call = parse_tree_find_direct_child_by_nt_name(ctx->grammar, node, CORE_STRING_STATIC("expression"));
+        while (call && !core_tree_is_leaf(call) && core_tree_num_children(call) == 1)
+            call = core_tree_child(call, 0);
+        if (call && is_name(ctx->grammar, call, "postfix-expr")
+            && core_string_eq(builtin_name(ctx, call), CORE_STRING_STATIC("debug"))) {
+            if (!replace_debug(ctx, visit, call)) return PARSE_VISIT_ERROR;
+            if (visit->remove) return PARSE_VISIT_CONTINUE;
+        }
+    }
+    if (is_name(ctx->grammar, node, "postfix-expr")
+        && core_string_eq(builtin_name(ctx, node), CORE_STRING_STATIC("debug")))
+        return replace_debug(ctx, visit, node) ? PARSE_VISIT_CONTINUE : PARSE_VISIT_ERROR;
 
     if (is_name(ctx->grammar, node, "func-def")
         && !register_litmod_declaration(ctx, node)) return PARSE_VISIT_ERROR;
@@ -3816,6 +3996,14 @@ process_module(pp_context_t *ctx, core_translation_unit_t *unit,
         ctx->failed = true;
         break;
     }
+    if (!ctx->failed && ctx->options && ctx->options->load_implicit_import
+        && n00bb_wrap_uses_storage(ctx->grammar, tree)
+        && !ctx->options->load_implicit_import(ctx->options->import_context,
+            ctx->grammar, unit, CORE_STRING_STATIC("sys.storage"))) {
+        if (!core_diagnostics_failed(core_translation_unit_diagnostics(unit)))
+            pp_internal(ctx, tree, "could not load storage operation support");
+        ctx->failed = true;
+    }
     core_list_t(pp_deferred_stmt_t) imports =
         core_list_new(pp_deferred_stmt_t);
     core_list_t(pp_deferred_stmt_t) deferred =
@@ -3905,7 +4093,11 @@ n00bb_preprocessor_run(n00bb_preprocessor_t *preprocessor,
         ctx->utc_time = *utc;
         ctx->time_initialized = true;
     }
-    return process_module(ctx, unit, tree);
+    core_translation_unit_t *previous_unit = ctx->unit;
+    ctx->unit = unit;
+    bool valid_debug = debug_validate(ctx, nullptr);
+    ctx->unit = previous_unit;
+    return valid_debug && process_module(ctx, unit, tree);
 }
 
 n00bb_preprocessor_t *

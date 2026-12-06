@@ -41,6 +41,7 @@ size_t function_interface_parameter_count(parse_sym_entry_t *symbol);
 bool function_interface_parameter_named(parse_sym_entry_t *symbol,
                                         core_string_t target, size_t *index);
 bool n00bb_call_operator_node(parse_grammar_t *grammar, parse_tree_t *node);
+bool n00bb_wrapper_named_target(struct n00bb_link_analysis_t *, core_translation_unit_t *, parse_tree_t *, ir_func_t *, bool *);
 bool n00bb_classify_calls(parse_grammar_t *grammar,
                          core_translation_unit_t *const *units, size_t count);
 bool call_receiver_is_module(parse_grammar_t *grammar,
@@ -379,6 +380,7 @@ typedef struct n00bb_link_analysis_t {
     core_dict_t escaped_globals;
     bool escaped_ready;
     core_list_t(n00bb_specialization_t) specializations;
+    core_list_t(n00bb_specialization_t) wrapper_adapters;
     core_list_t(n00bb_effect_check_t) effect_checks;
     core_list_t(n00bb_trait_bound_t) trait_bounds;
     core_dict_t bounded_targets;
@@ -401,6 +403,7 @@ typedef struct n00bb_link_analysis_t {
     core_list_t(n00bb_nominal_hit_t) nominal_hits;
     bool nominal_symbols_ready;
     ir_summary_hooks_t summary_hooks;
+    core_dict_t comptime_pruning;
     ir_summaries_t *summaries;
     ir_summaries_t *library_summaries;
     bool program_layer;
@@ -427,6 +430,8 @@ typedef struct n00bb_link_analysis_t {
     core_string_t effects_of;
     bool effects_json;
     bool effects_explain;
+    bool wrappers_explain;
+    bool has_wrappers;
     core_string_t effects_query;
     core_string_t effects_in;
     core_string_t effects_not_in;
@@ -450,6 +455,8 @@ typedef struct n00bb_link_analysis_t {
 } n00bb_link_analysis_t;
 
 void n00bb_trait_targets_free(n00bb_link_analysis_t *analysis);
+bool n00bb_weave_function_wrappers(n00bb_link_analysis_t *analysis);
+bool n00bb_specialize_wrapper_helpers(n00bb_link_analysis_t *analysis, ir_func_t *root);
 core_list_t(n00bb_ir_func_ptr_t) n00bb_program_functions(
     const n00bb_link_analysis_t *analysis);
 
@@ -477,6 +484,10 @@ parse_sym_entry_t *n00bb_nominal_symbol(n00bb_link_analysis_t *analysis,
 parse_scope_t *record_scope_for_type(n00bb_link_analysis_t *analysis,
                                      th_type *type,
                                      core_translation_unit_t **owner_out);
+bool resolve_unit_type_member_references(core_link_unit_t *link,
+                                         n00bb_link_analysis_t *analysis,
+                                         core_translation_unit_t *unit,
+                                         size_t first);
 bool resolve_type_member_references(core_link_unit_t *link,
                                     n00bb_link_analysis_t *analysis);
 bool bind_field_member_uses(n00bb_link_analysis_t *analysis);
@@ -550,3 +561,5 @@ bool n00bb_explain_hidden_name(core_diagnostics_t *diagnostics,
     bool type_reference);
 th_env *n00bb_compose_environments(const th_env *const *inputs, size_t count,
     th_ctx *types, core_translation_unit_t *unit);
+
+core_translation_unit_t *n00bb_unit_for_function(n00bb_link_analysis_t *analysis, const ir_func_t *function);

@@ -1,0 +1,6 @@
+import sys.invariants
+object Item {}
+func invariant(view self: Item) -> bool { raw_debug("impure"); return true }
+func get(view self: Item) -> uint { return 1 }
+let item = new[sys.invariants.Invariant[Item]]()
+require item.get() == 1

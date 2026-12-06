@@ -1,0 +1,6 @@
+record State { value: uint }
+const events: State = (value = 0)
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Count { wrap func get { events.value += 1; return next() } }
+require new[Count[Item]]().get() == 0

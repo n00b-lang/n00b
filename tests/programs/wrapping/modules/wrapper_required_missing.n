@@ -1,0 +1,2 @@
+import wrapper_provider
+let x = new[wrapper_provider.Imported[wrapper_provider.Item]]()

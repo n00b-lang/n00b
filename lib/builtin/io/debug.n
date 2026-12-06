@@ -2,6 +2,53 @@ import string.core
 
 const stderr_fd: i32 = 2
 
-func raw_debug(s: string) -> nil {
-    string.core.__fd_write(stderr_fd, s)
+private func write_range(fd: i32, s: string, start: uint, end: uint) -> bool {
+    var base = string.core.text(s)
+    let bytes = string.core.__text_bytes(ref base)
+    var at = start
+    while at < end {
+        let wrote = __debug_fd_write(fd, __gc_byte_offset(bytes, cast[int] at), cast[u64](end - at))
+        if wrote <= 0 { return false }
+        at += cast[uint] wrote
+    }
+    return true
 }
+
+func raw_debug(s: string, fd: i32 = stderr_fd) -> nil {
+    _ = write_range(fd, s, 0, string.core.byte_len(s))
+}
+
+private func matches(format: string, at: uint, token: string) -> bool {
+    let size = string.core.byte_len(token)
+    if size > string.core.byte_len(format) - at { return false }
+    var index: uint = 0
+    while index < size {
+        if string.core.byte_at(format, at + index) != string.core.byte_at(token, index) { return false }
+        index += 1
+    }
+    return true
+}
+
+func __debug_emit(topic: string, message: string, format: string) -> nil {
+    let size = string.core.byte_len(format)
+    var start: uint = 0
+    var at: uint = 0
+    while at < size {
+        let topic_token = matches(format, at, "%{topic}")
+        let message_token = !topic_token and matches(format, at, "%{message}")
+        if topic_token or message_token {
+            if !write_range(stderr_fd, format, start, at) { return }
+            if topic_token {
+                if !write_range(stderr_fd, topic, 0, string.core.byte_len(topic)) { return }
+                at += 8
+            } else {
+                if !write_range(stderr_fd, message, 0, string.core.byte_len(message)) { return }
+                at += 10
+            }
+            start = at
+        } else { at += 1 }
+    }
+    _ = write_range(stderr_fd, format, start, size)
+}
+
+effect debug { from: raw_debug, __debug_emit }

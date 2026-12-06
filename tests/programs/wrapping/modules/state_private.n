@@ -1,0 +1,4 @@
+import state_provider
+object Item { value: uint }
+let x = new[state_provider.Layer[Item]]()
+let bypass = x.extra

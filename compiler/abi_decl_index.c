@@ -5,6 +5,7 @@
 #include "lib/alloc.h"
 #include "lib/indexed_table.h"
 #include "lib/list.h"
+#include "signature_typevars.h"
 
 typedef parse_scope_t *abi_scope_ptr_t;
 core_list_decl(abi_scope_ptr_t);
@@ -114,7 +115,9 @@ n00bb_abi_decl_index_new(const parse_symtab_t *symbols)
                 if (core_indexed_table_intern(index->symbols, symbol,
                                               symbol, nullptr)) continue;
             }
-            parse_scope_t *body = symbol->kind == PARSE_SYM_FUNCTION
+            parse_scope_t *body = (symbol->kind == PARSE_SYM_FUNCTION
+                || (symbol->kind == PARSE_SYM_TYPEDEF
+                    && parse_sym_binding(symbol, N00BB_SIGNATURE_TYPEVARS_KEY)))
                 && symbol->decl_node
                 ? parse_tree_scope(symbol->decl_node) : nullptr;
             if (symbol->scope != scope || !add_scope_chain(index, scope)

@@ -1,0 +1,5 @@
+object Item {}
+wrapper Invalid {
+    wrap required call storage.release as c { if c.allocation.payload_bytes() == 0 { next() } }
+}
+let value = new[Invalid[Item]]()

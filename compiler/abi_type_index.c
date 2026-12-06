@@ -353,7 +353,7 @@ add_dispatched_traits(n00bb_abi_type_index_t *index, ir_module_t *module)
     bool valid = true;
     for (size_t f = 0; valid && f < ir_func_count(module); f++) {
         ir_func_t *function = ir_func_at(module, f);
-        if (!function || !th_is_closed(types, function->type)) continue;
+        if (!function) continue;
         for (uint32_t b = 0; valid && b < function->n_blocks; b++)
             for (uint32_t i = 0; valid && i < function->blocks[b]->n_instrs;
                  i++) {

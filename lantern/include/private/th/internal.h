@@ -197,6 +197,8 @@ struct th_ctx {
   core_dict_t *open_type_records;
   core_dict_t *generic_type_heads;
   const th_env *environment;
+  th_trait_deriver_fn trait_deriver;
+  void *trait_deriver_state;
   core_string_t module;
   core_string_t package;
   core_dict_t *implements_memo;

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "compiler_cache.h"
+#include "compiler_wrap.h"
 #include "compiler_link.h"
 #include "diagnostics.h"
 #include "signature_typevars.h"
@@ -653,6 +654,19 @@ register_unit_environment(parse_grammar_t *grammar, th_env *environment,
                 ok = register_typevar_order(state->types, environment,
                     symbol, shape, TH_ENV_METADATA_TYPE, core_buffer_string(&qualified),
                     CORE_STRING_STATIC("n00b.type-typevars"));
+            const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(symbol);
+            if (ok && wrapper)
+                ok = wrapper->source.u8_bytes && th_env_register_metadata(environment,
+                    TH_ENV_METADATA_TYPE, core_buffer_string(&qualified),
+                    CORE_STRING_STATIC("n00b.wrapper-declaration"), N00BB_WRAP_METADATA_VERSION,
+                    wrapper->source.data, wrapper->source.u8_bytes);
+            core_buffer_t field_requirements = {0};
+            if (ok && wrapper && (wrapper->requirement_count || wrapper->constraints))
+                ok = n00bb_wrap_fields_metadata(unit, symbol, &field_requirements)
+                    && th_env_register_metadata(environment, TH_ENV_METADATA_TYPE,
+                        core_buffer_string(&qualified), CORE_STRING_STATIC("n00b.wrapper-requirements"),
+                        N00BB_WRAP_METADATA_VERSION, field_requirements.data, field_requirements.byte_len);
+            core_buffer_release(&field_requirements);
             n00bb_record_layout_request_t *layout = parse_sym_binding(symbol,
                 CORE_STRING_STATIC("n00bb.record-layout-request"));
             uint32_t alignment = 0;
@@ -1160,28 +1174,21 @@ register_library_ir(n00bb_link_analysis_t *analysis, core_string_t owner)
 {
     th_env *environment = analysis ? analysis->interface_environment : nullptr;
     if (!environment || !owner.u8_bytes) return false;
-    ir_module_t **modules = core_alloc_array(ir_module_t *,
-        analysis->units.len + 1);
-    size_t count = 0;
-    for (size_t u = 0; modules && u < analysis->units.len; u++) {
+    bool ok = true;
+    for (size_t u = 0; ok && u < analysis->units.len; u++) {
         core_translation_unit_t *unit = analysis->units.data[u];
         n00bb_tu_state_t *state = tu_state(unit);
-        if (state && !state->interface_module && state->ir_module
-            && !toolchain_unit(unit))
-            modules[count++] = state->ir_module;
+        if (!state || state->interface_module || !state->ir_module || toolchain_unit(unit)) continue;
+        ir_module_t *module = state->ir_module;
+        core_buffer_t archive = {0};
+        core_buffer_t references = {0};
+        ok = n00bb_save_template_modules(analysis, &module, 1, &archive, &references, nullptr)
+            && th_env_register_metadata(environment, TH_ENV_METADATA_ENVIRONMENT,
+                unit->module.identifier, CORE_STRING_STATIC(N00BB_LIBRARY_IR_KEY),
+                2, archive.data, archive.byte_len);
+        core_buffer_release(&archive);
+        core_buffer_release(&references);
     }
-    core_buffer_t archive = {0};
-    core_buffer_t references = {0};
-    bool ok = modules && (!count || (ir_modules_save_references(modules,
-                                         count, &archive, &references,
-                                         nullptr)
-        && th_env_register_metadata(environment,
-               TH_ENV_METADATA_ENVIRONMENT, owner,
-               CORE_STRING_STATIC(N00BB_LIBRARY_IR_KEY), 1, archive.data,
-               archive.byte_len)));
-    core_buffer_release(&archive);
-    core_buffer_release(&references);
-    core_free(modules);
     return ok;
 }
 
@@ -1290,7 +1297,7 @@ library_ir_archive(const th_env *environment, size_t *size)
             || metadata.owner_kind != TH_ENV_METADATA_ENVIRONMENT
             || !core_string_eq(metadata.key,
                                CORE_STRING_STATIC(N00BB_LIBRARY_IR_KEY))
-            || metadata.version != 1) continue;
+            || (metadata.version != 1 && metadata.version != 2)) continue;
         *size = metadata.size;
         return metadata.data;
     }
@@ -1308,24 +1315,33 @@ bool
 load_library_ir(n00bb_link_analysis_t *analysis, ir_module_lookup_fn lookup)
 {
     if (!analysis || analysis->library_ir) return true;
+    size_t input_capacity = 1;
+    for (size_t e = 0; e < analysis->linked_interface_count; e++)
+        input_capacity += th_env_metadata_count(analysis->linked_interfaces[e]);
+    ir_archive_input_t *inputs = core_alloc_array(ir_archive_input_t, input_capacity);
+    size_t input_count = 0;
+    for (size_t e = 0; inputs && e < analysis->linked_interface_count; e++) {
+        const th_env *environment = analysis->linked_interfaces[e];
+        for (size_t m = 0; m < th_env_metadata_count(environment); m++) {
+            th_env_metadata_view_t metadata = {0};
+            if (!th_env_metadata_at(environment, m, &metadata)
+                || metadata.owner_kind != TH_ENV_METADATA_ENVIRONMENT
+                || !core_string_eq(metadata.key, CORE_STRING_STATIC(N00BB_LIBRARY_IR_KEY))
+                || (metadata.version != 1 && metadata.version != 2)) continue;
+            core_translation_unit_t *unit = n00bb_unit_named(analysis, metadata.owner_name);
+            if (metadata.version == 2 && (!unit || library_unit(unit))) continue;
+            inputs[input_count++] = (ir_archive_input_t){.data = metadata.data, .length = metadata.size};
+        }
+    }
     size_t capacity = analysis->units.len + 1;
     ir_module_t **modules = core_alloc_array(ir_module_t *, capacity);
-    if (!modules) return false;
     const ir_profile_t *profiles[] = {n00bb_type_profile()};
-    size_t total = 0;
-    bool ok = true;
-    for (size_t e = 0; ok && e < analysis->linked_interface_count; e++) {
-        size_t size = 0;
-        const uint8_t *data = library_ir_archive(
-            analysis->linked_interfaces[e], &size);
-        size_t loaded = 0;
-        if (data) ok = ir_modules_load(analysis->ir_context, data, size,
-            profiles, 1, lookup, analysis, modules + total,
-            capacity - total, &loaded);
-        total += loaded;
-    }
+    size_t loaded = 0;
+    bool ok = inputs && modules && ir_archives_load(analysis->ir_context,
+        inputs, input_count, profiles, 1, lookup, analysis, modules, capacity, &loaded);
+    core_free(inputs);
     analysis->library_ir = modules;
-    analysis->library_ir_count = total;
+    analysis->library_ir_count = loaded;
     return ok;
 }
 

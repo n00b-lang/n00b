@@ -1,0 +1,10 @@
+var calls: uint = 0
+func initial() -> uint { calls += 1; return 7 }
+object Item { count: uint }
+func get(view self: Item, amount: uint = initial()) -> uint { return self.count + amount }
+wrapper Tag {}
+let x = new[Tag[Item]]()
+require x.get() == 7
+require calls == 1
+require x.get(amount = 3) == 3
+require calls == 1

@@ -1,0 +1,125 @@
+import sys.pool
+import sys.storage
+import sys.locks
+import sys.gc.alloc
+import sys.gc.collect
+object Item { data: Array[uint] }
+object Probe { calls: uint }
+func __init(self: Item, count: uint) {
+    self.data = new[Array[uint]](count)
+    let scratch = new[Array[byte]](2)
+    require scratch.len() == 2
+}
+func size(self: Item) -> uint { return self.data.len() }
+func get(self: Item, index: uint) -> uint { return self.data[index] }
+wrapper Routed {
+    config(pool: sys.pool.Handle, probe: Probe)
+    wrap func size {
+        return next()
+    }
+    wrap required call storage.allocate as c {
+        config.probe.calls += 1
+        return config.pool.allocate(c.request)
+    }
+}
+
+private var source_seed: uint = 7
+private var observations: uint = 0
+func make_storage(seed: 'T, count: uint) -> Array['T] {
+    let scratch = new[Array[byte]](2)
+    scratch[0] = cast[byte](__volatile_load(ref source_seed))
+    observations += cast[uint] scratch[0]
+    if count == 0 { return new[Array['T]](0) }
+    let data = new[Array['T]](count)
+    data[0] = seed
+    return data
+}
+func forward_storage(seed: 'T, count: uint) -> Array['T] {
+    let data = make_storage(seed, count)
+    return data
+}
+func relay_storage(consume storage: Array['T]) -> Array['T] { return storage }
+object Helper_Item { data: Array[uint] }
+func __init(self: Helper_Item, count: uint) {
+    let data = make_storage(cast[uint] 0, count)
+    data[0] = __volatile_load(ref source_seed)
+    let copied = data
+    self.data = copied
+    data[0] += 1
+}
+func size(self: Helper_Item) -> uint { return self.data.len() }
+func get(self: Helper_Item, index: uint) -> uint { return self.data[index] }
+object Generic_Item { data: Array['T] }
+func __init(self: Generic_Item['T], seed: 'T, count: uint) {
+    self.data = relay_storage(forward_storage(seed, count))
+}
+func size(self: Generic_Item['T]) -> uint { return self.data.len() }
+func get(self: Generic_Item['T], index: uint) -> 'T { return self.data[index] }
+func make_helper(seed: 'T, count: uint, pool: sys.pool.Handle, probe: Probe) -> Routed[Generic_Item['T]] {
+    return new[Routed[Generic_Item['T]]](seed, count) with wrappers((pool = pool, probe = probe))
+}
+
+func collect_backing() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+}
+
+object Transfer_Item { original: Array[uint]; copied: Array[uint] }
+func __init(self: Transfer_Item) {
+    self.original = new[Array[uint]](2)
+    self.copied = new[Array[uint]](1)
+    self.original[0] = 17
+}
+func replace(self: Transfer_Item) {
+    self.copied = self.original
+    self.original[0] = 29
+    require self.copied.len() == 2 and self.copied[0] == 17
+}
+func copied_value(self: Transfer_Item) -> uint { return self.copied[0] }
+
+func exercise() -> uint {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    let value = new[Routed[Item]](3) with wrappers((pool = pool, probe = probe))
+    require value.size() == 3 and value.get(2) == 0
+    require probe.calls == 4 and !pool.reset()
+    let ordinary = new[Item](4)
+    require ordinary.size() == 4 and probe.calls == 4
+    let other_pool = new[sys.pool.Handle]()
+    let other_probe = new[Probe]()
+    let composed = new[sys.locks.Lock[Routed[Item]]](5) with wrappers((), (pool = other_pool, probe = other_probe))
+    require composed.size() == 5 and composed.get(4) == 0
+    require other_probe.calls == 4 and !other_pool.reset()
+    require probe.calls == 4
+    observations = 0
+    let helper_pool = new[sys.pool.Handle]()
+    let helper_probe = new[Probe]()
+    let helper = new[Routed[Helper_Item]](3) with wrappers((pool = helper_pool, probe = helper_probe))
+    require helper.size() == 3 and helper_probe.calls >= 1
+    let generic_pool = new[sys.pool.Handle]()
+    let generic = make_helper(cast[uint] 17, 4, generic_pool, helper_probe)
+    require generic.size() == 4 and generic.get(0) == 17
+    let strings_pool = new[sys.pool.Handle]()
+    let strings = make_helper("backing", 2, strings_pool, helper_probe)
+    require strings.size() == 2 and strings.get(0) == "backing"
+    let empty_pool = new[sys.pool.Handle]()
+    let empty = make_helper(cast[uint] 0, 0, empty_pool, helper_probe)
+    require empty.size() == 0
+    require helper_probe.calls >= 4 and observations == 28
+    collect_backing()
+    require helper.get(0) == 7 and !helper_pool.reset()
+    require generic.get(0) == 17 and !generic_pool.reset()
+    require strings.get(0) == "backing" and !strings_pool.reset()
+    require empty.size() == 0 and !empty_pool.reset()
+    let transfer_pool = new[sys.pool.Handle]()
+    let transfer_probe = new[Probe]()
+    let transfer = new[Routed[Transfer_Item]]() with wrappers((pool = transfer_pool, probe = transfer_probe))
+    require transfer_probe.calls == 4
+    transfer.replace()
+    require transfer_probe.calls == 5
+    collect_backing()
+    require transfer.copied_value() == 17 and !transfer_pool.reset()
+    return probe.calls + other_probe.calls
+}

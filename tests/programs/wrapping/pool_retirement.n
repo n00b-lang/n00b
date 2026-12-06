@@ -1,0 +1,30 @@
+import sys.pool
+
+func run() {
+    let before = sys.pool.domain_count()
+    let retired = sys.pool.retired_domain_count()
+    let domain = sys.pool.create_domain()
+    require domain != nil
+    let small = sys.pool.allocate_in(domain, 25)
+    let large = sys.pool.allocate_in(domain, 9000)
+    require small != nil and large != nil
+    small.__value = 37
+    large.__value = 91
+    require sys.pool.domain_count() == before + 1
+    sys.pool.retire_domain(domain)
+    require sys.pool.retired_domain_count() == retired + 1
+    require sys.pool.allocate_in(domain, 8) == nil
+    require sys.pool.resize(small, 9000) == nil
+    require small.__value == 37 and large.__value == 91
+    sys.pool.release(small)
+    require sys.pool.domain_count() == before + 1
+    require large.__value == 91
+    sys.pool.release(large)
+    require sys.pool.domain_count() == before
+    require sys.pool.retired_domain_count() == retired
+    let empty = sys.pool.create_domain()
+    require empty != nil
+    sys.pool.retire_domain(empty)
+    require sys.pool.domain_count() == before
+}
+run()

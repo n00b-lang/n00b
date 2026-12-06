@@ -1,0 +1,18 @@
+import internal.storage_types
+package sys.storage {
+    export internal.storage_types.Request
+    export internal.storage_types.Block
+    export internal.storage_types.Allocation
+    export internal.storage_types.release
+    export internal.storage_types.object_request
+    export internal.storage_types.array_request
+    export internal.storage_types.payload_bytes
+    export internal.storage_types.storage_bytes
+    export internal.storage_types.alignment
+    export internal.storage_types.domain
+    export internal.storage_types.site
+    export internal.storage_types.unsafe_block
+    export internal.storage_types.allocate
+    export internal.storage_types.commit
+    export internal.storage_types.discard
+}

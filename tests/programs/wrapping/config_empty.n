@@ -1,0 +1,3 @@
+object Item { value: uint }
+wrapper Empty { config() }
+var x = new[Empty[Item]]() with wrappers(())

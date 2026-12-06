@@ -1,5 +1,6 @@
 #include "compiler_effects.h"
 #include "cached_body.h"
+#include "compiler_axioms.h"
 
 #include "ir/sites.h"
 #include "lib/dict.h"
@@ -113,6 +114,7 @@ static const core_string_t query_words[] = {
     [N00BB_QUERY_MAY_WRITE]      = CORE_STRING_STATIC("may_write"),
     [N00BB_QUERY_MAY_LEND]       = CORE_STRING_STATIC("may_lend"),
     [N00BB_QUERY_MAY_CARRY]      = CORE_STRING_STATIC("may_carry"),
+    [N00BB_QUERY_PERFORMS]       = CORE_STRING_STATIC("performs"),
 };
 
 n00bb_query_t
@@ -134,7 +136,8 @@ n00bb_query_about_effect(n00bb_query_t query)
 {
     return query == N00BB_QUERY_MAY_EFFECT
         || query == N00BB_QUERY_FORBIDS_EFFECT
-        || query == N00BB_QUERY_HAS_EFFECT;
+        || query == N00BB_QUERY_HAS_EFFECT
+        || query == N00BB_QUERY_PERFORMS;
 }
 
 int64_t
@@ -189,7 +192,8 @@ must_step(void *context, const ir_instr_t *in, ir_path_outcome_t outcome)
     must_t *must = context;
     bool call = in->op == IR_OP_CALL || in->op == IR_OP_CALLBACK_INVOKE;
     if (!call) {
-        bool allocates = in->op == IR_OP_ALLOC || in->op == IR_OP_ARRAY_NEW;
+        bool allocates = in->op == IR_OP_ALLOC || in->op == IR_OP_ALLOC_USING
+            || in->op == IR_OP_ARRAY_NEW || in->op == IR_OP_ARRAY_NEW_USING || in->op == IR_OP_ARRAY_COPY_USING;
         return allocates && (must->bits & IR_SUMMARY_MAY_ALLOCATE)
             ? IR_PATH_PASSED : IR_PATH_UNPASSED;
     }
@@ -298,6 +302,19 @@ n00bb_query_answer(ir_summaries_t *summaries, ir_func_t *subject,
                    n00bb_query_t query, core_string_t name,
                    const n00bb_user_effect_t *user)
 {
+    if (query == N00BB_QUERY_PERFORMS) {
+        if (user && n00bb_function_listed(&user->sources, subject)) return true;
+        subject = n00bb_cached_body(subject);
+        const n00bb_effect_name_t *effect = n00bb_effect_named(name);
+        const n00bb_axiom_t *axiom = subject ? n00bb_axiom_of_function(subject) : nullptr;
+        uint32_t flags = axiom ? axiom->effects : 0;
+        if (axiom && (flags & N00BB_AXIOM_ENTRY_FLAGS)) {
+            flags &= IR_SUMMARY_ALLOCATES_DIRECT | IR_SUMMARY_STARTS_THREADS | IR_SUMMARY_SYNCS;
+            if (flags & IR_SUMMARY_ALLOCATES_DIRECT) flags |= IR_SUMMARY_MAY_ALLOCATE;
+        }
+        if (!axiom && subject) (void)n00bb_axiom_foreign_native(subject, &flags);
+        return effect && (effect->bits & flags) != 0;
+    }
     ir_summary_t *summary = subject ? ir_summary_for(summaries, subject)
                                     : nullptr;
     if (!summary) return query != N00BB_QUERY_NONE
@@ -333,6 +350,7 @@ n00bb_query_answer(ir_summaries_t *summaries, ir_func_t *subject,
         return (role & N00BB_ROLE_WRITES) != 0;
     case N00BB_QUERY_MAY_LEND:
         return (role & N00BB_ROLE_LENDS) != 0;
+    case N00BB_QUERY_PERFORMS:
     case N00BB_QUERY_MAY_CARRY:
     case N00BB_QUERY_NONE:
         break;

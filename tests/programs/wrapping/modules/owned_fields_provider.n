@@ -1,0 +1,17 @@
+record Storage {
+    owned: uint
+    values: Array[uint]
+}
+object Holder {
+    private storage: Storage
+}
+func __init(self: Holder, values: Array[uint]) {
+    self.storage = (owned = 1, values = values)
+}
+func set(self: Holder, index: uint, value: uint) {
+    self.storage.values[index] = value
+}
+func get(self: Holder, index: uint) -> uint {
+    require self.storage.owned == 1
+    return self.storage.values[index]
+}

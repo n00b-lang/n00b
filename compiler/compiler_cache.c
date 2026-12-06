@@ -31,7 +31,7 @@
 #include "th/environment.h"
 
 #define CACHE_MAGIC   UINT32_C(0x4f42304e)
-#define CACHE_VERSION UINT32_C(5)
+#define CACHE_VERSION UINT32_C(11)
 
 core_list_decl(size_t);
 
@@ -306,6 +306,7 @@ interface_bytes(n00bb_link_analysis_t *analysis,
 }
 
 static core_buffer_t native_roots;
+static core_buffer_t debug_configuration;
 
 static void
 append_flags(core_buffer_t *out, parse_cmdr_result_t *args)
@@ -326,6 +327,14 @@ append_flags(core_buffer_t *out, parse_cmdr_result_t *args)
     };
     for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); i++)
         core_put_u32(out, parse_cmdr_flag_present(args, flags[i]));
+    debug_configuration.byte_len = 0;
+    const core_string_t debug_flags[] = {CORE_STRING_STATIC("--debug"), CORE_STRING_STATIC("--debug-format")};
+    for (size_t f = 0; f < sizeof(debug_flags) / sizeof(*debug_flags); f++) {
+        int32_t count = parse_cmdr_flag_value_count(args, debug_flags[f]);
+        core_put_u32(&debug_configuration, count);
+        for (int32_t i = 0; i < count; i++)
+            core_put_text(&debug_configuration, parse_cmdr_flag_str_at(args, debug_flags[f], i));
+    }
     core_string_t flag = CORE_STRING_STATIC("--native-root");
     native_roots.byte_len = 0;
     for (int32_t i = 0; i < parse_cmdr_flag_value_count(args, flag); i++) {
@@ -362,6 +371,25 @@ generated_source_bytes(core_string_t owner_path, core_string_t inputs,
     }
 }
 
+static bool
+source_uses_debug(core_string_t source)
+{
+    for (size_t i = 0; i + 5 <= source.u8_bytes; i++) {
+        if (memcmp(source.data + i, "debug", 5)) continue;
+        unsigned char before = i ? (unsigned char)source.data[i - 1] : 0;
+        unsigned char after = i + 5 < source.u8_bytes ? (unsigned char)source.data[i + 5] : 0;
+        if (before == '.' || before == '_' || (before >= 'a' && before <= 'z')
+            || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9')
+            || after == '_' || (after >= 'a' && after <= 'z')
+            || (after >= 'A' && after <= 'Z') || (after >= '0' && after <= '9')) continue;
+        size_t next = i + 5;
+        while (next < source.u8_bytes && (source.data[next] == ' ' || source.data[next] == '\t'
+            || source.data[next] == '\n' || source.data[next] == '\r')) next++;
+        if (next == source.u8_bytes || source.data[next] != '{') return true;
+    }
+    return false;
+}
+
 static void
 freshness_member(core_buffer_t *input, const void *name, size_t name_bytes,
                  const void *source, size_t source_bytes)
@@ -375,6 +403,8 @@ freshness_member(core_buffer_t *input, const void *name, size_t name_bytes,
         core_string_t value = n00bb_setting_at(defines, i);
         core_put_bytes(input, value.data, value.u8_bytes);
     }
+    if (source_uses_debug(core_string_borrow(source, source_bytes)))
+        core_put_bytes(input, debug_configuration.data, debug_configuration.byte_len);
     core_string_t roots = core_buffer_string(&native_roots);
     for (size_t at = 0; at < roots.u8_bytes;) {
         core_string_t root = core_string_slice(roots, at,
@@ -613,6 +643,94 @@ typedef struct {
     th_type_writer_t *types;
 } cache_snapshot_t;
 core_list_decl(cache_snapshot_t);
+
+typedef ir_value_t *snapshot_value_t;
+core_list_decl(snapshot_value_t);
+typedef struct { ir_value_t *value; ir_func_t *owner; } snapshot_reference_t;
+core_list_decl(snapshot_reference_t);
+
+static void
+snapshot_annotation_values(ir_annots_t *annots, core_list_t(snapshot_value_t) *values)
+{
+    for (uint32_t a = 0; a < ir_annot_count(annots); a++) {
+        ir_annot_t *annot = ir_annot_at(annots, a);
+        if (annot->kind == IR_ANNOT_VALUE && annot->v) core_list_push(*values, annot->v);
+    }
+}
+
+static void
+snapshot_template_references(n00bb_link_analysis_t *analysis, ir_module_t **modules,
+                              size_t count, core_list_t(snapshot_reference_t) *saved)
+{
+    if (!analysis->specializations.len) return;
+    core_dict_t sources, seen;
+    core_dict_init(&sources, nullptr, nullptr);
+    core_dict_init(&seen, nullptr, nullptr);
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        const n00bb_specialization_t *item = &analysis->specializations.data[i];
+        if (item->instance != item->generic) core_dict_put(&sources, item->instance, item->generic);
+    }
+    core_list_t(snapshot_value_t) pending = core_list_new(snapshot_value_t);
+    for (size_t m = 0; m < count; m++) {
+        snapshot_annotation_values(ir_module_annots(modules[m]), &pending);
+        for (size_t g = 0; g < ir_global_count(modules[m]); g++)
+            snapshot_annotation_values(&ir_global_at(modules[m], g)->annots, &pending);
+        for (size_t f = 0; f < ir_func_count(modules[m]); f++) {
+            ir_func_t *function = ir_func_at(modules[m], f);
+            snapshot_annotation_values(&function->annots, &pending);
+            for (uint32_t p = 0; p < function->n_params; p++) core_list_push(pending, function->params[p]);
+            for (uint32_t l = 0; l < function->n_locals; l++)
+                snapshot_annotation_values(&function->locals[l]->annots, &pending);
+            for (uint32_t b = 0; b < function->n_blocks; b++) {
+                ir_block_t *block = function->blocks[b];
+                snapshot_annotation_values(&block->annots, &pending);
+                for (uint32_t i = 0; i < block->n_instrs; i++) {
+                    ir_instr_t *instruction = block->instrs[i];
+                    snapshot_annotation_values(&instruction->annots, &pending);
+                    if (instruction->dest) core_list_push(pending, instruction->dest);
+                    for (uint32_t o = 0; o < instruction->n_operands; o++) {
+                        const ir_value_t *value = ir_operand_referenced_value(&instruction->operands[o]);
+                        if (value) core_list_push(pending, (ir_value_t *)value);
+                    }
+                }
+            }
+        }
+    }
+    while (pending.len) {
+        ir_value_t *value = pending.data[--pending.len];
+        if (!value || !core_dict_add(&seen, value, value)) continue;
+        snapshot_annotation_values(&value->annots, &pending);
+        if (value->kind != IR_VAL_FUNC) continue;
+        ir_func_t *source = n00bb_cached_body(value->owner);
+        ir_func_t *generic = core_dict_get(&sources, source, nullptr);
+        if (!generic) continue;
+        for (ir_func_t *next; (next = core_dict_get(&sources, generic, nullptr));) generic = next;
+        core_list_push(*saved, ((snapshot_reference_t){value, value->owner}));
+        value->owner = generic;
+    }
+    core_list_free(pending);
+    core_dict_free(&seen);
+    core_dict_free(&sources);
+}
+
+static void
+snapshot_restore_references(core_list_t(snapshot_reference_t) *saved)
+{
+    for (size_t i = 0; i < saved->len; i++) saved->data[i].value->owner = saved->data[i].owner;
+    core_list_free(*saved);
+}
+
+bool
+n00bb_save_template_modules(n00bb_link_analysis_t *analysis, ir_module_t **modules,
+                              size_t count, core_buffer_t *archive,
+                              core_buffer_t *references, th_type_writer_t *types)
+{
+    core_list_t(snapshot_reference_t) saved = core_list_new(snapshot_reference_t);
+    if (analysis) snapshot_template_references(analysis, modules, count, &saved);
+    bool ok = ir_modules_save_references(modules, count, archive, references, types);
+    snapshot_restore_references(&saved);
+    return ok;
+}
 
 static void
 snapshot_release(cache_snapshot_t *snapshot)
@@ -1965,6 +2083,7 @@ static const cache_instance_t *loaded_instance(const n00bb_cache_t *cache,
 static bool
 entry_seeds(const n00bb_cache_t *cache, const cache_entry_t *entry,
             th_ctx *types, ir_module_lookup_fn lookup, void *context,
+            core_dict_t *declared_types,
             core_list_t(n00bb_specialization_seed_t) *seeds)
 {
     const cache_section_t *section = phase_section(entry,
@@ -1976,6 +2095,16 @@ entry_seeds(const n00bb_cache_t *cache, const cache_entry_t *entry,
     th_type_reader_t *reader = table
         ? th_type_reader_open(types, table, blob, nullptr) : nullptr;
     if (!reader) return false;
+    core_list_t(th_type_ptr_t) unavailable = core_list_new(th_type_ptr_t);
+    for (uint32_t i = 1; ; i++) {
+        th_type *type = th_type_reader_get(reader, i);
+        if (!type) break;
+        core_string_t name = {0};
+        if (th_named_info(th_resolve(type), &name, nullptr, nullptr)
+            && th_builtin_kind_of(type) == TH_BUILTIN_NONE
+            && !core_dict_contains(declared_types, &name))
+            core_list_push(unavailable, type);
+    }
     uint32_t count = core_cursor_u32(&in);
     bool ok = !in.failed;
     for (uint32_t r = 0; ok && r < count; r++) {
@@ -1990,11 +2119,23 @@ entry_seeds(const n00bb_cache_t *cache, const cache_entry_t *entry,
             ? ir_func_find(owner, name) : nullptr;
         th_type *signature = th_type_reader_get(reader, index);
         ok = signature != nullptr;
-        if (ok && generic)
+        th_type *missing = nullptr;
+        for (size_t i = 0; !missing && i < unavailable.len; i++)
+            if (th_occurs(types, unavailable.data[i], signature))
+                missing = unavailable.data[i];
+        if (ok && generic && missing) {
+            core_string_t printed = th_print(types, missing);
+            core_string_t phase = phase_name();
+            cache_log("%.*s skip unavailable seed %.*s.%.*s: type %.*s is not declared in this program",
+                (int)phase.u8_bytes, phase.data, (int)module.u8_bytes, module.data,
+                (int)name.u8_bytes, name.data, (int)printed.u8_bytes, printed.data);
+        }
+        if (ok && generic && !missing)
             core_list_push(*seeds, ((n00bb_specialization_seed_t){
                 .generic = generic, .signature = signature,
             }));
     }
+    core_list_free(unavailable);
     th_type_reader_free(reader);
     return ok && in.at == in.end;
 }
@@ -2004,11 +2145,27 @@ n00bb_cache_seeds(const n00bb_cache_t *cache, th_ctx *types,
                   ir_module_lookup_fn lookup, void *context,
                   core_list_t(n00bb_specialization_seed_t) *seeds)
 {
+    if (!cache) return;
+    core_dict_t declared_types;
+    core_dict_init_string(&declared_types);
+    const th_env *environment = th_ctx_environment(types);
+    for (size_t d = 0; d < th_env_declaration_count(environment); d++) {
+        th_env_declaration_view_t declaration;
+        if (th_env_declaration_at(environment, d, &declaration)
+            && (declaration.kind == TH_ENV_DECLARATION_TYPE
+                || declaration.kind == TH_ENV_DECLARATION_TRAIT)
+            && !core_dict_contains(&declared_types, &declaration.qualified_name))
+            core_dict_add(&declared_types,
+                core_dict_string_key_copy(declaration.qualified_name), 1);
+    }
     for (size_t e = 0; cache && e < cache->entries.len; e++) {
         const cache_entry_t *entry = &cache->entries.data[e];
         if (entry->load == ENTRY_VALID && entry->loaded)
-            (void)entry_seeds(cache, entry, types, lookup, context, seeds);
+            (void)entry_seeds(cache, entry, types, lookup, context,
+                              &declared_types, seeds);
     }
+    core_dict_foreach(&declared_types, item) core_dict_string_key_free(item->key);
+    core_dict_free(&declared_types);
 }
 
 static bool
@@ -2188,7 +2345,7 @@ n00bb_cache_snapshot(n00bb_cache_t *cache, core_link_unit_t *link,
                 sccs.data[scc->inlined.data[i]].members.data[0]
                     ->module.identifier));
         bool saved = snapshot.module.data
-            && ir_modules_save_references(modules, scc->members.len,
+            && n00bb_save_template_modules(analysis, modules, scc->members.len,
                                           &snapshot.ir, &snapshot.references,
                                           snapshot.types);
         core_free(modules);

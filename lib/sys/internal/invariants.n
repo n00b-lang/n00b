@@ -1,0 +1,51 @@
+import internal.threads
+
+trait Data_Invariant {
+    func invariant(view self: 'T) -> bool
+    !may_write(invariant, self)
+    forbids_effect(invariant, impure)
+}
+private record State {
+    owner: Atomic[uint]
+    depth: uint
+}
+private record Boundary {
+    state: Ref[State]
+}
+private func boundary(state: Ref[State]) -> Boundary { return (state = state) }
+private func __enter(self: Boundary) {
+    let me = internal.threads.thread_id() + 1
+    require __atomic_load(ref self.state.__value.owner) == me or
+        __atomic_compare_exchange(ref self.state.__value.owner, cast[uint] 0, me)
+    self.state.__value.depth += 1
+}
+private func __exit(self: Boundary, value: nil, failure: 'E? = nil) {
+    require self.state.__value.depth > 0
+    require __atomic_load(ref self.state.__value.owner) == internal.threads.thread_id() + 1
+    self.state.__value.depth -= 1
+    if self.state.__value.depth == 0 { __atomic_store(ref self.state.__value.owner, cast[uint] 0) }
+}
+private func check_entry(valid: bool) {
+    if !valid { panic("data invariant failed on entry") }
+}
+private func check_success(valid: bool) {
+    if !valid { panic("data invariant failed on successful exit") }
+}
+wrapper Invariant where 'Inner: Data_Invariant {
+    private state: State
+    init before inner { state = (owner = 0, depth = 0) }
+    wrap func where may_write(self) {
+        with boundary(ref state) {
+            check_entry(self.invariant())
+            let result = next()
+            check_success(self.invariant())
+            return result
+        }
+    }
+    wrap func where may_read(self) and !may_write(self) {
+        check_entry(self.invariant())
+        let result = next()
+        check_success(self.invariant())
+        return result
+    }
+}

@@ -568,21 +568,31 @@ func field_locate(target: Ref[Any], name: Ref[byte]?, name_bytes: uint,
         require field.__value.physical_runs.count != 0
         let run: Ref[internal.abi.Physical_Run_Record] = run_at(
             field.__value.physical_runs, 0)
-        let first_bit: u64 = run.__value.byte_offset * 8 + cast[u64](run.__value.bit_offset)
-        var next_bit: u64 = first_bit + cast[u64](run.__value.width_bits)
+        let first_bit: u64 = field.__value.logical_bit_offset
+        var next_bit: u64 = run.__value.byte_offset * 8 +
+            cast[u64](run.__value.bit_offset) + cast[u64](run.__value.width_bits)
         var part: u32 = 1
         while part < field.__value.physical_runs.count {
             let piece: Ref[internal.abi.Physical_Run_Record] = run_at(
                 field.__value.physical_runs, part)
             require piece.__value.byte_offset * 8 + cast[u64](piece.__value.bit_offset)
-                == next_bit
-            next_bit += cast[u64](piece.__value.width_bits)
+                >= next_bit
+            next_bit = piece.__value.byte_offset * 8 +
+                cast[u64](piece.__value.bit_offset) + cast[u64](piece.__value.width_bits)
             part += 1
         }
-        location.__value.address = __gc_byte_offset(base, run.__value.byte_offset)
+        let child: Ref[internal.abi.Type_Record] = type_row(field.__value.child_type_index)
+        var width: u64 = child.__value.size_bits
+        if child.__value.flags & 4 != 0 or field.__value.inline_element_count != 0 {
+            width = next_bit - first_bit
+        }
+        require next_bit >= first_bit and next_bit - first_bit <= width
+            and first_bit <= row.__value.size_bits
+            and width <= row.__value.size_bits - first_bit
+        location.__value.address = __gc_byte_offset(base, first_bit / 8)
         location.__value.type_index = field.__value.child_type_index
-        location.__value.bit_offset = cast[u64](run.__value.bit_offset)
-        location.__value.width = next_bit - first_bit
+        location.__value.bit_offset = first_bit & 7
+        location.__value.width = width
         return
     }
     require false

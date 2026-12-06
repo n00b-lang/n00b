@@ -414,3 +414,10 @@ N00B_DIAG(RECORD_ALIGNMENT_TOO_SMALL, "N00B-T0598", ERROR,
     "`align(N)` can raise a record's alignment, as C's `_Alignas` does, but\n"
     "not lower it below what its fields need. Use a larger `N`, or remove\n"
     "`align(...)`.")
+
+N00B_DIAG(WRAPPER_DECLARATION, "N00B-T0600", ERROR,
+    "a wrapper declaration is invalid",
+    "Wrapper fields, configuration, hooks, and interception clauses must have valid bindings.")
+N00B_DIAG(WRAPPER_UNSUPPORTED, "N00B-T0601", ERROR,
+    "a wrapping operation is not supported",
+    "The compiler rejects wrapping operations whose coverage and ownership contracts it cannot enforce.")

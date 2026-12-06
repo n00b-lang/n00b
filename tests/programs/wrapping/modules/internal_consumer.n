@@ -1,0 +1,15 @@
+import internal_provider
+require internal_provider.check() == 1
+let text = internal_provider.make("text")
+require text.get() == "text"
+require text.calls == 1
+require text.get() == "text"
+require text.calls == 2
+let composed = internal_provider.make_composed("composed")
+require composed.get() == "composed"
+require composed.outer_calls == 1
+require internal_provider.scoped() == 9
+require internal_provider.stamp() == 1
+let callbacks = internal_provider.make(cast[uint] 11)
+require callbacks.callback_get() == 11
+require callbacks.calls == 1

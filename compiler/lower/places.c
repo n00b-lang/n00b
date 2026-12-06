@@ -655,7 +655,9 @@ n00bb_emit_writebacks(ir_lower_context_t *context,
             : nullptr;
         if (!written || !ir_annot_set(lower->ir_context, &written->def->annots,
                 (ir_annot_t){.key = N00BB_WRITE_BACK_KEY,
-                             .kind = IR_ANNOT_BOOL, .b = true}))
+                             .kind = IR_ANNOT_BOOL, .b = true})
+            || !ir_annot_set_bool(lower->ir_context, &written->def->annots,
+                                  N00BB_ELEMENT_WRITE_BACK_KEY, true))
             return false;
     }
     return true;

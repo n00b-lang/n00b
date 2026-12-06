@@ -132,29 +132,40 @@ void ir_walk_stop(ir_walk_t *w)
     }
 }
 
+typedef struct {
+    core_list_t(ir_walk_func_ptr_t) functions;
+    core_dict_t seen;
+} reachable_functions_t;
+
+static void
+add_reachable_target(void *raw, ir_func_t *target)
+{
+    reachable_functions_t *pending = raw;
+    if (target && core_dict_add(&pending->seen, target, target))
+        core_list_push(pending->functions, target);
+}
+
 bool
 ir_walk_reachable_functions(ir_func_t *const *roots, size_t root_count,
                             ir_reachable_func_fn visit,
-                            ir_reachable_body_fn body, void *user)
+                            ir_reachable_body_fn body, void *user,
+                            ir_reachable_targets_fn targets, void *context)
 {
     if ((!roots && root_count) || !visit) return false;
-    core_list_t(ir_walk_func_ptr_t) functions =
-        core_list_new(ir_walk_func_ptr_t);
-    core_dict_t seen;
-    core_dict_init(&seen, nullptr, nullptr);
+    reachable_functions_t pending = {0};
+    core_dict_init(&pending.seen, nullptr, nullptr);
     bool ok = true;
     for (size_t i = 0; ok && i < root_count; i++) {
         ok = roots[i] != nullptr;
-        if (ok && core_dict_add(&seen, roots[i], roots[i]))
-            core_list_push(functions, roots[i]);
+        if (ok) add_reachable_target(&pending, roots[i]);
     }
     core_list_t(ir_walk_block_ptr_t) blocks =
         core_list_new(ir_walk_block_ptr_t);
     core_list_t(bool) reached = core_list_new(bool);
-    for (size_t i = 0; ok && i < functions.len; i++) {
-        ok = visit(functions.data[i], user);
-        ir_func_t *function = body ? body(functions.data[i], user)
-                                   : functions.data[i];
+    for (size_t i = 0; ok && i < pending.functions.len; i++) {
+        ok = visit(pending.functions.data[i], user);
+        ir_func_t *function = body ? body(pending.functions.data[i], user)
+                                   : pending.functions.data[i];
         ok = ok && function;
         blocks.len = 0;
         reached.len = 0;
@@ -179,21 +190,22 @@ ir_walk_reachable_functions(ir_func_t *const *roots, size_t root_count,
             for (size_t n = 0; n < block->n_instrs; n++) {
                 ir_instr_t *instruction = block->instrs[n];
                 if (!instruction) continue;
+                if (targets) targets(context, instruction, add_reachable_target,
+                                     &pending);
                 for (uint32_t o = 0; o < instruction->n_operands; o++) {
                     ir_value_t *value = ir_operand_value(
                         &instruction->operands[o]);
                     ir_func_t *target = value && value->kind == IR_VAL_FUNC
                         ? value->owner : nullptr;
-                    if (target && core_dict_add(&seen, target, target))
-                        core_list_push(functions, target);
+                    add_reachable_target(&pending, target);
                 }
             }
         }
     }
     core_list_free(blocks);
     core_list_free(reached);
-    core_dict_free(&seen);
-    core_list_free(functions);
+    core_dict_free(&pending.seen);
+    core_list_free(pending.functions);
     return ok;
 }
 

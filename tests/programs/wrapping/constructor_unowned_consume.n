@@ -1,0 +1,7 @@
+object Item { value: uint }
+object Inner { held: Item }
+func __init(self: Inner, consume held: Item) { self.held = held }
+wrapper Owner { }
+func build(input: Item) {
+    let x = new[Owner[Inner]](input)
+}

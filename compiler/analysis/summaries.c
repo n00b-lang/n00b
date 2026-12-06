@@ -1,4 +1,5 @@
 #include "lower/lower_internal.h"
+#include "compiler_wrap.h"
 
 static bool
 thread_runtime_entry_function(parse_grammar_t *grammar,
@@ -623,6 +624,24 @@ build_function_summaries(n00bb_link_analysis_t *analysis,
             if (body && body->n_blocks && th_is_closed(types, body->type))
                 core_list_push(roots, body);
         }
+    }
+    if (analysis->has_wrappers) {
+        core_list_t(n00bb_ir_func_ptr_t) bodies = core_list_new(n00bb_ir_func_ptr_t);
+        n00bb_unit_bodies(analysis, &bodies);
+        for (size_t f = 0; f < bodies.len; f++) {
+            ir_func_t *function = bodies.data[f];
+            if (!th_is_closed(ir_module_types(function->owner), function->type)) continue;
+            bool guarded = false;
+            for (uint32_t b = 0; !guarded && b < function->n_blocks; b++)
+                for (uint32_t i = 0; !guarded && i < function->blocks[b]->n_instrs; i++) {
+                    ir_instr_t *instruction = function->blocks[b]->instrs[i];
+                    guarded = instruction->op == IR_OP_CALL
+                        && (ir_annot_get(&instruction->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
+                            || ir_annot_bool(&instruction->annots, N00BB_WRAP_OPERATION_GUARD_KEY));
+                }
+            if (guarded) core_list_push(roots, function);
+        }
+        core_list_free(bodies);
     }
     size_t subjects = roots.len;
     visit_effect_queries(analysis, &roots);

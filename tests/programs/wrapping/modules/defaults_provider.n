@@ -1,0 +1,19 @@
+var order: uint = 0
+var value_seen: uint = 0
+func initial() -> uint { order = order * 10 + 1; return 42 }
+func layer() -> uint { order = order * 10 + 2; return 17 }
+func events() -> uint { return order }
+func last() -> uint { return value_seen }
+func reset() { order = 0 }
+object Item { value: uint }
+func __init(self: Item, value: uint = initial()) {
+    self.value = value
+    value_seen = value
+    order = order * 10 + 4
+}
+wrapper Tag {
+    config(start: uint = layer())
+    seen: uint
+    init before inner { seen = config.start; order = order * 10 + 3 }
+    init after inner { order = order * 10 + 5 }
+}

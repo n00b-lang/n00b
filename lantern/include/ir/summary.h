@@ -6,6 +6,8 @@
 #include "ir/sites.h"
 #include "lib/list.h"
 
+#define IR_SUMMARY_BOOKKEEPING_ACCESS_KEY CORE_STRING_STATIC("ir.summary.bookkeeping-access")
+
 typedef enum : uint8_t {
     IR_SPLACE_PARAM,
     IR_SPLACE_GLOBAL,
@@ -67,6 +69,7 @@ typedef struct {
     uint32_t      column;
     th_type      *type;
     bool          elements;
+    bool          retained;
 } ir_sheap_t;
 
 enum {
@@ -131,6 +134,7 @@ typedef struct {
     void (*reinterpretation_sources)(void *context, ir_summary_target_fn add,
                                      void *sink);
     bool defer_trap_proofs;
+    bool before_storage_placement;
 } ir_summary_hooks_t;
 
 ir_summaries_t *ir_summaries_recompute(ir_func_t *const *functions,
@@ -178,6 +182,8 @@ void                 ir_switness_callee_text(const ir_switness_t *witness,
                                              core_buffer_t *out);
 const ir_sheap_t     *ir_summary_heap_for(const ir_summary_t *summary,
                                           uint32_t origin);
+
+bool         ir_summary_retains_storage(const ir_summary_t *summary);
 
 uint8_t      ir_summary_param_escape(const ir_summary_t *summary,
                                      uint32_t param);
@@ -397,6 +403,9 @@ uint8_t ir_summary_effect(const ir_summary_t *summary,
 uint8_t ir_summary_state_before(ir_summaries_t *summaries, ir_func_t *f,
                                 const ir_splace_t *place, uint8_t entry,
                                 const ir_instr_t *in);
+
+bool ir_summary_call_reads_entry(ir_summaries_t *summaries, ir_func_t *function,
+    const ir_instr_t *call, const ir_splace_t *place);
 
 typedef struct ir_summary_state_query_t ir_summary_state_query_t;
 

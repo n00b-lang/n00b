@@ -1,0 +1,4 @@
+object Item {}
+func __finalize(consume self: Ref[Item]) {}
+wrapper Bad { wrap required func __finalize { next() } }
+let value = new[Bad[Item]]()

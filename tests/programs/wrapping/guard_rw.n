@@ -1,0 +1,88 @@
+import sys.guards
+import sys.locks
+import sys.threads
+import sys.clock
+
+object Shared {
+    first: sys.locks.Rw_Lock
+    second: sys.locks.Rw_Lock
+    count: uint
+}
+let shared = new[Shared]()
+var ready: Atomic[bool] = false
+var done: Atomic[bool] = false
+var active: Atomic[bool] = false
+var reader: Atomic[bool] = false
+var release_reader: Atomic[bool] = false
+var writer: Atomic[bool] = false
+const timeout_ns: uint = 2_000_000_000
+
+func wait(flag: Ref[Atomic[bool]]) {
+    let started = sys.clock.now_ns()
+    while !__atomic_load(flag) {
+        require sys.clock.now_ns() - started < timeout_ns
+        sys.threads.thread_yield()
+    }
+}
+func add(reverse: bool) fail: sys.guards.Guard_Error {
+    let a = sys.locks.write_lock(ref shared.first)
+    let b = sys.locks.write_lock(ref shared.second)
+    var requests: Array[sys.locks.Rw_Request] = [a, b]
+    if reverse { requests = [b, a] }
+    var i: uint = 0
+    while i < 100 {
+        with sys.guards.guard_set(requests)! {
+            require __atomic_compare_exchange(ref active, false, true)
+            shared.count += 1
+            require __atomic_load(ref active)
+            __atomic_store(ref active, false)
+        }
+        i += 1
+    }
+}
+func worker() {
+    __atomic_store(ref ready, true)
+    try { add(true)! } fail(error) { require false }
+    __atomic_store(ref done, true)
+}
+func read_then_write() {
+    try {
+        with sys.guards.guard_set([sys.locks.read_lock(ref shared.first)])! {
+            __atomic_store(ref reader, true)
+            wait(ref release_reader)
+        }
+        with sys.guards.guard_set([sys.locks.write_lock(ref shared.first)])! {
+            __atomic_store(ref writer, true)
+        }
+    } fail(error) { require false }
+    __atomic_store(ref done, true)
+}
+func check() fail: sys.guards.Guard_Error {
+    sys.locks.rw_lock_init(ref shared.first)
+    sys.locks.rw_lock_init(ref shared.second)
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+    wait(ref ready)
+    add(false)!
+    wait(ref done)
+    require shared.count == 200
+    __atomic_store(ref done, false)
+    with sys.guards.guard_set([sys.locks.read_lock(ref shared.first)])! {
+        require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref read_then_write))
+        wait(ref reader)
+        require !__atomic_load(ref writer)
+        __atomic_store(ref release_reader, true)
+        let started = sys.clock.now_ns()
+        while __atomic_load(ref shared.first.parked) == 0 {
+            require sys.clock.now_ns() - started < timeout_ns
+            sys.threads.thread_yield()
+        }
+        require !__atomic_load(ref writer)
+    }
+    wait(ref done)
+    require __atomic_load(ref writer)
+    with sys.guards.guard_set([sys.locks.write_lock(ref shared.first),
+                              sys.locks.read_lock(ref shared.first)])! {
+        with sys.guards.guard_set([sys.locks.read_lock(ref shared.first)])! {}
+    }
+}
+try { check()! } fail(error) { require false }

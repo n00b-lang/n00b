@@ -1,0 +1,5 @@
+object Item { count: uint }
+func get(self: Item) -> uint fail: string { fail "blocked" }
+wrapper Retry { wrap func get { try { return next() } fail(error) { return next() } } }
+func run() -> uint fail: string { return new[Retry[Item]]().get()! }
+try { run()! } fail(error) { require error == "blocked" }

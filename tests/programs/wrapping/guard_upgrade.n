@@ -1,0 +1,21 @@
+import sys.guards
+import sys.locks
+object Item {}
+func run(self: Item) fail: sys.guards.Guard_Error {}
+func write(self: Item) {}
+wrapper Upgrade {
+    private gate: sys.locks.Rw_Lock
+    init before inner {
+        gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
+        sys.locks.rw_lock_init(ref gate)
+    }
+    wrap func run with sys.locks.read_lock(ref gate) {
+        with sys.guards.guard_set([sys.locks.write_lock(ref gate)])! { return next()! }
+    }
+    wrap func write with sys.locks.write_lock(ref gate) { return next() }
+}
+let value = new[Upgrade[Item]]()
+var rejected = false
+try { value.run()! } fail(error) { require error == sys.guards.Guard_Error.upgrade; rejected = true }
+require rejected
+value.write()

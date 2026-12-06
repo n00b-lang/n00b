@@ -1,0 +1,4 @@
+import sys.storage
+let witness: Ref[byte]? = nil
+let request = sys.storage.object_request(witness)
+_ = request.ticket

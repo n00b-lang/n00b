@@ -1,0 +1,80 @@
+import sys.pool
+import sys.storage
+import sys.gc.alloc
+import sys.gc.collect
+import sys.gc.finalize
+import sys.clock
+import sys.threads
+object Child { private data: Array['T]; private probe: Probe }
+func __init(self: Child['T], value: 'T, probe: Probe) {
+    self.probe = probe
+    self.data = new[Array['T]](3)
+    self.data[0] = value
+}
+func __finalize(consume self: Ref[Child['T]]) {
+    require self.__value.data.len() == 3
+    __atomic_fetch_add(ref self.__value.probe.completed, 1)
+}
+object Item { private child: Child['T] }
+object Ordinary { value: uint }
+func __init(self: Item['T], value: 'T, probe: Probe) {
+    self.child = new[Child['T]](value, probe)
+    let scratch = new[Ordinary]()
+    scratch.value = 42
+    require scratch.value == 42
+}
+func get(self: Item['T]) -> 'T { return self.child.data[0] }
+object Probe { calls: uint; initialized: uint; finalized: Atomic[uint]; completed: Atomic[uint] }
+wrapper Routed {
+    config(pool: sys.pool.Handle, probe: Probe)
+    wrap required func storage.initialize as c {
+        require c.symbol.name == "__init"
+        config.probe.initialized += 1
+        next()
+    }
+    wrap required func storage.finalize as c {
+        require c.symbol.name == "__finalize"
+        next()
+        __atomic_fetch_add(ref config.probe.finalized, 1)
+    }
+    wrap required call storage.allocate as c {
+        config.probe.calls += 1
+        return config.pool.allocate(c.request)
+    }
+}
+func collect() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+    _ = sys.gc.finalize.run(mutator.__value.heap, 0)
+}
+func make(value: 'T, pool: sys.pool.Handle, probe: Probe) -> Routed[Item['T]] {
+    return new[Routed[Item['T]]](value, probe) with wrappers((pool = pool, probe = probe))
+}
+func exercise(expected: 'T) -> uint {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    let value = make(expected, pool, probe)
+    require value.get() == expected and probe.calls == 5 and probe.initialized == 2
+    collect()
+    require value.get() == expected and !pool.reset() and __atomic_load(ref probe.finalized) == 0
+    return probe.calls
+}
+
+func create_for_collection(pool: sys.pool.Handle, probe: Probe) {
+    let value = make(cast[uint] 37, pool, probe)
+    require value.get() == 37 and probe.calls == 5
+}
+func exercise_finalization() {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    create_for_collection(pool, probe)
+    let deadline = sys.clock.now_ns() + 2_000_000_000
+    while __atomic_load(ref probe.finalized) == 0 {
+        require sys.clock.now_ns() < deadline
+        collect()
+        sys.threads.thread_yield()
+    }
+    require __atomic_load(ref probe.finalized) == 1 and __atomic_load(ref probe.completed) == 1
+}

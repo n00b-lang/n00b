@@ -1,0 +1,45 @@
+import sys.guards
+import sys.locks
+
+object Item { value: uint }
+func get(self: Item) -> uint { return self.value }
+func put(self: Item, value: uint) { self.value = value }
+func uncertain(self: Item, broken: bool) -> uint fail: string {
+    if broken { fail "body" }
+    return self.value
+}
+wrapper Protected {
+    private gate: sys.locks.Rw_Lock
+    init before inner {
+        gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
+        sys.locks.rw_lock_init(ref gate)
+    }
+    wrap func where may_write(self) with sys.locks.write_lock(ref gate) {
+        require sys.locks.rw_find(ref gate) < 16
+        return next()
+    }
+    wrap func where may_read(self) and !may_write(self) with sys.locks.read_lock(ref gate) {
+        require sys.locks.rw_find(ref gate) < 16
+        return next()
+    }
+}
+let value = new[Protected[Item]]()
+value.put(7)
+require value.get() == 7
+var caught = false
+try { value.uncertain(true)! }
+fail(error) { require error == "body"; caught = true }
+require caught
+value.put(9)
+require value.get() == 9
+
+func copy(target: Item, source: Item) { target.value = source.value }
+let other = new[Protected[Item]]()
+other.put(13)
+copy(value, other)
+require value.get() == 13
+value.put(17)
+copy(other, value)
+require other.get() == 17
+copy(value, value)
+require value.get() == 17

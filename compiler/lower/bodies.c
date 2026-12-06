@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 
 static ir_func_t *
 function_at(ir_module_t *module, core_diag_location_t at);
@@ -47,7 +48,9 @@ n00bb_reaches_reference(const ir_value_t *value,
                 || def->op == IR_OP_OFFSET || def->op == IR_OP_COPY
                 || def->op == IR_OP_CAST || def->op == IR_OP_BITCAST
                 || def->op == IR_OP_NOMINAL_CAST
-                || (through_reads && def->op == IR_OP_LOAD));
+                || (through_reads && (def->op == IR_OP_LOAD
+                    || (def->op == IR_OP_CONSUME
+                        && ir_annot_bool(&def->annots, N00BB_DEFERRED_CONSUME_KEY)))));
         value = step ? ir_operand_value(&def->operands[0]) : nullptr;
     }
     return false;
@@ -115,6 +118,7 @@ n00bb_check_out_parameter(ir_lower_context_t *context,
                           const ir_value_t *reference)
 {
     ir_func_t *function = context->function;
+    if (ir_annot_bool(&function->annots, N00BB_WRAP_ARGUMENTS_FUNCTION_KEY)) return;
     uint32_t count = function->n_blocks;
     if (!count || !reference) return;
     bool *reachable = core_alloc_array(bool, count);
@@ -338,7 +342,7 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
               void *expression_result_data)
 {
     n00bb_tu_state_t *state = tu_state(unit);
-    ir_module_t *module = unit_module(state);
+    ir_module_t *module = function ? function->owner : unit_module(state);
     th_type *function_type = function ? th_resolve(function->type) : nullptr;
     if (!state || !module || !body || !function || !function_type)
         return false;
@@ -364,7 +368,9 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     if (!entry) {
         return false;
     }
-    int32_t file_id = ir_file_count(module) - 1;
+    core_string_t source_path = core_source_file_path(&unit->source);
+    int32_t file_id = source_path.data ? ir_file_add(module, source_path)
+        : ir_module_span(module).file;
     n00bb_lower_context_t lower_data = {
         .grammar = grammar,
         .lowerer = lowerer,
@@ -437,6 +443,7 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                     && ir_param_set_optional(argument, true);
                 ir_local_t *local = ir_local_add(function, local_name,
                                                  parameter_type);
+                if (local) local->synthetic = true;
                 ir_value_t *local_value = local
                     ? ir_local_value(function, local) : nullptr;
                 ir_span_t parameter_span = lower_span_for_tree(
@@ -485,11 +492,14 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                     (unsigned long long)context.next_value_id++);
                 ir_local_t *local = ir_local_add(function, local_name,
                                                  parameter_type);
+                if (local) local->synthetic = true;
                 ir_value_t *local_value = local
                     ? ir_local_value(function, local) : nullptr;
                 ir_span_t parameter_span = lower_span_for_tree(
                     &context, parameter->decl_node);
-                if (!local
+                if (mode == TH_CONSUME) value = n00bb_emit_consume_value(&context, value, nullptr, parameter_span);
+                if (!value || !local
+                    || !ir_local_set_source_name(function, local, parameter->name)
                     || !n00bb_set_reference_access(ir_context, local_value,
                                                    parameter_type)
                     || (ir_value_shape(value)
@@ -648,6 +658,8 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             "could not lower the return's runtime array dimensions");
         goto cleanup;
     }
+
+    if (!n00bb_prepare_wrapper_defaults(&context, symbol, parameters)) goto cleanup;
 
     if (!n00bb_open_result_variable(&context, symbol)) {
         lower_internal(&context, lower_span_for_tree(&context, body),
@@ -889,6 +901,30 @@ lower_function_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     bool ok = lower_ir_body(lowerer, grammar, unit, symbol, body,
         function, &parameters, nullptr, rest, false, ir_context, units,
         nullptr, nullptr);
+    if (ok && core_string_eq(unit->module.identifier, CORE_STRING_STATIC("sys.internal.storage_types"))
+        && (core_string_eq(symbol->name, CORE_STRING_STATIC("compiler_release_description"))
+            || core_string_eq(symbol->name, CORE_STRING_STATIC("compiler_capture_release"))
+            || core_string_eq(symbol->name, CORE_STRING_STATIC("compiler_finalizer_policy"))))
+        ok = ir_annot_set_bool(ir_context, &function->annots, N00BB_WRAP_SPECIALIZE_KEY, true);
+    if (ok && core_string_starts_with(symbol->name, CORE_STRING_STATIC("$wrap_"))
+        && core_string_ends_with(symbol->name, CORE_STRING_STATIC("_finalize")))
+        ok = ir_annot_set_bool(ir_context, &function->annots, N00BB_WRAP_FINALIZE_HOOK_KEY, true)
+            && ir_annot_set_bool(ir_context, &function->annots, N00BB_WRAP_SPECIALIZE_KEY, true);
+    if (ok && core_string_eq(symbol->name, CORE_STRING_STATIC("__finalize"))) {
+        const th_param *parameter = th_func_param(th_resolve(function->type), 0);
+        th_type *reference = parameter ? th_resolve(parameter->type) : nullptr;
+        th_type *object = reference && th_kind_of(reference) == TH_INDIRECTION
+            ? th_ind_referent(reference) : nullptr;
+        parse_sym_entry_t *owner = object ? n00bb_nominal_symbol(state->link_analysis, object, nullptr) : nullptr;
+        const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(owner);
+        if (wrapper) {
+            if (parse_tree_sym(wrapper->finalizer_declaration) != symbol)
+                ok = n00bb_wrap_error(unit, declaration, false,
+                    CORE_STRING_STATIC("a wrapper finalizer must be declared with a finalize hook"));
+            else ok = ir_annot_set(ir_context, &function->annots,
+                (ir_annot_t){.key = N00BB_WRAP_FINALIZER_KEY, .kind = IR_ANNOT_TYPE, .t = object});
+        }
+    }
     core_list_free(parameters);
     return ok;
 }

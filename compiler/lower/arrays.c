@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 
 ir_instr_t *
 n00bb_emit_checked_product(ir_lower_context_t *context, ir_value_t *left,
@@ -318,6 +319,12 @@ n00bb_zero_tolerant(core_translation_unit_t *site, th_type *type,
     if (n00bb_flagset_type(site, state, type, nullptr)) return true;
     parse_sym_entry_t *enumeration = n00bb_enum_type_symbol(
         state->link_analysis, type);
+    if (!enumeration && !state->link_analysis) {
+        parse_sym_entry_t *candidate = canonical_symbol(type_symbol_in_loaded_imports(
+            site, state->types, type, nullptr));
+        if (candidate && core_string_eq(candidate->adt_kind, CORE_STRING_STATIC("enum")))
+            enumeration = candidate;
+    }
     if (enumeration) {
         const n00bb_enum_range_t *range = parse_sym_binding(enumeration,
             CORE_STRING_STATIC("n00bb.enum-range"));
@@ -330,8 +337,11 @@ n00bb_zero_tolerant(core_translation_unit_t *site, th_type *type,
     if (record)
         return record_zero_tolerant(site, type, record, blame, depth);
     if (th_builtin_kind(state->types, type) == TH_BUILTIN_STRING) return true;
+    const th_builtin_type_t *builtin = th_builtin_of(type);
+    const ir_scalar_t *scalar = builtin ? builtin->scalar : nullptr;
     ir_class_t category = state->ir_module
-        ? ir_machine_of(state->ir_module, type).class : IR_CLASS_VOID;
+        ? ir_machine_of(state->ir_module, type).class
+        : scalar ? scalar->class : IR_CLASS_VOID;
     return category == IR_CLASS_SINT || category == IR_CLASS_UINT
         || category == IR_CLASS_BOOL || category == IR_CLASS_FLOAT;
 }
@@ -502,6 +512,17 @@ n00bb_lower_array_new(ir_lower_context_t *context, parse_visit_t *visit,
                               "`new` has no resolved result type");
     th_type *resolved_type = th_resolve(result_type);
     n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *wrapper_state = lower ? tu_state(lower->unit) : nullptr;
+    parse_sym_entry_t *wrapper_symbol = wrapper_state && wrapper_state->link_analysis
+        ? n00bb_nominal_symbol(wrapper_state->link_analysis, result_type, nullptr)
+        : nullptr;
+    if (n00bb_wrap_declaration(wrapper_symbol))
+        return n00bb_lower_wrapper_new(context, visit, result_type, span);
+    if (child_nt(visit->grammar, visit->node, CORE_STRING_STATIC("wrapper-configuration"))) {
+        n00bb_wrap_error(lower->unit, visit->node, false,
+            CORE_STRING_STATIC("with wrappers requires a wrapped construction"));
+        return (ir_lower_result_t){.status = IR_LOWER_FAILED};
+    }
     if (th_kind_of(resolved_type) != TH_SEQUENCE)
         return n00bb_lower_constructor_new(context, visit, result_type, span);
 

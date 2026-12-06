@@ -1,0 +1,5 @@
+object Item {}
+wrapper Bad {
+    wrap call storage.allocate { _ = self; return next() }
+}
+_ = new[Bad[Item]]()

@@ -1,0 +1,10 @@
+import sys.storage
+func run() {
+    let witness: Ref[byte]? = nil
+    let request = sys.storage.object_request(witness)
+    let block = sys.storage.allocate(request)
+    let copied = block
+    sys.storage.discard(request, block)
+    sys.storage.discard(request, copied)
+}
+run()

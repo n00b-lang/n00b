@@ -1,0 +1,53 @@
+trait Reader { func get(view self: 'C) -> 'V }
+trait Closer { func close(self: 'C) }
+object Item { value: uint }
+var sequence: uint = 0
+func __init(self: Item, value: uint = 7) { self.value = value }
+func __finalize(consume self: Ref[Item]) { sequence = sequence * 10 + 3 }
+func get(view self: Item) -> uint { return self.value }
+func close(self: Item) { self.value = 9 }
+wrapper Inner where 'Inner: Reader[uint] {
+ config(code: uint = 2)
+ private code: uint
+ init after inner { code = config.code; require self.get() == 7 }
+ finalize { require self.get() == 9; sequence = sequence * 10 + code }
+ wrap required func get { return next() }
+ wrap required func close { next() }
+}
+wrapper Outer where 'Inner: Closer {
+ config(code: uint = 1)
+ private code: uint
+ init before inner { code = config.code }
+ finalize { require config.code == code; sequence = sequence * 10 + code; self.close() }
+}
+wrapper Pass {}
+func run() { let item = new[Outer[Inner[Item]]](); let other = item; require other.get() == 7 }
+run()
+require sequence == 123
+sequence = 0
+func plain() { let item = new[Pass[Item]](); require item.get() == 7 }
+plain()
+require sequence == 3
+sequence = 0
+func bare() { let item = new[Item](); require item.get() == 7 }
+bare()
+require sequence == 3
+
+var generic_cleaned: uint = 0
+object GenericItem { value: 'T }
+func __init(self: GenericItem['T], value: 'T) { self.value = value }
+func __finalize(consume self: Ref[GenericItem['T]]) { generic_cleaned += 1 }
+wrapper GenericCleanup { finalize { generic_cleaned += 10 } }
+func scoped(value: 'T) { let item = new[GenericCleanup[GenericItem['T]]](value) }
+scoped(7)
+require generic_cleaned == 11
+scoped("owned")
+require generic_cleaned == 22
+
+func make_generic(value: 'T) -> GenericCleanup[GenericItem['T]] {
+ return new[GenericCleanup[GenericItem['T]]](value)
+}
+func get(self: GenericItem['T]) -> 'T { return self.value }
+let escaped = make_generic("alive")
+require escaped.get() == "alive"
+require generic_cleaned == 22

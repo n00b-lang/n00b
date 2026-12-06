@@ -6,6 +6,7 @@
 #include "cached_body.h"
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
+#include "compiler_wrap.h"
 #include "qualified_names.h"
 #include "static_branches.h"
 #include "ir/doms.h"
@@ -384,6 +385,25 @@ instantiate(ir_ctx_t *context, ir_func_t *target, th_type *actual,
     }
     if (copy) n00bb_fold_static_branches(copy, outcomes);
     return copy;
+}
+
+bool
+n00bb_instantiate_function(ir_ctx_t *context, ir_func_t *function,
+                            th_type *signature, n00bb_specialization_t *instance,
+                            core_buffer_t *failure)
+{
+    if (!context || !function || !signature || !instance) return false;
+    th_ctx *types = ir_module_types(function->owner);
+    core_list_t(type_binding_t) bindings = {0};
+    core_list_t(uint32_t) outcomes = {0};
+    bool matched = th_is_closed(types, signature)
+        && match_type(types, function->type, signature, &bindings);
+    ir_func_t *copy = matched ? instantiate(context, function, signature,
+        &bindings, types, failure, &outcomes) : nullptr;
+    core_list_free(bindings);
+    if (!copy) { core_list_free(outcomes); return false; }
+    *instance = (n00bb_specialization_t){function, copy, signature, outcomes};
+    return true;
 }
 
 typedef struct {
@@ -1104,8 +1124,41 @@ operands_mismatched(const n00bb_trait_binder_t *binder,
 }
 
 static bool
+unchanged_object_writeback(ir_func_t *caller, const ir_instr_t *call,
+                              const ir_value_t *written)
+{
+    if (!ir_annot_bool(&call->annots, N00BB_ELEMENT_WRITE_BACK_KEY)
+        || !written || !n00bb_object_type(ir_module_types(caller->owner), written->type)) return false;
+    const ir_instr_t *read = written->def;
+    ir_local_t *local = read && read->op == IR_OP_COPY && read->n_operands == 1
+        ? ir_operand_local(&read->operands[0]) : nullptr;
+    if (!local || !local->synthetic) return false;
+    uint32_t assignments = 0;
+    for (uint32_t b = 0; b < caller->n_blocks; b++)
+        for (uint32_t i = 0; i < caller->blocks[b]->n_instrs; i++) {
+            ir_instr_t *instruction = caller->blocks[b]->instrs[i];
+            if (instruction->dest_kind == IR_DEST_LOCAL && instruction->dest_local == local) assignments++;
+            for (uint32_t o = 0; o < instruction->n_operands; o++) {
+                if (ir_operand_local(&instruction->operands[o]) != local) continue;
+                if (instruction->op == IR_OP_COPY) continue;
+                if (instruction->op != IR_OP_ADDRESS_OF || !instruction->dest) return false;
+                for (uint32_t ub = 0; ub < caller->n_blocks; ub++)
+                    for (uint32_t ui = 0; ui < caller->blocks[ub]->n_instrs; ui++) {
+                        ir_instr_t *use = caller->blocks[ub]->instrs[ui];
+                        for (uint32_t uo = 0; uo < use->n_operands; uo++) {
+                            if (ir_operand_referenced_value(&use->operands[uo]) != instruction->dest) continue;
+                            if (uo != 0 || (use->op != IR_OP_FIELD && use->op != IR_OP_LOAD)) return false;
+                        }
+                    }
+            }
+        }
+    return assignments == 1;
+}
+
+static bool
 lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
-                           ir_func_t *caller, ir_instr_t *selection)
+                           ir_func_t *caller, ir_instr_t *selection,
+                           n00bb_specialization_failure_t *report)
 {
     ir_module_t *module = caller->owner;
     ir_value_t *receiver = selection->n_operands == 4 && selection->dest
@@ -1115,6 +1168,9 @@ lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
                                     : (core_string_t){0};
     if (!receiver || !th_is_closed(ir_module_types(module), receiver->type))
         return false;
+    bool argument_view = n00bb_wrapper_arguments_signature(receiver->type)
+        && (core_string_eq(method, CORE_STRING_STATIC("__read"))
+            || core_string_eq(method, CORE_STRING_STATIC("__write")));
     bool flagset = binder && binder->flagset
         && binder->flagset(binder->context, receiver->type);
     th_bitint_flavor flavor = TH_BITINT_BITS;
@@ -1122,7 +1178,7 @@ lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
         && core_string_eq(method, CORE_STRING_STATIC("from_bits"))
         && th_bitint_info(th_resolve(receiver->type), nullptr, &flavor)
         && flavor != TH_BITINT_BITS;
-    if (!flagset && !bit_integer_from_bits && !n00bb_primitive_operator(
+    if (!argument_view && !flagset && !bit_integer_from_bits && !n00bb_primitive_operator(
             ir_machine_of(module, receiver->type).class, method))
         return false;
     bool compare = !flagset
@@ -1148,19 +1204,41 @@ lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
         for (uint32_t i = 0; ok && i < caller->blocks[b]->n_instrs; i++) {
             ir_instr_t *call = caller->blocks[b]->instrs[i];
             if (call->op != IR_OP_CALL || !call->dest
-                || call->n_operands < 2 || call->n_operands > 3
+                || call->n_operands < 2 || call->n_operands > (argument_view ? 4 : 3)
                 || ir_operand_value(&call->operands[0]) != selection->dest)
                 continue;
             ir_value_t *left = ir_value_replacement(&replacements,
                 ir_operand_value(&call->operands[1]));
-            ir_value_t *right = call->n_operands == 3
+            ir_value_t *right = call->n_operands >= 3
                 ? ir_value_replacement(&replacements,
                                        ir_operand_value(&call->operands[2]))
                 : nullptr;
             th_type *result = th_is_closed(ir_module_types(module),
                                            call->dest->type)
                 ? call->dest->type : receiver->type;
-            ir_value_t *value = flagset
+            ir_value_t *written = argument_view && call->n_operands == 4
+                ? ir_value_replacement(&replacements, ir_operand_value(&call->operands[3])) : nullptr;
+            bool unchanged = argument_view && unchanged_object_writeback(caller, call, written);
+            th_type *arguments = argument_view ? n00bb_wrapper_arguments_signature(left->type) : nullptr;
+            ir_instr_t *index = right ? right->def : nullptr;
+            bool literal_index = index && index->op == IR_OP_CONST && index->n_operands == 1
+                && index->operands[0].kind == IR_OPD_CONST && !index->operands[0].lit.is_float
+                && !index->operands[0].lit.text.data && !index->operands[0].lit.i.neg;
+            if (!unchanged && written && arguments && literal_index
+                && index->operands[0].lit.i.mag < th_func_nparams(arguments)
+                && !th_mode_by_reference(th_func_param(arguments, index->operands[0].lit.i.mag)->mode)) {
+                if (report) core_buffer_puts(&report->message,
+                    "only out and modify argument slots can be assigned");
+                ok = false;
+                break;
+            }
+            ir_instr_t *nil = unchanged ? ir_lower_emit_instruction(&context, IR_OP_NIL, call->span) : nullptr;
+            ir_value_t *value = unchanged
+                ? nil && ir_lower_set_temp_dest(&context, nil, CORE_STRING_STATIC("__wrap_unchanged_"), call->dest->type)
+                    ? nil->dest : nullptr
+                : argument_view
+                ? n00bb_emit_wrapper_argument_access(&context, left, right, written, call->dest->type, call->span)
+                : flagset
                 ? n00bb_emit_flagset_operator(&context, method,
                                               result, left, right,
                                               call->span)
@@ -1182,7 +1260,39 @@ lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
         }
     ir_func_replace_values(caller, &replacements);
     core_dict_free(&replacements);
-    return ok && ir_block_erase(scratch) && ir_instr_erase(selection);
+    return ok && ir_block_erase(scratch)
+        && (!argument_view || ir_annot_set_bool(ir_module_ctx(module), &caller->annots,
+            N00BB_WRAP_ARGUMENTS_BOUND_KEY, true)) && ir_instr_erase(selection);
+}
+
+static bool
+bind_closed_field_type(ir_func_t *caller, ir_instr_t *instruction)
+{
+    if ((instruction->op != IR_OP_EXTRACT && instruction->op != IR_OP_FIELD)
+        || !instruction->dest || instruction->n_operands != 2
+        || instruction->operands[1].kind != IR_OPD_NAME) return true;
+    ir_value_t *base = ir_operand_value(&instruction->operands[0]);
+    th_ctx *types = ir_module_types(caller->owner);
+    th_type *shape = base ? th_resolve(base->type) : nullptr;
+    if (!shape || !th_is_closed(types, shape)) return true;
+    bool address = instruction->op == IR_OP_FIELD;
+    if (address && th_kind_of(shape) == TH_INDIRECTION) shape = th_resolve(th_ind_referent(shape));
+    th_type *reference = n00bb_reference_definition(types, shape);
+    if (reference) shape = th_resolve(th_ind_referent(th_resolve(reference)));
+    while (shape && th_kind_of(shape) == TH_NAMED) {
+        th_type *definition = th_type_definition(types, shape);
+        if (!definition || definition == shape) break;
+        shape = th_resolve(definition);
+    }
+    th_type *member = shape && th_kind_of(shape) == TH_RECORD
+        ? th_record_lookup(shape, instruction->operands[1].name) : nullptr;
+    th_type *expected = th_resolve(instruction->dest->type);
+    if (address && th_kind_of(expected) == TH_INDIRECTION) expected = th_ind_referent(expected);
+    if (!member || th_same_type(expected, member)) return true;
+    if (!th_is_closed(types, expected)) return th_match(expected, member);
+    if (!is_integer_type(expected) || !is_integer_type(member)) return false;
+    if (address) instruction->dest->type = th_ind(types, 0, member);
+    return true;
 }
 
 bool n00bb_specialize_calls(ir_ctx_t *context,
@@ -1200,8 +1310,9 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
     specializations_t specializations = {0};
     core_dict_init(&specializations.by_copy, nullptr, nullptr);
     core_dict_init(&specializations.by_signature, nullptr, nullptr);
-    core_dict_t inline_bodies;
+    core_dict_t inline_bodies, requirements;
     core_dict_init(&inline_bodies, nullptr, nullptr);
+    core_dict_init(&requirements, nullptr, nullptr);
     specialize_state_t state = {
         .context = context, .specializations = &specializations,
         .instances = instances, .functions = functions,
@@ -1223,6 +1334,8 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
         ir_func_t *target = n00bb_cached_body(seeds[s].generic);
         th_type *actual = seeds[s].signature;
         th_ctx *types = target ? ir_module_types(target->owner) : nullptr;
+        if (target && binder && binder->required_only
+            && !n00bb_concrete_specialization_required(target, &requirements)) continue;
         if (!target || !target->n_blocks || !actual
             || find_instance(&specializations, target,
                              th_hash(types, actual), types)) continue;
@@ -1255,16 +1368,51 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
         th_ctx *caller_types = ir_module_types(caller->owner);
         bool open_caller = !th_is_closed(caller_types, caller->type)
             && parent == SIZE_MAX;
+        bool argument_body = ir_annot_bool(&caller->annots, N00BB_WRAP_ARGUMENTS_BOUND_KEY);
+        for (uint32_t p = 0; !argument_body && p < caller->n_params; p++)
+            argument_body = n00bb_wrapper_arguments_signature(caller->params[p]->type) != nullptr
+                || (p < th_func_nparams(th_resolve(caller->type))
+                    && n00bb_wrapper_arguments_signature(th_func_param(th_resolve(caller->type), p)->type));
         if (!open_caller) {
+            valid = !argument_body || n00bb_initialize_owned_argument_views(caller)
+                || failed_step(failure, "could not initialize owning wrapper argument slots", caller);
+            if (!valid) break;
             valid = specialize_finalizers(&finalize, caller)
                 || failed_step(failure, "could not specialize finalizer calls",
                                caller);
             if (!valid) break;
         }
+        bool required_body = binder && binder->required_only
+            && (ir_annot_bool(&caller->annots, N00BB_WRAP_SPECIALIZE_KEY)
+                || ir_annot_get(&caller->annots, N00BB_WRAP_OPERATION_TYPE_KEY)
+                || ir_annot_get(&caller->annots, N00BB_WRAP_HANDLER_TYPE_KEY));
         for (uint32_t b = 0; valid && b < caller->n_blocks; b++) {
             ir_block_t *block = caller->blocks[b];
             for (uint32_t i = 0; valid && i < block->n_instrs; i++) {
                 ir_instr_t *call = block->instrs[i];
+                if ((call->op == IR_OP_ALLOC_USING || call->op == IR_OP_ARRAY_NEW_USING
+                        || call->op == IR_OP_ARRAY_COPY_USING) && call->n_operands >= 4) {
+                    ir_operand_t *slot = &call->operands[call->n_operands - 2];
+                    ir_value_t *request = ir_operand_value(&call->operands[call->n_operands - 1]);
+                    ir_value_t *block_value = ir_operand_value(&call->operands[call->n_operands - 3]);
+                    th_param parameters[] = {{.mode = TH_IN, .type = request ? request->type : nullptr},
+                        {.mode = TH_CONSUME, .type = block_value ? block_value->type : nullptr}};
+                    th_type *signature = request && block_value ? th_func_with_error(caller_types,
+                        th_ind(caller_types, 0, th_name(caller_types, CORE_STRING_STATIC("byte"))),
+                        th_nil(caller_types), parameters, 2, nullptr, nullptr, 0) : nullptr;
+                    valid = signature && slot->kind == IR_OPD_VALUE
+                        && retarget_reference(&state, caller, parent, &slot->value, signature);
+                    ir_func_t *commit = valid && slot->value && slot->value->kind == IR_VAL_FUNC
+                        ? slot->value->owner : nullptr;
+                    valid = commit && ir_annot_set_bool(context, &commit->annots, N00BB_WRAP_SPECIALIZE_KEY, true);
+                    if (!valid) break;
+                    ir_instr_uses_changed(call);
+                }
+                if (binder && binder->required_only && !required_body && call->op != IR_OP_CALL) continue;
+                if (!open_caller && argument_body && !bind_closed_field_type(caller, call)) {
+                    valid = failed_step(failure, "a specialized field has an incompatible type", caller);
+                    break;
+                }
                 if (call->op == IR_OP_CALLBACK_CREATE) {
                     if (!open_caller)
                         valid = specialize_callback(&state, caller, parent,
@@ -1282,9 +1430,14 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                 if (call->op == IR_OP_TRAIT_METHOD && !open_caller
                     && (bind_trait_method(binder, caller, call)
                         || lower_primitive_trait_call(binder, caller,
-                                                      call))) {
+                                                      call, report))) {
                     i--;
                     continue;
+                }
+                if (report && report->message.byte_len) {
+                    locate_selection_failure(&specializations, caller, call, report);
+                    valid = false;
+                    break;
                 }
                 if (call->op == IR_OP_TRAIT_METHOD && !open_caller
                     && missing_implementation(binder, &specializations,
@@ -1303,6 +1456,9 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                 if (retargeted) target = instance->source;
                 else if (instance) continue;
                 if (!target || !target->n_blocks) continue;
+                if (binder && binder->required_only && !required_body
+                    && !n00bb_concrete_specialization_required(target, &requirements)) continue;
+                if (!n00bb_wrap_argument_specialization(target, call)) { valid = false; break; }
                 th_ctx *types = ir_module_types(target->owner);
                 if (open_caller
                     && target == n00bb_cached_body(callee->owner)
@@ -1320,6 +1476,20 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                 th_type *actual = open_caller
                     ? nullptr : concrete_call_signature(call, target, types,
                                                         retargeted);
+                if (actual && th_is_closed(types, actual)
+                    && ir_annot_get(&target->annots, N00BB_WRAP_OPERATION_TYPE_KEY)) {
+                    ir_func_t *bound = binder && binder->wrapper_instance
+                        ? binder->wrapper_instance(binder->context, target, actual) : nullptr;
+                    ir_value_t *address = bound ? ir_func_address(bound->owner, bound) : nullptr;
+                    valid = address && ir_instr_set_call_signature(call, bound->type);
+                    if (valid) {
+                        call->operands[0].value = address;
+                        ir_instr_use_added(call, 0);
+                        valid = integer_arguments_as(caller, call, bound);
+                    }
+                    if (!valid) failed_step(failure, "could not bind a concrete wrapped operation", caller);
+                    continue;
+                }
                 core_list_t(type_binding_t) bindings = {0};
                 bool concrete = actual && th_is_closed(types, actual)
                     && match_type(types, target->type, actual, &bindings)
@@ -1357,6 +1527,9 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                     copy = instantiate(context, target, actual, &bindings,
                                        types, failure, &outcomes);
                     valid = copy != nullptr;
+                    if (valid && binder && binder->required_only)
+                        valid = ir_annot_set_bool(context, &copy->annots,
+                            N00BB_WRAP_SPECIALIZE_KEY, true);
                     if (valid) {
                         add_specialization(&specializations,
                             ((specialization_t){.source = target,
@@ -1393,9 +1566,13 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                                "could not convert integer arguments", caller);
             }
         }
+        if (valid && !open_caller && (argument_body
+                || ir_annot_bool(&caller->annots, N00BB_WRAP_ARGUMENTS_FUNCTION_KEY)))
+            valid = n00bb_transfer_owned_argument_views(caller, failure);
     }
     specializations_free(&specializations);
     core_dict_free(&inline_bodies);
+    core_dict_free(&requirements);
     core_dict_free(&finalize.finalizers);
     core_dict_free(&finalize.heap_types);
     core_dict_free(&finalize.modules);

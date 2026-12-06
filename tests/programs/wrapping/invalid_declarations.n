@@ -1,0 +1,34 @@
+wrapper Invalid {
+    config()
+    config()
+    init before inner {}
+    init before inner {}
+    finalize {}
+    finalize {}
+    private next: uint
+    private missing_type
+    private extra: 'Other
+    wrap func get scope body { return next() }
+    wrap call io.write on self { return next() }
+    wrap func { return next() }
+    wrap func get as config { return next() }
+    wrap func get(next) { return next() }
+    wrap func get(self = 1) { return next() }
+}
+wrapper Bad_Scope {
+    wrap call io.write scope anything { return next() }
+}
+
+wrapper Missing_Config_Type { config(start = 0) }
+wrapper Duplicate_Config { config(start: uint, start: uint) }
+wrapper Borrowed_Config { config(view service: 'Inner) }
+wrapper Private_Storage { private __wrap_inner: uint }
+
+wrapper Duplicate_Binding { wrap func get(self, self) { return next() } }
+wrapper Shadow_Descriptor { private state: uint; wrap func get as state { return next() } }
+wrapper Shadow_Field { private state: uint; wrap func get(state) { return next() } }
+wrapper Config_Variadic { config(*items: uint) }
+
+wrapper Wrong_Constraint where 'Other: Has_Length {}
+
+wrapper Unknown_Constraint where 'Inner: DoesNotExist {}

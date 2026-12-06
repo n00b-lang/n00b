@@ -1,0 +1,19 @@
+var order: uint = 0
+func initial() -> uint { order = order * 10 + 1; return 9 }
+object Item { value: uint }
+func __init(self: Item, out target: uint, modify amount: uint, value: uint = initial()) {
+    require order == 12
+    target = value
+    amount += 1
+    self.value = value
+}
+wrapper Tag { seen: uint; init before inner { require order == 1; seen = 2; order = order * 10 + seen } }
+func run() {
+    var target: uint
+    var amount: uint = 5
+    let x = new[Tag[Item]](target, amount)
+    require target == 9
+    require amount == 6
+    require x.seen == 2
+}
+run()

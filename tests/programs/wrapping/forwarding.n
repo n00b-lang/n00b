@@ -1,0 +1,9 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+func put(self: Item, value: uint) { self.count = value }
+wrapper Outer { seen: uint; init before inner { seen = 3 } }
+wrapper Inner { private seen: uint }
+let x = new[Outer[Inner[Item]]]()
+x.put(12)
+require x.get() == 12
+require x.seen == 3

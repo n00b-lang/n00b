@@ -1,0 +1,3 @@
+trait Reader { func get(view self: 'C) -> 'V }
+wrapper Readable where 'Inner: Reader[uint] {}
+wrapper Sized where 'Inner: Has_Length {}

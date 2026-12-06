@@ -1,0 +1,7 @@
+object Item { value: uint }
+wrapper Config {
+    config(start: uint)
+    observed: uint
+    init before inner { observed = config.start }
+}
+var x = new[Config[Item]]() with wrappers((start = 1, start = 2))

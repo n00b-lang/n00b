@@ -1,0 +1,110 @@
+import storage_release_provider
+import storage_lifecycle_provider
+import sys.storage
+import owned_array_provider
+import owned_object_provider
+import owned_record_provider
+import owned_dict_provider
+import stateful_callback_provider
+import storage_routing_provider
+import pool_context_provider
+import owned_fields_provider
+import config_services_provider
+import internal_provider
+import guard_provider
+import argument_helpers_provider
+var sequence: uint = 0
+func initial() -> uint { require sequence == 0; sequence = 9; return 4 }
+object Item { value: 'T; number: uint }
+func __init(self: Item['T], value: 'T, number: uint = initial()) {
+    require sequence == 1
+    self.value = value
+    self.number = number
+    sequence = 2
+}
+func len(self: Item['T]) -> uint { return self.number }
+func get(self: Item['T]) -> 'T { require sequence == 3; return self.value }
+func echo(self: Item['T], value: 'U) -> 'U { return value }
+object Parcel {}
+func bounce(self: Parcel, value: 'T) -> 'T { return value }
+wrapper EchoTrace {
+    calls: uint
+    wrap required func bounce {
+        calls += 1
+        return next()
+    }
+}
+
+wrapper Checked where 'Inner: Has_Length {
+    requires field number: uint
+    config(start: uint)
+    calls: uint
+    init before inner { require sequence == 9; calls = config.start; sequence = 1 }
+    init after inner { require sequence == 2; calls += 1; sequence = 3 }
+    wrap required func get(self: 'Inner) as c {
+        require c.symbol.module == "generic_construction_provider"
+        require c.symbol.name == "get"
+        require c.site.file != ""
+        calls += 1
+        return next()
+    }
+    wrap func echo {
+        calls += 1
+        let child = new[EchoTrace[Parcel]]()
+        let answer = child.bounce(next())
+        require child.calls == 1
+        return answer
+    }
+    wrap func size { calls += 1; return next() }
+}
+func make(value: 'T) -> Checked[Item['T]] {
+    sequence = 0
+    return new[Checked[Item['T]]](value) with wrappers((start = 5))
+}
+
+func relay(value: 'T, extra: 'U) -> 'U {
+    let wrapped = make(value)
+    _ = wrapped.get()
+    let answer = wrapped.echo(extra)
+    require wrapped.calls == 8
+    return answer
+}
+
+func size(self: Item['T], value: 'U) -> uint where 'U: Has_Length { return value.len() }
+func measure(value: 'T, extra: 'U) -> uint where 'U: Has_Length {
+ let wrapped = make(value)
+ _ = wrapped.get()
+ let answer = wrapped.size(extra)
+ require wrapped.calls == 8
+ return answer
+}
+
+wrapper AllocationWatch {
+ allocations: uint
+ wrap required func echo where may_effect(allocates) { allocations += 1; return next() }
+}
+func make_observed(value: 'T) -> AllocationWatch[Checked[Item['T]]] {
+ sequence = 0
+ return new[AllocationWatch[Checked[Item['T]]]](value) with wrappers((), (start = 5))
+}
+
+var lifecycle_sequence: uint = 0
+object Finalized {}
+func __finalize(consume self: Ref[Finalized]) { lifecycle_sequence = lifecycle_sequence * 10 + 2 }
+wrapper Lifecycle {
+ config(code: uint = 1)
+ private code: uint
+ init before inner { code = config.code }
+ finalize { lifecycle_sequence = lifecycle_sequence * 10 + code }
+}
+
+object IdleItem {}
+func idle(self: IdleItem) -> uint { return 0 }
+wrapper NoopInner { wrap func idle { return cast[uint] 0 } }
+wrapper NoopOuter { observed: uint; wrap func where may_read(self) { observed += 1; return next() } }
+func noop_effects() -> uint {
+ let value = new[NoopOuter[NoopInner[IdleItem]]]()
+ require value.idle() == 0
+ return value.observed
+}
+

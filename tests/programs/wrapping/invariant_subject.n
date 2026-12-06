@@ -1,0 +1,12 @@
+object Pair { left: uint; right: uint }
+func __init(self: Pair) { self.left = 10; self.right = 10 }
+func invariant(view self: Pair) -> bool { return self.left == self.right }
+func helper(self: Pair) { self.left += 1; self.right += 1 }
+func change(self: Pair) { self.left += 1; helper(self); self.right += 1 }
+func value(view self: Pair) -> uint { return self.left }
+func failing(self: Pair) -> nil fail: string { self.left += 1; self.right += 1; fail "expected" }
+func corrupt(self: Pair) -> nil fail: string { self.left += 1; fail "expected" }
+func corrupt_success(self: Pair) { self.left += 1 }
+callback Observer { call() -> nil; handler() -> nil }
+func notify(self: Pair, observer: Observer) { self.left += 1; self.right += 1; observer.call() }
+func expose(self: Pair, observer: Observer) { self.left += 1; observer.call(); self.right += 1 }

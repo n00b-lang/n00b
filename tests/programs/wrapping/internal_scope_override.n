@@ -1,0 +1,19 @@
+import sys.wrapping
+object Item {}
+func source() -> uint { return 1 }
+func helper() -> uint { return source() }
+var observed: uint = 0
+wrapper Policy {
+    config(tag: uint)
+    wrap required call source { observed = observed * 10 + config.tag; return next() + config.tag }
+}
+let inner = new[Policy[sys.wrapping.Scope]]() with wrappers((tag = cast[uint] 2))
+func run(self: Item) -> uint {
+    let first = helper()
+    var middle: uint = 0
+    with inner { middle = helper() }
+    return first + middle + helper()
+}
+let item = new[Policy[Item]]() with wrappers((tag = cast[uint] 1))
+require item.run() == 7
+require observed == 121

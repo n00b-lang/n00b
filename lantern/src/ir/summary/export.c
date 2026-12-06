@@ -267,6 +267,7 @@ record_call(pt_t *pt, ir_summary_t *summary, const ir_instr_t *call)
 static void
 record_instr(pt_t *pt, ir_summary_t *summary, const ir_instr_t *in)
 {
+    if (ir_annot_bool(&in->annots, IR_SUMMARY_BOOKKEEPING_ACCESS_KEY)) return;
     if (pt->summaries->escapes_only && !is_call(in)
         && !(ir_op_memory_access(in->op) & IR_MEM_WRITE) && !launders(pt, in))
         return;

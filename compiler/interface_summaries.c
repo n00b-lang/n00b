@@ -13,7 +13,7 @@
 #define SUMMARY_KEY   "n00b.module-summaries"
 #define SUMMARY_OWNER "summaries:"
 
-enum { SUMMARY_METADATA_VERSION = 2 };
+enum { SUMMARY_METADATA_VERSION = 3 };
 
 typedef struct {
     core_list_t(core_string_t) texts;

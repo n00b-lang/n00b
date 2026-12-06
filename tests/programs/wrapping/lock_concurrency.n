@@ -1,0 +1,54 @@
+import sys.locks
+import sys.threads
+import sys.clock
+object Counter { count: uint }
+let left: sys.locks.Lock[Counter] = new[sys.locks.Lock[Counter]]()
+let right: sys.locks.Lock[Counter] = new[sys.locks.Lock[Counter]]()
+var done: Atomic[bool] = false
+var active: Atomic[bool] = false
+var readers: Atomic[uint] = 0
+const timeout_ns: uint = 2_000_000_000
+func pair(target: Counter, source: Counter) {
+    require __atomic_compare_exchange(ref active, false, true)
+    require source.count <= 200
+    target.count += 1
+    __atomic_store(ref active, false)
+}
+func worker() {
+    var i: uint = 0
+    while i < 100 { pair(right, left); i += 1 }
+    __atomic_store(ref done, true)
+}
+func get(self: Counter) -> uint { return self.count }
+func read_barrier(self: Counter) -> uint {
+    let value: uint = self.count
+    __atomic_fetch_add(ref readers, 1)
+    let began = sys.clock.now_ns()
+    while __atomic_load(ref readers) < 2 {
+        require sys.clock.now_ns() - began < timeout_ns
+        sys.threads.thread_yield()
+    }
+    return value
+}
+func reading() {
+    require left.read_barrier() == 101
+    __atomic_store(ref done, true)
+}
+func wait_done() {
+    let began = sys.clock.now_ns()
+    while !__atomic_load(ref done) {
+        require sys.clock.now_ns() - began < timeout_ns
+        sys.threads.thread_yield()
+    }
+}
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+var i: uint = 0
+while i < 100 { pair(left, right); i += 1 }
+wait_done()
+require left.get() == 100 and right.get() == 100
+pair(left, left)
+require left.get() == 101
+__atomic_store(ref done, false)
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref reading))
+require left.read_barrier() == 101
+wait_done()

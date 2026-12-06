@@ -1,0 +1,3 @@
+object Item { value: int }
+wrapper Expose { value: uint }
+var wrapped: Expose[Item]? = nil

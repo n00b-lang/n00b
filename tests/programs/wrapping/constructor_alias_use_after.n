@@ -1,0 +1,11 @@
+object Item { value: uint }
+object Inner { held: Item }
+func __init(self: Inner, consume held: Item) { self.held = held }
+wrapper Owner { }
+func scenario() {
+    var item = new[Item]()
+    let copy = item
+    let wrapped = new[Owner[Inner]](item)
+    require copy.value == 0
+}
+scenario()

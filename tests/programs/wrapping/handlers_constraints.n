@@ -1,0 +1,34 @@
+trait Reader { func get(view self: 'C) -> 'V }
+object Source { value: uint }
+func __init(self: Source, value: uint) { self.value = value }
+func get(view self: Source) -> uint { return self.value }
+object Item {}
+func size(self: Item, value: 'T) -> uint where 'T: Has_Length { return value.len() }
+func read(self: Item, value: 'T) -> uint where 'T: Reader[uint] { return value.get() }
+func keep(self: Item, value: 'T) -> 'T where 'T: != string { return value }
+func later(value: 'T, item: Item) -> uint where 'T: Has_Length { return value.len() }
+func either(self: Item, value: (int | string)) { _ = value }
+wrapper Count {
+ calls: uint
+ wrap required func size { calls += 1; return next() }
+ wrap required func read { calls += 1; return next() }
+ wrap required func keep { calls += 1; return next() }
+ wrap required func later(value, self) on item { calls += 1; return next() }
+ wrap required func either { calls += 1; return next() }
+}
+wrapper Outer { seen: uint; wrap func where may_write(self) { seen += 1; return next() } }
+let x = new[Outer[Count[Item]]]()
+require x.size("hello") == 5
+require x.read(new[Source](value = cast[uint] 9)) == 9
+require x.keep(cast[uint] 8) == 8
+require later("later", x) == 5
+x.either("string")
+x.either(cast[int] 7)
+require x.seen == 6
+func forward(value: 'T) -> uint where 'T: Has_Length {
+ let wrapped = new[Count[Item]]()
+ let answer = wrapped.size(value)
+ require wrapped.calls == 1
+ return answer
+}
+require forward("generic") == 7

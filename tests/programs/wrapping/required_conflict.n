@@ -1,0 +1,4 @@
+wrapper Tagged {
+    tag: uint
+    requires field tag: uint
+}

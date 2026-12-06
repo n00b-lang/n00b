@@ -1,0 +1,8 @@
+import sys.storage
+object Item {}
+wrapper Needed {
+    wrap required call storage.allocate(request: sys.storage.Request[Array[uint]]) {
+        return next()
+    }
+}
+_ = new[Needed[Item]]()

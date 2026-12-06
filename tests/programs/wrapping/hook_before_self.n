@@ -1,0 +1,3 @@
+object Item { value: uint }
+wrapper Bad { init before inner { let copy = self } }
+var x = new[Bad[Item]]()

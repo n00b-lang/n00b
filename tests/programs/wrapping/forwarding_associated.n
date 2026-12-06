@@ -1,0 +1,10 @@
+trait Reader { func get(view self: 'C) -> 'V }
+object Item { count: uint }
+func get(view self: Item) -> uint { return self.count }
+wrapper Tag {}
+wrapper Readable where 'Inner: Reader[uint] {}
+func read(value: 'T) -> uint where 'T: Reader[uint] { return value.get() }
+let x = new[Tag[Item]]()
+require read(x) == 0
+let y = new[Readable[Tag[Item]]]()
+require y.get() == 0

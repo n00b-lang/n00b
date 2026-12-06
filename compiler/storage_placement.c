@@ -587,7 +587,7 @@ annotate_allocations(ir_ctx_t *context, ir_summaries_t *summaries,
             }
             bool required = false;
             uint64_t array = frame_array(module, allocation);
-            if ((allocation->op != IR_OP_ALLOC && !array) || !allocation->dest
+            if ((allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING && !array) || !allocation->dest
                 || (!array
                     && (ir_instr_storage_class(allocation, &required).data
                         || required))) continue;
@@ -805,12 +805,14 @@ flatten_rectangular_literals(ir_ctx_t *context, ir_func_t *function)
 
 bool
 n00bb_place_storage(ir_ctx_t *context, ir_summaries_t *summaries,
-                    ir_module_t *module)
+                    ir_module_t *module, bool retained_only)
 {
     th_ctx *types = ir_module_types(module);
     for (size_t f = 0; f < ir_func_count(module); f++) {
         ir_func_t *function = ir_func_at(module, f);
         if (!function || !function->n_blocks) continue;
+        if (retained_only && !ir_summary_retains_storage(
+                ir_summary_of(summaries, function))) continue;
         if (!flatten_rectangular_literals(context, function)) return false;
         uint32_t locals = function->n_locals;
         ir_local_t **moved = core_alloc_array(ir_local_t *, locals + 1);

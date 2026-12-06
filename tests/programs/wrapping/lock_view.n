@@ -1,0 +1,5 @@
+import sys.locks
+object Item { value: uint }
+func escaping(self: Item) -> View[uint] { return new[View[uint]](ref self.value) }
+let value = new[sys.locks.Lock[Item]]()
+_ = value.escaping()

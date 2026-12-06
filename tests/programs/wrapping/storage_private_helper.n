@@ -1,0 +1,12 @@
+import sys.storage
+object Item {}
+func size(self: Item, request: sys.storage.Request[uint]) -> uint {
+    return request.payload_bytes()
+}
+wrapper Inspect {
+    wrap required call sys.storage.payload_bytes { return next() }
+}
+let value = new[Inspect[Item]]()
+let witness: Ref[uint]? = nil
+let request = sys.storage.object_request(witness)
+require value.size(request) == 8

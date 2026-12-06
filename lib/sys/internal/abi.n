@@ -28,6 +28,7 @@ enum Storage_Kind {
 
 const type_flag_bits: u32 = 1 << 4
 const type_flag_bool: u32 = 1 << 7
+const type_flag_wrapper_lifecycle: u32 = 1 << 8
 
 record Array_Descriptor_Header layout(c) {
     total_count:   u64

@@ -53,6 +53,9 @@ typedef struct {
 } n00bb_preprocessor_value_t;
 
 typedef struct {
+    const core_string_t *debug_topics;
+    size_t debug_topic_count;
+    core_string_t debug_format;
     const core_string_t *definitions;
     size_t definition_count;
     const core_string_t *syntax_preferences;

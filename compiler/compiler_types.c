@@ -1,4 +1,5 @@
 #include "compiler_types.h"
+#include "compiler_wrap.h"
 
 #include "cached_body.h"
 #include "call_plan.h"
@@ -17,6 +18,28 @@
 #include "th/environment.h"
 #include "types/constrain.h"
 #include "types/refine.h"
+
+th_type *
+n00bb_trait_contract_named(th_ctx *types, core_string_t name)
+{
+    const th_env *environment = th_ctx_environment(types);
+    th_type *leaf_match = nullptr;
+    for (size_t i = 0; environment && name.data
+         && i < th_env_declaration_count(environment); i++) {
+        th_env_declaration_view_t declaration;
+        if (!th_env_declaration_at(environment, i, &declaration)) break;
+        if (declaration.kind != TH_ENV_DECLARATION_TRAIT
+            || !declaration.qualified_name.data || !declaration.contract)
+            continue;
+        if (core_string_eq(declaration.qualified_name, name))
+            return declaration.contract;
+        if (core_string_eq(n00bb_name_leaf(declaration.qualified_name), name))
+            leaf_match = leaf_match ? th_poison(types)
+                                    : declaration.contract;
+    }
+    return leaf_match && th_kind_of(leaf_match) == TH_TRAIT
+        ? leaf_match : nullptr;
+}
 
 static const core_string_t integer_names[] = {
     CORE_STRING_STATIC("int"),  CORE_STRING_STATIC("uint"),
@@ -41,9 +64,11 @@ unit_of_module(core_translation_unit_t *const *units, size_t count,
 static core_translation_unit_t *unit_of(core_translation_unit_t *const *units,
                                         size_t count, const ir_instr_t *in)
 {
-    return unit_of_module(units, count,
-                          in && in->block && in->block->owner
-                              ? in->block->owner->owner : nullptr);
+    const ir_func_t *function = in && in->block ? in->block->owner : nullptr;
+    n00bb_link_analysis_t *analysis = count ? tu_state(units[0])->link_analysis : nullptr;
+    core_translation_unit_t *unit = analysis && function
+        ? n00bb_unit_for_function(analysis, function) : nullptr;
+    return unit ? unit : unit_of_module(units, count, function ? function->owner : nullptr);
 }
 
 static bool poisoned(n00bb_link_analysis_t *analysis, th_type *type)
@@ -1925,6 +1950,20 @@ static bool same_constructor(th_type *a, th_type *b)
     return core_string_eq(left, right);
 }
 
+ir_func_t *
+n00bb_wrapper_operation(n00bb_link_analysis_t *analysis, th_type *receiver,
+                        core_string_t method, size_t arity)
+{
+    if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr)))
+        return nullptr;
+    n00bb_dispatch_index_t *index = dispatch_index_new(analysis);
+    n00bb_dispatch_target_t target = {0};
+    bool ok = index && n00bb_dispatch_target_for(index, receiver, method, arity, &target)
+        && target.kind == N00BB_TARGET_WRAPPED && !target.rival;
+    dispatch_index_free(index);
+    return ok && n00bb_generate_wrapper_adapters(analysis) ? target.adapter : nullptr;
+}
+
 static th_type *function_signature(const n00bb_dispatch_index_t *index,
                                    parse_sym_entry_t *symbol)
 {
@@ -2204,6 +2243,8 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
         target->signature = function_signature(index, target->function);
         return true;
     }
+    if (n00bb_wrap_forward_target(analysis, index, receiver, method, arity, target))
+        return true;
     if (th_env_method_resolve_by_name(types, receiver, method,
                                       &target->method, nullptr)
         == TH_ENV_METHOD_FOUND) {
@@ -2336,9 +2377,10 @@ bool n00bb_overload_target(const n00bb_dispatch_index_t *index,
         return false;
     }
     *target           = (n00bb_dispatch_target_t){0};
-    target->kind      = N00BB_TARGET_FUNCTION;
+    target->kind      = site->wrapper_adapter ? N00BB_TARGET_WRAPPED : N00BB_TARGET_FUNCTION;
     target->function  = site->chosen;
-    target->signature = function_signature(index, site->chosen);
+    target->adapter   = site->wrapper_adapter;
+    target->signature = site->wrapper_adapter ? site->wrapper_adapter->type : function_signature(index, site->chosen);
 
     return true;
 }
@@ -2408,8 +2450,8 @@ static overload_fit_t overload_fit(const n00bb_dispatch_index_t *index,
         if (!th_env_type_pattern_subsumes(param, arg)) {
             th_type *item = th_option_item(param);
 
-            return item && overload_fit(index, module, symbol, item, arg)
-                        != FIT_NONE
+            return item && (th_is_nil(arg) || overload_fit(index, module, symbol, item, arg)
+                        != FIT_NONE)
                      ? FIT_CONVERTED
                      : FIT_NONE;
         }
@@ -2574,6 +2616,55 @@ static void overload_options_free(core_list_t(overload_option_t) *options)
     core_list_free(*options);
 }
 
+static th_type *
+wrapped_function_signature(const n00bb_dispatch_index_t *index, parse_sym_entry_t *symbol,
+                            th_type *call, ir_func_t **adapter, bool *multiple)
+{
+    *adapter = nullptr;
+    if (multiple) *multiple = false;
+    th_type *signature = th_resolve(function_signature(index, symbol));
+    if (!call || th_kind_of(signature) != TH_FUNCTION || !index->analysis->has_wrappers) return signature;
+    call = th_resolve(call);
+    if (th_kind_of(call) != TH_FUNCTION) return signature;
+    th_type **receivers = core_alloc_array(th_type *, th_func_nparams(signature));
+    if (!receivers) return nullptr;
+    size_t projected = 0;
+    bool coordinated = true;
+    for (size_t p = 0; p < th_func_nparams(signature); p++) {
+        th_type *actual = p < th_func_nparams(call) ? th_func_param(call, p)->type : nullptr;
+        core_string_t parameter = function_parameter_name(index, symbol, p);
+        for (size_t k = 0; !actual && k < th_func_nkw(call); k++)
+            if (core_string_eq(th_func_kw(call, k)->name, parameter)) actual = th_func_kw(call, k)->type;
+        receivers[p] = nullptr;
+        if (!actual) continue;
+        actual = th_resolve(actual);
+        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(index->analysis, actual, nullptr))) continue;
+        if (th_env_type_pattern_subsumes(th_func_param(signature, p)->type, actual)) continue;
+        receivers[p] = actual;
+        coordinated &= n00bb_wrap_type_has_resources(index->analysis, actual);
+        projected++;
+    }
+    if (!projected) { core_free(receivers); return signature; }
+    if (projected > 1 && !coordinated) {
+        if (multiple) *multiple = true;
+        core_free(receivers);
+        return nullptr;
+    }
+    n00bb_dispatch_target_t target = {.kind = N00BB_TARGET_FUNCTION, .function = symbol, .signature = signature};
+    bool ok = true;
+    for (size_t p = 0; ok && p < th_func_nparams(signature); p++) {
+        if (!receivers[p]) continue;
+        n00bb_dispatch_target_t inner = target;
+        ok = projected == 1
+            ? n00bb_wrap_bind_function(index->analysis, receivers[p], (uint32_t)p, symbol, &target)
+            : n00bb_wrap_bind_target(index->analysis, receivers[p], (uint32_t)p, &inner, &target);
+    }
+    core_free(receivers);
+    if (!ok) return nullptr;
+    *adapter = target.adapter;
+    return target.signature;
+}
+
 static overload_outcome_t choose_overload(
     const n00bb_dispatch_index_t *index, const n00bb_overload_site_t *site,
     const ir_instr_t *at, th_type *call, parse_sym_entry_t **chosen,
@@ -2588,12 +2679,13 @@ static overload_outcome_t choose_overload(
     for (size_t c = 0; c < site->candidates.len; c++) {
         parse_sym_entry_t *symbol    = canonical_symbol(
             site->candidates.data[c]);
-        th_type           *signature = th_resolve(
-            function_signature(index, symbol));
+        ir_func_t *adapter = nullptr;
+        th_type *signature = wrapped_function_signature(index, symbol, call, &adapter, nullptr);
+        signature = signature ? th_resolve(signature) : nullptr;
         overload_option_t  option    = {.symbol = symbol,
                                         .signature = signature};
 
-        if (th_kind_of(signature) != TH_FUNCTION
+        if (!signature || th_kind_of(signature) != TH_FUNCTION
             || !overload_takes(index, symbol, signature, call, count,
                                &option.defaulted)) {
             continue;
@@ -2714,8 +2806,7 @@ static n00bb_overload_site_t *method_site(const n00bb_dispatch_index_t *index,
     if (!at || at->op != IR_OP_DISPATCH || !at->n_operands
         || ir_annot_get((ir_annots_t *)&at->annots, N00BB_COMPOUND_KEY)
         || at->operands[0].kind != IR_OPD_NAME || !receiver
-        || !th_is_closed(types, receiver) || !function
-        || !th_is_closed(types, function->type)) {
+        || !th_is_closed(types, receiver) || !function) {
         return nullptr;
     }
 
@@ -2726,7 +2817,7 @@ static n00bb_overload_site_t *method_site(const n00bb_dispatch_index_t *index,
                                    th_func_nparams(shape)
                                        + th_func_nkw(shape),
                                    &target)
-        || target.kind != N00BB_TARGET_FUNCTION) {
+        || (target.kind != N00BB_TARGET_FUNCTION && target.kind != N00BB_TARGET_WRAPPED)) {
         return nullptr;
     }
 
@@ -2746,14 +2837,15 @@ static n00bb_overload_site_t *method_site(const n00bb_dispatch_index_t *index,
 
     for (size_t i = 0; i < list->len; i++) {
         parse_sym_entry_t *origin    = canonical_symbol(list->data[i]);
-        th_type           *signature = th_resolve(
-            function_signature(index, origin));
+        ir_func_t *adapter = nullptr;
+        th_type *signature = wrapped_function_signature(index, origin, shape, &adapter, nullptr);
+        signature = signature ? th_resolve(signature) : nullptr;
         bool               listed    = false;
 
         for (size_t j = 0; !listed && j < fitting.len; j++) {
             listed = fitting.data[j] == origin;
         }
-        if (listed || th_kind_of(signature) != TH_FUNCTION
+        if (listed || !signature || th_kind_of(signature) != TH_FUNCTION
             || !th_func_nparams(signature)
             || overload_fit(index, module, origin,
                             th_func_param(signature, 0)->type, receiver)
@@ -2769,14 +2861,15 @@ static n00bb_overload_site_t *method_site(const n00bb_dispatch_index_t *index,
     size_t all = fitting.len;
 
     core_list_free(fitting);
-    if (visible.len < 2 && visible.len == all) {
+    if (visible.len < 2 && (visible.len == all
+            || (target.kind == N00BB_TARGET_WRAPPED && !visible.len))) {
         core_list_free(visible);
         return nullptr;
     }
 
     n00bb_overload_site_t *site = core_alloc(n00bb_overload_site_t);
 
-    site->candidates = visible;
+    *site = (n00bb_overload_site_t){.candidates = visible};
     core_dict_put(&tu_state(consumer)->overload_sites, (void *)at, site);
 
     return site;
@@ -3086,11 +3179,39 @@ static promotion_t integer_promotion(const n00bb_dispatch_index_t *index,
     return *out ? PROMOTION_CHOSEN : PROMOTION_NONE;
 }
 
+static bool constant_index(void *context, const ir_instr_t *at, uint64_t *index);
+
 static ty_overload_t overload_choice(void *context, const ir_instr_t *at,
                                      th_type *call, th_type **signature)
 {
     n00bb_dispatch_index_t *index = context;
     th_type                *promoted = nullptr;
+
+    const ir_value_t *argument_view = at && at->op == IR_OP_DISPATCH && at->n_operands >= 3
+        ? ir_operand_value(&at->operands[1]) : nullptr;
+    th_type *shape = call ? th_resolve(call) : nullptr;
+    th_type *view_type = shape && th_kind_of(shape) == TH_FUNCTION && th_func_nparams(shape)
+        ? th_func_param(shape, 0)->type : argument_view ? argument_view->type : nullptr;
+    th_type *arguments = n00bb_wrapper_arguments_signature(view_type);
+    core_string_t view_method = argument_view ? at->operands[0].name : (core_string_t){0};
+    if (arguments && (core_string_eq(view_method, CORE_STRING_STATIC("__read"))
+            || core_string_eq(view_method, CORE_STRING_STATIC("__write")))) {
+        core_string_t method = view_method;
+        bool write = core_string_eq(method, CORE_STRING_STATIC("__write"));
+        uint64_t position = 0;
+        bool indexed = constant_index(index, at, &position);
+        if (!indexed || position >= th_func_nparams(arguments)) return TY_OVERLOAD_FAILS;
+        const th_param *slot = th_func_param(arguments, position);
+        if (write && !th_mode_by_reference(slot->mode)) return TY_OVERLOAD_FAILS;
+        th_ctx *types = ir_ctx_types(index->analysis->ir_context);
+        th_param parameters[] = {
+            {.type = view_type, .mode = TH_IN},
+            {.type = th_name(types, CORE_STRING_STATIC("uint")), .mode = TH_IN},
+            {.type = slot->type, .mode = TH_IN},
+        };
+        *signature = th_func(types, write ? th_nil(types) : slot->type, parameters, write ? 3 : 2, nullptr, nullptr, 0);
+        return *signature ? TY_OVERLOAD_CHOSEN : TY_OVERLOAD_FAILS;
+    }
 
     switch (integer_promotion(index, at, &promoted)) {
     case PROMOTION_WAIT:
@@ -3105,7 +3226,6 @@ static ty_overload_t overload_choice(void *context, const ir_instr_t *at,
     }
 
     n00bb_overload_site_t  *site  = overload_site(index, at);
-    th_type                *shape = call ? th_resolve(call) : nullptr;
 
     if (!site) {
         site = method_site(index, at, shape);
@@ -3125,7 +3245,7 @@ static ty_overload_t overload_choice(void *context, const ir_instr_t *at,
             break;
         }
     }
-    *signature = site->chosen ? function_signature(index, site->chosen)
+    *signature = site->chosen ? wrapped_function_signature(index, site->chosen, shape, &site->wrapper_adapter, nullptr)
                               : nullptr;
 
     return *signature ? TY_OVERLOAD_CHOSEN : TY_OVERLOAD_FAILS;
@@ -3811,8 +3931,18 @@ static bool report_overload_site(th_ctx *types,
     overload_outcome_t  outcome     = choose_overload(
         index, site, at, dispatch_shape(types, at), &chosen, &tied);
 
+    bool multiple = false;
+    th_type *actual = dispatch_shape(types, at);
+    for (size_t c = 0; c < site->candidates.len && !multiple; c++) {
+        ir_func_t *adapter = nullptr;
+        (void)wrapped_function_signature(index, canonical_symbol(site->candidates.data[c]), actual, &adapter, &multiple);
+    }
     describe_arguments(types, at, &arguments);
-    if (outcome == OVERLOAD_AMBIGUOUS) {
+    if (multiple && outcome != OVERLOAD_CHOSEN) {
+        n00bb_report(diagnostics, unit, N00B_DIAG_WRAPPER_UNSUPPORTED, n00bb_span_location(at->span),
+            N00B_TEXT_WRAPPER_DETAIL, N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("operations with multiple wrapped participants are not implemented yet"))));
+    }
+    else if (outcome == OVERLOAD_AMBIGUOUS) {
         n00bb_report(diagnostics, unit, N00B_DIAG_OVERLOAD_AMBIGUOUS,
                      n00bb_span_location(at->span),
                      N00B_TEXT_OVERLOADS_OF_FIT_EQUALLY,
@@ -5042,6 +5172,15 @@ static bool report_tuple_store(th_ctx *types, core_translation_unit_t *unit,
     if (!name.u8_bytes || !declared) {
         return false;
     }
+    n00bb_link_analysis_t *analysis = tu_state(unit)->link_analysis;
+    parse_sym_entry_t *wrapper = analysis && analysis->has_wrappers
+        ? n00bb_nominal_symbol(analysis, declared, nullptr) : nullptr;
+    if (n00bb_wrap_declaration(wrapper)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
+            n00bb_span_location(tuple->span), N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("wrapped values must be freshly constructed with new"))));
+        return true;
+    }
 
     core_buffer_t found = {0};
 
@@ -5291,7 +5430,7 @@ static bool check_write_sites(core_translation_unit_t *const *units,
     return ok;
 }
 
-static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
+bool n00bb_check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
                                core_translation_unit_t *unit,
                                const ir_instr_t        *in)
 {
@@ -5318,6 +5457,19 @@ static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
         return true;
     }
 
+    if (n00bb_wrapper_arguments_signature(receiver)
+        && !ir_annot_bool(&in->annots, N00BB_WRAP_SLOT_ACCESS_KEY)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
+            n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("wrapper argument storage is accessible only through typed indexing"))));
+        return false;
+    }
+    if (n00bb_wrap_type_has_resources(analysis, receiver)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
+            n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("direct field access through a resource-enforcing wrapper requires a protected operation; use a snapshot instead"))));
+        return false;
+    }
     core_translation_unit_t *owner = nullptr;
     parse_scope_t           *scope = record_scope_for_type(analysis, receiver,
                                                            &owner);
@@ -5325,6 +5477,14 @@ static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
         ? parse_symtab_lookup_in(scope, in->operands[1].name)
         : nullptr;
 
+    if (field && owner == unit && field->is_field
+        && member_is_private(field, field->owner_type)
+        && n00bb_wrap_declaration(field->owner_type)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
+            n00bb_name_location(unit, in->span, field->name), N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a wrapper's private fields are accessible only from that layer's hooks and handlers"))));
+        return false;
+    }
     if (!field || !owner || owner == unit || !field->is_field
         || !member_is_private(field, field->owner_type)) {
         return true;
@@ -5365,21 +5525,24 @@ static bool report_untyped(core_translation_unit_t *unit, core_string_t name,
     return false;
 }
 
-static bool check_untyped(th_ctx *types, core_translation_unit_t *const *units,
-                          size_t count)
+static bool check_untyped(n00bb_link_analysis_t *analysis, th_ctx *types,
+                          core_translation_unit_t *const *units,
+                          size_t count, ir_func_t *only)
 {
     bool ok = true;
+    core_translation_unit_t *definition = only
+        ? n00bb_unit_for_function(analysis, only) : nullptr;
+    if (only && !definition) return false;
 
     for (size_t u = 0; u < count; u++) {
+        if (only && units[u] != definition) continue;
         n00bb_tu_state_t *state  = tu_state(units[u]);
-        ir_module_t      *module = state->interface_module
-                                       || core_diagnostics_failed(
-                                           core_translation_unit_diagnostics(
-                                               units[u]))
-                                     ? nullptr
-                                     : state->ir_module;
+        if (!only && (state->interface_module
+                || core_diagnostics_failed(
+                    core_translation_unit_diagnostics(units[u])))) continue;
+        ir_module_t *module = only ? only->owner : state->ir_module;
 
-        for (size_t g = 0; module && g < ir_global_count(module); g++) {
+        for (size_t g = 0; !only && module && g < ir_global_count(module); g++) {
             ir_global_t *global = ir_global_at(module, g);
             th_type     *type   = global->type ? th_resolve(global->type)
                                                : nullptr;
@@ -5392,8 +5555,8 @@ static bool check_untyped(th_ctx *types, core_translation_unit_t *const *units,
                   && ok;
             }
         }
-        for (size_t f = 0; module && f < ir_func_count(module); f++) {
-            ir_func_t *function = ir_func_at(module, f);
+        for (size_t f = 0; module && f < (only ? 1 : ir_func_count(module)); f++) {
+            ir_func_t *function = only ? only : ir_func_at(module, f);
 
             if (!th_is_closed(types, function->type)) {
                 continue;
@@ -5420,7 +5583,7 @@ static bool check_untyped(th_ctx *types, core_translation_unit_t *const *units,
 
 static bool check_field_privacy(th_ctx *types, n00bb_link_analysis_t *analysis,
                                 core_translation_unit_t *const *units,
-                                size_t count)
+                                size_t count, ir_func_t *only)
 {
     bool ok = true;
 
@@ -5431,10 +5594,12 @@ static bool check_field_privacy(th_ctx *types, n00bb_link_analysis_t *analysis,
         for (size_t f = 0; module && !state->interface_module
              && f < ir_func_count(module); f++) {
             ir_func_t *function = ir_func_at(module, f);
+            if (only && function != only) continue;
+            core_translation_unit_t *definition = n00bb_unit_for_function(analysis, function);
 
             for (uint32_t b = 0; b < function->n_blocks; b++) {
                 for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
-                    ok = check_field_access(types, analysis, units[u],
+                    ok = n00bb_check_field_access(types, analysis, definition,
                                             function->blocks[b]->instrs[i])
                       && ok;
                 }
@@ -5539,7 +5704,13 @@ static size_t dispatch_requirements(void *context, const ir_instr_t *at,
     core_list_t(th_trait_requirement) declared =
         core_list_new(th_trait_requirement);
 
-    if (target.kind == N00BB_TARGET_FUNCTION && target.function) {
+    if (target.kind == N00BB_TARGET_WRAPPED && target.adapter) {
+        if (!n00bb_wrapper_requirements(index->analysis, target.adapter, signature, &declared)) {
+            core_list_push(declared, ((th_trait_requirement){.subject = th_nil(types),
+                .kind = TH_CON_IMPLEMENTS, .iface = CORE_STRING_STATIC("__wrap_invalid_requirements")}));
+        }
+    }
+    else if (target.kind == N00BB_TARGET_FUNCTION && target.function) {
         core_list_free(declared);
         declared = n00bb_declared_bounds(target.function);
     }
@@ -5560,8 +5731,8 @@ static size_t dispatch_requirements(void *context, const ir_instr_t *at,
     for (size_t i = 0; requirements && i < declared.len
          && i < max_requirements; i++) {
         th_trait_requirement requirement = declared.data[i];
-        th_type *subject = var_named_in(types, signature,
-            th_var_name(th_resolve(requirement.subject)));
+        th_type *subject = target.kind == N00BB_TARGET_WRAPPED ? nullptr
+            : var_named_in(types, signature, th_var_name(th_resolve(requirement.subject)));
 
         requirement.subject = subject ? subject : requirement.subject;
         requirements[i] = requirement;
@@ -5677,7 +5848,8 @@ static bool settle_inferred_slot(th_type *declared, th_type *inferred)
 {
     th_type *slot = declared ? th_resolve(declared) : nullptr;
 
-    if (slot && inferred && th_kind_of(slot) == TH_VAR && !th_var_ref(slot)) {
+    if (slot && inferred && slot != th_resolve(inferred)
+        && th_kind_of(slot) == TH_VAR && !th_var_ref(slot)) {
         th_var_bind(slot, th_resolve(inferred));
         return true;
     }
@@ -5721,10 +5893,9 @@ static bool settle_parameters(th_ctx *types, th_type *declared,
     for (size_t i = 0; i < th_func_nparams(declared)
                        && i < th_func_nparams(solved); i++) {
         th_type *slot = th_func_param(declared, i)->type;
-        th_type **open = nullptr;
-
-        if (slot && th_free_vars(types, slot, &open)
-            && th_match(slot, th_func_param(solved, i)->type)) {
+        th_type *inferred = th_func_param(solved, i)->type;
+        if (slot && !th_same_type(slot, inferred)
+            && !th_is_closed(types, slot) && th_match(slot, inferred)) {
             settled = true;
         }
     }
@@ -5740,14 +5911,15 @@ static void settle_symbol_signatures(n00bb_dispatch_index_t *index)
         function_list_t *list = index->lists.data[l];
 
         for (size_t i = 0; i < list->len; i++) {
-            parse_sym_entry_t *symbol   = list->data[i];
-            ir_func_t         *function = link_ir_function_for_symbol(
-                index->analysis, symbol);
-            th_type *source = symbol->type ? th_resolve(symbol->type)
-                                           : nullptr;
-            th_type *solved = function && function->type
-                                ? th_resolve(function->type)
-                                : nullptr;
+            parse_sym_entry_t *symbol = list->data[i];
+            th_type *source = symbol->type ? th_resolve(symbol->type) : nullptr;
+            th_type *contract = symbol->callable_contract
+                ? th_resolve(symbol->callable_contract) : nullptr;
+            if (source && th_is_closed(types, source)
+                && (!contract || contract == source || th_is_closed(types, contract))) continue;
+            ir_func_t *function = link_ir_function_for_symbol(index->analysis, symbol);
+            th_type *solved = function && function->type ? th_resolve(function->type) : nullptr;
+            if (source == solved && (!contract || contract == solved)) continue;
 
             if (!source || !solved || th_kind_of(source) != TH_FUNCTION
                 || th_kind_of(solved) != TH_FUNCTION) {
@@ -5762,10 +5934,6 @@ static void settle_symbol_signatures(n00bb_dispatch_index_t *index)
             settled = settle_inferred_slot(th_func_error(source),
                                            th_func_error(solved))
                    || settled;
-
-            th_type *contract = symbol->callable_contract
-                                  ? th_resolve(symbol->callable_contract)
-                                  : nullptr;
 
             if (contract && th_kind_of(contract) == TH_FUNCTION) {
                 settled = settle_parameters(types, contract, solved)
@@ -6065,7 +6233,7 @@ static bool constant_index(void *context, const ir_instr_t *at,
                            uint64_t *index)
 {
     (void)context;
-    const ir_value_t *value    = at->n_operands == 3
+    const ir_value_t *value    = at->n_operands >= 3
                                    ? ir_operand_value(&at->operands[2])
                                    : nullptr;
     ir_func_t        *function = at->block ? at->block->owner : nullptr;
@@ -7642,7 +7810,9 @@ static core_translation_unit_t *function_unit(core_translation_unit_t *const *un
                                               size_t count,
                                               const ir_func_t *function)
 {
-    return unit_of_module(units, count, function->owner);
+    n00bb_link_analysis_t *analysis = count ? tu_state(units[0])->link_analysis : nullptr;
+    core_translation_unit_t *unit = analysis ? n00bb_unit_for_function(analysis, function) : nullptr;
+    return unit ? unit : unit_of_module(units, count, function->owner);
 }
 
 static bool block_has_error(core_diagnostics_t *diagnostics,
@@ -7803,11 +7973,12 @@ static void discard_failed_functions(n00bb_link_analysis_t *analysis,
     functions->len = kept;
 }
 
-bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
+static bool infer_types(n00bb_link_analysis_t *analysis,
                        core_translation_unit_t *const *units, size_t count,
-                       n00bb_typing_t *typing)
+                       n00bb_typing_t *typing, ir_func_t *only)
 {
     th_ctx *types = ir_ctx_types(analysis->ir_context);
+    th_ctx_set_trait_deriver(types, n00bb_wrapper_trait, analysis);
 
     core_list_t(n00bb_ir_func_ptr_t) functions =
         core_list_new(n00bb_ir_func_ptr_t);
@@ -7825,14 +7996,25 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
             }
         }
     }
-    for (size_t u = 0; u < count; u++) {
+    if (only && only->n_blocks) {
+        core_translation_unit_t *definition = n00bb_unit_for_function(analysis, only);
+        if (!definition) {
+            core_dict_free(&defaults);
+            core_list_free(functions);
+            return false;
+        }
+        prepare_function(tu_state(definition), only, core_dict_get(&defaults, only, nullptr));
+        core_list_push(functions, only);
+    }
+    for (size_t u = 0; !only && u < count; u++) {
         ir_module_t *module = tu_state(units[u])->ir_module;
 
         for (size_t i = 0; module && i < ir_func_count(module); i++) {
             ir_func_t *f = ir_func_at(module, i);
 
             if (f->n_blocks) {
-                prepare_function(tu_state(units[u]), f,
+                core_translation_unit_t *definition = n00bb_unit_for_function(analysis, f);
+                prepare_function(tu_state(definition ? definition : units[u]), f,
                                  core_dict_get(&defaults, f, nullptr));
                 core_list_push(functions, f);
             }
@@ -7930,7 +8112,7 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
            && arities;
     bool writable = check_write_sites(units, count);
     bool visible  = check_field_privacy(types, typing->dispatch->analysis,
-                                        units, count);
+                                        units, count, only);
 
     bool fits     = constants_fit(types, units, count, &functions);
     bool finalize = finalizers_fit(types, units, count, &functions);
@@ -8017,7 +8199,7 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     core_dict_free(&tainted);
     core_dict_free(&reported);
     ok = check_empty_lists(types, units, count, &functions) && ok;
-    ok = check_untyped(types, units, count) && ok;
+    ok = check_untyped(analysis, types, units, count, only) && ok;
     for (size_t u = 0; u < count; u++) {
         core_dict_foreach(&tu_state(units[u])->dispatch_calls, item)
             n00bb_written_call_free(item->value);
@@ -8066,4 +8248,19 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     core_list_free(functions);
 
     return ok;
+}
+
+bool
+n00bb_infer_types(n00bb_link_analysis_t *analysis,
+                   core_translation_unit_t *const *units, size_t count,
+                   n00bb_typing_t *typing)
+{
+    return infer_types(analysis, units, count, typing, nullptr);
+}
+
+bool
+n00bb_infer_function(n00bb_link_analysis_t *analysis, ir_func_t *function,
+                     n00bb_typing_t *typing)
+{
+    return infer_types(analysis, analysis->units.data, analysis->units.len, typing, function);
 }

@@ -1,0 +1,4 @@
+object Item { value: uint }
+record State { item: Item }
+wrapper Bad { private state: State }
+let x = new[Bad[Item]]()

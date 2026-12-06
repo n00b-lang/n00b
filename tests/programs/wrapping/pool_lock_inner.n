@@ -1,0 +1,6 @@
+import sys.pool
+import sys.locks
+let value = new[sys.pool.Pool[sys.locks.Lock[Dict[string, string]]]]()
+_ = value.put("one", "first")
+let found = value.get("one")
+require found != nil and found == "first"

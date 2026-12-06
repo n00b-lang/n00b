@@ -1,0 +1,7 @@
+var seen: uint = 0
+object Item { value: uint }
+object Inner { held: Item }
+func __init(self: Inner, consume held: Item) { self.held = held; seen = held.value }
+wrapper Owner { }
+var item = new[Item]()
+let wrapped = new[Owner[Inner]](held = item)

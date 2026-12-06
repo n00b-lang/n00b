@@ -316,6 +316,14 @@ next_alias(alias_cursor_t *c, const ir_spath_t **to, const ir_spath_t **from)
     return false;
 }
 
+bool
+ir_summary_retains_storage(const ir_summary_t *summary)
+{
+    for (size_t h = 0; summary && h < summary->heaps.len; h++)
+        if (summary->heaps.data[h].retained) return true;
+    return false;
+}
+
 uint8_t
 ir_summary_param_escape(const ir_summary_t *summary, uint32_t param)
 {
@@ -599,11 +607,15 @@ addressable(const ir_func_t *f, const ir_value_t *value)
     if (!type) return false;
     if (th_kind_of(type) == TH_INDIRECTION || th_kind_of(type) == TH_SEQUENCE)
         return true;
+    if (th_kind_of(type) == TH_RECORD && f && f->owner)
+        return holds_pointers(f, type, 0);
     if (th_kind_of(type) == TH_NAMED && f && f->owner) {
         th_type *definition = ir_type_definition(f->owner, type);
         definition = definition ? th_resolve(definition) : nullptr;
         return definition && (th_kind_of(definition) == TH_INDIRECTION
-                              || th_kind_of(definition) == TH_SEQUENCE);
+                              || th_kind_of(definition) == TH_SEQUENCE
+                              || (th_kind_of(definition) == TH_RECORD
+                                  && holds_pointers(f, definition, 0)));
     }
     return th_kind_of(type) == TH_VAR;
 }

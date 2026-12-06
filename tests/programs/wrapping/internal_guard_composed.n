@@ -1,0 +1,22 @@
+import guard_coordination
+object Item {}
+func source(value: uint) -> uint { return value }
+func run(self: Item, value: uint) -> uint { return source(value) }
+wrapper Protected {
+    config(probe: guard_coordination.Probe)
+    wrap required call source(value) with guard_coordination.request(config.probe, 2) {
+        require config.probe.held == 2
+        return next(value)
+    }
+}
+wrapper Replace {
+    config(probe: guard_coordination.Probe)
+    wrap required call source(value) {
+        require config.probe.held == 2
+        return value + 10
+    }
+}
+let probe = new[guard_coordination.Probe](91)
+let item = new[Replace[Protected[Item]]]() with wrappers((probe = probe), (probe = probe))
+require item.run(7) == 17
+require probe.acquired == 1 and probe.released == 1 and probe.held == 0

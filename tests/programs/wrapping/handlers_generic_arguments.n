@@ -1,0 +1,87 @@
+object Item { value: uint }
+func echo(self: Item, value: 'T) -> 'T { return value }
+func choose(self: Item, value: 'T, other: 'T = value) -> 'T { return other }
+func fill(self: Item, out target: 'T, value: 'T) { target = value }
+func take(self: Item, consume value: 'T) -> 'T { return value }
+wrapper Count {
+ calls: uint
+ wrap required func echo { calls += 1; return next() }
+ wrap func choose { calls += 1; return next() }
+ wrap func fill { calls += 1; return next() }
+ wrap func take { calls += 1; return next() }
+}
+wrapper Outer { seen: uint; wrap required func where may_write(self) { seen += 1; return next() } }
+wrapper ByType {
+ numbers: uint
+ strings: uint
+ wrap required func echo(self: 'Inner, value: uint) -> uint { numbers += 1; return next(self, value) + 1 }
+ wrap required func echo(self: 'Inner, value: string) -> string as c { strings += 1; return next(c.args[0], c.args[1]) + "!" }
+}
+func forward(value: 'T) -> 'T {
+ let x = new[Outer[Count[Item]]]()
+ let answer = x.echo(value)
+ require x.seen == 1
+ return answer
+}
+require forward(cast[uint] 7) == 7
+require forward("ok") == "ok"
+let x = new[Count[Item]]()
+require x.echo(cast[uint] 7) == 7
+require x.echo("ok") == "ok"
+require x.choose(cast[uint] 5) == 5
+require x.choose("default") == "default"
+require x.choose("first", other = "second") == "second"
+var target: uint
+x.fill(target, cast[uint] 9)
+require target == 9
+var text: string
+x.fill(text, "filled")
+require text == "filled"
+require x.take(cast[uint] 11) == 11
+require x.take("owned") == "owned"
+require x.calls == 9
+let y = new[ByType[Item]]()
+require y.echo(cast[uint] 7) == 8
+require y.echo("value") == "value!"
+require y.numbers == 1 and y.strings == 1
+
+wrapper Identity { wrap func echo { return next() } }
+func viewed(view self: Identity[Item], value: 'T) -> 'T { return self.echo(value) }
+let stable = new[Identity[Item]]()
+require viewed(stable, cast[uint] 3) == 3
+require viewed(stable, "readonly") == "readonly"
+
+func twice(self: Item, value: 'T) -> 'T { return value + value }
+wrapper AllocationLog {
+ allocations: uint
+ wrap required func twice where may_effect(allocates) { allocations += 1; return next() }
+}
+let allocation_watch = new[AllocationLog[Item]]()
+require allocation_watch.twice(cast[uint] 7) == 14
+require allocation_watch.allocations == 0
+require allocation_watch.twice("a") == "aa"
+require allocation_watch.allocations == 1
+
+require twice(new[Item](), cast[uint] 3) == 6
+require twice(new[Item](), "plain") == "plainplain"
+
+func trigger(self: Item, value: 'T) -> 'T { return value }
+wrapper Spawn {
+ calls: uint
+ wrap required func trigger(self, value) {
+  let child = new[Count[Item]]()
+  let answer = child.echo(value)
+  require child.calls == 1
+  calls += 1
+  return answer
+ }
+}
+wrapper AllocationObserver { allocations: uint; wrap required func trigger where may_effect(allocates) { allocations += 1; return next() } }
+func introduced(value: 'T) -> 'T {
+ let wrapped = new[AllocationObserver[Spawn[Item]]]()
+ let answer = wrapped.trigger(value)
+ require wrapped.allocations == 1
+ return answer
+}
+require introduced(cast[uint] 7) == 7
+require introduced("introduced") == "introduced"

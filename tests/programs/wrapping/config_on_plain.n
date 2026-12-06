@@ -1,0 +1,2 @@
+object Item { value: int }
+x = new[Item]() with wrappers(())

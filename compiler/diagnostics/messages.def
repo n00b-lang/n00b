@@ -788,6 +788,8 @@ N00B_TEXT(CALL_MAY_KEEP_ARRAY, "this call may keep array parameter `{0}` where i
 N00B_TEXT(CONSUME_OR_COPY_ARRAY, "take `{0}` as `consume`, or keep a copy")
 N00B_TEXT(CHECK_IS_FALSE, "this check is false: {0}")
 N00B_TEXT(CHECK_ALSO_FALSE, "and {0}")
+N00B_TEXT(QUERY_IS_ORIGIN, "`{0}` is a declared or intrinsic source of effect `{1}`")
+N00B_TEXT(QUERY_NOT_ORIGIN, "`{0}` is not a declared or intrinsic source of effect `{1}`")
 N00B_TEXT(QUERY_MAY_DO, "`{0}` may have effect `{1}`")
 N00B_TEXT(QUERY_NEVER_DOES, "`{0}` never has effect `{1}`")
 N00B_TEXT(QUERY_NOT_ALWAYS, "`{0}` can return without effect `{1}`")
@@ -1543,3 +1545,5 @@ N00B_TEXT(WRIT_UNSUPPORTED_DECLARATION_RUST_CONTRACT, "this declaration in a Rus
 N00B_TEXT(WRIT_UNSUPPORTED_PARAMETER_TYPE_TRANSPORT_RULE, "a parameter type no transport rule covers")
 N00B_TEXT(WRIT_UNSUPPORTED_RESULT_TYPE_TRANSPORT_RULE, "a result type no transport rule covers")
 N00B_TEXT(WRIT_UNSUPPORTED_CLAUSES_ON_RUST_FUNCTIONS, "clauses on Rust functions")
+
+N00B_TEXT(WRAPPER_DETAIL, "{0}")

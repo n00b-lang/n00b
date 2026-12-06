@@ -1,0 +1,16 @@
+object Item { value: uint }
+func initialize(out item: Item) { item = new[Item](); item.value = 7 }
+wrapper Branch {
+    config(enabled: bool = true)
+    private state: Item
+    observed: uint
+    init before inner {
+        if config.enabled { state = new[Item](); state.value = 1 }
+        else { initialize(state) }
+    }
+    init after inner { observed = state.value }
+}
+let a = new[Branch[Item]]()
+require a.observed == 1
+let b = new[Branch[Item]]() with wrappers((enabled = false))
+require b.observed == 7

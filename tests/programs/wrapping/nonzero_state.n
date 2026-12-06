@@ -1,0 +1,3 @@
+object Item { value: uint }
+wrapper Tag { private state: Item }
+x = new[Tag[Item]]()

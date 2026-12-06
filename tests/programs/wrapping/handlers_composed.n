@@ -1,0 +1,13 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Cache {
+    private hits: uint
+    wrap func get { hits += 1; return next() }
+}
+wrapper Watch {
+    writes: uint
+    wrap func where may_write(self) { writes += 1; return next() }
+}
+let x = new[Watch[Cache[Item]]]()
+require x.get() == 0
+require x.writes == 1

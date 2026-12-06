@@ -1,0 +1,6 @@
+import internal.invariants
+
+package sys.invariants {
+    export internal.invariants.Data_Invariant
+    export internal.invariants.Invariant
+}

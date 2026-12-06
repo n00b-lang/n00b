@@ -271,8 +271,8 @@ report_ambiguous(core_diagnostics_t *diagnostics,
     return true;
 }
 
-static bool
-resolve_effect(parse_grammar_t *grammar, core_translation_unit_t *unit,
+bool
+n00bb_resolve_effect(parse_grammar_t *grammar, core_translation_unit_t *unit,
                core_string_t name, core_buffer_t *out)
 {
     if (n00bb_effect_named(name)) {
@@ -1568,7 +1568,7 @@ stored_value(ir_func_t *function, const ir_instr_t *load)
     return visited && store.unique ? store.value : nullptr;
 }
 
-static const ir_value_t *
+const ir_value_t *
 passed_value(ir_func_t *function, const ir_value_t *value)
 {
     for (uint32_t depth = 0; value && depth < 16; depth++) {
@@ -1700,18 +1700,6 @@ trait_check_stub(ir_module_t *module, ir_ctx_t *context, core_string_t trait,
         && ir_func_add_effect(stub, entry);
 }
 
-static void
-collect_nodes(parse_grammar_t *grammar, parse_tree_t *node,
-              core_string_t nonterminal, core_list_t(parse_tree_ptr_t) *out)
-{
-    if (!node || core_tree_is_leaf(node)) return;
-    if (nt_is(grammar, node, nonterminal)) {
-        core_list_push(*out, node);
-        return;
-    }
-    for (size_t i = 0; i < core_tree_num_children(node); i++)
-        collect_nodes(grammar, core_tree_child(node, i), nonterminal, out);
-}
 
 static void
 collect_operands(parse_grammar_t *grammar, parse_tree_t *node,
@@ -1719,7 +1707,7 @@ collect_operands(parse_grammar_t *grammar, parse_tree_t *node,
                  core_list_t(parse_tree_ptr_t) *out)
 {
     for (size_t i = 0; i < core_tree_num_children(node); i++)
-        collect_nodes(grammar, core_tree_child(node, i), nonterminal, out);
+        n00bb_collect_nodes(grammar, core_tree_child(node, i), nonterminal, out);
 }
 
 static core_string_t
@@ -1892,7 +1880,7 @@ record_trait_checks(parse_grammar_t *grammar, core_translation_unit_t *unit,
             size_t index = 0;
             core_list_t(parse_tree_ptr_t) checks =
                 core_list_new(parse_tree_ptr_t);
-            collect_nodes(grammar, declaration,
+            n00bb_collect_nodes(grammar, declaration,
                           CORE_STRING_STATIC("trait-check"), &checks);
             for (size_t c = 0; ok && c < checks.len; c++) {
                 bool recorded = false;
@@ -1916,7 +1904,7 @@ trait_effect_name(n00bb_link_analysis_t *analysis,
 {
     core_buffer_t qualified = {0};
     core_string_t resolved = !n00bb_effect_named(name)
-            && resolve_effect(analysis->grammar, unit, name, &qualified)
+            && n00bb_resolve_effect(analysis->grammar, unit, name, &qualified)
         ? core_string_dup(core_buffer_string(&qualified)) : name;
     core_buffer_release(&qualified);
     return resolved;
@@ -1944,7 +1932,7 @@ resolved_expression(n00bb_link_analysis_t *analysis,
         text = space < 0 ? (core_string_t){0}
             : core_string_slice(text, length + 1, text.u8_bytes - length - 1);
         if (n00bb_query_about_effect(query)
-            && resolve_effect(analysis->grammar, unit, name, &out))
+            && n00bb_resolve_effect(analysis->grammar, unit, name, &out))
             ;
         else core_buffer_append_string(&out, name);
         core_buffer_putc(&out, ' ');
@@ -2166,6 +2154,12 @@ explain_query(check_eval_t *eval, const n00bb_check_term_t *term, bool value)
     if (!subject) return;
     core_string_t function = n00bb_function_root(subject->name);
     bool present = term->query == N00BB_QUERY_FORBIDS_EFFECT ? !value : value;
+    if (term->query == N00BB_QUERY_PERFORMS) {
+        report_false_query(eval, term, n00bb_text(
+            value ? N00B_TEXT_QUERY_IS_ORIGIN : N00B_TEXT_QUERY_NOT_ORIGIN,
+            N00BB_ARGS(ARG_TEXT(function), ARG_TEXT(named))));
+        return;
+    }
     const n00bb_effect_name_t *effect = n00bb_effect_named(named);
     ir_summary_t *summary = ir_summary_of(eval->analysis->summaries, subject);
     uint64_t bits = summary ? ir_summary_effect_bits(summary) : 0;
@@ -2413,6 +2407,10 @@ static bool
 implements_method(th_ctx *types, ir_func_t *function, core_string_t root,
                   const n00bb_trait_bound_t *bound)
 {
+    if ((ir_annot_get(&function->annots, N00BB_WRAP_FINALIZER_KEY)
+            || ir_annot_bool(&function->annots, N00BB_WRAP_FINALIZE_HOOK_KEY))
+        && core_string_eq(bound->trait, CORE_STRING_STATIC("Finalize"))
+        && core_string_eq(bound->method, CORE_STRING_STATIC("__finalize"))) return true;
     if (!core_string_eq(root, bound->method) || !function->n_params
         || !function->params[0]) return false;
     th_env_method_t found = {0};
@@ -2542,10 +2540,11 @@ check_trait_candidate(n00bb_link_analysis_t *analysis, ir_func_t *function,
 {
     if (!function || !function->n_blocks
         || !core_dict_add(seen, function, function)) return;
-    core_translation_unit_t *owner = unit_for_module(analysis,
-                                                     function->owner);
+    core_translation_unit_t *owner = n00bb_unit_for_function(analysis, function);
     n00bb_tu_state_t *types = owner ? tu_state(owner) : nullptr;
-    if (!types || !types->types || types->interface_module) return;
+    bool lifecycle = ir_annot_get(&function->annots, N00BB_WRAP_FINALIZER_KEY)
+        || ir_annot_bool(&function->annots, N00BB_WRAP_FINALIZE_HOOK_KEY);
+    if (!types || !types->types || (types->interface_module && !lifecycle)) return;
     core_string_t root = n00bb_function_root(function->name);
     for (size_t b = 0; b < analysis->trait_bounds.len; b++) {
         const n00bb_trait_bound_t *bound = &analysis->trait_bounds.data[b];
@@ -2581,6 +2580,12 @@ checked_bodies(n00bb_link_analysis_t *analysis)
     for (size_t f = 0; f < analysis->reachable_functions.len; f++)
         core_list_push(bodies,
             n00bb_cached_body(analysis->reachable_functions.data[f]));
+    core_list_t(n00bb_ir_func_ptr_t) wrappers = core_list_new(n00bb_ir_func_ptr_t);
+    n00bb_wrapper_bodies(analysis, &wrappers);
+    for (size_t f = 0; f < wrappers.len; f++)
+        if (th_is_closed(ir_module_types(wrappers.data[f]->owner), wrappers.data[f]->type))
+            core_list_push(bodies, wrappers.data[f]);
+    core_list_free(wrappers);
     return bodies;
 }
 
@@ -2997,6 +3002,14 @@ check_marks(n00bb_link_analysis_t *analysis)
                     core_list_push(check.marks.functions, body);
             }
         }
+        core_list_t(n00bb_ir_func_ptr_t) wrappers = core_list_new(n00bb_ir_func_ptr_t);
+        n00bb_wrapper_bodies(analysis, &wrappers);
+        for (size_t f = 0; f < wrappers.len; f++) {
+            ir_func_t *body = n00bb_cached_body(wrappers.data[f]);
+            if (body && body->n_blocks && core_dict_add(&seen, body, body))
+                core_list_push(check.marks.functions, body);
+        }
+        core_list_free(wrappers);
         core_dict_free(&seen);
         n00bb_check_marks(&check.marks);
     }
@@ -3011,4 +3024,85 @@ check_marks(n00bb_link_analysis_t *analysis)
     core_list_free(check.marks.seeds);
     core_list_free(check.marks.carriers);
     return holds;
+}
+
+static core_string_t
+marked_sink_key(n00bb_link_analysis_t *analysis, uint32_t parameter, core_string_t mark)
+{
+    core_buffer_t key = {0};
+    core_buffer_printf(&key, "n00bb.marked-sink.%u.", parameter);
+    core_buffer_append_string(&key, mark);
+    core_string_t result = ir_strdup(analysis->ir_context, core_buffer_string(&key));
+    core_buffer_release(&key);
+    return result;
+}
+
+static void
+record_marked_sink(void *context, const ir_instr_t *site, uint32_t parameter,
+                   uint64_t rejected, uint64_t possible)
+{
+    mark_check_t *check = context;
+    for (size_t m = 0; m < check->names.len; m++) {
+        uint64_t bit = UINT64_C(1) << m;
+        if (rejected & bit)
+            ir_annot_set_bool(check->analysis->ir_context, &((ir_instr_t *)site)->annots,
+                marked_sink_key(check->analysis, parameter, check->names.data[m]), (possible & bit) != 0);
+    }
+}
+
+bool
+n00bb_marked_sink(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
+                  parse_tree_t *node, core_string_t mark, uint32_t parameter,
+                  const ir_instr_t *site, bool *answer)
+{
+    declaration_t found = {0};
+    if (!resolve_reported(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_EFFECT_QUESTION, link_source_location(node),
+            analysis->grammar, unit, mark, mark_declared, N00B_TEXT_NOT_A_MARK, &found)) return false;
+    core_buffer_t qualified = {0};
+    append_qualified(&qualified, found.unit, found.leaf);
+    core_string_t key = marked_sink_key(analysis, parameter, core_buffer_string(&qualified));
+    core_buffer_release(&qualified);
+    *answer = ir_annot_bool(&site->annots, key);
+    return true;
+}
+
+bool
+n00bb_prepare_marked_sinks(n00bb_link_analysis_t *analysis, ir_summaries_t *summaries)
+{
+    mark_check_t check = {
+        .analysis = analysis, .names = core_list_new(core_string_t),
+        .marks = {
+            .functions = core_list_new(n00bb_ir_func_ptr_t),
+            .sources = core_list_new(n00bb_mark_rule_t),
+            .clears = core_list_new(n00bb_mark_rule_t),
+            .rejects = core_list_new(n00bb_mark_rule_t),
+            .seeds = core_list_new(n00bb_mark_rule_t),
+            .carriers = core_list_new(n00bb_mark_carrier_t),
+            .summaries = summaries, .sink = record_marked_sink,
+        },
+    };
+    check.marks.context = &check;
+    collect_marks(&check);
+    n00bb_unit_bodies(analysis, &check.marks.functions);
+    core_list_t(n00bb_ir_func_ptr_t) wrappers = core_list_new(n00bb_ir_func_ptr_t);
+    n00bb_wrapper_bodies(analysis, &wrappers);
+    core_dict_t seen;
+    core_dict_init(&seen, nullptr, nullptr);
+    for (size_t f = 0; f < check.marks.functions.len; f++)
+        core_dict_add(&seen, check.marks.functions.data[f], check.marks.functions.data[f]);
+    for (size_t f = 0; f < wrappers.len; f++)
+        if (core_dict_add(&seen, wrappers.data[f], wrappers.data[f]))
+            core_list_push(check.marks.functions, wrappers.data[f]);
+    core_dict_free(&seen);
+    core_list_free(wrappers);
+    n00bb_check_marks(&check.marks);
+    core_list_free(check.names);
+    core_list_free(check.marks.functions);
+    core_list_free(check.marks.sources);
+    core_list_free(check.marks.clears);
+    core_list_free(check.marks.rejects);
+    core_list_free(check.marks.seeds);
+    core_list_free(check.marks.carriers);
+    return true;
 }

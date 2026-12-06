@@ -20,6 +20,12 @@ typedef struct {
     bool                     both;
 } matcher_t;
 
+static th_type *resolve_match(th_type *type)
+{
+    while (type && type->kind == TH_VAR && type->var.ref) type = type->var.ref;
+    return type;
+}
+
 static bool unbound_var(const th_type *t)
 {
     return t && t->kind == TH_VAR && !t->var.ref;
@@ -27,7 +33,7 @@ static bool unbound_var(const th_type *t)
 
 static bool mentions(th_type *t, th_type *var, size_t depth)
 {
-    t = th_resolve(t);
+    t = resolve_match(t);
     if (!t || depth > 4096) {
         return false;
     }
@@ -60,8 +66,8 @@ static bool same_modes(const th_type *a, const th_type *b)
 static bool walk(matcher_t *m, th_type *pattern, th_type *concrete,
                  size_t depth)
 {
-    pattern  = th_resolve(pattern);
-    concrete = th_resolve(concrete);
+    pattern  = resolve_match(pattern);
+    concrete = resolve_match(concrete);
     if (!pattern || !concrete) {
         return pattern == concrete;
     }
@@ -158,7 +164,7 @@ bool th_match_each(th_type *pattern, th_type *concrete, th_binding_fn bound,
     bool      ok = walk(&m, pattern, concrete, 0);
 
     for (size_t i = 0; ok && bound && i < m.bound.len; i++) {
-        ok = bound(context, m.bound.data[i], th_resolve(m.bound.data[i]));
+        ok = bound(context, m.bound.data[i], resolve_match(m.bound.data[i]));
     }
     undo(&m);
     core_list_free(m.bound);

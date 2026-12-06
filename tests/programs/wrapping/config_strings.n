@@ -1,0 +1,8 @@
+object Item { value: uint }
+wrapper Text {
+    config(message: string = "quote: \" ; newline: \n", second: string = message)
+    text: string
+    init before inner { text = config.second }
+}
+var x = new[Text[Item]]()
+require x.text == "quote: \" ; newline: \n"

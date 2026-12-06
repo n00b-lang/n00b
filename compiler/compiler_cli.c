@@ -46,6 +46,8 @@
              "dump canonical link-unit analysis facts"), \
     DEV_FLAG("--dump-ir", NO_ALIAS, BOOL, false, \
              "dump lowered intermediate representation"), \
+    DEV_FLAG("--explain-wrappers", NO_ALIAS, BOOL, false, \
+             "explain wrapper applications, selections, order, and composed effects"), \
     DEV_FLAG("--dump-control-flow", NO_ALIAS, BOOL, false, \
              "dump control-flow edges"), \
     DEV_FLAG("--dump-pdg", NO_ALIAS, BOOL, false, \
@@ -127,6 +129,10 @@ static const parse_cmdr_flag_t GLOBAL_FLAGS[] = {
     KEYED_FLAG("--jobs", CORE_STRING_STATIC("-j"), INT, true,
                "maximum worker count",
                SETS(BUILD_JOBS, true)),
+    FLAG("--debug", NO_ALIAS, WORD, true,
+         "enable comma-separated debug topics; all enables every topic, -TOPIC disables one"),
+    FLAG("--debug-format", NO_ALIAS, WORD, true,
+         "debug output template using %{topic} and %{message}"),
     KEYED_FLAG("--define", CORE_STRING_STATIC("-D"), WORD, true,
                "preprocessor definition",
                SETS(BUILD_DEFINES, true)),

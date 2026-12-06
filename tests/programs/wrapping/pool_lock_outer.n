@@ -1,0 +1,13 @@
+import sys.pool
+import sys.locks
+object Events { calls: uint }
+wrapper Log {
+    config(events: Events)
+    wrap func where may_read(self) or may_write(self) { config.events.calls += 1; return next() }
+}
+let events = new[Events]()
+let value = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[string, string]]]]]() with wrappers((events = events), (), ())
+_ = value.put("one", "first")
+let found = value.get("one")
+require found != nil and found == "first"
+require events.calls == 2

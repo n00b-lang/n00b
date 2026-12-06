@@ -1,0 +1,9 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Count { hits: uint; wrap required func get { hits += 1; return next() } }
+callback Read { call(value: Count[Item]) -> uint; handler(value: Count[Item]) -> uint }
+func read(value: Count[Item]) -> uint { return value.get() }
+let x = new[Count[Item]]()
+let reader = callback[Read](ref read)
+require reader.call(x) == 0
+require x.hits == 1

@@ -1,0 +1,13 @@
+object Item { count: uint }
+func get(self: Item, amount: uint) -> uint { return self.count + amount }
+func get(self: Item, amount: string) -> uint { return self.count + 10 }
+wrapper Count {
+    calls: uint
+    wrap func get(self, amount: uint) { calls += 1; return next() + 1 }
+    wrap func get(self, amount: string) { calls += 2; return next() + 2 }
+}
+let x = new[Count[Item]]()
+require get(x, 3) == 4
+require get(x, "text") == 12
+require x.get(4) == 5
+require x.calls == 4

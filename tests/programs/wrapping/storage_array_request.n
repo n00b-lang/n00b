@@ -1,0 +1,70 @@
+import sys.storage
+import sys.abi
+import sys.gc.core
+import sys.gc.alloc
+import sys.gc.collect
+import sys.pool
+
+alias type Matrix = Array[uint][2][3]
+
+func make_request(witness: Ref['T]?, count: uint) -> sys.storage.Request['T] {
+    var dimensions = [count]'array
+    let request = sys.storage.array_request(witness, dimensions, domain = 17, site = 29)
+    dimensions[0] = count + 1
+    return request
+}
+
+func collect() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+}
+
+func populate(memory: Ref[byte]) {
+    let item = unsafe_cast[Ref[Ref[byte]?]] __gc_byte_offset(memory, 32)
+    var child: byte = 93
+    item.__value = ref child
+}
+
+func run() {
+    let witness: Ref[Array[Ref[byte]?]]? = nil
+    let request = make_request(witness, 3)
+    require request.payload_bytes() == 56
+    require request.domain() == 17 and request.site() == 29
+    collect()
+    let pool = new[sys.pool.Handle]()
+    let block = pool.allocate(request)
+    let memory = sys.storage.commit(request, block)
+    require !pool.reset()
+    let descriptor = unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] memory
+    require descriptor.__value.total_count == 3 and descriptor.__value.rank == 1
+    let extent = unsafe_cast[Ref[u64]] __gc_byte_offset(memory, 24)
+    require extent.__value == 3
+    let item = unsafe_cast[Ref[Ref[byte]?]] __gc_byte_offset(memory, 32)
+    require item.__value == nil
+    populate(memory)
+    collect()
+    let retained = item.__value
+    require retained != nil and retained.__value == 93
+    let empty_witness: Ref[Array[uint]]? = nil
+    let empty_request = make_request(empty_witness, 0)
+    require empty_request.payload_bytes() == 33
+    let empty_memory = sys.storage.commit(empty_request, pool.allocate(empty_request))
+    require empty_memory.__value == 0
+    let packed_witness: Ref[Array[bool]]? = nil
+    let packed_request = make_request(packed_witness, 9)
+    require packed_request.payload_bytes() == 34
+    let packed_memory = sys.storage.commit(packed_request, pool.allocate(packed_request))
+    let packed_descriptor = unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] packed_memory
+    require packed_descriptor.__value.total_count == 9
+    let matrix_witness: Ref[Matrix]? = nil
+    let matrix_request = sys.storage.array_request(matrix_witness,
+        [cast[uint] 2, cast[uint] 3]'array)
+    require matrix_request.payload_bytes() == 88
+    let matrix = sys.storage.commit(matrix_request, pool.allocate(matrix_request))
+    let matrix_descriptor = unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] matrix
+    require matrix_descriptor.__value.total_count == 6
+    require matrix_descriptor.__value.rank == 2 and matrix_descriptor.__value.flat_rank == 2
+}
+run()

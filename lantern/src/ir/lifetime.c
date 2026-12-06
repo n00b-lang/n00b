@@ -97,6 +97,7 @@ address_has_only_local_uses(const ir_func_t *function,
                     const ir_value_t *referenced =
                         ir_operand_referenced_value(operand);
                     if (referenced != addresses.data[cursor]) continue;
+                    if (use->op == IR_OP_CONSUME && k == 1) continue;
                     if (operand->kind == IR_OPD_FRESH
                         && use->op == IR_OP_CALL) continue;
                     if (operand->kind == IR_OPD_VALUE
@@ -132,6 +133,18 @@ address_has_only_local_uses(const ir_func_t *function,
 }
 
 bool
+ir_allocation_has_only_local_uses_before_placement(const ir_func_t *function,
+                                   const ir_instr_t *allocation)
+{
+    bool required = false;
+    if (!allocation || allocation->op != IR_OP_ALLOC || !allocation->dest
+        || ir_instr_storage_class(allocation, &required).data || required)
+        return false;
+    return address_has_only_local_uses(function, allocation->dest, nullptr);
+}
+
+
+bool
 ir_allocation_has_only_local_uses(const ir_func_t *function,
                                    const ir_instr_t *allocation)
 {
@@ -142,6 +155,5 @@ ir_allocation_has_only_local_uses(const ir_func_t *function,
     ir_annot_t *placed = ir_annot_get(&((ir_instr_t *)allocation)->annots,
                                       CORE_STRING_STATIC("ir.allocation_local"));
     if (placed && placed->kind == IR_ANNOT_BOOL) return placed->b;
-    return address_has_only_local_uses(function, allocation->dest, nullptr);
+    return ir_allocation_has_only_local_uses_before_placement(function, allocation);
 }
-

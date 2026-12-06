@@ -1,0 +1,10 @@
+object Item { count: uint }
+wrapper Tag { seen: uint }
+func put(self: Item, value: uint) { self.count = value }
+func get(self: Item, amount: uint = 2) -> uint { return self.count + amount }
+private func secret(self: Item) -> uint { return self.count }
+func local_read() -> uint {
+    let x = new[Tag[Item]]()
+    x.put(7)
+    return x.get() + x.secret()
+}

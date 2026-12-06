@@ -1,0 +1,19 @@
+object Item { value: uint }
+func add(self: Item, amount: uint) -> uint { self.value += amount; return self.value }
+var evaluations: uint = 0
+func amount() -> uint { evaluations += 1; return 2 }
+wrapper Count {
+    wrap required func add as c {
+        require c.symbol.module == "descriptors_metadata"
+        require c.symbol.name == "add"
+        require c.symbol.id != ""
+        require c.site.file != ""
+        require c.site.line == 2
+        require c.site.column == 1
+        require cast[u32](c.signature) == cast[u32](typespec[(self: Item, amount: uint) -> uint])
+        return next()
+    }
+}
+let x = new[Count[Item]]()
+require x.add(amount()) == 2
+require evaluations == 1
