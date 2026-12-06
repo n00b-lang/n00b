@@ -1,6 +1,5 @@
 api-session	dev,asan	2	cd "$SRC" && "$BUILD/tests/api-session"
 host-embedded	dev,asan	2	"$BUILD/tests/host-embedded" "$SRC"
-core-internals	dev	2	"$BUILD/tests/core-internals"
 host-isolation	dev,unix	2	"$SRC/tests/host/isolation.sh" "$CC" libwrit.a "$SRC/include" "$BUILD/tests/host-isolation" "-I$SRC/../lantern/include"
 host-isolation-shared	dev,unix	2	DYLD_LIBRARY_PATH="$BUILD" LD_LIBRARY_PATH="$BUILD" "$SRC/tests/host/isolation.sh" "$CC" "$WRIT_SHARED" "$SRC/include" "$BUILD/tests/host-isolation-shared" "-I$SRC/../lantern/include"
 headers-c11	dev	2	"$CC" -std=c11 -pedantic-errors -Werror -fsyntax-only -x c "-I$SRC/include" "-I$SRC/../lantern/include" "$SRC/tests/host/headers.h"

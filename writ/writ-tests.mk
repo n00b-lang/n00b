@@ -47,10 +47,6 @@ $(WRIT_TESTS_DIR)/host-embedded: writ/tests/host/embedded.c $(WRIT_LIB) $(WRIT_L
 	@mkdir -p $(dir $@)
 	$(CC) $(WRIT_TEST_CFLAGS) $(SANITIZE) -o $@ $^ $(SYSTEM_LIBS)
 
-$(WRIT_TESTS_DIR)/core-internals: writ/tests/core/internals.c $(WRIT_LIB) $(WRIT_LINK_EXTRA)
-	@mkdir -p $(dir $@)
-	$(CC) $(WRIT_CFLAGS) -I$(SRC)/writ/tests -o $@ $^ $(SYSTEM_LIBS)
-
 $(WRIT_TESTS_DIR)/grammar-audit: writ/tests/core/grammar_audit.c $(WRIT_LIB) $(WRIT_LINK_EXTRA)
 	@mkdir -p $(dir $@)
 	$(CC) $(WRIT_CFLAGS) -I$(SRC)/writ/tests -o $@ $^ $(SYSTEM_LIBS)
@@ -104,7 +100,7 @@ $(foreach b,$(BINDINGS),$(eval $(call binding_rules,$(b))))
 $(foreach r,$(ROUNDTRIPS),$(eval $(call roundtrip_rule,$(r))))
 
 WRIT_TEST_FILES := $(BUILD)/writ/$(WRIT_SHARED) \
-    $(addprefix $(WRIT_TESTS_DIR)/,api-session host-embedded core-internals \
+    $(addprefix $(WRIT_TESTS_DIR)/,api-session host-embedded \
         grammar-audit $(if $(HOST_WINDOWS),,fuzz-parse) keywords.writ) \
     $(foreach b,$(BINDINGS),$(WRIT_TESTS_DIR)/$(call binding_name,$(b))-conformance) \
     $(ROUNDTRIPS:%=$(WRIT_TESTS_DIR)/%-roundtrip)

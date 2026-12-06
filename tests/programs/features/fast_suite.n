@@ -1,3 +1,4 @@
+import bitcode_storage_facts
 import sys.abi
 import sys.gc.core
 import sys.gc.alloc

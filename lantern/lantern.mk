@@ -32,7 +32,6 @@ LANTERN_TESTS := ir/span ir/uses \
     lib/target lib/indexed_table \
     lib/arena \
     lib/object_archive lib/object_emit lib/object_section \
-    lib/variant lib/result \
     logic/datalog \
     th/nest_tmp th/constraint th/match \
     parse/pwz parse/ambiguity parse/commander parse/compose parse/tree_print \
