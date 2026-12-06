@@ -1,4 +1,0 @@
-import shared_link_dep
-func first_root() -> int {
-    return shared_link_dep.shared_link_value()
-}

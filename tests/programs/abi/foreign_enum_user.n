@@ -1,4 +1,0 @@
-import foreign_enum
-func keep(value: foreign_enum.Choice) -> foreign_enum.Choice {
-    return value
-}

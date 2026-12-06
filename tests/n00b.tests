@@ -79,7 +79,7 @@ builtin-abi-n00b	pr	3	sh "$SRC/tests/builtin_abi_n00b.sh" "$BUILD/n00b" "$SRC/te
 raw-repr	pr	13	sh "$SRC/tests/raw_repr.sh" "$BUILD/n00b" "$SRC/tests/programs/bitcode" defaults
 bitcode-native	pr	18	sh "$SRC/tests/bitcode.sh" "$BUILD/n00b" "$SRC/tests/programs/bitcode" runtime
 inline-n00b	pr	10	sh "$SRC/tests/inline_n00b.sh" "$BUILD/n00b" "$SRC/tests/programs/inline"
-abi-link-fixtures	pr	18	sh "$SRC/tests/abi_link_fixtures.sh" "$BUILD/n00b" "$BUILD/abi-record-object-test" "$BUILD/abi-register-object-test"
+abi-link-fixtures	pr	18	sh "$SRC/tests/abi_link_fixtures.sh" "$BUILD/n00b" "$BUILD/abi-register-object-test" "$SRC"
 formatter	pr	5	sh "$SRC/tests/formatter.sh" "$BUILD/n00b"
 punch-list-small	pr	10	sh "$SRC/tests/punch_list_small.sh" "$BUILD/n00b" "$SRC"
 punch-list-medium	pr	4	sh "$SRC/tests/punch_list_medium.sh" "$BUILD/n00b" "$SRC"

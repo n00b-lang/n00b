@@ -13,7 +13,6 @@ TEST_PROGRAMS := writ-coexistence \
     abi-directory-test \
     abi-container-test \
     abi-emit-test \
-    abi-record-object-test \
     abi-register-object-test \
     abi-emit-strings-test \
     abi-type-signatures-test \
@@ -90,11 +89,6 @@ abi-emit-test_SOURCES := tests/abi_emit.c \
     compiler/abi_container.c \
     abi/abi_directory.c
 abi-emit-test_LIBS := $(LANTERN_LIB)
-
-abi-record-object-test_SOURCES := tests/abi_record_object.c \
-    compiler/abi_container.c \
-    abi/abi_directory.c
-abi-record-object-test_LIBS := $(LANTERN_LIB)
 
 abi-register-object-test_SOURCES := tests/abi_register_object.c
 abi-register-object-test_LIBS := $(HOST_RUNTIME_LIB) $(LANTERN_LIB)

@@ -1,2 +1,0 @@
-import cycle_self
-func self_value() -> int { return 1 }

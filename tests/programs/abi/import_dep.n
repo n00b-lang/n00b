@@ -1,1 +1,0 @@
-func dependency() -> int { return 1 }
