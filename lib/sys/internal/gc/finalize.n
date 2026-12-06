@@ -4,6 +4,7 @@ import internal.gc.alloc
 import internal.gc.core
 import internal.gc.heap
 import internal.gc.mark
+import internal.gc.mutator
 import internal.gc.handshake
 import internal.locks
 import internal.threads
@@ -67,6 +68,7 @@ func thread_main(argument: Ref[byte]) -> Ref[byte] {
 func park(heap: Ref[internal.gc.core.Heap]) {
     let attached: Ref[internal.gc.core.Mutator]? = internal.gc.alloc.attached_mutator()
     if attached != nil {
+        internal.gc.mutator.park(attached)
         internal.threads.thread_capture_self(ref attached.__value.captured)
         internal.gc.handshake.enter_blocking(attached)
     }
@@ -128,8 +130,13 @@ func enqueue(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) {
     require false
 }
 
+func wrapper_lifecycle(header: Ref[internal.gc.core.Object_Header]) -> bool {
+    let row: Ref[internal.abi.Type_Record]? = internal.abi.type_at(header.__value.type_index)
+    return row != nil and (row.__value.flags & internal.abi.type_flag_wrapper_lifecycle) != 0
+}
+
 func dead_in_block(marker: Ref[internal.gc.core.Marker],
-                   block: Ref[internal.gc.core.Block_Metadata]) {
+                   block: Ref[internal.gc.core.Block_Metadata], wrappers: bool) {
     let heap:       Ref[internal.gc.core.Heap] = marker.__value.heap
     let epoch:      u32                  = heap.__value.mark_epoch
     let have_marks: bool                 = __atomic_load(ref block.__value.mark_epoch) == epoch
@@ -149,7 +156,8 @@ func dead_in_block(marker: Ref[internal.gc.core.Marker],
             dead = dead & (dead - 1)
             let offset: uint                          = (index * internal.gc.core.word_bits + bit) * internal.gc.core.granule_bytes
             let header: Ref[internal.gc.core.Object_Header] = internal.gc.core.block_object_header_at(base, offset)
-            if (header.__value.meta & internal.gc.core.obj_final) != 0 {
+            if (header.__value.meta & internal.gc.core.obj_final) != 0 and
+                wrapper_lifecycle(header) == wrappers {
                 header.__value.meta = header.__value.meta & ~internal.gc.core.obj_final
                 __atomic_fetch_sub(ref block.__value.nfinal, 1)
                 enqueue(heap, internal.gc.core.payload_of(header))
@@ -159,16 +167,14 @@ func dead_in_block(marker: Ref[internal.gc.core.Marker],
     }
 }
 
-func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
-    let heap:   Ref[internal.gc.core.Heap]            = marker.__value.heap
-    internal.locks.mutex_lock(ref heap.__value.fin)
+func find_dead_candidates(marker: Ref[internal.gc.core.Marker], wrappers: bool) {
+    let heap: Ref[internal.gc.core.Heap] = marker.__value.heap
     let empty:  Ref[internal.gc.core.Block_Metadata]? = nil
     var blocks: Ref[internal.gc.core.Block_Metadata]? = __atomic_exchange(ref heap.__value.final_blocks, empty)
-    let first:  uint                            = __atomic_load(ref heap.__value.finq_n)
     while blocks != nil {
         let block: Ref[internal.gc.core.Block_Metadata] = blocks
         blocks = block.__value.final_next
-        dead_in_block(marker, block)
+        dead_in_block(marker, block, wrappers)
         if __atomic_load(ref block.__value.nfinal) != 0 {
             list_push(heap, block)
         } else {
@@ -185,7 +191,8 @@ func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
         let obj: Ref[internal.gc.core.Los_Obj] = candidate
         if (obj.__value.hdr.meta & internal.gc.core.obj_final) == 0 {
             link.__value = obj.__value.final_next
-        } elif __atomic_load(ref obj.__value.marked) != heap.__value.mark_epoch {
+        } elif __atomic_load(ref obj.__value.marked) != heap.__value.mark_epoch and
+            wrapper_lifecycle(ref obj.__value.hdr) == wrappers {
             obj.__value.hdr.meta = obj.__value.hdr.meta & ~internal.gc.core.obj_final
             enqueue(heap, internal.gc.core.payload_of(ref obj.__value.hdr))
             link.__value = obj.__value.final_next
@@ -195,7 +202,68 @@ func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
         candidate = link.__value
     }
 
-    let last:    uint       = __atomic_load(ref heap.__value.finq_n)
+}
+
+func retain_wrapper_dependency(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) {
+    let header: Ref[internal.gc.core.Object_Header] = internal.gc.core.header_of(payload)
+    header.__value.meta = header.__value.meta | internal.gc.core.obj_final
+    if (header.__value.meta & internal.gc.core.obj_large) != 0 {
+        let large: Ref[internal.gc.core.Los_Obj] = internal.gc.core.los_of(header)
+        large.__value.final_next = heap.__value.final_los
+        heap.__value.final_los = large
+    } else {
+        let block: Ref[internal.gc.core.Block_Metadata] = internal.gc.core.block_of(header)
+        __atomic_fetch_add(ref block.__value.nfinal, 1)
+        note_block(heap, block)
+    }
+}
+
+func prepare_wrapper_finalizers(marker: Ref[internal.gc.core.Marker], first: uint) {
+    let heap: Ref[internal.gc.core.Heap] = marker.__value.heap
+    let last: uint = __atomic_load(ref heap.__value.finq_n)
+    let storage: Ref[byte]? = heap.__value.finq
+    if storage == nil or first == last { return }
+    var index: uint = first
+    while index < last {
+        let payload: Ref[byte] = final_entry_at(storage, index).__value.payload
+        let header: Ref[internal.gc.core.Object_Header] = internal.gc.core.header_of(payload)
+        internal.gc.mark.trace_value(marker, nil, header, payload, header.__value.type_index, 0)
+        index += 1
+    }
+    internal.gc.mark.drain_to_termination(marker)
+    var have_root: bool = false
+    index = first
+    while index < last {
+        if !internal.gc.mark.is_marked(heap, final_entry_at(storage, index).__value.payload) {
+            have_root = true
+        }
+        index += 1
+    }
+    var count: uint = first
+    index = first
+    while index < last {
+        let payload: Ref[byte] = final_entry_at(storage, index).__value.payload
+        if !internal.gc.mark.is_marked(heap, payload) or (!have_root and index == first) {
+            final_entry_at(storage, count).__value.payload = payload
+            count += 1
+            internal.gc.mark.mark_object(marker, payload)
+        } else {
+            retain_wrapper_dependency(heap, payload)
+        }
+        index += 1
+    }
+    __atomic_store(ref heap.__value.finq_n, count)
+}
+
+func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
+    let heap: Ref[internal.gc.core.Heap] = marker.__value.heap
+    internal.locks.mutex_lock(ref heap.__value.fin)
+    let first: uint = __atomic_load(ref heap.__value.finq_n)
+    find_dead_candidates(marker, true)
+    prepare_wrapper_finalizers(marker, first)
+    internal.gc.mark.drain_to_termination(marker)
+    find_dead_candidates(marker, false)
+    let last: uint = __atomic_load(ref heap.__value.finq_n)
     let storage: Ref[byte]? = heap.__value.finq
     if storage != nil {
         var index: uint = first
@@ -297,8 +365,18 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
             let payload: Ref[byte]? = batch.objects[index]
             if payload != nil {
                 let address: Ref[byte] = payload
-                __gc_invoke_finalizer(internal.gc.core.header_of(address).__value.type_index,
-                                      address)
+                let header = internal.gc.core.header_of(address)
+                var detoured = false
+                if (header.__value.meta & internal.gc.core.obj_large) != 0 {
+                    let allocation = internal.gc.core.los_of(header)
+                    let bits = allocation.__value.storage_finalizer
+                    if bits.handler_function_index != 0 {
+                        let handler = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref bits)).__value
+                        handler.call(address, 0, allocation.__value.release_context)
+                        detoured = true
+                    }
+                }
+                if !detoured { __gc_invoke_finalizer(header.__value.type_index, address) }
             } else {
                 require false
             }
@@ -319,6 +397,11 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
         heap.__value.running_n -= count
         __atomic_fetch_add(ref heap.__value.finalizers_run, count)
         internal.locks.mutex_unlock(ref heap.__value.fin)
+        index = 0
+        while index < count {
+            batch.objects[index] = nil
+            index += 1
+        }
         internal.gc.core.signal(ref heap.__value.fin_progress)
         done += count
     }

@@ -1,0 +1,17 @@
+import sys.locks
+
+let values = new[sys.locks.Lock[Dict[string, string]]]()
+values["a"] = "one"
+values["b"] = "two"
+require values.len() == 2
+let found = values["a"]
+require found != nil and found == "one"
+require values.contains("b")
+require values["missing"] == nil
+let keys = values.keys()
+let snapshot = values.values()
+require keys.len() == 2 and snapshot.len() == 2
+values.clear()
+require values.len() == 0
+require keys.len() == 2 and snapshot.len() == 2
+require keys[0] == "a" and snapshot[0] == "one"

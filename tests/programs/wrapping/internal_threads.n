@@ -1,0 +1,25 @@
+import sys.threads
+import sys.clock
+object Item {}
+var done: Atomic[bool] = false
+func source() -> uint { return 1 }
+func worker() {
+    require source() == 1
+    __atomic_store(ref done, true)
+}
+func run(self: Item) {
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+    require source() == 7
+    let began = sys.clock.now_ns()
+    while !__atomic_load(ref done) {
+        require sys.clock.now_ns() - began < 2_000_000_000
+        sys.threads.thread_yield()
+    }
+}
+wrapper Detour {
+    calls: uint
+    wrap required call source scope execution { calls += 1; return cast[uint] 7 }
+}
+let item = new[Detour[Item]]()
+item.run()
+require item.calls == 1 and source() == 1

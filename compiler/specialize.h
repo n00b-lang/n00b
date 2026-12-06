@@ -69,8 +69,13 @@ typedef struct {
                                  core_string_t method);
     parse_sym_entry_t *const *(*comparison)(void *context, th_type *type);
     bool (*flagset)(void *context, th_type *type);
+    ir_func_t *(*wrapper_instance)(void *context, ir_func_t *function, th_type *signature);
     void *context;
+    bool required_only;
 } n00bb_trait_binder_t;
+
+bool n00bb_instantiate_function(ir_ctx_t *context, ir_func_t *function,
+    th_type *signature, n00bb_specialization_t *instance, core_buffer_t *failure);
 
 bool n00bb_specialize_calls(ir_ctx_t *context,
     core_list_t(n00bb_ir_func_ptr_t) *functions,

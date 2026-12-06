@@ -1,0 +1,5 @@
+object Item { value: uint }
+func __init(self: Item, value: uint = self.value) { self.value = value }
+wrapper Tag { seen: uint; init before inner { seen = 7 } }
+let x = new[Tag[Item]](value = 5)
+require x.seen == 7

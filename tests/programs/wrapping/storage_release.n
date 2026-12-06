@@ -1,0 +1,28 @@
+import sys.gc.core
+import sys.gc.los
+import sys.memory
+import sys.storage
+
+func release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    require context != nil
+    let count: Ref[uint] = unsafe_cast[Ref[uint]] context
+    count.__value += 1
+    sys.memory.unmap(mapping, bytes)
+}
+func run() {
+    let witness: Ref[byte]? = nil
+    let request = sys.storage.object_request(witness)
+    let bytes = request.storage_bytes()
+    let memory = sys.memory.map_zeroed(bytes, 16)
+    let counter = sys.memory.map_zeroed(4096, 16)
+    require memory != nil and counter != nil
+    let block: sys.gc.core.Storage_Block = (mapping = memory, mapped_bytes = bytes,
+        capacity = bytes, storage_pool = nil, zeroed = true, release = nil,
+        release_context = nil)
+    let handler = callback[sys.gc.core.Storage_Release](ref release)
+    let captured = sys.storage.unsafe_block(request, block, handler, context = counter)
+    sys.storage.discard(request, captured)
+    require (unsafe_cast[Ref[uint]] counter).__value == 1
+    sys.memory.unmap(counter, 4096)
+}
+run()

@@ -1,0 +1,25 @@
+object Item { value: uint }
+func mark(self: Item, amount: uint) -> uint { return amount }
+func mark(self: Item, amount: string) -> string { return amount }
+var number_id: string = ""
+var text_id: string = ""
+wrapper Inspect {
+    wrap required func mark(self, amount: uint) -> uint as c {
+        require c.symbol.name == "mark"
+        number_id = c.symbol.id
+        require cast[u32](c.signature) == cast[u32](typespec[(self: Item, amount: uint) -> uint])
+        return next()
+    }
+    wrap required func mark(self, amount: string) -> string as c {
+        require c.symbol.name == "mark"
+        text_id = c.symbol.id
+        require cast[u32](c.signature) == cast[u32](typespec[(self: Item, amount: string) -> string])
+        return next()
+    }
+}
+let x = new[Inspect[Item]]()
+require x.mark(4) == 4
+require x.mark("text") == "text"
+require number_id != ""
+require text_id != ""
+require number_id != text_id

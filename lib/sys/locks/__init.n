@@ -1,5 +1,7 @@
 import internal.locks
+import internal.locking
 
 package sys.locks {
     export internal.locks
+    export internal.locking.Lock
 }

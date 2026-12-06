@@ -1,0 +1,51 @@
+import sys.pool
+import sys.storage
+import sys.gc.alloc
+import sys.gc.collect
+object Probe { calls: uint }
+wrapper Routed {
+    config(pool: sys.pool.Handle, probe: Probe)
+    wrap required call storage.allocate as c {
+        config.probe.calls += 1
+        return config.pool.allocate(c.request)
+    }
+}
+func make(pool: sys.pool.Handle, probe: Probe) -> Routed[Dict[string, string]] {
+    return new[Routed[Dict[string, string]]]() with wrappers((pool = pool, probe = probe))
+}
+func exercise() -> bool {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    let value = make(pool, probe)
+    require value.len() == 0 and probe.calls > 2
+    let other_pool = new[sys.pool.Handle]()
+    let other_probe = new[Probe]()
+    let other = make(other_pool, other_probe)
+    _ = other.put("one", "other")
+    let other_after = other_probe.calls
+    let before = probe.calls
+    _ = value.put("one", "first")
+    let first = value.get("one")
+    require first != nil and first == "first" and probe.calls > before
+    let after_growth = probe.calls
+    let keys = value.keys()
+    require keys.len() == 1 and probe.calls > after_growth
+    var key = "key"
+    var count: uint = 0
+    while count < 40 {
+        _ = value.put(key, "grown")
+        key += "x"
+        count += 1
+    }
+    require value.len() == 41 and probe.calls > after_growth
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+    let retained = value.get("one")
+    require retained != nil and retained == "first" and !pool.reset()
+    let other_value = other.get("one")
+    require other_value != nil and other_value == "other"
+    require other_probe.calls == other_after and !other_pool.reset()
+    return true
+}

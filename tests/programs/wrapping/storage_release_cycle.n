@@ -1,0 +1,43 @@
+import sys.abi
+import sys.gc.alloc
+import sys.gc.core
+import sys.gc.heap
+import sys.gc.los
+import sys.gc.mutator
+import sys.memory
+
+record Context { client: Ref[byte]? }
+func release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    sys.memory.unmap(mapping, bytes)
+}
+func run() {
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let witness: Ref[Context]? = nil
+    let row = sys.abi.optional_reference_target(typeof(witness))
+    require row != nil
+    let trace = sys.abi.trace_at(row.__value.tracing_index)
+    require trace != nil
+    let context = sys.gc.los.allocate_locked(heap, mutator,
+        trace.__value.type_index, sys.abi.size_bytes(row), 128, false)
+    require context != nil
+    let bytes = sys.gc.los.mapping_bytes(1, 16)
+    let mapping = sys.memory.map_zeroed(bytes, 16)
+    require mapping != nil
+    let raw: sys.gc.core.Storage_Block = (mapping = mapping, mapped_bytes = bytes,
+        capacity = bytes, storage_pool = nil, zeroed = true, release = nil,
+        release_context = nil)
+    let handler = callback[sys.gc.core.Storage_Release](ref release)
+    let block = sys.gc.los.with_release(raw, handler, context = context)
+    let sample: byte = 0
+    let client = sys.gc.los.register_storage_locked(heap, mutator, block,
+        cast[u32](typeof(sample)), 1, 16, false)
+    require client != nil
+    let retained: Ref[Context] = unsafe_cast[Ref[Context]] context
+    retained.__value.client = client
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+}
+run()

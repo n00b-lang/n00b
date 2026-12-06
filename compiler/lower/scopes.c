@@ -1,4 +1,6 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
+#include "ir/analyses.h"
 
 static bool
 n00bb_binding_in_loop_scope(parse_sym_entry_t *symbol,
@@ -88,6 +90,13 @@ n00bb_emit_finalizer_call(ir_lower_context_t *context,
 {
     ir_module_t *owner = nullptr;
     ir_func_t *function = n00bb_record_field_method(context, method, &owner);
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = lower && lower->unit ? tu_state(lower->unit)->link_analysis : nullptr;
+    if (analysis && function && ir_annot_get(&function->annots, N00BB_WRAP_FINALIZER_KEY)) {
+        function = n00bb_wrapper_instance(analysis, function, method->signature);
+        if (!function || !n00bb_generate_wrapper_finalizer(analysis, function)) return false;
+        owner = function->owner;
+    }
     ir_value_t *callee = owner && function
         ? ir_func_address(owner, function) : nullptr;
     th_type *signature = callee ? method->signature : nullptr;
@@ -181,9 +190,17 @@ finalizable_object(core_translation_unit_t *unit, ir_instr_t *in,
         ? fields->def : nullptr;
     th_ctx *types = tu_state(unit)->types;
     th_type *object = in->dest ? th_resolve(in->dest->type) : nullptr;
-    if (!allocation || allocation->op != IR_OP_ALLOC
+    if (!allocation || (allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING)
+        || ir_annot_bool(&allocation->annots, N00BB_WRAP_INNER_ALLOCATION_KEY)
+        || ir_annot_bool(&allocation->annots, CORE_STRING_STATIC("n00bb.finalizer-tracked"))
         || !ir_instr_is_fresh(allocation) || !object
         || !th_is_closed(types, object) || !n00bb_object_type(types, object))
+        return nullptr;
+    ir_annot_t *placed = ir_annot_get(&allocation->annots, CORE_STRING_STATIC("ir.allocation_local"));
+    if (placed && placed->kind == IR_ANNOT_BOOL && !placed->b) return nullptr;
+    n00bb_link_analysis_t *analysis = tu_state(unit)->link_analysis;
+    if (!placed && allocation->op == IR_OP_ALLOC_USING && analysis && analysis->escapes
+        && ir_address_escapes(analysis->escapes, allocation->block->owner, allocation->dest))
         return nullptr;
     return n00bb_type_finalizer(unit, object, method) ? allocation : nullptr;
 }
@@ -207,10 +224,13 @@ frame_object_local(ir_lower_context_t *context, const char *role,
                    th_type *type)
 {
     char buffer[64];
-    core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
-        "__n00bb_%s_%llu", role,
-        (unsigned long long)context->next_value_id++);
-    return ir_local_add(context->function, name, type);
+    for (;;) {
+        core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
+            "__n00bb_%s_%llu", role,
+            (unsigned long long)context->next_value_id++);
+        if (!ir_local_find(context->function, name))
+            return ir_local_add(context->function, name, type);
+    }
 }
 
 static bool
@@ -236,6 +256,8 @@ track_frame_object(ir_lower_context_t *context, n00bb_frame_object_t *object,
         && ir_instr_operand_value(keep, cast->dest)
         && n00bb_set_flag(context, object->owned, true, cast->span)
         && n00bb_emit_jump(context, tail, cast->span)
+        && ir_annot_set_bool(lower->ir_context, &allocation->annots,
+            CORE_STRING_STATIC("n00bb.finalizer-tracked"), true)
         && ir_annot_set(lower->ir_context, &allocation->annots, (ir_annot_t){
                .key = CORE_STRING_STATIC("n00bb.finalize_owned"),
                .kind = IR_ANNOT_VALUE,

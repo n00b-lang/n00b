@@ -1,0 +1,213 @@
+import internal.threads
+
+import internal.guard_protocol
+
+const capacity: uint = 64
+
+private thread var held_domains: Array[uint][capacity] = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0]
+private thread var held_keys: Array[uint][capacity] = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0]
+private thread var held_modes: Array[uint][capacity] = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0]
+private thread var held_depths: Array[uint][capacity] = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0]
+private thread var acquiring: bool = false
+
+object Guard_Set {
+    private requests: Array['G]
+    private modes: Array[uint]
+    private count: uint
+    private acquired: uint
+    private state: Atomic[uint]
+    private owner: u64
+}
+
+private func __init(self: Guard_Set['G], consume requests: Array['G], consume modes: Array[uint], count: uint) {
+    self.requests = requests
+    self.modes = modes
+    self.count = count
+}
+
+private func before(ad: uint, ak: uint, bd: uint, bk: uint) -> bool {
+    return ad < bd or (ad == bd and ak < bk)
+}
+
+private func held_slot(domain: uint, key: uint) -> uint {
+    var slot: uint = 0
+    while slot < capacity {
+        if held_depths[cast[int]slot] != 0 and
+            held_domains[cast[int]slot] == domain and held_keys[cast[int]slot] == key {
+            return slot
+        }
+        slot += 1
+    }
+    return capacity
+}
+
+func guard_set(requests: Array['G]) -> Guard_Set['G] fail: internal.guard_protocol.Guard_Error
+    where 'G: internal.guard_protocol.Resource_Request {
+    let count: uint = __array_length(requests)
+    var sorted: Array['G] = new[Array['G]](cast[int]count)
+    var i: uint = 0
+    while i < count {
+        let item: 'G = requests[cast[int]i]
+        let domain: uint = item.guard_domain()
+        let key: uint = item.guard_key()
+        if domain == 0 or key == 0 or item.guard_mode() == 0 {
+            fail internal.guard_protocol.Guard_Error.identity
+        }
+        var j: uint = i
+        while j > 0 {
+            let previous: 'G = sorted[cast[int](j - 1)]
+            if !before(domain, key, previous.guard_domain(), previous.guard_key()) {
+                break
+            }
+            sorted[cast[int]j] = previous
+            j -= 1
+        }
+        sorted[cast[int]j] = item
+        i += 1
+    }
+    var modes: Array[uint] = new[Array[uint]](cast[int]count)
+    var unique: uint = 0
+    i = 0
+    while i < count {
+        let request: 'G = sorted[cast[int]i]
+        var mode: uint = request.guard_mode()
+        i += 1
+        while i < count {
+            let item: 'G = sorted[cast[int]i]
+            if item.guard_domain() != request.guard_domain() or item.guard_key() != request.guard_key() {
+                break
+            }
+            mode = request.guard_merge(mode, item.guard_mode())
+            if mode == 0 { fail internal.guard_protocol.Guard_Error.incompatible_mode }
+            i += 1
+        }
+        sorted[cast[int]unique] = request
+        modes[cast[int]unique] = mode
+        unique += 1
+    }
+    return new[Guard_Set['G]](sorted, modes, unique)
+}
+
+private func close(self: Guard_Set['G]) where 'G: internal.guard_protocol.Resource_Request {
+    while self.acquired != 0 {
+        self.acquired -= 1
+        let index: uint = self.acquired
+        let request: 'G = self.requests[cast[int]index]
+        request.guard_release(self.modes[cast[int]index])
+        let slot: uint = held_slot(request.guard_domain(), request.guard_key())
+        require slot < capacity
+        held_depths[cast[int]slot] -= 1
+    }
+    __atomic_store(ref self.state, 3)
+}
+
+func __enter(self: Guard_Set['G]) fail: internal.guard_protocol.Guard_Error where 'G: internal.guard_protocol.Resource_Request {
+    if acquiring or !__atomic_compare_exchange(ref self.state, 0, 1) {
+        fail internal.guard_protocol.Guard_Error.state
+    }
+    self.owner = internal.threads.thread_id() + 1
+    var available: uint = 0
+    var slot: uint = 0
+    while slot < capacity {
+        if held_depths[cast[int]slot] == 0 { available += 1 }
+        slot += 1
+    }
+    var needed: uint = 0
+    var i: uint = 0
+    while i < self.count {
+        let request: 'G = self.requests[cast[int]i]
+        let domain: uint = request.guard_domain()
+        let key: uint = request.guard_key()
+        let mode: uint = self.modes[cast[int]i]
+        if mode == 0 { fail internal.guard_protocol.Guard_Error.incompatible_mode }
+        slot = held_slot(domain, key)
+        if slot < capacity {
+            if request.guard_merge(held_modes[cast[int]slot], mode) != held_modes[cast[int]slot] {
+                fail internal.guard_protocol.Guard_Error.upgrade
+            }
+        } else {
+            needed += 1
+            slot = 0
+            while slot < capacity {
+                if held_depths[cast[int]slot] != 0 and
+                    !before(held_domains[cast[int]slot], held_keys[cast[int]slot], domain, key) {
+                    fail internal.guard_protocol.Guard_Error.order
+                }
+                slot += 1
+            }
+        }
+        i += 1
+    }
+    if needed > available { fail internal.guard_protocol.Guard_Error.capacity }
+    acquiring = true
+    i = 0
+    while i < self.count {
+        let request: 'G = self.requests[cast[int]i]
+        let mode: uint = self.modes[cast[int]i]
+        if !request.guard_acquire(mode) {
+            close(self)
+            acquiring = false
+            fail internal.guard_protocol.Guard_Error.acquisition
+        }
+        let domain: uint = request.guard_domain()
+        let key: uint = request.guard_key()
+        slot = held_slot(domain, key)
+        if slot == capacity {
+            slot = 0
+            while held_depths[cast[int]slot] != 0 { slot += 1 }
+            held_domains[cast[int]slot] = domain
+            held_keys[cast[int]slot] = key
+            held_modes[cast[int]slot] = mode
+        }
+        held_depths[cast[int]slot] += 1
+        i += 1
+        self.acquired = i
+    }
+    acquiring = false
+    __atomic_store(ref self.state, 2)
+}
+
+func guard_leave(self: Guard_Set['G]) where 'G: internal.guard_protocol.Resource_Request {
+    require __atomic_load(ref self.state) == 2 and self.owner == internal.threads.thread_id() + 1
+    require !acquiring
+    acquiring = true
+    close(self)
+    acquiring = false
+}
+
+func __exit(self: Guard_Set['G], value: nil, failure: 'E? = nil)
+    where 'G: internal.guard_protocol.Resource_Request {
+    guard_leave(self)
+}

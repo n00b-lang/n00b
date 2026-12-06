@@ -1,0 +1,3 @@
+object Item { value: int }
+wrapper Count { finalize {} }
+x = new[Count[Item]]()

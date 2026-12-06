@@ -62,5 +62,6 @@ bool n00bb_analyze_program(parse_grammar_t *grammar, core_link_unit_t *link,
                            bool dump_control_flow, bool dump_pdg,
                            bool dump_summaries);
 bool n00bb_recompute_summaries(n00bb_link_analysis_t *analysis);
+bool validate_specialized_frozen_writes(n00bb_link_analysis_t *analysis);
 bool check_trait_implementations(n00bb_link_analysis_t *analysis);
 bool check_callback_bounds(n00bb_link_analysis_t *analysis);

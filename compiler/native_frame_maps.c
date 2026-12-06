@@ -106,7 +106,10 @@ add_location(void *opaque, const n00bb_llvm_stack_location_t *location)
         || location->kind != N00BB_LLVM_STACKMAP_DIRECT
         || (location->dwarf_register != 29 && location->dwarf_register != 6)
         || location->size_bytes != 8) frame->invalid = true;
-    else add_root(frame, location->frame_offset, 8);
+    else {
+        uint32_t bytes = n00bb_llvm_frame_storage_bytes(location->id);
+        add_root(frame, location->frame_offset, bytes ? bytes : 8);
+    }
     return true;
 }
 

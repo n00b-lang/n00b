@@ -1,0 +1,39 @@
+import debug_provider
+const enabled: bool = preproc_value("DEBUG_TEST_ENABLED")
+require may_effect(debug_provider.enabled, debug) == enabled
+require !may_effect(debug_provider.enabled, impure)
+require !may_effect(debug_provider.enabled, output)
+require !may_effect(debug_provider.enabled, allocates)
+require may_effect(debug_provider.mixed, impure) == enabled
+require may_effect(debug_provider.blocking, blocks) == enabled
+require may_effect(debug_provider.blocking, input) == enabled
+require !may_effect(debug_provider.erased, debug)
+require !may_effect(debug_provider.erased, impure)
+require !may_effect(raw_debug, allocates) and !may_effect(raw_debug, impure)
+debug_provider.enabled()
+debug_provider.mixed()
+debug_provider.erased()
+if enabled { require debug_provider.count() == 1 } else { require debug_provider.count() == 0 }
+var failed = false
+try { debug_provider.broken()! } fail(error: string) { require error == "expected"; failed = true }
+require failed == enabled
+object Item {}
+object Events { calls: uint }
+func run(self: Item) {
+    debug("my_debug", "intercepted")
+    _ = __fd_write(2, "ordinary\n")
+}
+wrapper Capture {
+    config(events: Events)
+    wrap required call where performs(debug) as c {
+        config.events.calls += 1
+        require c.args[0] == "my_debug" and c.args[1] == "intercepted"
+    }
+}
+when preproc_value("DEBUG_TEST_ENABLED") {
+    let events = new[Events]()
+    let value = new[Capture[Item]]() with wrappers((events = events))
+    value.run()
+    require events.calls == 1
+}
+raw_debug("descriptor\n", fd = cast[i32] 1)

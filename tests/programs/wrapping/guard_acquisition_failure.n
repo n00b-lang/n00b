@@ -1,0 +1,8 @@
+import guard_coordination
+let first = new[guard_coordination.Probe](31)
+let second = new[guard_coordination.Probe](32)
+first.report = true
+second.deny = true
+let left = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = first))
+let right = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = second))
+guard_coordination.transfer(right, left)

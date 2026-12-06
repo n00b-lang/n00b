@@ -1,0 +1,68 @@
+var observed_calls: uint = 0
+object Item { value: uint }
+func source(value: uint) -> uint { return value + 1 }
+func helper(value: uint) -> uint { return source(value) }
+func run(self: Item, value: uint) -> uint { self.value = value; return source(value) + helper(value) }
+wrapper Detour {
+    calls: uint
+    wrap required call source(value) as c {
+        require c.symbol.name == "source"
+        calls += 1
+        observed_calls += 1
+        require source(0) == 1
+        require c.site.file != "" and c.site.line > 0
+        require c.args[0] == value
+        return next(value + 10)
+    }
+}
+let x = new[Detour[Item]]()
+require x.run(2) == 26
+require x.calls == 2
+require source(2) == 3
+
+let other = new[Detour[Item]]()
+require other.run(3) == 28
+require other.calls == 2 and x.calls == 2
+wrapper BodyOnly {
+    calls: uint
+    wrap required call source(value) scope body { calls += 1; return next(value + 10) }
+}
+let body = new[BodyOnly[Item]]()
+require body.run(2) == 16
+require body.calls == 1
+func stamp() -> uint { return 1 }
+func sampled(self: Item) -> uint { return stamp() }
+wrapper Clock {
+    calls: uint
+    entries: uint
+    wrap func sampled { entries += 1; return next() }
+    wrap required call stamp as c {
+        require c.symbol.name == "stamp"
+        calls += 1
+        return cast[uint] 42
+    }
+}
+let clock = new[Clock[Item]]()
+require clock.sampled() == 42
+require clock.calls == 1 and clock.entries == 1
+require stamp() == 1
+
+func recurse(value: uint) -> uint {
+    if value == 0 { return source(0) }
+    return source(value) + recurse(value - 1)
+}
+func recursive(self: Item, value: uint) -> uint { return recurse(value) }
+require x.recursive(2) == 36
+require x.calls == 5
+let nested = new[Detour[Item]]()
+func nested_call(self: Item, value: uint) -> uint { return nested.run(value) + source(value) }
+require x.nested_call(2) == 39
+require x.calls == 6 and nested.calls == 2
+wrapper Outer {
+    outer_calls: uint
+    wrap required call source(value) { outer_calls += 1; return next(value + 20) }
+}
+let before = observed_calls
+let composed = new[Outer[Detour[Item]]]()
+require composed.run(2) == 66
+require composed.outer_calls == 2 and observed_calls == before + 2

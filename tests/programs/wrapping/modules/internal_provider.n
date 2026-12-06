@@ -1,0 +1,41 @@
+object Item { value: 'T }
+func __init(self: Item['T], value: 'T) { self.value = value }
+func leaf(value: 'T) -> 'T { return value }
+func helper(value: 'T) -> 'T { return leaf(value) }
+func get(self: Item['T]) -> 'T { return helper(self.value) }
+wrapper Detour {
+    calls: uint
+    wrap required call leaf(value) as c {
+        require c.symbol.name == "leaf"
+        require c.site.file != "" and c.site.line > 0
+        calls += 1
+        return next(value)
+    }
+}
+func make(value: 'T) -> Detour[Item['T]] { return new[Detour[Item['T]]](value) }
+func check() -> uint {
+    let item = make(cast[uint] 7)
+    require item.get() == 7
+    require item.calls == 1
+    return item.calls
+}
+import sys.wrapping
+wrapper Outer {
+    outer_calls: uint
+    wrap required call leaf(value) { outer_calls += 1; return next(value) }
+}
+func make_composed(value: 'T) -> Outer[Detour[Item['T]]] { return new[Outer[Detour[Item['T]]]](value) }
+func stamp() -> uint { return 1 }
+wrapper Fixed {
+    wrap required call stamp { return cast[uint] 9 }
+}
+func scoped() -> uint {
+    let context = new[Fixed[sys.wrapping.Scope]]()
+    with context { return stamp() }
+}
+callback Read { call(value: uint) -> uint; handler(value: uint) -> uint }
+private func callback_handler(value: uint) -> uint { return leaf(value) }
+func callback_get(self: Item[uint]) -> uint {
+    let reader = callback[Read](ref callback_handler)
+    return reader.call(self.value)
+}

@@ -682,3 +682,148 @@ macro	N00BB_WRITE_BACK_KEY	existing
 macro	N00BB_ZEROED_NEW_KEY	existing
 macro	PT_ALL_EXTERNAL_KEY	existing
 macro	SUMMARY_KEY	existing
+macro	N00BB_WRAP_RESOURCE_KEY	typed request helper owned by the selected wrapper operation
+macro	N00BB_WRAP_ENTRY_BODY_KEY	typed raw body owned by the coordinated entry operation
+macro	N00BB_WRAP_RAW_BODY_KEY	raw forwarding body excluded from independent entry weaving
+macro	N00BB_WRAP_CHAIN_KEY	typed continuation target distinguishes forwarding from user reentry
+key	n00bb.wrapper-resource	typed selected resource recipe persists across specialization
+key	n00bb.wrapper-entry-body	typed protected body persists across specialization
+key	n00bb.wrapper-raw-body	coordinated body identity persists across specialization
+key	n00bb.wrapper-chain	typed forwarding edge persists across specialization
+macro	N00BB_WRAP_CALL_CANDIDATE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-candidate	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_TARGET_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-target	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_SELF_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-self	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_CONTEXT_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-context	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_ORIGIN_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-origin	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALLS_WOVEN_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-calls-woven	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_SCOPES_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-scopes	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_SIGNATURE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-signature	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_CAPTURE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-capture	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_PROVENANCE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-provenance	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+macro	N00BB_WRAP_CALL_CALLEE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-call-callee	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
+key	n00bb.wrapper-storage-kind	storage binding owns typed allocation semantic identity
+key	n00bb.wrapper-storage-payload	storage binding owns typed allocation payload type
+key	n00bb.wrapper-storage-layer	storage binding owns typed allocation config projection
+key	n00bb.wrapper-storage-bound	storage binding owns typed allocation completion state
+key	n00bb.wrapper-storage-context	storage binding owns typed allocation preallocation context
+macro	N00BB_WRAP_STORAGE_KIND_KEY	storage binding owns typed allocation semantic identity
+macro	N00BB_WRAP_STORAGE_PAYLOAD_KEY	storage binding owns typed allocation payload type
+macro	N00BB_WRAP_STORAGE_LAYER_KEY	storage binding owns typed allocation config projection
+macro	N00BB_WRAP_STORAGE_BOUND_KEY	storage binding owns typed allocation completion state
+macro	N00BB_WRAP_STORAGE_CONTEXT_KEY	storage binding owns typed allocation preallocation context
+key	n00bb.wrapper-callback	storage lowering owns closed generated callback publication in ABI function tables
+key	n00bb.wrapper-storage-finalizer	storage binding captures the selected object finalizer
+macro	N00BB_WRAP_STORAGE_FINALIZER_KEY	storage binding captures the selected object finalizer
+key	n00bb.wrapper-shadow-trait	compiler-generated typed detour contract
+key	n00bb.wrapper-shadow-implementation	statically selected detour implementation
+axiom	__comptime_output_suppressed	output helper queries the existing thread-local compile-time policy
+axiom	__debug_fd_write	debug emission uses the existing non-allocating descriptor writer
+key	ir.summary.bookkeeping-access	instruction marks compiler bookkeeping accesses for summary analysis
+key	n00bb.binding-mode	lowered binding retains its declared parameter mode
+key	n00bb.consume.deferred	consume instruction records deferred argument transfer
+key	n00bb.consume.mode	consume instruction retains its source parameter mode
+key	n00bb.consume.module-storage	consume instruction identifies module storage for diagnostics
+key	n00bb.consume.name	consume instruction retains the source binding name for diagnostics
+key	n00bb.consume.part	consume instruction identifies the transferred aggregate part
+key	n00bb.element-write-back	lowered element operation records required write-back
+key	n00bb.finalizer-tracked	allocation records that its frame finalizer is already tracked
+key	n00bb.handler-argument	handler parameter identifies its typed intercepted argument
+key	n00bb.handler-config	handler parameter identifies its typed configuration input
+key	n00bb.handler-field	handler binding identifies its declared wrapper field
+key	n00bb.handler-next	handler symbol identifies its typed forwarding continuation
+key	n00bb.handler-woven	handler function records completed weaving
+key	n00bb.source-local	IR binding retains its source-local identity for initialization analysis
+key	n00bb.wrapped-constructor	constructor call retains the concrete wrapper application
+key	n00bb.wrapper	parse symbol owns the typed wrapper declaration
+key	n00bb.wrapper-arguments-bound	specialized function records bound argument-view slots
+key	n00bb.wrapper-arguments-function	argument-view carrier retains its intercepted callable contract
+key	n00bb.wrapper-bound-target	wrapper function retains typed bound target metadata through cloning and frozen interfaces
+key	n00bb.wrapper-constructed-type	wrapper function retains typed constructed type metadata through cloning and frozen interfaces
+key	n00bb.wrapper-context	wrapper function retains typed context metadata through cloning and frozen interfaces
+key	n00bb.wrapper-default-factory	wrapper function retains typed default factory metadata through cloning and frozen interfaces
+key	n00bb.wrapper-default-self	default factory identifies the receiver used by its expressions
+key	n00bb.wrapper-defaults	wrapper function retains typed defaults metadata through cloning and frozen interfaces
+key	n00bb.wrapper-definition	generated function retains its defining module for lexical lookup
+key	n00bb.wrapper-finalize-hook	wrapper function retains typed finalize hook metadata through cloning and frozen interfaces
+key	n00bb.wrapper-finalizer	wrapper function retains typed finalizer metadata through cloning and frozen interfaces
+key	n00bb.wrapper-finalizer-built	finalizer function records completed wrapper-body generation
+key	n00bb.wrapper-forward-optionals	wrapper function retains typed forward optionals metadata through cloning and frozen interfaces
+key	n00bb.wrapper-function-binding	wrapper function retains typed function binding metadata through cloning and frozen interfaces
+key	n00bb.wrapper-handler-type	wrapper function retains typed handler type metadata through cloning and frozen interfaces
+key	n00bb.wrapper-inner-allocation	constructor allocation identifies the underlying wrapped object
+key	n00bb.wrapper-inner-effects	wrapper function retains typed inner effects metadata through cloning and frozen interfaces
+key	n00bb.wrapper-inner-role	wrapper function retains typed inner role metadata through cloning and frozen interfaces
+key	n00bb.wrapper-next	IR callable identifies the typed next continuation
+key	n00bb.wrapper-operation-guard	wrapper function retains typed operation guard metadata through cloning and frozen interfaces
+key	n00bb.wrapper-operation-target	wrapper function retains typed operation target metadata through cloning and frozen interfaces
+key	n00bb.wrapper-operation-type	wrapper function retains typed operation type metadata through cloning and frozen interfaces
+key	n00bb.wrapper-owned-parameters	handler function records initialized consume-mode argument views
+key	n00bb.wrapper-owned-transfer	call records completed consume-mode argument-view transfer
+key	n00bb.wrapper-partial-transfer	forwarding operation retains partial consume-mode transfer evidence
+key	n00bb.wrapper-participant	operation identifies the intercepted formal parameter
+key	n00bb.wrapper-requirements	wrapper function retains typed requirements metadata through cloning and frozen interfaces
+key	n00bb.wrapper-selected-clause	operation identifies the selected wrapper clause
+key	n00bb.wrapper-selection-evidence	operation retains the source selection proof
+key	n00bb.wrapper-slot-access	argument-view operation identifies its typed slot access
+key	n00bb.wrapper-specialize	wrapper function retains typed specialize metadata through cloning and frozen interfaces
+key	n00bb.wrapper-storage-binding	wrapper function retains typed storage binding metadata through cloning and frozen interfaces
+key	n00bb.wrapper-trait-active	parse symbol guards recursive wrapper trait resolution
+key	n00bb.wrapper-view-slot	lowered binding identifies its protected argument-view slot
+macro	IR_SUMMARY_BOOKKEEPING_ACCESS_KEY	instruction marks compiler bookkeeping accesses for summary analysis
+macro	N00BB_BINDING_MODE_KEY	lowered binding retains its declared parameter mode
+macro	N00BB_CONSUME_GLOBAL_KEY	consume instruction identifies module storage for diagnostics
+macro	N00BB_CONSUME_MODE_KEY	consume instruction retains its source parameter mode
+macro	N00BB_CONSUME_NAME_KEY	consume instruction retains the source binding name for diagnostics
+macro	N00BB_CONSUME_PART_KEY	consume instruction identifies the transferred aggregate part
+macro	N00BB_DEFERRED_CONSUME_KEY	consume instruction records deferred argument transfer
+macro	N00BB_ELEMENT_WRITE_BACK_KEY	lowered element operation records required write-back
+macro	N00BB_SOURCE_LOCAL_KEY	IR binding retains its source-local identity for initialization analysis
+macro	N00BB_WRAPPED_CONSTRUCTOR_KEY	constructor call retains the concrete wrapper application
+macro	N00BB_WRAP_ARGUMENTS_BOUND_KEY	specialized function records bound argument-view slots
+macro	N00BB_WRAP_ARGUMENTS_FUNCTION_KEY	argument-view carrier retains its intercepted callable contract
+macro	N00BB_WRAP_BOUND_TARGET_KEY	wrapper function retains typed bound target metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_CALLBACK_KEY	storage lowering owns closed generated callback publication in ABI function tables
+macro	N00BB_WRAP_CONSTRUCTED_TYPE_KEY	wrapper function retains typed constructed type metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_CONTEXT_KEY	wrapper function retains typed context metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_DEFAULTS_KEY	wrapper function retains typed defaults metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_DEFAULT_FACTORY_KEY	wrapper function retains typed default factory metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_DEFAULT_SELF_KEY	default factory identifies the receiver used by its expressions
+macro	N00BB_WRAP_DEFINITION_KEY	generated function retains its defining module for lexical lookup
+macro	N00BB_WRAP_EVIDENCE_KEY	operation retains the source selection proof
+macro	N00BB_WRAP_FINALIZER_KEY	wrapper function retains typed finalizer metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_FINALIZE_HOOK_KEY	wrapper function retains typed finalize hook metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_FORWARD_OPTIONALS_KEY	wrapper function retains typed forward optionals metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_FUNCTION_BINDING_KEY	wrapper function retains typed function binding metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_HANDLER_ARGUMENT_KEY	handler parameter identifies its typed intercepted argument
+macro	N00BB_WRAP_HANDLER_FIELD_KEY	handler binding identifies its declared wrapper field
+macro	N00BB_WRAP_HANDLER_TYPE_KEY	wrapper function retains typed handler type metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_INNER_ALLOCATION_KEY	constructor allocation identifies the underlying wrapped object
+macro	N00BB_WRAP_INNER_EFFECTS_KEY	wrapper function retains typed inner effects metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_INNER_ROLE_KEY	wrapper function retains typed inner role metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_NEXT_KEY	IR callable identifies the typed next continuation
+macro	N00BB_WRAP_OPERATION_GUARD_KEY	wrapper function retains typed operation guard metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_OPERATION_TARGET_KEY	wrapper function retains typed operation target metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_OPERATION_TYPE_KEY	wrapper function retains typed operation type metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_OWNED_PARAMETERS_KEY	handler function records initialized consume-mode argument views
+macro	N00BB_WRAP_OWNED_TRANSFER_KEY	call records completed consume-mode argument-view transfer
+macro	N00BB_WRAP_PARTIAL_TRANSFER_KEY	forwarding operation retains partial consume-mode transfer evidence
+macro	N00BB_WRAP_PARTICIPANT_KEY	operation identifies the intercepted formal parameter
+macro	N00BB_WRAP_REQUIREMENTS_KEY	wrapper function retains typed requirements metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_SELECTED_CLAUSE_KEY	operation identifies the selected wrapper clause
+macro	N00BB_WRAP_SHADOW_IMPL_KEY	statically selected detour implementation
+macro	N00BB_WRAP_SHADOW_TRAIT_KEY	compiler-generated typed detour contract
+macro	N00BB_WRAP_SLOT_ACCESS_KEY	argument-view operation identifies its typed slot access
+macro	N00BB_WRAP_SPECIALIZE_KEY	wrapper function retains typed specialize metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_STORAGE_BINDING_KEY	wrapper function retains typed storage binding metadata through cloning and frozen interfaces
+macro	N00BB_WRAP_VIEW_SLOT_KEY	lowered binding identifies its protected argument-view slot

@@ -1,0 +1,34 @@
+import sys.gc.alloc
+import sys.gc.collect
+object Leaf { value: uint }
+func __init(self: Leaf, value: uint) { self.value = value }
+record Nested { leaf: Leaf? }
+record State { first: Leaf?; nested: Nested; values: Array[uint]; tag: uint }
+func collect() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+}
+func leaf(value: uint) -> Leaf {
+    let created = new[Leaf](value)
+    collect()
+    return created
+}
+func exercise() {
+    var state: State = (first = leaf(11), nested = (leaf = leaf(22)),
+        values = new[Array[uint]](2), tag = 7)
+    let address = ref state
+    address.__value.values[0] = 41
+    collect()
+    require state.first != nil and state.nested.leaf != nil
+    require state.first.value == 11 and state.nested.leaf.value == 22
+    require state.values[0] == 41 and state.tag == 7
+    state.first = leaf(33)
+    state.nested.leaf = nil
+    address.__value.values[1] = 42
+    collect()
+    require state.first != nil and state.first.value == 33
+    require state.nested.leaf == nil and state.values[1] == 42
+}
+exercise()

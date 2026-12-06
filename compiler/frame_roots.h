@@ -136,7 +136,7 @@ n00bb_frame_call_point(void *context, const ir_instr_t *instruction)
     case IR_OP_CAST: case IR_OP_BITCAST: case IR_OP_NOMINAL_CAST:
     case IR_OP_SELECT: case IR_OP_PHI: case IR_OP_SIZEOF: case IR_OP_ALIGNOF:
     case IR_OP_OFFSETOF: case IR_OP_TYPEHASH: case IR_OP_ARMTAG:
-    case IR_OP_TYPE_INDEX: case IR_OP_JUMP: case IR_OP_BRANCH:
+    case IR_OP_FUNCTION_INDEX: case IR_OP_TYPE_INDEX: case IR_OP_JUMP: case IR_OP_BRANCH:
     case IR_OP_SWITCH: case IR_OP_RETURN: case IR_OP_FAIL: case IR_OP_TRAP:
     case IR_OP_UNREACHABLE:
         return false;

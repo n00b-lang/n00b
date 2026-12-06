@@ -1,0 +1,8 @@
+object Item { value: uint }
+object Inner { held: Item }
+func __init(self: Inner, consume held: Item) { self.held = held }
+wrapper Owner { }
+func build(view input: Item) {
+    let copy = input
+    let x = new[Owner[Inner]](copy)
+}

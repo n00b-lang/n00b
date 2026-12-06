@@ -1,0 +1,14 @@
+object Item { count: uint }
+func get(self: Item, good: bool) -> uint fail: string {
+    if not good { fail "blocked" }
+    return self.count
+}
+wrapper Tag {}
+func run() -> uint fail: string {
+    let x = new[Tag[Item]]()
+    require x.get(true)! == 0
+    return x.get(false)!
+}
+var observed: string = ""
+try { let answer = run()!; require answer == 7 } fail(e) { observed = e }
+require observed == "blocked"

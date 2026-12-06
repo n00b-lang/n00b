@@ -1,0 +1,10 @@
+trait Reader { func get(view self: 'C) -> 'V }
+object Item { count: uint }
+func get(view self: Item) -> uint { return self.count }
+func __init(self: Item) { self.count = 12 }
+wrapper Readable where 'Inner: Reader[uint] {
+    seen: uint
+    init after inner { seen = self.get() }
+}
+let x = new[Readable[Item]]()
+require x.seen == 12

@@ -44,3 +44,7 @@ f94344f3b6102c70	2	pending	lib/sys/internal/gc/hash.n
 46f20504700180b4	2	pending	lib/text/internal/table_layout.n
 d9825fba6750c4ec	2	pending	lib/text/internal/table_layout.n
 55b3fac8e2176b5b	2	pending	lib/unicode/internal/encoding.n
+7785b4e3d5f0c533	2	false-positive	Metadata lookup returns one matching item; library loading gathers archives with different ownership/version rules.
+af12522c2a99dc92	2	false-positive	Symbol and source-site descriptors construct different record schemas and values; only the record-builder idiom matches.
+e38a4b72bb0865db	2	false-positive	Storage operation annotations assign distinct keys and typed values; only the annotation-setter chain matches.
+b5b7beb328b0c74d	2	false-positive	Supplied-engine adapters expose different full-match and complete-parse contracts; no matching algorithm is shared.

@@ -1,3 +1,4 @@
+ir-uses	dev	2	"$BUILD/tests/ir_uses"
 ir-spans	dev	2	"$BUILD/tests/ir_span"
 lib-macros	dev	2	"$BUILD/tests/lib_macros"
 lib-byteorder	dev	2	"$BUILD/tests/lib_byteorder"

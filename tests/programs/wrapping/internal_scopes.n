@@ -1,0 +1,71 @@
+import sys.wrapping
+func clock() -> uint { return 1 }
+func work() -> uint { return clock() }
+wrapper Fixed {
+    config(value: uint)
+    calls: uint
+    wrap required call clock { calls += 1; return config.value }
+}
+let detour = new[Fixed[sys.wrapping.Scope]]() with wrappers((value = cast[uint] 7))
+require clock() == 1
+with detour {
+    require work() == 7
+    require clock() == 7
+}
+require clock() == 1
+require detour.calls == 2
+func returning() -> uint {
+    with detour { return work() }
+}
+require returning() == 7
+require clock() == 1 and detour.calls == 3
+func failure() fail: string {
+    with detour { require work() == 7; fail "fault" }
+}
+var caught = false
+try { failure()! } fail(error) { require error == "fault"; caught = true }
+require caught and clock() == 1 and detour.calls == 4
+
+let inner = new[Fixed[sys.wrapping.Scope]]() with wrappers((value = cast[uint] 9))
+with detour {
+    require work() == 7
+    with inner { require work() == 9 }
+    require work() == 7
+}
+require detour.calls == 6 and inner.calls == 1
+require work() == 1
+wrapper Offset {
+    calls: uint
+    wrap required call clock as c {
+        require c.symbol.name == "clock"
+        calls += 1
+        return next() + 10
+    }
+}
+let offset = new[Offset[sys.wrapping.Scope]]()
+with offset {
+    with detour { require work() == 17 }
+}
+require offset.calls == 1 and detour.calls == 7
+require work() == 1
+wrapper Stacked {
+    stack_calls: uint
+    wrap required call clock { stack_calls += 1; return next() + 10 }
+}
+let stacked = new[Stacked[Fixed[sys.wrapping.Scope]]]() with wrappers((), (value = cast[uint] 5))
+with stacked { require work() == 15 }
+require stacked.stack_calls == 1
+wrapper Explicit {
+    wrap required call clock { with inner { return work() } }
+}
+let explicit = new[Explicit[sys.wrapping.Scope]]()
+with explicit { require work() == 9 }
+require inner.calls == 2 and work() == 1
+var repetitions: uint = 0
+wrapper Repeat {
+    private calls: uint
+    wrap required call clock { calls += 1; repetitions += 1; return next() + 10 }
+}
+let repeated = new[Repeat[Repeat[sys.wrapping.Scope]]]()
+with repeated { require work() == 21 }
+require repetitions == 2 and clock() == 1

@@ -1,0 +1,4 @@
+object Item {}
+wrapper Guarded {}
+let value = new[Guarded[Item]]()
+_ = value.__wrap_life

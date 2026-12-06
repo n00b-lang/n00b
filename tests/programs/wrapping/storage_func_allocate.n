@@ -1,0 +1,1 @@
+wrapper Bad { wrap func storage.allocate { return next() } }

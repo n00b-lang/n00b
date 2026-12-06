@@ -193,12 +193,13 @@ allocation_site(pt_t *pt, const ir_instr_t *in)
 {
     th_type *type  = in->dest ? th_resolve(in->dest->type) : nullptr;
     th_type *shape = type ? defined_type(pt->f, type) : nullptr;
-    if (shape && th_kind_of(shape) == TH_INDIRECTION)
-        return site_of(pt, in, th_ind_referent(shape), false,
-                       instr_origin(pt, in));
     bool elements = shape && th_kind_of(shape) == TH_SEQUENCE;
-    return site_of(pt, in, elements ? type : nullptr, elements,
-                   instr_origin(pt, in));
+    uint32_t site = site_of(pt, in,
+        shape && th_kind_of(shape) == TH_INDIRECTION ? th_ind_referent(shape)
+            : elements ? type : nullptr, elements, instr_origin(pt, in));
+    pt->sites.data[site].retained = in->op == IR_OP_ALLOC_USING
+        || in->op == IR_OP_ARRAY_NEW_USING || in->op == IR_OP_ARRAY_COPY_USING;
+    return site;
 }
 
 static core_string_t

@@ -1,0 +1,33 @@
+import sys.locks
+object Item { value: uint }
+callback Action { call() -> nil; handler() -> nil }
+let shared: sys.locks.Lock[Item] = new[sys.locks.Lock[Item]]()
+func put(self: Item, value: uint) { self.value = value }
+func get(self: Item) -> uint { return self.value }
+func invoke(self: Item, action: Action) -> uint {
+    action.call()
+    return self.value
+}
+func update() { shared.put(9) }
+require shared.invoke(callback[Action](ref update)) == 9
+require shared.get() == 9
+func recurse(self: Item, depth: uint) {
+    if depth == 0 { return }
+    self.value += 1
+    recurse(self, depth - 1)
+}
+shared.recurse(3)
+require shared.get() == 12
+var observed: uint = 0
+wrapper Observe {
+    wrap required func get where may_effect(blocks) { observed += 1; return next() }
+}
+let observed_value = new[Observe[sys.locks.Lock[Item]]]()
+require observed_value.get() == 0
+require observed == 1
+wrapper Count {
+    private hits: uint
+    wrap func get { hits += 1; return next() }
+}
+let counted = new[sys.locks.Lock[Count[Item]]]()
+require counted.get() == 0

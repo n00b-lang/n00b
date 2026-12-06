@@ -1,0 +1,13 @@
+import sys.locks
+object Item { value: uint }
+object Snapshot { value: uint }
+func __init(self: Snapshot, value: uint) { self.value = value }
+func set(self: Item, value: uint) { self.value = value }
+func snapshot(self: Item) -> Snapshot { return new[Snapshot](self.value) }
+let value = new[sys.locks.Lock[Item]]()
+value.set(7)
+let saved = value.snapshot()
+value.set(11)
+require saved.value == 7
+saved.value = 19
+require value.snapshot().value == 11

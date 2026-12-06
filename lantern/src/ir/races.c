@@ -525,18 +525,18 @@ ir_races_find(ir_summaries_t *summaries, ir_func_t *const *main_roots,
             .alone = entries[e].starts < 2,
         };
         bool *held = solve_locks(reach, entries[e].entry, hooks);
+        unheld_writes_t unheld = {.summaries = summaries, .hooks = hooks};
+        core_dict_init(&unheld.masks, nullptr, nullptr);
+        core_dict_init(&unheld.busy, nullptr, nullptr);
         for (size_t f = 0; f < reach->functions.len; f++) {
             size_t scope = ir_analysis_scope_begin();
-            unheld_writes_t unheld = {.summaries = summaries, .hooks = hooks};
-            core_dict_init(&unheld.masks, nullptr, nullptr);
-            core_dict_init(&unheld.busy, nullptr, nullptr);
             function_races(summaries, &unheld, reach->functions.data[f],
                            held[f], &entries[e], &others, hooks, report,
                            context);
-            core_dict_free(&unheld.masks);
-            core_dict_free(&unheld.busy);
             ir_analysis_scope_end(scope);
         }
+        core_dict_free(&unheld.masks);
+        core_dict_free(&unheld.busy);
         core_free(held);
     }
     for (size_t e = 0; e < entry_count; e++) source_free(&threads[e]);

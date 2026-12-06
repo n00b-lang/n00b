@@ -1,0 +1,112 @@
+import sys.guards
+
+record Request { key: uint; mode: uint; succeeds: bool }
+var events: uint = 0
+var held: uint = 0
+func guard_domain(self: Request) -> uint { return 1 }
+func guard_key(self: Request) -> uint { return self.key }
+func guard_mode(self: Request) -> uint { return self.mode }
+func guard_merge(self: Request, left: uint, right: uint) -> uint {
+    if left > 2 or right > 2 { return 0 }
+    if left > right { return left }
+    return right
+}
+func guard_acquire(self: Request, mode: uint) -> bool {
+    if !self.succeeds { return false }
+    events = events * 10 + self.key
+    held += mode
+    return true
+}
+func guard_release(self: Request, mode: uint) {
+    events = events * 10 + self.key
+    held -= mode
+}
+func request(key: uint, mode: uint = 1, succeeds: bool = true) -> Request {
+    return (key = key, mode = mode, succeeds = succeeds)
+}
+func check() fail: sys.guards.Guard_Error {
+let plan = sys.guards.guard_set([request(2), request(1), request(1, mode = 2)])!
+with plan { require events == 12; require held == 3 }
+require events == 1221 and held == 0
+var failed: bool = false
+try {
+    with sys.guards.guard_set([request(2, succeeds = false), request(1)])! {
+        require false
+    }
+} fail(error) {
+    require error == sys.guards.Guard_Error.acquisition
+    failed = true
+}
+require failed and held == 0
+require events == 122111
+check_nested()!
+check_exits()!
+check_preflight()!
+
+}
+try { check()! } fail(error) { require false }
+
+func check_nested() fail: sys.guards.Guard_Error {
+    events = 0
+    with sys.guards.guard_set([request(2, mode = 2)])! {
+        with sys.guards.guard_set([request(2)])! { require held == 3 }
+        require held == 2
+        var rejected: bool = false
+        try { with sys.guards.guard_set([request(1)])! { require false } }
+        fail(error) { require error == sys.guards.Guard_Error.order; rejected = true }
+        require rejected and held == 2
+    }
+    require held == 0
+    with sys.guards.guard_set([request(1)])! {
+        var rejected: bool = false
+        try { with sys.guards.guard_set([request(1, mode = 2)])! { require false } }
+        fail(error) { require error == sys.guards.Guard_Error.upgrade; rejected = true }
+        require rejected and held == 1
+        with sys.guards.guard_set([request(2)])! { require held == 2 }
+    }
+    require held == 0
+}
+func returning() -> uint fail: sys.guards.Guard_Error {
+    with sys.guards.guard_set([request(1), request(2)])! { return 7 }
+}
+func raising() fail: sys.guards.Guard_Error {
+    with sys.guards.guard_set([request(1), request(2)])! { fail sys.guards.Guard_Error.identity }
+}
+func check_exits() fail: sys.guards.Guard_Error {
+    require returning()! == 7 and held == 0
+    var caught: bool = false
+    try { raising()! } fail(error) { require error == sys.guards.Guard_Error.identity; caught = true }
+    require caught and held == 0
+    let empty: Array[Request] = []
+    with sys.guards.guard_set(empty)! { require held == 0 }
+    let once = sys.guards.guard_set([request(1)])!
+    with once { require held == 1 }
+    try { with once { require false } }
+    fail(error) { require error == sys.guards.Guard_Error.state }
+    require held == 0
+}
+
+func check_preflight() fail: sys.guards.Guard_Error {
+    let previous: uint = events
+    var rejected: bool = false
+    try { _ = sys.guards.guard_set([request(0)])! }
+    fail(error) { require error == sys.guards.Guard_Error.identity; rejected = true }
+    require rejected and events == previous and held == 0
+    rejected = false
+    try { _ = sys.guards.guard_set([request(1), request(1, mode = 3)])! }
+    fail(error) { require error == sys.guards.Guard_Error.incompatible_mode; rejected = true }
+    require rejected and events == previous and held == 0
+    var too_many: Array[Request] = new[Array[Request]](65)
+    var index: uint = 0
+    while index < 65 { too_many[cast[int]index] = request(index + 1); index += 1 }
+    rejected = false
+    try { with sys.guards.guard_set(too_many)! { require false } }
+    fail(error) { require error == sys.guards.Guard_Error.capacity; rejected = true }
+    require rejected and events == previous and held == 0
+    var source: Array[Request] = [request(2), request(1)]
+    let snapshot = sys.guards.guard_set(source)!
+    source[0] = request(9)
+    events = 0
+    with snapshot { require events == 12 and held == 2 }
+    require events == 1221 and held == 0
+}

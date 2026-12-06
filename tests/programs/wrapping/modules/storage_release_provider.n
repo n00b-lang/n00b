@@ -1,0 +1,61 @@
+import sys.storage
+import sys.pool
+import sys.gc.alloc
+import sys.gc.collect
+import sys.gc.finalize
+object Counter { released: uint; layers: uint; depth: uint; inside: uint; outside: uint }
+object Item { value: uint; private data: Array[uint] }
+func __init(self: Item) { self.data = new[Array[uint]](3) }
+func read(self: Item) -> uint { return self.value }
+wrapper Observe {
+    config(counter: Counter, pool: sys.pool.Handle)
+    wrap required call storage.allocate as c { return config.pool.allocate(c.request) }
+    wrap required call storage.release {
+        config.counter.released += 1
+        if config.counter.depth != 0 { config.counter.inside += 1 } else { config.counter.outside += 1 }
+        next()
+    }
+}
+wrapper Around {
+    config(counter: Counter)
+    wrap required call storage.release {
+        config.counter.depth += 1
+        config.counter.layers += 1
+        next()
+        config.counter.depth -= 1
+        config.counter.layers += 1
+    }
+}
+func create(counter: Counter, pool: sys.pool.Handle) {
+    let value = new[Around[Observe[Item]]]() with wrappers((counter = counter), (counter = counter, pool = pool))
+    require value.read() == 0
+}
+func create_reverse(counter: Counter, pool: sys.pool.Handle) {
+    let value = new[Observe[Around[Item]]]() with wrappers((counter = counter, pool = pool), (counter = counter))
+    require value.read() == 0
+}
+func collect() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+    _ = sys.gc.finalize.run(mutator.__value.heap, 0)
+    sys.gc.collect.collect(mutator.__value.heap)
+}
+let counter = new[Counter]()
+let pool = new[sys.pool.Handle]()
+create(counter, pool)
+require !pool.reset()
+collect()
+require counter.released == 3 and counter.layers == 8 and counter.depth == 0
+require counter.inside == 3 and counter.outside == 0
+require pool.reset()
+let reverse_counter = new[Counter]()
+let reverse_pool = new[sys.pool.Handle]()
+create_reverse(reverse_counter, reverse_pool)
+require !reverse_pool.reset()
+collect()
+require reverse_counter.released == 4
+require reverse_counter.layers == 6
+require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 4
+require reverse_pool.reset()

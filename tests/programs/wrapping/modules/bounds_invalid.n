@@ -1,0 +1,5 @@
+import bounds_provider
+object Item { count: uint }
+func get(view self: Item) -> string { return "wrong" }
+var absent: bounds_provider.Readable[Item]? = nil
+require absent == nil

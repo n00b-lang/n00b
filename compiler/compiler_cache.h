@@ -48,6 +48,9 @@ n00bb_cache_t *n00bb_cache_open(core_string_t root_path,
                                 core_string_t libraries);
 bool n00bb_cache_library_module(const n00bb_cache_t *cache,
                                 core_string_t module);
+bool n00bb_save_template_modules(n00bb_link_analysis_t *analysis,
+    ir_module_t **modules, size_t count, core_buffer_t *archive,
+    core_buffer_t *references, th_type_writer_t *types);
 bool n00bb_cache_module_source(const n00bb_cache_t *cache,
                                core_string_t module, core_string_t *path,
                                uint64_t *source_hash,

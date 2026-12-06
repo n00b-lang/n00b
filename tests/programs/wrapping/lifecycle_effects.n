@@ -1,0 +1,7 @@
+object Item {}
+func ping(self: Item) -> uint { return 0 }
+wrapper Inner { wrap func ping { return cast[uint] 0 } }
+wrapper Outer { hits: uint; wrap func where may_read(self) { hits += 1; return next() } }
+let wrapped = new[Outer[Inner[Item]]]()
+require wrapped.ping() == 0
+require wrapped.hits == 0

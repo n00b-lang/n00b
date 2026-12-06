@@ -342,7 +342,7 @@ callback_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
 
 static core_list_t(n00bb_ir_func_ptr_t) *
 implementations(n00bb_link_analysis_t *analysis, core_string_t trait,
-                core_string_t method)
+                core_string_t method, bool adapters)
 {
     th_ctx *types = ir_ctx_types(analysis->ir_context);
     core_link_unit_t *link = analysis->units.len
@@ -363,8 +363,17 @@ implementations(n00bb_link_analysis_t *analysis, core_string_t trait,
             continue;
         parse_sym_entry_t *symbol = initializer_declaration_symbol(
             linked_method_declaration(link, &methods[i]));
-        ir_func_t *target = symbol ? n00bb_cached_body(
-            link_ir_function_for_symbol(analysis, symbol)) : nullptr;
+        ir_func_t *target = symbol
+            ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
+        if (adapters) {
+            core_buffer_t name = {0};
+            n00bb_dispatch_adapter_name(&name, methods[i].qualified_name);
+            target = target
+                ? ir_func_find(target->owner, core_buffer_string(&name)) : nullptr;
+            core_buffer_release(&name);
+            if (!target) continue;
+        }
+        target = n00bb_cached_body(target);
         known = target != nullptr;
         if (target) core_list_push(*found, target);
     }
@@ -377,7 +386,7 @@ implementations(n00bb_link_analysis_t *analysis, core_string_t trait,
 
 static bool
 trait_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
-              ir_summary_target_fn add, void *sink)
+              ir_summary_target_fn add, void *sink, bool adapters)
 {
     const ir_value_t *callee = ir_call_callee(call);
     const ir_instr_t *selection = callee && callee->kind == IR_VAL_INSTR
@@ -396,14 +405,27 @@ trait_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
     bool found = false;
     core_list_t(n00bb_ir_func_ptr_t) *targets = core_dict_get(
         &analysis->trait_targets, requirement->owner, &found);
-    if (!found) {
+    if (adapters || !found) {
         targets = implementations(analysis, selection->operands[0].name,
-                                  selection->operands[1].name);
-        core_dict_put(&analysis->trait_targets, requirement->owner, targets);
+                                  selection->operands[1].name, adapters);
+        if (!adapters)
+            core_dict_put(&analysis->trait_targets, requirement->owner, targets);
     }
     for (size_t i = 0; targets && i < targets->len; i++)
         add(sink, targets->data[i]);
-    return targets != nullptr;
+    bool known = targets != nullptr;
+    if (adapters && targets) {
+        core_list_free(*targets);
+        core_free(targets);
+    }
+    return known;
+}
+
+bool
+n00bb_trait_call_targets(void *context, const ir_instr_t *call,
+                         ir_summary_target_fn add, void *sink)
+{
+    return trait_targets(context, call, add, sink, true);
 }
 
 static bool
@@ -419,7 +441,7 @@ hook_targets(n00bb_link_analysis_t *analysis, ir_func_t *placeholder,
     core_list_t(n00bb_ir_func_ptr_t) *targets = core_dict_get(
         &analysis->trait_targets, placeholder, &found);
     if (!found) {
-        targets = implementations(analysis, trait, method);
+        targets = implementations(analysis, trait, method, false);
         core_dict_put(&analysis->trait_targets, placeholder, targets);
     }
     for (size_t i = 0; targets && i < targets->len; i++)
@@ -484,10 +506,20 @@ n00bb_summary_call_targets(void *context, const ir_instr_t *call,
 {
     body_targets_t bodies = {.add = add, .sink = sink};
     bool closed = !n00bb_summary_open(context, call->block->owner->owner);
-    if (call->op == IR_OP_CALLBACK_INVOKE)
+    if (call->op == IR_OP_CALLBACK_INVOKE) {
+        const ir_value_t *value = call->n_operands
+            ? passed_value(call->block->owner,
+                           ir_operand_value(&call->operands[0])) : nullptr;
+        ir_func_t *handler = value && value->kind == IR_VAL_INSTR && value->def
+            ? callback_handler(value->def) : nullptr;
+        if (handler && handler->n_params + 1 == call->n_operands) {
+            add_body_target(&bodies, handler);
+            return true;
+        }
         return bounded_call_target(context, call, add_body_target, &bodies)
             || (closed && callback_targets(context, call, add_body_target,
                                            &bodies));
+    }
     ir_func_t *target = n00bb_direct_call_target(call);
     core_string_t trait = {0}, method = {0};
     if (target && n00bb_open_hook(call, &trait, &method))
@@ -496,7 +528,7 @@ n00bb_summary_call_targets(void *context, const ir_instr_t *call,
             || bounded_call_target(context, call, add_body_target, &bodies);
     if (!target)
         return (closed && trait_targets(context, call, add_body_target,
-                                        &bodies))
+                                  &bodies, false))
             || bounded_call_target(context, call, add_body_target, &bodies)
             || (closed && function_value_targets(context, call,
                                                  add_body_target, &bodies));
@@ -549,7 +581,7 @@ finalizer_implementations(n00bb_link_analysis_t *analysis)
         &analysis->trait_targets, (void *)&key, &found);
     if (!found) {
         targets = implementations(analysis, CORE_STRING_STATIC("Finalize"),
-                                  CORE_STRING_STATIC("__finalize"));
+                                  CORE_STRING_STATIC("__finalize"), false);
         core_dict_put(&analysis->trait_targets, (void *)&key, targets);
     }
     return targets;
@@ -2357,7 +2389,7 @@ query_question(query_parser_t *parser, parse_tree_t *question)
         CORE_STRING_STATIC("effect-query-word")));
     n00bb_query_t query = n00bb_query_named(word);
     if (query != N00BB_QUERY_MAY_EFFECT && query != N00BB_QUERY_FORBIDS_EFFECT
-        && query != N00BB_QUERY_HAS_EFFECT) {
+        && query != N00BB_QUERY_HAS_EFFECT && query != N00BB_QUERY_PERFORMS) {
         query_report(parser, N00B_TEXT_QUERY_NOT_A_QUESTION,
                      N00BB_ARGS(ARG_TEXT(word)));
         return nullptr;
@@ -2473,6 +2505,8 @@ query_value(n00bb_link_analysis_t *analysis, const query_node_t *node,
 {
     switch (node->kind) {
     case QUERY_LEAF:
+        if (node->query == N00BB_QUERY_PERFORMS)
+            return answer_query(analysis, function, node->query, node->name);
         return n00bb_query_answer(analysis->summaries, function, node->query,
                                   node->name, node->user);
     case QUERY_AND:

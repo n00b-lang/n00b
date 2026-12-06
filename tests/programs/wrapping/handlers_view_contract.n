@@ -1,0 +1,4 @@
+object Item { count: uint }
+func get(view self: Item) -> uint { return self.count }
+wrapper Count { calls: uint; wrap func get { calls += 1; return next() } }
+require new[Count[Item]]().get() == 0

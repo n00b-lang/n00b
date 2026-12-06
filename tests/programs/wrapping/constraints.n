@@ -1,0 +1,6 @@
+object Item { count: uint }
+func len(self: Item) -> uint { return self.count }
+wrapper Sized where 'Inner: Has_Length { }
+let x = new[Sized[Item]]()
+var absent: Sized[Item]? = nil
+require absent == nil

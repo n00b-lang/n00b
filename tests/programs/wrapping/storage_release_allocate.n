@@ -1,0 +1,18 @@
+import sys.gc.core
+import sys.gc.los
+import sys.memory
+var saved: Array[byte]? = nil
+func release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    saved = new[Array[byte]](8)
+    sys.memory.unmap(mapping, bytes)
+}
+func run() {
+    let memory = sys.memory.map_zeroed(4096, 16)
+    require memory != nil
+    let block: sys.gc.core.Storage_Block = (mapping = memory, mapped_bytes = 4096,
+        capacity = 4096, storage_pool = nil, zeroed = true, release = nil,
+        release_context = nil)
+    let handler = callback[sys.gc.core.Storage_Release](ref release)
+    _ = sys.gc.los.with_release(block, handler)
+}
+run()

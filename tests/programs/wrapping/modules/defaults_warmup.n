@@ -1,0 +1,3 @@
+import defaults_provider
+var absent: defaults_provider.Tag[defaults_provider.Item]? = nil
+require absent == nil

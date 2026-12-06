@@ -1,0 +1,6 @@
+import generic_construction_consumer
+import argument_helpers_consumer
+import wrapper_provider
+let x = new[wrapper_provider.Imported[wrapper_provider.Item]]()
+require x.get() == 42
+require x.get() == 43

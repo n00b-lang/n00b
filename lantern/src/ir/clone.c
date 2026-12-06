@@ -19,9 +19,13 @@ static th_type *clone_type(clone_t *c, th_type *type)
         return nullptr;
     }
     result = ir_type_intern(c->copy->owner, result);
-    if (!result || th_kind_of(th_resolve(type)) != TH_NAMED
-        || result == type) return result;
+    th_type *resolved = th_resolve(type);
+    if (result && th_kind_of(resolved) == TH_INDIRECTION
+        && !clone_type(c, th_ind_referent(resolved))) return nullptr;
+    if (!result || th_kind_of(resolved) != TH_NAMED
+        || (result == type && c->copy->owner == c->source->owner)) return result;
     th_type *definition = ir_type_definition(c->source->owner, type);
+    if (!definition) definition = th_type_definition(ir_module_types(c->source->owner), type);
     if (!definition) return result;
     th_type *bound = th_type_cloner_clone(c->cloner, definition);
     if (!bound) {
@@ -115,7 +119,7 @@ static bool clone_annots(clone_t *c, ir_annots_t *destination,
                            CORE_STRING_STATIC("ir.callable_contract")))
             continue;
         if (annotation.kind == IR_ANNOT_TYPE) {
-            annotation.t = clone_type(c, annotation.t);
+            annotation.t = th_type_cloner_clone(c->cloner, annotation.t);
             if (!annotation.t) return false;
         } else if (annotation.kind == IR_ANNOT_VALUE && annotation.v) {
             annotation.v = clone_value(c, annotation.v);

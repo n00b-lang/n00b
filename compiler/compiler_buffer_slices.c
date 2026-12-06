@@ -939,6 +939,7 @@ stores_into_aggregate(window_t *window, const ir_instr_t *instruction)
     case IR_OP_AGGREGATE:
     case IR_OP_ARRAY_NEW:
     case IR_OP_ARRAY_NEW_USING:
+    case IR_OP_ARRAY_COPY_USING:
     case IR_OP_VARIANT_NEW:
     case IR_OP_VARIANT_NEW_USING:
     case IR_OP_VARIANT_MAKE:

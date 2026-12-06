@@ -1,0 +1,5 @@
+object Item { value: uint }
+func add(self: Item, other: Item = self) -> uint { other.value += 1; return other.value }
+wrapper Count { wrap func add { return next() } }
+let x = new[Count[Item]]()
+require x.add() == 1

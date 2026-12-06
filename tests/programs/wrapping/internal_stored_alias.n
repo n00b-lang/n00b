@@ -1,0 +1,12 @@
+callback Read { call(value: uint) -> uint; handler(value: uint) -> uint }
+object Item { reader: Read }
+func __init(self: Item, reader: Read) { self.reader = reader }
+func source(value: uint) -> uint { return value + 1 }
+func handler(value: uint) -> uint { return source(value) }
+func run(self: Item) -> uint {
+    let owned = callback[Read](ref handler)
+    return owned.call(2) + self.reader.call(2)
+}
+wrapper Implementation { wrap required call source(value) { return next(value + 10) } }
+let item = new[Implementation[Item]](callback[Read](ref handler))
+require item.run() == 16

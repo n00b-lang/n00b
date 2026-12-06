@@ -1,0 +1,14 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+func add(self: Item, value: uint) -> uint { return self.count + value }
+wrapper Filter {
+    selected: uint
+    wrap func get(self: 'Inner) -> uint { selected += 1; return next() + 1 }
+    wrap func get(self: string) -> uint { return 99 }
+    wrap func add(self, amount: uint) -> uint { return next(self, amount + 2) }
+    wrap func add(self, amount: string) -> string { return "wrong" }
+}
+let x = new[Filter[Item]]()
+require x.get() == 1
+require x.selected == 1
+require x.add(3) == 5

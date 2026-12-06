@@ -1,0 +1,79 @@
+[-
+library c
+fn putchar(ch: c_int) -> c_int
+  effects output
+fn getchar() -> c_int
+  effects input
+binding {
+    raw "putchar"
+    raw "getchar"
+}
+-]'ffi
+object Item { value: uint }
+object Events { outputs: uint; inputs: uint; text: string; number: uint }
+func text_output(value: string) -> string { return value }
+func number_output(value: uint) -> uint fail: string {
+    if value == 0 { fail "injected" }
+    return value + 1
+}
+func read_input(value: uint) -> uint { return value }
+effect output { from: text_output, number_output }
+effect input { from: read_input }
+func bridge(value: uint) -> uint fail: string {
+    require text_output("event") == "event"
+    return number_output(value)!
+}
+func run(self: Item, value: uint) -> uint fail: string {
+    self.value = read_input(value)
+    return bridge(self.value)!
+}
+func record_event(events: Events, value: string) { events.outputs += 1; events.text = value }
+func record_event(events: Events, value: uint) { events.outputs += 1; events.number = value }
+wrapper Origins {
+    config(events: Events)
+    wrap required call where performs(output) as c {
+        record_event(config.events, c.args[0])
+        require text_output("handler") == "handler"
+        return next()
+    }
+    wrap required call where performs(input) {
+        config.events.inputs += 1
+        return next()
+    }
+}
+require !performs(putchar_raw, output) and may_effect(putchar_raw, output)
+require !performs(getchar_raw, input) and may_effect(getchar_raw, input)
+require performs(text_output, output)
+require performs(number_output, output)
+require performs(read_input, input)
+require !performs(read_input, output)
+require !performs(bridge, output)
+require may_effect(bridge, output)
+require !performs(run, output) and may_effect(run, output)
+let events = new[Events]()
+let value = new[Origins[Item]]() with wrappers((events = events))
+try {
+    require value.run(4)! == 5
+} fail(error: string) {
+    require false
+}
+require events.outputs == 2 and events.inputs == 1 and events.text == "event" and events.number == 4
+try {
+    _ = value.run(0)!
+    require false
+} fail(error: string) {
+    require error == "injected"
+}
+require events.outputs == 4 and events.inputs == 2 and events.text == "event" and events.number == 0
+
+func native_output(_self: Item) -> i32 { return putchar_raw(cast[i32] 0) }
+func native_input(_self: Item) -> i32 { return getchar_raw() }
+wrapper NativeOrigins {
+    writes: uint
+    reads: uint
+    wrap required call where performs(output) { writes += 1; return cast[i32] 42 }
+    wrap required call where performs(input) { reads += 1; return cast[i32] 7 }
+}
+let native = new[NativeOrigins[Item]]()
+require native.native_output() == 42 and native.writes == 1
+require native.native_input() == 7 and native.reads == 1

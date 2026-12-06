@@ -1,0 +1,11 @@
+object Item { count: uint }
+object Resource { value: uint }
+func take(self: Item, consume held: Resource) -> uint { self.count += held.value; return self.count }
+wrapper Tag {}
+func run() {
+    let x = new[Tag[Item]]()
+    let held = new[Resource]()
+    held.value = 5
+    require x.take(held) == 5
+}
+run()

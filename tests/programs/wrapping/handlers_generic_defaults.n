@@ -1,0 +1,16 @@
+var defaults: uint = 0
+object Item { value: 'T }
+func __init(self: Item['T], value: 'T) { self.value = value }
+func initial(self: Item['T]) -> 'T { defaults += 1; return self.value }
+func get(self: Item['T], value: 'T = initial(self)) -> 'T { return value }
+wrapper Count { calls: uint; wrap required func get(self, value) { calls += 1; return next(self, value) } }
+let x = new[Count[Item[uint]]](3)
+require x.get() == 3
+require defaults == 1
+require x.get(value = 9) == 9
+require defaults == 1
+let y = new[Count[Item[string]]]("value")
+require y.get() == "value"
+require defaults == 2
+require y.get(value = "supplied") == "supplied"
+require defaults == 2

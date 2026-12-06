@@ -1,0 +1,3 @@
+import state_provider
+object Item { private tag: uint }
+let x = new[state_provider.Tagged[Item]]()

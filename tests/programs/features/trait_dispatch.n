@@ -24,21 +24,21 @@ points.append((x = 1, y = 2))
 points.append((x = 1, y = 9))
 points.append((x = 3, y = 2))
 let same_x: int = count_equal(points, (x = 1, y = 0))
-assert same_x == 2
+require same_x == 2
 
 var numbers: List[int] = new[List[int]]()
 numbers.append(4)
 numbers.append(5)
 numbers.append(4)
 let fours: int = count_equal(numbers, 4)
-assert fours == 2
+require fours == 2
 
 var words: List[string] = new[List[string]]()
 words.append("a")
 words.append("b")
 words.append("a")
 let found_a: int = count_equal(words, "a")
-assert found_a == 2
+require found_a == 2
 
 trait Checker {
     func check(self: 'C, n: int) -> int fail: string
@@ -66,8 +66,8 @@ func run_check(c: Checker, n: int) -> int {
 }
 
 let even: Even = (bias = 1)
-assert run_check(even, 4) == 5
-assert run_check(even, 3) == -1
+require run_check(even, 4) == 5
+require run_check(even, 3) == -1
 
 trait Bumps {
     func bump(modify self: 'B) -> nil
@@ -88,7 +88,7 @@ func bump_twice(modify b: Bumps) -> nil {
 
 var counter: Counter = (n = 0)
 bump_twice(counter)
-assert counter.n == 2
+require counter.n == 2
 
 trait Scales {
     func scale(self: 'S, by: int = 2) -> int
@@ -107,7 +107,7 @@ func scaled(s: Scales) -> int {
 }
 
 let box: Box = (v = 3)
-assert scaled(box) == 36
+require scaled(box) == 36
 
 trait Sums {
     func total(self: 'S, *rest: int) -> int
@@ -130,6 +130,102 @@ func summed(s: Sums) -> int {
 }
 
 let base: Base = (v = 4)
-assert summed(base) == 14
-assert base.total(1) == 5
-assert base.total() == 4
+require summed(base) == 14
+require base.total(1) == 5
+require base.total() == 4
+
+object Wrapped_Default_Item {
+    value: 'T
+    count: uint
+    used: Atomic[bool]
+}
+
+func __init(self: Wrapped_Default_Item['T], value: 'T, extra: Array['T] = []) {
+    self.value = value
+    self.count = extra.len()
+    __atomic_store(ref self.used, false)
+}
+
+func read(self: Wrapped_Default_Item['T]) -> 'T {
+    require self.count == 0
+    require __atomic_compare_exchange(ref self.used, false, true)
+    return self.value
+}
+
+wrapper Forward_Defaults { wrap required func read { return next() } }
+func make_wrapped_default(value: 'T) -> Forward_Defaults[Wrapped_Default_Item['T]] {
+    return new[Forward_Defaults[Wrapped_Default_Item['T]]](value)
+}
+
+let wrapped_text = make_wrapped_default("boxed")
+let wrapped_number = make_wrapped_default(7)
+require wrapped_text.read() == "boxed" and wrapped_number.read() == 7
+
+record Padded_Field {
+    first: u64?
+    second: u64
+}
+
+object Field_Holder {
+    item: 'T
+    left: bool
+    right: bool
+    narrow: u:3
+    used: Atomic[bool]
+}
+
+func __init(self: Field_Holder['T], value: 'T) {
+    self.item = value
+    self.left = true
+    self.right = true
+    self.narrow = 5
+    __atomic_store(ref self.used, false)
+}
+
+func replace(self: Field_Holder['T], value: 'T) -> 'T {
+    self.item = value
+    self.left = false
+    self.narrow = 2
+    require !self.left and self.right and self.narrow == 2
+    require __atomic_compare_exchange(ref self.used, false, true)
+    require !__atomic_compare_exchange(ref self.used, false, true)
+    self.left = true
+    require self.left and self.right and self.narrow == 2
+    return self.item
+}
+
+func check_field_storage() {
+    let first: Padded_Field = (first = cast[u64] 1, second = cast[u64] 2)
+    let second: Padded_Field = (first = nil, second = cast[u64] 3)
+    let holder = new[Field_Holder[Padded_Field]](first)
+    require holder.item.first != nil
+    require holder.item.first == 1 and holder.item.second == 2
+    let replaced: Padded_Field = holder.replace(second)
+    require replaced.first == nil and replaced.second == 3
+    require holder.item.first == nil and holder.item.second == 3
+    let optional = new[Field_Holder[Padded_Field?]](nil)
+    require optional.item == nil
+    let present: Padded_Field? = optional.replace(first)
+    require present != nil
+    require present.first != nil
+    require present.second == 2 and present.first == 1
+    require optional.item != nil
+    __atomic_store(ref optional.used, false)
+    require optional.replace(nil) == nil and optional.item == nil
+}
+
+check_field_storage()
+
+trait Field_Key {
+    func key(self: 'T) -> int
+}
+record Keyed { value: int }
+func key(self: Keyed) -> int { return self.value }
+func read_key(value: 'T) -> int where 'T: Field_Key { return value.key() }
+func __equal(view a: Keyed, view b: Keyed) -> bool {
+    return read_key(a) == read_key(b)
+}
+let keyed: List[Keyed] = new[List[Keyed]]()
+keyed.append((value = 7))
+keyed.append((value = 8))
+require count_equal(keyed, (value = 7)) == 1

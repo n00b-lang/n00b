@@ -1,0 +1,35 @@
+import sys.storage
+import sys.pool
+
+trait Shadow_Allocate {
+    func route(self: 'Policy, request: sys.storage.Request['T]) -> sys.storage.Block['T]
+}
+
+record Pool_Context { pool: sys.pool.Handle }
+func route(self: Pool_Context, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+    return self.pool.allocate(request)
+}
+
+func allocate_with(policy: 'Policy, request: sys.storage.Request['T]) -> sys.storage.Block['T]
+    where 'Policy: Shadow_Allocate {
+    return policy.route(request)
+}
+
+func run() {
+    let first = new[sys.pool.Handle]()
+    let second = new[sys.pool.Handle]()
+    let a: Pool_Context = (pool = first)
+    let b: Pool_Context = (pool = second)
+    let witness: Ref[uint]? = nil
+    let request = sys.storage.object_request(witness, site = 41)
+    let block = allocate_with(a, request)
+    require !first.reset() and second.reset()
+    sys.storage.discard(request, block)
+    require first.reset()
+    let other = sys.storage.object_request(witness, site = 42)
+    let storage = allocate_with(b, other)
+    require first.reset() and !second.reset()
+    sys.storage.discard(other, storage)
+    require second.reset()
+}
+run()

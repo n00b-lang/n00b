@@ -58,6 +58,7 @@ typedef struct {
     core_list_t(n00bb_mark_question_t) *questions;
     ir_summaries_t                  *summaries;
     n00bb_mark_report_fn             report;
+    void (*sink)(void *, const ir_instr_t *, uint32_t, uint64_t, uint64_t);
     void                            *context;
 } n00bb_marks_t;
 

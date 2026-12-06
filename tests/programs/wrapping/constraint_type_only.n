@@ -1,0 +1,4 @@
+object Item { count: uint }
+wrapper Sized where 'Inner: Has_Length { }
+var absent: Sized[Item]? = nil
+require absent == nil

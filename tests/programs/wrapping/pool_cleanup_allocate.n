@@ -1,0 +1,6 @@
+import sys.pool
+object Item {}
+wrapper Bad {
+    finalize { _ = sys.pool.allocate(8) }
+}
+let value = new[Bad[Item]]()

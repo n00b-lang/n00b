@@ -1,0 +1,3 @@
+record Item { value: int }
+wrapper Count { private calls: uint }
+var wrapped: Count[Item]? = nil

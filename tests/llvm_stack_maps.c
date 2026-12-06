@@ -34,7 +34,8 @@ check_location(void *context, const n00bb_llvm_stack_location_t *location)
 {
     unsigned *count = context;
     (*count)++;
-    CHECK(location->id == 42 || location->id == 43);
+    CHECK(location->id == 42 || location->id == 43
+        || n00bb_llvm_frame_storage_bytes(location->id) == 64 * sizeof(void *));
     if (location->id == 43)
         CHECK(location->kind == N00BB_LLVM_STACKMAP_REGISTER);
     else CHECK(location->kind == N00BB_LLVM_STACKMAP_DIRECT);
@@ -83,6 +84,11 @@ check_target(const char *triple,
         LLVMConstInt(parameters[1], 0, false), root, spill,
     };
     LLVMBuildCall2(builder, map_type, map, operands, 4, "");
+    LLVMValueRef storage_operands[] = {
+        LLVMConstInt(parameters[0], N00BB_LLVM_FRAME_STORAGE_TAG | (64 * sizeof(void *)), false),
+        LLVMConstInt(parameters[1], 0, false), spill,
+    };
+    LLVMBuildCall2(builder, map_type, map, storage_operands, 3, "");
     LLVMBuildRetVoid(builder);
     LLVMValueRef register_probe = LLVMAddFunction(module,
         "frame_map_register_probe", signature);
@@ -128,7 +134,7 @@ check_target(const char *triple,
     };
     CHECK(n00bb_llvm_stack_maps_visit(LLVMGetBufferStart(object),
         LLVMGetBufferSize(object), format, &visitor, &found));
-    CHECK(found && count == 3);
+    CHECK(found && count == 4);
     core_string_t profile = format == CORE_TARGET_OBJECT_MACH_O
         ? CORE_STRING_STATIC("arm64-macos")
         : format == CORE_TARGET_OBJECT_COFF
@@ -159,6 +165,7 @@ check_target(const char *triple,
     CHECK(rows == (windows ? 2u : 1u));
     uint32_t precise = 0;
     bool spread = false;
+    bool storage_mapped = false;
     for (uint32_t row = 0; row < rows; row++) {
         const uint8_t *frame = section.bytes + 8 + row * 32;
         int32_t record = (int32_t)core_le_load_u32(frame + 20);
@@ -178,14 +185,16 @@ check_target(const char *triple,
             const uint8_t *root = section.bytes + 8 + rows * 32
                 + (core_le_load_u32(frame + 16) + i) * 8;
             int32_t offset = (int32_t)core_le_load_u32(root);
-            CHECK(core_le_load_u32(root + 4) == 8);
-            CHECK(offset + 8 <= record || offset >= record + 16);
+            uint32_t bytes = core_le_load_u32(root + 4);
+            CHECK(bytes == 8 || bytes == 64 * sizeof(void *));
+            storage_mapped |= bytes == 64 * sizeof(void *);
+            CHECK((int64_t)offset + bytes <= record || offset >= record + 16);
             rooted = rooted || offset < record;
             spread = spread || offset > 0;
         }
         CHECK(rooted);
     }
-    CHECK(precise == 1 && spread == windows);
+    CHECK(precise == 1 && spread == windows && storage_mapped);
     core_free(companion);
     n00bb_native_frames_free(frames);
     LLVMDisposeMemoryBuffer(object);

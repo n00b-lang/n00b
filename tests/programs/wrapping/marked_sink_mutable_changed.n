@@ -1,0 +1,16 @@
+import sys.wrapping
+object Text { value: string }
+func __init(self: Text, value: string) { self.value = value }
+func source(value: string) -> Text { return new[Text](value) }
+func validate(path: Text) fail: string { if path.value == "bad" { fail "invalid" } }
+func sink(path: Text) -> string fail: string { return path.value }
+mark Untrusted { from: source; cleared_by: validate(path); rejected_by: sink(path) }
+wrapper Checked {
+    wrap required call sink(path) where marked_sink(path, Untrusted) {
+        validate(path)!
+        path.value = "bad"
+        return next(path)!
+    }
+}
+let scope = new[Checked[sys.wrapping.Scope]]()
+with scope { try { _ = sink(source("good"))! } fail(error: string) {} }

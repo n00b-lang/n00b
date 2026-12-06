@@ -386,7 +386,8 @@ publish_direct_or_alias(ir_module_t *module, th_type *type,
             if (child_machine.class == IR_CLASS_BOOL
                 || child_machine.class == IR_CLASS_SINT
                 || child_machine.class == IR_CLASS_UINT
-                || child_machine.class == IR_CLASS_FLOAT) {
+                || child_machine.class == IR_CLASS_FLOAT
+                || th_kind_of(th_resolve(referent)) == TH_SEQUENCE) {
                 bool child_handled = false;
                 if (!publish_direct_or_alias(module, referent, target,
                         seen, &child_handled)) return false;

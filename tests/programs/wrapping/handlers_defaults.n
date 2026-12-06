@@ -1,0 +1,31 @@
+var defaults: uint = 0
+var events: uint = 0
+object Item { value: uint }
+func initial(self: Item, amount: uint) -> uint { defaults += 1; return self.value + amount + 2 }
+func add(self: Item, amount: uint = 3, more: uint = initial(self, amount)) -> uint { events = events * 10 + 3; return amount + more }
+wrapper Count {
+    calls: uint
+    wrap required func add(self, amount, more) as c {
+        require defaults == 1
+        require c.args[1] == amount
+        require c.args[2] == more
+        calls += 1
+        events = events * 10 + 2
+        return next()
+    }
+}
+wrapper Outer {
+    wrap required func add(self, amount, more) {
+        require defaults == 1
+        events = events * 10 + 1
+        return next()
+    }
+}
+let x = new[Outer[Count[Item]]]()
+require x.add() == 8
+require defaults == 1
+require events == 123
+events = 0
+require x.add(amount = 5, more = 6) == 11
+require defaults == 1
+require events == 123

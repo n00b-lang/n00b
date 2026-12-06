@@ -1,0 +1,1 @@
+wrapper Bad { wrap call storage.alocate { return next() } }

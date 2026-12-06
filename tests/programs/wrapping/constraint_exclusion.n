@@ -1,0 +1,3 @@
+object Item { count: uint }
+wrapper Except where 'Inner: != Item { }
+let x = new[Except[Item]]()

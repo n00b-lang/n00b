@@ -1,4 +1,5 @@
 #include "compiler_marks.h"
+#include "compiler_wrap.h"
 #include "cached_body.h"
 #include "ir/analyses.h"
 #include "ir/doms.h"
@@ -21,6 +22,7 @@ typedef struct {
 
 typedef struct {
     const ir_value_t *argument;
+    const ir_instr_t *call;
     ir_block_t       *ok;
     uint64_t          marks;
 } validation_t;
@@ -53,6 +55,9 @@ typedef struct {
     function_facts_t     *facts;
     core_dict_t           values;
     ir_doms_t            *doms;
+    ir_reach_t           *reach;
+    ir_places_t          *places;
+    const ir_instr_t     *at;
     ir_pdg_memory_t      *memssa;
     core_list_t(write_t)  writes;
     bool                  reporting;
@@ -63,9 +68,15 @@ static uint64_t
 rule_marks(const core_list_t(n00bb_mark_rule_t) *rules,
            const ir_func_t *function, uint32_t param)
 {
+    const ir_func_t *origin = function;
+    for (unsigned depth = 0; origin && depth < 64; depth++) {
+        ir_annot_t *source = ir_annot_get(&origin->annots, N00BB_WRAP_CALL_ORIGIN_KEY);
+        if (!source || source->kind != IR_ANNOT_VALUE || !source->v) break;
+        origin = n00bb_cached_body(source->v->owner);
+    }
     uint64_t marks = 0;
     for (size_t r = 0; function && r < rules->len; r++)
-        if (rules->data[r].function == function
+        if ((rules->data[r].function == function || rules->data[r].function == origin)
             && (param == UINT32_MAX || rules->data[r].param == param))
             marks |= rules->data[r].marks;
     return marks;
@@ -255,6 +266,80 @@ same_value(function_state_t *fs, const ir_value_t *a, const ir_value_t *b)
     return same;
 }
 
+static bool
+validation_alias(function_state_t *fs, const ir_value_t *value, const ir_value_t *other)
+{
+    if (!value || !other) return false;
+    if (derived_root(value, true) == derived_root(other, true)) return true;
+    const uint32_t *left = nullptr, *right = nullptr;
+    uint32_t nl = 0, nr = 0;
+    if (!fs->places) fs->places = ir_func_places(fs->function);
+    if (!fs->places || !ir_places_of(fs->places, value, &left, &nl)
+        || !ir_places_of(fs->places, other, &right, &nr) || !nl || !nr) return true;
+    if (!ir_places_of(fs->places, value, &left, &nl)) return true;
+    for (uint32_t l = 0; l < nl; l++)
+        for (uint32_t r = 0; r < nr; r++)
+            if (ir_places_may_alias(fs->places, left[l], right[r])) return true;
+    return false;
+}
+
+static bool
+validation_call_changed(function_state_t *fs, const ir_value_t *value, const ir_instr_t *call)
+{
+    const uint32_t *ids = nullptr;
+    uint32_t count = 0;
+    if (!fs->places) fs->places = ir_func_places(fs->function);
+    if (!fs->places || !ir_places_of(fs->places, value, &ids, &count) || !count) return true;
+    for (uint32_t i = 0; i < count; i++) {
+        if (!ir_places_of(fs->places, value, &ids, &count)) return true;
+        if (ir_summary_call_writes(fs->state->marks->summaries, fs->function, fs->places, call, ids[i])) return true;
+    }
+    return false;
+}
+
+static bool
+validation_changed(function_state_t *fs, const validation_t *validation)
+{
+    const ir_value_t *root = derived_root(validation->argument, false);
+    if (!root || !fs->at) return false;
+    th_builtin_kind_t kind = th_builtin_kind_of(validation->argument->type);
+    bool contents = kind != TH_BUILTIN_STRING && kind != TH_BUILTIN_SCALAR && kind != TH_BUILTIN_NIL;
+    if (!contents && root->kind != IR_VAL_PARAM) return false;
+    for (uint32_t b = 0; b < fs->function->n_blocks; b++)
+        for (uint32_t i = 0; i < fs->function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *write = fs->function->blocks[b]->instrs[i];
+            if (write == validation->call || write == fs->at) continue;
+            bool changes = write->op == IR_OP_STORE && write->n_operands == 2
+                && (derived_root(ir_operand_value(&write->operands[0]), true) == root
+                    || (contents && validation_alias(fs, validation->argument,
+                        ir_operand_value(&write->operands[0]))));
+            if (write->op == IR_OP_CALL || write->op == IR_OP_CALLBACK_INVOKE) {
+                ir_func_t *callee = n00bb_direct_call_target(write);
+                ir_summary_t *summary = callee && fs->state->marks->summaries
+                    ? ir_summary_of(fs->state->marks->summaries, callee) : nullptr;
+                if (contents) changes = validation_call_changed(fs, validation->argument, write);
+                th_type *signature = ir_instr_call_signature(write);
+                for (uint32_t a = 1; !changes && a < write->n_operands; a++) {
+                    const ir_value_t *argument = ir_operand_value(&write->operands[a]);
+                    const th_param *parameter = signature && a - 1 < th_func_nparams(signature)
+                        ? th_func_param(signature, a - 1) : nullptr;
+                    bool address = argument && th_ind_referent(th_resolve(argument->type)) != nullptr;
+                    if ((!address && (!parameter || (parameter->mode != TH_INOUT && parameter->mode != TH_OUT)))
+                        || derived_root(argument, true) != root) continue;
+                    changes = !summary || !callee || a - 1 >= callee->n_params
+                        || ir_summary_may_access(summary, callee, callee->params[a - 1]->name, true);
+                }
+            }
+            if (!changes) continue;
+            if (!fs->reach) fs->reach = ir_reach_new(fs->function);
+            if (!fs->reach || (ir_instr_reaches(fs->reach, validation->call, write)
+                && ir_instr_reaches(fs->reach, write, fs->at))) {
+                return true;
+            }
+        }
+    return false;
+}
+
 static uint64_t
 cleared(function_state_t *fs, const ir_value_t *value, ir_block_t *block)
 {
@@ -263,7 +348,8 @@ cleared(function_state_t *fs, const ir_value_t *value, ir_block_t *block)
         const validation_t *validation = &fs->facts->validations.data[v];
         if ((marks | validation->marks) != marks
             && ir_dominates(fs->doms, validation->ok, block)
-            && same_value(fs, validation->argument, value))
+            && same_value(fs, validation->argument, value)
+            && !validation_changed(fs, validation))
             marks |= validation->marks;
     }
     return marks;
@@ -304,7 +390,7 @@ collect_validations(n00bb_marks_t *marks, ir_func_t *function,
                     core_list_push(*validations, ((validation_t){
                         .argument = ir_operand_value(
                             &in->operands[rule->param + 1]),
-                        .ok = ok, .marks = rule->marks}));
+                        .call = in, .ok = ok, .marks = rule->marks}));
             }
         }
 }
@@ -504,7 +590,11 @@ check_sink(function_state_t *fs, ir_instr_t *call, ir_func_t *callee,
     uint64_t declared = rule_marks(&marks->rejects, callee, param);
     uint64_t inferred = callee_facts && param < callee->n_params
         ? callee_facts->rejects[param] : 0;
-    uint64_t rejected = declared | inferred;
+    uint64_t valid = cleared(fs, argument, call->block);
+    uint64_t rejected = (declared | inferred) & ~valid;
+    if (fs->reporting && declared && marks->sink)
+        marks->sink(marks->context, call, param, declared,
+            (argument_taint.marks | (argument_taint.params ? declared : 0)) & declared & ~valid);
     if (!rejected) return;
     uint64_t passed_on = rejected & ~argument_taint.marks;
     for (uint32_t p = 0; p < fs->function->n_params && p < MARK_PARAMS; p++) {
@@ -627,9 +717,10 @@ sweep(function_state_t *fs)
 {
     ir_func_t *function = fs->function;
     for (uint32_t b = 0; b < function->n_blocks; b++)
-        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++)
-            transfer(fs, function->blocks[b]->instrs[i],
-                     function->blocks[b]);
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            fs->at = function->blocks[b]->instrs[i];
+            transfer(fs, function->blocks[b]->instrs[i], function->blocks[b]);
+        }
 }
 
 static void
@@ -655,6 +746,7 @@ analyze_function(marks_state_t *state, ir_func_t *function, bool reporting)
     core_dict_foreach(&fs.values, item) core_free(item->value);
     core_dict_free(&fs.values);
     core_list_free(fs.writes);
+    ir_reach_free(fs.reach);
 }
 
 static bool

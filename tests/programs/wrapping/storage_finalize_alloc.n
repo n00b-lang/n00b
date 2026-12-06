@@ -1,0 +1,7 @@
+object Item {}
+func __finalize(consume self: Ref[Item]) {}
+var saved: Item? = nil
+wrapper Invalid {
+    wrap func storage.finalize { saved = new[Item](); next() }
+}
+let value = new[Invalid[Item]]()

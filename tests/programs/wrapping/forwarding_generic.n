@@ -1,0 +1,8 @@
+object Item { count: 'T }
+func __init(self: Item['T], value: 'T) { self.count = value }
+func get(view self: Item['T]) -> 'T { return self.count }
+wrapper Tag {}
+let x = new[Tag[Item[uint]]](9)
+require x.get() == 9
+let y = new[Tag[Item[int]]](4)
+require y.get() == 4

@@ -1,0 +1,4 @@
+import state_provider
+object Item { value: uint }
+var absent: state_provider.Layer[Item]? = nil
+require absent == nil

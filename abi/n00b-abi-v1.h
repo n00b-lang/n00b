@@ -197,6 +197,7 @@ typedef enum {
     N00B_ABI_TYPE_FLAG_PLAIN_REF = 1u << 5,
     N00B_ABI_TYPE_FLAG_TYPE_INDEX = 1u << 6,
     N00B_ABI_TYPE_FLAG_BOOL = 1u << 7,
+    N00B_ABI_TYPE_FLAG_WRAPPER_LIFECYCLE = 1u << 8,
 } n00b_abi_type_flag_v1;
 
 typedef enum {

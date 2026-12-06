@@ -1,3 +1,4 @@
+#include "compiler_wrap.h"
 #include "comptime.h"
 #include "lower/lower_internal.h"
 #include "sequence_transfer.h"
@@ -1463,6 +1464,7 @@ warn_unused_params(n00bb_link_analysis_t *analysis)
         core_translation_unit_t *unit = function->n_blocks
             ? unit_for_ir_module(analysis, function->owner) : nullptr;
         if (!unit || tu_state(unit)->interface_module
+            || ir_annot_get(&function->annots, N00BB_WRAP_DEFINITION_KEY)
             || function_signature_fixed(function, &taken)) continue;
         ir_span_t span = ir_func_report_span(function);
         if (!span.start_line) continue;
@@ -1936,15 +1938,29 @@ check_field_array_lengths(n00bb_link_analysis_t *analysis)
 }
 
 bool
-place_unit_allocations(n00bb_link_analysis_t *analysis)
+place_unit_allocations(n00bb_link_analysis_t *analysis, bool retained_only)
 {
-    for (size_t u = 0; u < analysis->units.len; u++) {
+    core_dict_t placed;
+    core_dict_init(&placed, nullptr, nullptr);
+    bool ok = true;
+    for (size_t u = 0; ok && u < analysis->units.len; u++) {
         n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
-        if (state && state->ir_module && !state->interface_module
-            && !n00bb_place_storage(analysis->ir_context, analysis->escapes,
-                                    state->ir_module)) return false;
+        ir_module_t *module = state && !state->interface_module
+            ? state->ir_module
+            : state && retained_only && analysis->has_wrappers
+                ? interface_body_module(analysis, analysis->units.data[u]->module.identifier)
+                : nullptr;
+        if (module && core_dict_add(&placed, module, module))
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only);
     }
-    return true;
+    for (size_t s = 0; ok && retained_only && analysis->has_wrappers
+            && s < analysis->specializations.len; s++) {
+        ir_module_t *module = analysis->specializations.data[s].instance->owner;
+        if (core_dict_add(&placed, module, module))
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only);
+    }
+    core_dict_free(&placed);
+    return ok;
 }
 
 bool

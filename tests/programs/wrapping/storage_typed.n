@@ -1,0 +1,22 @@
+import sys.storage
+import sys.pool
+
+func run() {
+    let witness: Ref[byte]? = nil
+    let request = sys.storage.object_request(witness, alignment = 128,
+        domain = 17, site = 29)
+    require request.payload_bytes() == 1
+    require request.alignment() == 128
+    require request.domain() == 17 and request.site() == 29
+    let block = sys.storage.allocate(request)
+    let memory = sys.storage.commit(request, block)
+    require memory.__value == 0
+    require __abi_ref_address(memory) % 128 == 0
+    memory.__value = 37
+    let pool = new[sys.pool.Handle]()
+    let pooled = pool.allocate(request)
+    require !pool.reset()
+    sys.storage.discard(request, pooled)
+    require pool.reset()
+}
+run()

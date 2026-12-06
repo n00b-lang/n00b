@@ -1,0 +1,6 @@
+object Item {}
+func run(self: Item, path: string) -> string fail: string { return path }
+mark Untrusted { from: run }
+wrapper Checked { wrap required func run(self, path) where marked_sink(path, Untrusted) { return next() } }
+let item = new[Checked[Item]]()
+try { _ = item.run("clean")! } fail(error: string) { require false }

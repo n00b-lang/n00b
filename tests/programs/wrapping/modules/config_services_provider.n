@@ -1,0 +1,18 @@
+object Item {}
+object Service { calls: uint }
+func note(self: Service) { self.calls += 1 }
+func leaf(self: Item) -> uint { return 7 }
+func read(self: Item) -> uint { return leaf(self) }
+wrapper Using {
+    config(service: Service)
+    init before inner { config.service.note() }
+    init after inner { config.service.note() }
+    wrap func read {
+        config.service.note()
+        return next()
+    }
+    wrap call leaf {
+        config.service.note()
+        return next()
+    }
+}

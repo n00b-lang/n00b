@@ -1,0 +1,62 @@
+import sys.pool
+import sys.storage
+import sys.gc.alloc
+import sys.gc.collect
+record Index { data: Array['T] }
+func __init(modify self: Index['T], seed: 'T) {
+    self.data = new[Array['T]](3)
+    self.data[0] = seed
+}
+record Outer {
+    index: Index['T]
+    ordinary: Array[byte]
+}
+func __init(modify self: Outer['T], seed: 'T) {
+    self.index = new[Index['T]](seed)
+    self.ordinary = new[Array[byte]](2)
+}
+object Item { storage: Outer['T] }
+func __init(self: Item['T], seed: 'T) { self.storage = new[Outer['T]](seed) }
+func get(self: Item['T]) -> 'T { return self.storage.index.data[0] }
+record Empty { data: Array[uint] }
+func __init(modify self: Empty) { self.data = [] }
+object Empty_Item { storage: Empty }
+func __init(self: Empty_Item) { self.storage = new[Empty]() }
+func size(self: Empty_Item) -> uint { return self.storage.data.len() }
+object Literal_Item { storage: Index[uint] }
+func __init(self: Literal_Item) { self.storage = (data = [cast[uint] 43, cast[uint] 47]'array) }
+func get(self: Literal_Item) -> uint { return self.storage.data[1] }
+object Probe { calls: uint }
+wrapper Routed {
+    config(pool: sys.pool.Handle, probe: Probe)
+    wrap required call storage.allocate as c {
+        config.probe.calls += 1
+        return config.pool.allocate(c.request)
+    }
+}
+func make(seed: 'T, pool: sys.pool.Handle, probe: Probe) -> Routed[Item['T]] {
+    return new[Routed[Item['T]]](seed) with wrappers((pool = pool, probe = probe))
+}
+func collect() {
+    let mutator = sys.gc.alloc.attached_mutator()
+    require mutator != nil
+    mutator.__value.last_alloc = nil
+    sys.gc.collect.collect(mutator.__value.heap)
+}
+func exercise() -> uint {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    let value = make(cast[uint] 41, pool, probe)
+    require value.get() == 41 and probe.calls == 4
+    let empty_pool = new[sys.pool.Handle]()
+    let empty = new[Routed[Empty_Item]]() with wrappers((pool = empty_pool, probe = probe))
+    require empty.size() == 0 and probe.calls == 7
+    let literal_pool = new[sys.pool.Handle]()
+    let literal = new[Routed[Literal_Item]]() with wrappers((pool = literal_pool, probe = probe))
+    require literal.get() == 47 and probe.calls == 10
+    collect()
+    require value.get() == 41 and !pool.reset()
+    require empty.size() == 0 and !empty_pool.reset()
+    require literal.get() == 47 and !literal_pool.reset()
+    return probe.calls
+}

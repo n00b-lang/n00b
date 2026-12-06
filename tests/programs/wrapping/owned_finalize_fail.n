@@ -1,0 +1,9 @@
+object Child {}
+func __finalize(consume self: Ref[Child]) {}
+object Item { child: Child }
+func __init(self: Item) { self.child = new[Child]() }
+var saved: Item? = nil
+wrapper Invalid {
+    wrap required func storage.finalize { fail "no" }
+}
+let value = new[Invalid[Item]]()

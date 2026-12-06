@@ -1,0 +1,5 @@
+import sys.locks
+object Item { value: uint }
+wrapper Outer { count: uint }
+let value = new[Outer[sys.locks.Lock[Item]]]()
+_ = value.count

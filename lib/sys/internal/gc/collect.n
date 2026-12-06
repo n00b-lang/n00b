@@ -135,7 +135,6 @@ func scan_stack(marker: Ref[internal.gc.core.Marker], sp: Ref[byte],
     var start:          Ref[byte]  = low
     var frame:          Ref[byte]? = fp
     var return_address: uint       = pc
-    var callee_mapped:  bool       = false
     while frame != nil {
         let address: uint = __abi_ref_address(frame)
         let frame_info: Ref[internal.abi.Native_Frame_Record]? =
@@ -165,10 +164,9 @@ func scan_stack(marker: Ref[internal.gc.core.Marker], sp: Ref[byte],
             mapped = scan_native_frame(marker, start, frame, frame_record,
                                        ceiling, frame_info)
         }
-        if !mapped or !callee_mapped {
+        if !mapped {
             scan_words(marker, start, frame)
         }
-        callee_mapped = mapped
         start = frame
         return_address = stack_word_at(__gc_byte_offset(frame_record, width))
         if caller <= address or caller >= limit {
@@ -314,6 +312,18 @@ func mark_global_roots(marker: Ref[internal.gc.core.Marker]) {
 
 func mark_roots(marker: Ref[internal.gc.core.Marker]) {
     mark_global_roots(marker)
+    var list: uint = 0
+    while list < 2 {
+        var storage: Ref[internal.gc.core.Los_Obj]? = marker.__value.heap.__value.los
+        if list == 1 { storage = marker.__value.heap.__value.release_los }
+        while storage != nil {
+            let allocation: Ref[internal.gc.core.Los_Obj] = storage
+            internal.gc.mark.visit_managed_pointer(marker, nil, allocation.__value.release_context)
+            internal.gc.mark.visit_managed_pointer(marker, nil, allocation.__value.storage_release.environment)
+            storage = allocation.__value.next
+        }
+        list += 1
+    }
     internal.gc.finalize.mark_locked(marker)
     var current: Ref[internal.gc.core.Mutator]? = marker.__value.heap.__value.mutators
     while current != nil {
@@ -686,14 +696,7 @@ func reclaim_caches(heap: Ref[internal.gc.core.Heap]) {
 }
 
 func release_los(heap: Ref[internal.gc.core.Heap]) {
-    var current: Ref[internal.gc.core.Los_Obj]? = heap.__value.release_los
-    while current != nil {
-        let obj: Ref[internal.gc.core.Los_Obj] = current
-        heap.__value.release_los = obj.__value.next
-        internal.gc.registry.los_unregister(heap, obj)
-        internal.memory.unmap(obj.__value.mapping, obj.__value.mapped_bytes)
-        current = heap.__value.release_los
-    }
+    internal.gc.los.release_pending(heap)
 }
 
 func finish_cycle(heap: Ref[internal.gc.core.Heap], fresh: bool) {

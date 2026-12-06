@@ -1,0 +1,5 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Needed { wrap required func get { return next() } }
+private func unused() -> uint { return new[Needed[Item]]().get() }
+let x = new[Needed[Item]]()

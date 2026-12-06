@@ -1,0 +1,24 @@
+var constructed: uint = 0
+var last_start: int = 0
+
+object Counter { value: int }
+func __init(self: Counter, start: int) {
+    self.value = start
+    constructed += 1
+    last_start = start
+}
+
+wrapper Tag { tag: uint }
+wrapper Other { private tag: uint }
+
+var a = new[Tag[Other[Counter]]](start = 7)
+require constructed == 1
+require last_start == 7
+require a.tag == 0
+a.tag = 3
+let b = a
+b.tag += 4
+require a.tag == 7
+let bare = new[Counter](start = 2)
+require constructed == 2
+require bare.value == 2

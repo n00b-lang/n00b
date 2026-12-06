@@ -1,0 +1,37 @@
+import sys.storage
+import sys.pool
+
+object Item {}
+object Probe { calls: uint }
+func obtain(request: sys.storage.Request[uint]) -> sys.storage.Block[uint] {
+    return sys.storage.allocate(request)
+}
+func produce(self: Item, request: sys.storage.Request[uint]) -> uint {
+    let block = obtain(request)
+    sys.storage.discard(request, block)
+    return 41
+}
+wrapper Pooled_Call {
+    config(pool: sys.pool.Handle)
+    wrap required call sys.storage.allocate as c {
+        require c.args[0].payload_bytes() == 8
+        let block = config.pool.allocate(c.args[0])
+        require !config.pool.reset()
+        return block
+    }
+}
+wrapper Observe {
+    config(probe: Probe)
+    wrap func produce { config.probe.calls += 1; return next() }
+}
+func run() {
+    let pool = new[sys.pool.Handle]()
+    let probe = new[Probe]()
+    let value = new[Observe[Pooled_Call[Item]]]() with wrappers((probe = probe), (pool = pool))
+    let witness: Ref[uint]? = nil
+    let request = sys.storage.object_request(witness)
+    require value.produce(request) == 41
+    require probe.calls == 1
+    require pool.reset()
+}
+run()

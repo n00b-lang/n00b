@@ -1,0 +1,7 @@
+import sys.storage
+func wrong(request: sys.storage.Request[byte]) -> sys.storage.Block[uint] {
+    return sys.storage.allocate(request)
+}
+let witness: Ref[byte]? = nil
+let request = sys.storage.object_request(witness)
+let block = wrong(request)

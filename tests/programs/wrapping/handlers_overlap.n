@@ -1,0 +1,7 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count }
+wrapper Conflict {
+    wrap func get { return next() }
+    wrap func where may_read(self) { return next() }
+}
+require new[Conflict[Item]]().get() == 0

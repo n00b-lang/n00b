@@ -2236,6 +2236,9 @@ n00bb_abi_emit_unit(
                 core_buffer_puts(&message, " for ");
                 core_buffer_append_string(&message, spelling);
             }
+            core_buffer_puts(&message, " in module `");
+            core_buffer_append_string(&message, ir_module_name(runtime_ir));
+            core_buffer_putc(&message, '`');
             if (type_rows.failed_reason.data) {
                 core_buffer_puts(&message, ": ");
                 core_buffer_append_string(&message, type_rows.failed_reason);

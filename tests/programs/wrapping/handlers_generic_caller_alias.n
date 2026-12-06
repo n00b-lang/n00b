@@ -1,0 +1,11 @@
+object Resource { value: uint }
+object Box { value: 'T }
+func __init(self: Box['T], value: 'T) { self.value = value }
+func get(self: Box['T]) -> 'T { return self.value }
+wrapper Layer { wrap func get { return next() } }
+func expose(value: 'T) -> 'T {
+ let x = new[Layer[Box['T]]](value)
+ return x.get()
+}
+let held = new[Resource]()
+_ = expose(held)

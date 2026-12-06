@@ -1,0 +1,5 @@
+object Item { value: uint }
+wrapper Owner { config(consume input: Item) }
+func build(view input: Item) {
+    let x = new[Owner[Item]]() with wrappers((input = input))
+}

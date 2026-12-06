@@ -1,0 +1,3 @@
+import interception_provider
+let unused: interception_provider.Imported[interception_provider.Item]? = nil
+require unused == nil

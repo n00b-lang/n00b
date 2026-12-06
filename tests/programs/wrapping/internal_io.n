@@ -1,0 +1,71 @@
+import sys.wrapping
+import sys.fs
+import sys.clock
+import sys.random
+import sys.os
+func read_script() -> Array[u8] fail: sys.os.Errno {
+    return sys.fs.read_file("scripted-input")!
+}
+func random_script() -> Array[u8] fail: sys.os.Errno {
+    var data: Array[u8] = new[Array[u8]](3)
+    sys.random.fill(data)!
+    return data
+}
+let injected_failure = sys.os.Errno.EIO
+wrapper Scripted {
+    config(fault: bool = false)
+    opens: uint
+    reads: uint
+    closes: uint
+    ticks: uint
+    randoms: uint
+    wrap required call sys.fs.open_read(path) {
+        require path == "scripted-input"
+        opens += 1
+        return cast[i32] 123
+    }
+    wrap required call sys.fs.size(fd) {
+        require fd == 123
+        return cast[uint] 3
+    }
+    wrap required call sys.fs.read_into(fd, modify buffer: Array[u8], at: uint, count: uint) {
+        require fd == 123 and at == reads and count == 3 - at
+        reads += 1
+        buffer[at] = cast[u8](0x60 + reads)
+        return cast[uint] 1
+    }
+    wrap required call sys.fs.close(fd) {
+        require fd == 123
+        closes += 1
+    }
+    wrap required call sys.clock.now_ns {
+        ticks += 1
+        return cast[u64] 99
+    }
+    wrap required call sys.random.fill(modify buffer: Array[u8]) {
+        randoms += 1
+        if config.fault { fail injected_failure }
+        var at: uint = 0
+        while at < buffer.len() { buffer[at] = cast[u8](at + 1); at += 1 }
+    }
+}
+let script = new[Scripted[sys.wrapping.Scope]]()
+with script {
+    try {
+        let data = read_script()!
+        require data.len() == 3 and data[0] == 0x61 and data[1] == 0x62 and data[2] == 0x63
+        let random = random_script()!
+        require random[0] == 1 and random[1] == 2 and random[2] == 3
+    } fail(error) { require false }
+    require sys.clock.now_ns() == 99
+}
+require script.opens == 1 and script.reads == 3 and script.closes == 1
+require script.ticks == 1 and script.randoms == 1
+_ = sys.clock.now_ns()
+require script.ticks == 1
+let faulty = new[Scripted[sys.wrapping.Scope]]() with wrappers((fault = true))
+var caught = false
+with faulty {
+    try { _ = random_script()! } fail(error) { caught = error == sys.os.Errno.EIO }
+}
+require caught and faulty.randoms == 1 and script.randoms == 1

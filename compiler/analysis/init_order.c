@@ -1,4 +1,5 @@
 #include "lower/lower_internal.h"
+#include "compiler_wrap.h"
 
 static bool
 instruction_loads_global(ir_places_t *places, const ir_instr_t *instruction,
@@ -534,4 +535,20 @@ order_initializers(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     }
     core_dict_free(&selected);
     return ok && order->len == analysis->units.len;
+}
+
+core_translation_unit_t *
+n00bb_unit_for_function(n00bb_link_analysis_t *analysis, const ir_func_t *function)
+{
+    ir_annot_t *definition = function ? ir_annot_get((ir_annots_t *)&function->annots, N00BB_WRAP_DEFINITION_KEY) : nullptr;
+    if (definition && definition->kind == IR_ANNOT_STR)
+        for (size_t u = 0; u < analysis->units.len; u++)
+            if (core_string_eq(analysis->units.data[u]->module.identifier, definition->s)) return analysis->units.data[u];
+    if (!function) return nullptr;
+    core_translation_unit_t *unit = unit_for_ir_module(analysis, function->owner);
+    if (unit) return unit;
+    core_string_t name = ir_module_name(function->owner);
+    int64_t specialization = core_string_find(name, CORE_STRING_STATIC("$spec$"));
+    if (specialization >= 0) name = core_string_slice(name, 0, (size_t)specialization);
+    return n00bb_unit_named(analysis, name);
 }

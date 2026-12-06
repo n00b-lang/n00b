@@ -46,7 +46,10 @@ void ir_walk_stop(ir_walk_t *w);
 
 typedef bool (*ir_reachable_func_fn)(ir_func_t *function, void *user);
 typedef ir_func_t *(*ir_reachable_body_fn)(ir_func_t *function, void *user);
+typedef bool (*ir_reachable_targets_fn)(void *context, const ir_instr_t *call,
+    void (*add)(void *sink, ir_func_t *target), void *sink);
 
 bool ir_walk_reachable_functions(ir_func_t *const *roots, size_t root_count,
                                  ir_reachable_func_fn visit,
-                                 ir_reachable_body_fn body, void *user);
+                                 ir_reachable_body_fn body, void *user,
+                                 ir_reachable_targets_fn targets, void *context);

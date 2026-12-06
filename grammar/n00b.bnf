@@ -45,6 +45,7 @@
                    | <object-decl>
                    | <variant-decl>
                    | <trait-decl>
+                   | <wrapper-decl>
                    | <effect-decl>
                    | <mark-decl>
                    | <callback-decl>
@@ -660,12 +661,12 @@
 <typespec-expr> @nospace ::= %"typespec" %"[" <type-spec> %"]"
 
 <effect-query> @nospace ::= <effect-query-word> %"(" (<expression> %",")? <effect-query-name> %")"
-<effect-query-word> ::= %"may_effect" | %"forbids_effect" | %"has_effect"
+<effect-query-word> ::= %"may_effect" | %"forbids_effect" | %"has_effect" | %"performs"
                       | %"may_read" | %"may_write" | %"may_lend"
                       | %"may_carry"
 <effect-query-name> @nospace ::= %IDENTIFIER (%"." %IDENTIFIER)*
 
-<new-expr> @nospace ::= %"new" (%"[" <type-spec> %"]")? %"(" <call-args>? %")"
+<new-expr> @nospace ::= %"new" (%"[" <type-spec> %"]")? %"(" <call-args>? %")" <wrapper-configuration>?
 
 <callback-expr> @nospace ::= %"callback" %"[" <type-spec> %"]" %"(" <call-args>? %")"
 
@@ -911,3 +912,29 @@
        %"handler" <func-type-signature>
 <callback-role> @declares($0, "function") @scope("callback-role") ::=
        %"setup" <func-type-signature>
+
+<wrapper-decl> @namespace("type") @scope("wrapper", $2) @type($2) @exposes ::=
+       <member-visibility>? %"wrapper" %IDENTIFIER <where-clause>? <wrapper-body>
+<wrapper-body> @hardline($1) @indent($1) @hardline($2) ::= <block-start> <wrapper-items> <block-end>
+<wrapper-items> @hardline ::= (<wrapper-item> (<eos>+ <wrapper-item>)*)?
+<wrapper-item> ::= <type-member> | <wrapper-field-requirement> | <wrapper-config>
+                 | <wrapper-init> | <wrapper-finalize> | <wrapper-clause>
+<wrapper-field-requirement> ::= %"requires" %"field" %IDENTIFIER %":" <type-spec>
+<wrapper-config> ::= %"config" <param-decl>
+<wrapper-init> ::= %"init" <wrapper-init-phase> %"inner" <body>
+<wrapper-init-phase> ::= %"before" | %"after"
+<wrapper-finalize> ::= %"finalize" <body>
+<wrapper-clause> ::= %"wrap" <wrapper-required>? <wrapper-attachment> <wrapper-target>? <wrapper-participant>? <wrapper-predicate>? <wrapper-scope>? <wrapper-descriptor>? <wrapper-guard>? <body>
+<wrapper-required> ::= %"required"
+<wrapper-attachment> ::= %"func" | %"call"
+<wrapper-target> ::= <dotted-name> <wrapper-target-signature>?
+<wrapper-target-signature> ::= <param-decl> <function-result>?
+<wrapper-participant> ::= %"on" %IDENTIFIER
+<wrapper-predicate> ::= %"where" <expression>
+<wrapper-scope> ::= %"scope" %IDENTIFIER
+<wrapper-descriptor> ::= %"as" %IDENTIFIER
+<wrapper-guard> ::= %"with" <expression>
+<wrapper-configuration> ::= %"with" %"wrappers" %"(" <wrapper-config-packs> %")"
+<wrapper-config-packs> ::= <wrapper-config-pack> (%"," <wrapper-config-pack>)* %","?
+<wrapper-config-pack> ::= %"(" <keyword-args>? %")"
+

@@ -1,0 +1,3 @@
+object Item { count: uint }
+func get(self: Item) -> uint { return self.count + 4 }
+private func secret(self: Item) -> uint { return self.count }

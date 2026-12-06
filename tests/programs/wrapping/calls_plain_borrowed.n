@@ -1,0 +1,7 @@
+object Item { count: uint }
+object Resource { value: uint }
+func take(consume held: Resource) -> uint { return held.value }
+wrapper Tag {}
+func borrowed(view held: Resource) -> uint { return take(held) }
+var absent: Tag[Item]? = nil
+require absent == nil

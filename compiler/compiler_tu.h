@@ -333,6 +333,7 @@ typedef struct {
 typedef struct {
     core_list_t(parse_sym_entry_ptr_t) candidates;
     parse_sym_entry_t *chosen;
+    ir_func_t *wrapper_adapter;
 } n00bb_overload_site_t;
 typedef struct n00bb_ordered_nodes_t n00bb_ordered_nodes_t;
 typedef struct n00bb_iteration_plan_t n00bb_iteration_plan_t;
@@ -343,6 +344,11 @@ typedef struct {
     n00bb_iteration_plan_t *iteration_plan;
     n00bb_litmod_site_t *literal_site;
     th_type *type_literal;
+    th_type *wrapper_arguments;
+    parse_sym_entry_t **wrapper_argument_symbols;
+    size_t wrapper_argument_start;
+    size_t wrapper_argument_position;
+    bool wrapper_argument_indexed;
     size_t first_link_use_site;
     size_t last_link_use_site;
     bool static_literal;
@@ -531,6 +537,7 @@ typedef struct {
     size_t effect_query_depth;
     size_t pattern_depth;
     core_list_t(parse_tree_ptr_t) function_defs;
+    core_list_t(parse_tree_ptr_t) restored_wrapper_templates;
     core_list_t(parse_tree_ptr_t) declaration_patterns;
     core_list_t(parse_tree_ptr_t) array_type_nodes;
     core_list_t(n00bb_user_litmod_t) literal_modifiers;
@@ -1041,6 +1048,31 @@ nt_is(parse_grammar_t *grammar, parse_tree_t *node, core_string_t name)
         && core_string_eq(parse_tree_nt_name(grammar, node), name);
 }
 
+static inline parse_tree_t *
+n00bb_find_node(parse_grammar_t *grammar, parse_tree_t *node, core_string_t name)
+{
+    if (!node || core_tree_is_leaf(node)) return nullptr;
+    if (nt_is(grammar, node, name)) return node;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        parse_tree_t *found = n00bb_find_node(grammar, core_tree_child(node, i), name);
+        if (found) return found;
+    }
+    return nullptr;
+}
+
+static inline void
+n00bb_collect_nodes(parse_grammar_t *grammar, parse_tree_t *node,
+                    core_string_t name, core_list_t(parse_tree_ptr_t) *out)
+{
+    if (!node || core_tree_is_leaf(node)) return;
+    if (nt_is(grammar, node, name)) {
+        core_list_push(*out, node);
+        return;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        n00bb_collect_nodes(grammar, core_tree_child(node, i), name, out);
+}
+
 typedef struct {
     core_string_t action;
     core_string_t literal;
@@ -1086,6 +1118,19 @@ first_token_text(parse_tree_t *node)
         ? parse_token_value(token) : core_option_none(core_string_t);
     return core_option_is_set(value) ? core_option_get(value)
                                      : (core_string_t){0};
+}
+
+static inline core_string_t
+n00bb_parameter_name(parse_tree_t *node)
+{
+    core_string_t first = first_token_text(node);
+    if (core_string_eq(first, CORE_STRING_STATIC("in"))
+        || core_string_eq(first, CORE_STRING_STATIC("out"))
+        || core_string_eq(first, CORE_STRING_STATIC("view"))
+        || core_string_eq(first, CORE_STRING_STATIC("modify"))
+        || core_string_eq(first, CORE_STRING_STATIC("consume")))
+        return first_token_text(core_tree_child(node, 1));
+    return first;
 }
 
 static inline bool
@@ -1141,3 +1186,5 @@ var_named_text(th_ctx *types, core_string_t name)
 {
     return th_var_named(types, name);
 }
+
+bool n00bb_zero_tolerant(core_translation_unit_t *site, th_type *type, th_type **blame, uint32_t depth);

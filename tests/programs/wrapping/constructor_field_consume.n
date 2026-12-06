@@ -1,0 +1,8 @@
+object Item { value: uint }
+object Source { held: Item }
+func __init(self: Source) { self.held = new[Item]() }
+object Inner { held: Item }
+func __init(self: Inner, consume held: Item) { self.held = held }
+wrapper Owner { }
+let source = new[Source]()
+let wrapped = new[Owner[Inner]](source.held)

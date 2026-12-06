@@ -1,0 +1,12 @@
+import guard_coordination
+callback Action { call() -> nil; handler() -> nil }
+let low_probe = new[guard_coordination.Probe](41)
+let high_probe = new[guard_coordination.Probe](42)
+let low: guard_coordination.Watch[guard_coordination.Item] = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = low_probe))
+let high = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = high_probe))
+func enter_low() { low.put(1) }
+func enter(self: guard_coordination.Item, action: Action) {
+    self.value += 1
+    action.call()
+}
+high.enter(callback[Action](ref enter_low))

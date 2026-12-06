@@ -1,0 +1,7 @@
+object Item {}
+import sys.storage
+func drop(consume value: sys.storage.Allocation['T]) {}
+wrapper Invalid {
+    wrap required call storage.release as c { drop(c.allocation) }
+}
+let value = new[Invalid[Item]]()

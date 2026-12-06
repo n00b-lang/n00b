@@ -1,0 +1,10 @@
+import sys.gc.core
+func release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) -> nil fail: string {
+    fail "release failure"
+}
+func run() {
+    let value = callback[sys.gc.core.Storage_Release](ref release)
+    let sample: byte = 0
+    value.call(ref sample, 1, nil)
+}
+run()

@@ -1,5 +1,7 @@
 import internal.pool
+import internal.pool_handle
 
 package sys.pool {
     export internal.pool
+    export internal.pool_handle
 }

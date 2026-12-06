@@ -148,6 +148,18 @@ main(void)
     n00bb_abi_type_identity_rows_release(&types_rows);
     n00bb_abi_name_pool_free(names);
     n00bb_abi_type_index_free(invalid);
+    th_type *unavailable = th_name(types, CORE_STRING_STATIC("absent.Item"));
+    invalid = n00bb_abi_type_index_new(module);
+    assert(invalid && n00bb_abi_type_index_add(invalid, unavailable, &invalid_index));
+    names = n00bb_abi_name_pool_new();
+    types_rows = (n00bb_abi_type_identity_rows_t){0};
+    assert(!n00bb_abi_type_identity_rows_build(invalid,
+        module, nullptr, nullptr, nullptr, names, &types_rows));
+    assert(types_rows.failed_type_index == invalid_index
+        && core_string_eq(types_rows.failed_reason, CORE_STRING_STATIC(
+            "nominal type declaration and definition are unavailable in the current program")));
+    n00bb_abi_name_pool_free(names);
+    n00bb_abi_type_index_free(invalid);
     ir_ctx_free(context);
     return 0;
 }

@@ -1,0 +1,6 @@
+import sys.locks
+object Item { value: uint }
+func borrow(self: Item) -> Ref[uint] { return ref self.value }
+let value = new[sys.locks.Lock[Item]]()
+let escaped = value.borrow()
+_ = escaped

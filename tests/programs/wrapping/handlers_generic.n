@@ -1,0 +1,22 @@
+object Item { value: 'T }
+func __init(self: Item['T], value: 'T) { self.value = value }
+func get(self: Item['T]) -> 'T { return self.value }
+wrapper Count {
+    calls: uint
+    wrap func get(self: 'Inner) -> uint as c {
+        calls += 1
+        require cast[u32](c.signature) == cast[u32](typespec[(self: Item[uint]) -> uint])
+        return next() + 1
+    }
+    wrap func get(self: 'Inner) -> string { calls += 1; return next() + "!" }
+}
+wrapper Outer { outer_calls: uint; wrap required func get where may_read(self) { outer_calls += 1; return next() } }
+let x = new[Count[Item[uint]]](3)
+require x.get() == 4
+require x.calls == 1
+let y = new[Count[Item[string]]]("value")
+require y.get() == "value!"
+require y.calls == 1
+let z = new[Outer[Count[Item[uint]]]](7)
+require z.get() == 8
+require z.outer_calls == 1

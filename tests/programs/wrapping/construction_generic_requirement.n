@@ -1,0 +1,5 @@
+object Item { value: 'T }
+func __init(self: Item['T], value: 'T) { self.value = value }
+wrapper Need { requires field value: uint }
+func make(value: 'T) { _ = new[Need[Item['T]]](value) }
+make("wrong")

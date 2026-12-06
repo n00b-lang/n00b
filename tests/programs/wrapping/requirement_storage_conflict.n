@@ -1,0 +1,3 @@
+object Item { value: uint }
+wrapper Need { requires field __wrap_requirement_inner: uint }
+let x = new[Need[Item]]()

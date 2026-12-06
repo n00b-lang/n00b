@@ -1,0 +1,3 @@
+import target_provider
+wrapper Count { wrap func target_provider.missing { return next() } }
+require new[Count[target_provider.Item]]().get() == 4

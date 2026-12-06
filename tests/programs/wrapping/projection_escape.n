@@ -1,0 +1,4 @@
+object Item { value: uint }
+wrapper Tag { tag: uint }
+var x = new[Tag[Item]]()
+let leaked = x.__wrap_inner

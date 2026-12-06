@@ -1,0 +1,13 @@
+trait Bnf_Parser {
+    func parse_complete(view self: 'P, value: string) -> bool
+}
+
+record Bnf_Validator { parser: 'P }
+
+func bnf_validator(view parser: 'P) -> Bnf_Validator['P] where 'P: Bnf_Parser {
+    return (parser = parser)
+}
+
+func accepts(view self: Bnf_Validator['P], value: string) -> bool where 'P: Bnf_Parser {
+    return self.parser.parse_complete(value)
+}

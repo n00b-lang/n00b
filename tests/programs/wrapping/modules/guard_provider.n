@@ -1,0 +1,28 @@
+import sys.locks
+object GuardItem { value: 'T }
+func __init(self: GuardItem['T], value: 'T) { self.value = value }
+func guard_get(view self: GuardItem['T]) -> 'T { return self.value }
+func guard_put(self: GuardItem['T], value: 'T) { self.value = value }
+func guard_copy(target: GuardItem['T], source: GuardItem['T], repeat: uint = 1) {
+    var i: uint = 0
+    while i < repeat { target.value = source.value; i += 1 }
+}
+func guard_failure(view self: GuardItem['T], broken: bool) -> 'T fail: string {
+    if broken { fail "guarded body" }
+    return self.value
+}
+wrapper Guarded {
+    private gate: sys.locks.Rw_Lock
+    init before inner {
+        gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
+        sys.locks.rw_lock_init(ref gate)
+    }
+    wrap func where may_write(self) with sys.locks.write_lock(ref gate) { return next() }
+    wrap func where may_read(self) and !may_write(self) with sys.locks.read_lock(ref gate) { return next() }
+}
+func make_guarded(value: 'T) -> Guarded[GuardItem['T]] { return new[Guarded[GuardItem['T]]](value) }
+func make_dictionary() -> sys.locks.Lock[Dict[string, string]] {
+    return new[sys.locks.Lock[Dict[string, string]]]()
+}
+
+func guard_alias(self: GuardItem['T]) -> Ref['T] { return ref self.value }

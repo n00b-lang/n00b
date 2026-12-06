@@ -1,0 +1,10 @@
+object Item { value: uint }
+func add(self: Item, amount: uint) -> uint { self.value += amount; return self.value }
+func inspect(args) -> uint { return args.__wrap_slot_00000001.__value }
+wrapper Count {
+ calls: uint
+ wrap required func add as c { calls += inspect(c.args); return next() }
+}
+let x = new[Count[Item]]()
+require x.add(3) == 3
+require x.calls == 3

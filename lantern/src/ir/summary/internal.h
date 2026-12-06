@@ -169,6 +169,7 @@ typedef struct {
     ir_splace_t        effects_place;
     core_dict_t       *access_index;
     core_dict_t       *entry_access;
+    core_dict_t       *arguments;
 } flow_query_t;
 
 typedef struct {
@@ -230,6 +231,7 @@ typedef struct {
     const void       *key;
     th_type          *type;
     bool              elements;
+    bool              retained;
     pt_set_t          contents;
     alias_list_t      aliases;
     const ir_local_t *local;

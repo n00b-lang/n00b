@@ -1,0 +1,2 @@
+import modules.owned_record_provider
+require modules.owned_record_provider.exercise() == 10

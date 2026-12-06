@@ -1,0 +1,9 @@
+object Item { count: uint }
+func add(amount: uint, item: Item) -> uint { item.count += amount; return item.count }
+wrapper Count {
+    calls: uint
+    wrap required func add(amount, self) on item where may_write(self) { calls += 1; return next(amount + 1, self) }
+}
+let x = new[Count[Item]]()
+require add(3, x) == 4
+require x.calls == 1

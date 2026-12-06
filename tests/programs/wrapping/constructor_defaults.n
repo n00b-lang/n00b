@@ -1,0 +1,21 @@
+var order: uint = 0
+func step(value: uint) -> uint { order = order * 10 + value; return value }
+object Item { value: uint }
+func __init(self: Item, first: uint = step(1), second: uint = first + step(2)) {
+    require order == 12345
+    self.value = second
+    order = order * 10 + 6
+}
+wrapper Outer {
+    config(start: uint = step(3))
+    seen: uint
+    init before inner { require order == 1234; seen = step(5) }
+    init after inner { require order == 123456 }
+}
+wrapper Inner {
+    config(start: uint = step(4))
+    init before inner { require order == 12345 }
+}
+let x = new[Outer[Inner[Item]]]()
+require x.seen == 5
+require order == 123456

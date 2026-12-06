@@ -1,0 +1,3 @@
+object Item { tag: string }
+wrapper Tagged { requires field tag: uint }
+var x = new[Tagged[Item]]()

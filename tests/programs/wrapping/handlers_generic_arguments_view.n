@@ -1,0 +1,6 @@
+object Item { value: uint }
+func echo(self: Item, value: 'T) -> 'T { return value }
+wrapper Layer { calls: uint; wrap func echo { calls += 1; return next() } }
+func viewed(view self: Layer[Item], value: 'T) -> 'T { return self.echo(value) }
+let x = new[Layer[Item]]()
+_ = viewed(x, cast[uint] 7)

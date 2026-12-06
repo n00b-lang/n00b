@@ -1,0 +1,3 @@
+object Node { child: Node? }
+wrapper Recursive { requires field child: 'Inner? }
+var x = new[Recursive[Node]]()

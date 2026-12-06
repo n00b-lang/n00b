@@ -1,0 +1,8 @@
+object Item {}
+func get(self: Item) -> uint { return 1 }
+var held: Bad[Item]? = nil
+func reenter() { let value = held; if value != nil { _ = value.get() } }
+wrapper Bad { finalize { reenter() }; wrap required func get { return cast[uint] 2 } }
+let value = new[Bad[Item]]()
+held = value
+__finalize(ref value)

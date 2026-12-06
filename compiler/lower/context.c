@@ -172,6 +172,7 @@ n00bb_lower_with_manager(ir_lower_context_t *context, parse_visit_t *visit,
         .node = expression,
         .manager = manager,
         .value = entered,
+        .wrapper_context = value,
     };
     if (!n00bb_exit_scope_open(context, &item.scope,
                                ++lower->next_control_order, true, span))

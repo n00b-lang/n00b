@@ -1,0 +1,15 @@
+import sys.storage
+object Item {}
+object Cache { saved: sys.storage.Allocation['T]? }
+func retain_and_release(consume allocation: sys.storage.Allocation['T], cache: Cache['T]) {
+    cache.saved = allocation
+    sys.storage.release(allocation)
+}
+wrapper Invalid {
+    config(cache: Cache[Item])
+    wrap required call storage.release(consume allocation: sys.storage.Allocation[Item]) as c {
+        retain_and_release(c.allocation, config.cache)
+    }
+}
+let cache = new[Cache[Item]]()
+let value = new[Invalid[Item]]() with wrappers((cache = cache))
