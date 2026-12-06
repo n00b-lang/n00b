@@ -2817,7 +2817,9 @@ static n00bb_overload_site_t *method_site(const n00bb_dispatch_index_t *index,
                                    th_func_nparams(shape)
                                        + th_func_nkw(shape),
                                    &target)
-        || (target.kind != N00BB_TARGET_FUNCTION && target.kind != N00BB_TARGET_WRAPPED)) {
+        || (target.kind != N00BB_TARGET_FUNCTION && target.kind != N00BB_TARGET_WRAPPED)
+        || (target.kind != N00BB_TARGET_WRAPPED
+            && !th_is_closed(types, function->type))) {
         return nullptr;
     }
 
