@@ -8,6 +8,7 @@
 #include "compiler_lower_emit.h"
 #include "qualified_names.h"
 #include "sequence_transfer.h"
+#include "specialize.h"
 #include "ir/layout.h"
 #include "ir/pass.h"
 #include "lib/buffer.h"
@@ -1231,17 +1232,24 @@ rewrite_open_reference(box_calls_t *calls, ir_func_t *caller,
     ir_value_t *source = instruction->operands[1].value;
     th_type *address = instruction->dest
         ? th_resolve(instruction->dest->type) : nullptr;
-    th_type *actuals[] = {
-        source ? source->type : nullptr,
-        address && th_kind_of(address) == TH_INDIRECTION
-            ? th_ind_referent(address) : nullptr,
-    };
+    th_type *referent = address && th_kind_of(address) == TH_INDIRECTION
+        ? th_ind_referent(address) : nullptr;
     ir_func_t *target = runtime_function(calls, mutable
         ? CORE_STRING_STATIC("ref_address_mut_open")
         : CORE_STRING_STATIC("ref_address_open"));
-    return !target || !actuals[0] || !actuals[1]
-        || retarget(calls, caller, instruction, target, actuals, 2, &source,
-                    1);
+    return !target || !source || !referent
+        || two_variable_call(calls, caller, instruction, target, source->type,
+                              referent, &source, 1);
+}
+
+static bool
+settle_call_signature(ir_func_t *caller, ir_instr_t *call)
+{
+    ir_func_t *target = n00bb_direct_call_target(call);
+    th_ctx *types = ir_module_types(caller->owner);
+    th_type *signature = ir_instr_call_signature(call);
+    return !target || (signature && th_is_closed(types, signature))
+        || n00bb_concrete_call_signature(call, target, types, true);
 }
 
 static bool
@@ -1865,8 +1873,9 @@ rewrite_emitted(box_calls_t *calls)
                     rewritten = rewrite_field(calls,function, instruction);
                     break;
                 case IR_OP_CALL:
-                    rewritten = rewrite_open_reference(calls, function,
-                                                       instruction)
+                    rewritten = settle_call_signature(function, instruction)
+                        && rewrite_open_reference(calls, function,
+                                                  instruction)
                         && rewrite_reference_arguments(calls, function,
                                                        instruction)
                         && rewrite_native_call(calls,function, instruction);

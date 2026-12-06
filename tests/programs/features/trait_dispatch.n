@@ -229,3 +229,34 @@ let keyed: List[Keyed] = new[List[Keyed]]()
 keyed.append((value = 7))
 keyed.append((value = 8))
 require count_equal(keyed, (value = 7)) == 1
+
+object Point_Reference { target: Ref[Point] }
+func __init(self: Point_Reference, target: Ref[Point]) { self.target = target }
+func __ref_address(self: Point_Reference) -> Ref[Point] { return self.target }
+func __ref_address_mut(self: Point_Reference) -> Ref[Point] { return self.target }
+func store_reference(r: 'R, value: 'T) where 'R: Mutable_Reference['T] {
+    r.__value = value
+}
+func read_reference(r: 'R) -> 'T where 'R: Reference['T] { return r.__value }
+
+func check_reference_and_literal_metadata() {
+    var point: Point = (x = 1, y = 2)
+    let custom = new[Point_Reference](ref point)
+    let replacement: Point = (x = 3, y = 4)
+    store_reference(custom, replacement)
+    let copied: Point = read_reference(custom)
+    require point.x == 3 and point.y == 4 and copied.x == 3 and copied.y == 4
+    let original: Point = (x = 1, y = 2)
+    store_reference(ref point, original)
+    let plain: Point = read_reference(ref point)
+    require point.x == 1 and point.y == 2 and plain.x == 1 and plain.y == 2
+    var table: Dict[int, int] = {1: 10, 2: 20, 3: 30}
+    var total: int = 0
+    for key, value in table {
+        table[key + 100] = value
+        _ = table.remove(2)
+        total += value
+    }
+    require total == 60 and table.len() == 5
+}
+check_reference_and_literal_metadata()

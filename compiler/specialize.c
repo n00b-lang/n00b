@@ -280,8 +280,8 @@ integer_arguments_as(ir_func_t *function, ir_instr_t *call, ir_func_t *target)
 
 typedef core_list_t(n00bb_ir_func_ptr_t) function_list_t;
 
-static th_type *
-concrete_call_signature(ir_instr_t *call, ir_func_t *target, th_ctx *types,
+th_type *
+n00bb_concrete_call_signature(ir_instr_t *call, ir_func_t *target, th_ctx *types,
                         bool from_operands)
 {
     th_type *signature = from_operands ? target->type
@@ -905,7 +905,7 @@ bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
             if ((closed && !ir_instr_set_call_signature(call, target->type))
                 || !n00bb_bind_call_target(caller, call, target, false))
                 return false;
-            if (!closed && !concrete_call_signature(call, target, types, true))
+            if (!closed && !n00bb_concrete_call_signature(call, target, types, true))
                 return false;
             n00bb_bind_caller_variables(types, site,
                                         ir_instr_call_signature(call));
@@ -1474,7 +1474,7 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                     continue;
                 }
                 th_type *actual = open_caller
-                    ? nullptr : concrete_call_signature(call, target, types,
+                    ? nullptr : n00bb_concrete_call_signature(call, target, types,
                                                         retargeted);
                 if (actual && th_is_closed(types, actual)
                     && ir_annot_get(&target->annots, N00BB_WRAP_OPERATION_TYPE_KEY)) {
