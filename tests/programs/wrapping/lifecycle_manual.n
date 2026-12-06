@@ -1,4 +1,0 @@
-object Item {}
-wrapper Bad {}
-func __finalize(consume self: Ref[Bad[Item]]) {}
-let value = new[Bad[Item]]()

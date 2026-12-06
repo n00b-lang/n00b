@@ -1,5 +1,0 @@
-object Item { count: uint }
-func get(self: Item) -> uint { return self.count }
-wrapper Check { wrap func get { while self.count == 0 { next() }; return 0 } }
-let x = new[Check[Item]]()
-require x.get() == 0

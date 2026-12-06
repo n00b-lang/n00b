@@ -1,7 +1,0 @@
-object Item { value: uint }
-func __init(self: Item) { self.value = 7 }
-var saved: Item? = nil
-wrapper Invalid {
-    wrap func storage.initialize as c { saved = c.args[0]; next() }
-}
-let value = new[Invalid[Item]]()

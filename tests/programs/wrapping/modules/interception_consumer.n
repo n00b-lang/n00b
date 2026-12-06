@@ -1,9 +1,0 @@
-import interception_provider
-wrapper Watch {
-    global_changes: uint
-    wrap func interception_provider.get where may_effect(writes_globals) { global_changes += 1; return next() }
-}
-let x = new[Watch[interception_provider.Imported[interception_provider.Item]]]()
-require x.get() == 42
-require x.global_changes == 0
-require interception_provider.events == 0

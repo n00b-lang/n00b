@@ -1,5 +1,0 @@
-object Item { count: uint }
-object Resource { value: uint }
-func take(self: Item, consume held: Resource) -> uint { return self.count + held.value }
-wrapper Count { wrap func take { return next() } }
-func borrowed(value: Count[Item], view held: Resource) -> uint { return take(value, held) }

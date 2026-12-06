@@ -1,8 +1,0 @@
-object Resource { value: uint }
-object Item { value: 'T }
-func __init(self: Item['T], value: 'T) { self.value = value }
-func get(self: Item['T], value: 'T = self.value) -> 'T { return value }
-wrapper Count { wrap required func get { return next() } }
-let x = new[Count[Item[Resource]]](new[Resource]())
-let bare = x.get()
-bare.value = 1

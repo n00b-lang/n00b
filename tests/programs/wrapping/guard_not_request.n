@@ -1,6 +1,0 @@
-import sys.guards
-object Item { value: uint }
-func get(self: Item) -> uint { return self.value }
-wrapper Bad { wrap func get with cast[uint] 1 { return next() } }
-let value = new[Bad[Item]]()
-_ = value.get()

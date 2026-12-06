@@ -1,5 +1,0 @@
-object Item { count: uint }
-func get(self: Item) { return self.count }
-wrapper Tag { seen: uint }
-let x = new[Tag[Item]]()
-require x.get() == 0

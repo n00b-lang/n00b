@@ -1,6 +1,0 @@
-object Item {}
-wrapper Bad {
-    value: uint
-    wrap call storage.allocate { _ = value; return next() }
-}
-_ = new[Bad[Item]]()

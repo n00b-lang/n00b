@@ -1,3 +1,0 @@
-import forward_provider
-let x = new[forward_provider.Tag[forward_provider.Item]]()
-let answer = x.secret()

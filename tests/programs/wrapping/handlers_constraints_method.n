@@ -1,7 +1,0 @@
-trait Reader { func get(view self: 'C) -> 'V }
-object Source {}
-func get(view self: Source) -> string { return "wrong" }
-object Item {}
-func read(self: Item, value: 'T) -> uint where 'T: Reader[uint] { return value.get() }
-wrapper W { wrap func read { return cast[uint] 42 } }
-require new[W[Item]]().read(new[Source]()) == 42

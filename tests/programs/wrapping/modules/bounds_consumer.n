@@ -1,8 +1,0 @@
-import bounds_provider
-object Item { count: uint }
-func get(view self: Item) -> uint { return self.count }
-func len(self: Item) -> uint { return self.count }
-let x = new[bounds_provider.Readable[Item]]()
-let y = new[bounds_provider.Sized[Item]]()
-var absent: bounds_provider.Readable[Item]? = nil
-require absent == nil

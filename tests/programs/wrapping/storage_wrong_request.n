@@ -1,9 +1,0 @@
-import sys.storage
-func run() {
-    let witness: Ref[byte]? = nil
-    let first = sys.storage.object_request(witness)
-    let second = sys.storage.object_request(witness)
-    let block = sys.storage.allocate(first)
-    _ = sys.storage.commit(second, block)
-}
-run()

@@ -1,6 +1,0 @@
-object Item { count: uint }
-func get(self: Item) -> uint { return self.count }
-wrapper Count { calls: uint; wrap required func get { calls += 1; return next() } }
-let x = new[Count[Item]]()
-require get(self = x) == 0
-require x.calls == 1

@@ -1,4 +1,0 @@
-object Item {}
-var saved: Item? = nil
-wrapper Bad { finalize { saved = new[Item]() } }
-let value = new[Bad[Item]]()

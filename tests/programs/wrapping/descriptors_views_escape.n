@@ -1,6 +1,0 @@
-object Item { value: uint }
-func read(self: Item) -> uint { return self.value }
-func keep(args) { return [args] }
-wrapper Bad { wrap func read as c { _ = keep(c.args); return next() } }
-let x = new[Bad[Item]]()
-_ = x.read()

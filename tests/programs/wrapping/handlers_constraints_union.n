@@ -1,4 +1,0 @@
-object Item {}
-func either(self: Item, value: (int | string)) { _ = value }
-wrapper Replace { wrap func either {} }
-new[Replace[Item]]().either(true)

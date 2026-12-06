@@ -1,4 +1,0 @@
-object Item { count: uint }
-func add(self: Item, amount: uint) -> uint { return self.count + amount }
-wrapper Original { wrap func add(self, amount) { amount = 100; return next() } }
-require new[Original[Item]]().add(3) == 3

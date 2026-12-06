@@ -1,4 +1,0 @@
-object Item { value: uint }
-func __init(self: Item, value: uint = self.value) { self.value = value }
-wrapper Tag {}
-let x = new[Tag[Item]]()

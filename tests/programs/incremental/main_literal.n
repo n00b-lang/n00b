@@ -1,6 +1,0 @@
-import sys.threads
-
-func work() {
-}
-
-require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref work))

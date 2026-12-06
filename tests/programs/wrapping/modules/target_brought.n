@@ -1,3 +1,0 @@
-import target_provider bring get as read_value
-wrapper Count { wrap required func read_value { return next() + 1 } }
-require new[Count[target_provider.Item]]().get() == 5

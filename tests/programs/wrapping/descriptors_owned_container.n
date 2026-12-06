@@ -1,5 +1,0 @@
-object Resource { value: uint }
-func sink(consume value: Resource) -> uint { return value.value }
-func transfer(consume args) -> uint { return sink(args[0]) }
-func run() { let held = new[Resource](); held.value = 5; let items = [held]; _ = transfer(items) }
-run()

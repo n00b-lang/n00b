@@ -1,3 +1,0 @@
-object Item { value: uint }
-wrapper Count { __wrap_config: uint; config(start: uint = 1) }
-let x = new[Count[Item]]()

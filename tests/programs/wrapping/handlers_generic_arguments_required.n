@@ -1,5 +1,0 @@
-object Item { value: uint }
-func echo(self: Item, value: 'T) -> 'T { return value }
-wrapper Layer { wrap required func echo(self: 'Inner, value: uint) -> uint { return next() } }
-let x = new[Layer[Item]]()
-_ = x.echo("string")

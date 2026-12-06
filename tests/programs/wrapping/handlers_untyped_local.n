@@ -1,9 +1,0 @@
-object Item {}
-func read(self: Item) -> uint { return 7 }
-wrapper Invalid {
-    wrap func read {
-        var missing
-        return next()
-    }
-}
-_ = new[Invalid[Item]]().read()

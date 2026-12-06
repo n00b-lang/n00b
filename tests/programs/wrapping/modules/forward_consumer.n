@@ -1,6 +1,0 @@
-import forward_provider
-require forward_provider.local_read() == 16
-let x = new[forward_provider.Tag[forward_provider.Item]]()
-x.put(3)
-require x.get() == 5
-require x.get(amount = 9) == 12

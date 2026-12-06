@@ -1,1 +1,0 @@
-wrapper Tagged { requires field tag: MissingType }

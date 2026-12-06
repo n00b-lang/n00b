@@ -1,7 +1,0 @@
-object Item { count: uint }
-func __read(self: Item, index: uint) -> uint { return self.count + index }
-func __write(self: Item, index: uint, value: uint) { self.count = value + index }
-wrapper Tag {}
-let x = new[Tag[Item]]()
-x[2] = 7
-require x[3] == 12

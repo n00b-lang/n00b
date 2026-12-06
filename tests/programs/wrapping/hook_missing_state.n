@@ -1,6 +1,0 @@
-object Item { value: uint }
-wrapper Bad {
-    private state: Item
-    init before inner { }
-}
-var x = new[Bad[Item]]()

@@ -1,7 +1,0 @@
-trait Closer { func close(self: 'C) }
-object Item {}
-func close(self: Item) {}
-var saved: Item? = nil
-wrapper Allocating { wrap required func close { saved = new[Item](); next() } }
-wrapper Cleanup where 'Inner: Closer { finalize { self.close() } }
-let value = new[Cleanup[Allocating[Item]]]()

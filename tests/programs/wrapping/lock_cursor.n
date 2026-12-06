@@ -1,3 +1,0 @@
-import sys.locks
-let values = new[sys.locks.Lock[Dict[string, string]]]()
-for key, value in values { _ = key; _ = value }

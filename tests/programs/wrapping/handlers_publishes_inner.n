@@ -1,5 +1,0 @@
-object Item { count: uint }
-var escaped: Item? = nil
-func get(self: Item) -> uint { return self.count }
-wrapper Publish { wrap func get { escaped = self; return 0 } }
-require new[Publish[Item]]().get() == 0

@@ -1,4 +1,0 @@
-import target_provider as p
-wrapper Count { calls: uint; wrap required func p.get { calls += 1; return next() + calls } }
-let x = new[Count[p.Item]]()
-require x.get() == 5

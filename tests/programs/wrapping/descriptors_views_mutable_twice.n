@@ -1,8 +1,0 @@
-object Item { value: uint }
-object Resource { value: uint }
-func take(self: Item, consume held: Resource) -> uint { return held.value }
-func peek(args) -> uint { return args[1].value }
-func burn(consume resource: Resource) -> uint { return resource.value }
-wrapper Tag { wrap func take as c { var args = c.args; args = c.args; require burn(args[1]) == 5; return next(args[0], args[1]) } }
-func run() { let x = new[Tag[Item]](); let held = new[Resource](); held.value = 5; require x.take(held) == 5 }
-run()

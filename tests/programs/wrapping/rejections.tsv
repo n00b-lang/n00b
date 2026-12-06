@@ -1,0 +1,69 @@
+invalid_declarations	each configuration or lifecycle hook only once
+invalid_declarations	a wrapper field cannot shadow self, next, or config
+invalid_declarations	a wrapper field needs an explicit type
+invalid_declarations	only the implicit 'Inner type parameter
+invalid_declarations	scope is valid only on wrap call
+invalid_declarations	on is valid only on wrap func
+invalid_declarations	a wrap clause needs a target or a where predicate
+invalid_declarations	a descriptor cannot shadow self, next, or config
+invalid_declarations	a target binding shadows wrapper state or a reserved handler binding
+invalid_declarations	a target binding cannot declare a default argument
+invalid_declarations	wrapper scope must be body, implementation, or execution
+invalid_declarations	wrapper configuration parameters need explicit types
+invalid_declarations	wrapper configuration parameter names must be distinct
+invalid_declarations	retained wrapper configuration requires in or consume parameters
+invalid_declarations	a wrapper field conflicts with compiler-owned inner storage
+invalid_declarations	wrapper target binding names must be distinct
+invalid_declarations	a descriptor cannot shadow a wrapper field
+invalid_declarations	wrapper configuration does not accept variadic parameters
+invalid_declarations	cannot find trait
+arity	takes 1 type argument
+value_base	wrapper bases must be object types
+field_conflict	exposed wrapper field
+required_missing	no accessible required field `tag`
+required_type	required wrapper field `tag` has an incompatible type
+nonzero_state	a nonzero wrapper field needs an initialization hook
+hook_partial_state	is not assigned on every path to this return
+hook_early_state	a wrapper field may be read before initialization
+constructor_alias	wrapper construction may retain an unwrapped alias
+config_missing	missing required wrapper configuration argument
+config_type	but this argument is `string`
+constraint_missing	does not implement required trait
+constraint_exclusion	excluded by the wrapper constraints
+constraint_method	does not satisfy required method
+handlers_overlap	multiple wrapper clauses match this operation
+handlers_retry	next can be invoked at most once
+handlers_escape	next may only be invoked directly
+handlers_bad_return	does not convert to
+descriptors_owned_caller_after	after it may have been consumed
+descriptors_bad_index	descriptor argument index is outside the selected signature
+descriptors_escape	a wrapper descriptor cannot be copied, returned, or rebound
+descriptors_owned_view_escape	a wrapper argument view may escape its handler lifetime
+descriptors_views_out_partial	a wrapper handler does not initialize its out argument on every return
+descriptors_views_out_read	a wrapper out argument may be read before initialization
+storage_release_detour_helper_escape	cannot be consumed here
+storage_release_detour_consumed	after it may have been consumed
+storage_release_detour_skipped	a release token must be disposed through its captured provider on every return
+storage_release_detour_alloc	must never have effect `allocates`
+storage_release_detour_fail	declares no failure type
+storage_preallocation_self	allocation handlers have no self or wrapper fields
+storage_required_missing	required wrapper clause 1 has no reachable matching operation
+storage_initialize_read	a constructor receiver may be read only after forwarding initialization
+storage_initialize_skipped	an initialization handler must forward exactly once on every return
+marked_sink_function	requires an ordinary call-site predicate
+marked_sink_unknown	is not a mark
+marked_sink_clean	no reachable matching operation
+marked_sink_mutable_changed	may carry `Untrusted`
+invariant_impure	impure
+invariant_callback_alias	may expose an unwrapped alias
+internal_opaque	opaque callback coverage cannot be proved
+internal_stored_alias	callable provenance is mixed or unknown
+guard_optional_recipe	an automatic resource request cannot depend on an optional
+guard_impure	an automatic resource request must be non-failing
+lock_field_write	direct field access through a resource-enforcing wrapper
+lock_interior_ref	a wrapped operation may expose an unwrapped alias
+effect_origin_checks	is not a declared or intrinsic source of effect `output`
+effect_origin_checks	is a declared or intrinsic source of effect `output`
+config_on_plain	with wrappers requires a wrapped construction
+literal_attach	wrapped values must be freshly constructed with new
+projection_escape	wrapper inner storage is accessible only to the compiler

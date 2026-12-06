@@ -1,5 +1,0 @@
-object Item { value: uint }
-func expose(self: Item, value: 'T) -> Item { return self }
-wrapper Layer { wrap func expose { return next() } }
-let x = new[Layer[Item]]()
-_ = x.expose(cast[uint] 7)

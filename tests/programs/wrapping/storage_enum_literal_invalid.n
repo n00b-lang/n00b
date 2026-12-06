@@ -1,9 +1,0 @@
-import sys.abi
-object Item {}
-wrapper Invalid {
-    wrap required call storage.allocate {
-        _ = sys.abi.Type_Kind.missing
-        return next()
-    }
-}
-_ = new[Invalid[Item]]()

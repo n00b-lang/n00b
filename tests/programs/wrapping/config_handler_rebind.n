@@ -1,8 +1,0 @@
-object Item {}
-func read(self: Item) -> uint { return 7 }
-wrapper Bad {
-    config(start: uint)
-    wrap func read { config.start = 2; return next() }
-}
-let value = new[Bad[Item]]() with wrappers((start = 1))
-require value.read() == 7

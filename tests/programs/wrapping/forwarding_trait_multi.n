@@ -1,8 +1,0 @@
-trait Together { func combine(self: 'C, other: 'C) -> uint }
-object Item { count: uint }
-func combine(self: Item, other: Item) -> uint { return self.count + other.count }
-wrapper Tag {}
-func pair(first: 'T, second: 'T) -> uint where 'T: Together { return first.combine(second) }
-let x = new[Tag[Item]]()
-let y = new[Tag[Item]]()
-let answer = pair(x, y)

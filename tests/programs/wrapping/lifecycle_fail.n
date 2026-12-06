@@ -1,3 +1,0 @@
-object Item {}
-wrapper Bad { finalize { fail "no" } }
-let value = new[Bad[Item]]()
