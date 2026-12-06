@@ -133,8 +133,8 @@ rule_members(n00bb_link_analysis_t *analysis,
     for (size_t u = 0; u < analysis->units.len; u++) {
         ir_module_t *module = unit_module(tu_state(analysis->units.data[u]));
         if (module)
-            add_rule_member(&members, &seen, ir_func_find(module,
-                CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME)));
+            add_rule_member(&members, &seen, n00bb_cached_body(ir_func_find(module,
+                CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME))));
     }
     for (size_t f = 0; entries && f < entries->len; f++)
         add_rule_member(&members, &seen, entries->data[f]);

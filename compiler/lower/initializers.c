@@ -814,7 +814,6 @@ n00bb_concrete_specialization_required(ir_func_t *function, core_dict_t *memo)
                 th_type *signature = ir_instr_call_signature(call);
                 if (signature && th_is_closed(types, signature)) continue;
                 ir_func_t *target = n00bb_direct_call_target(call);
-                target = target ? n00bb_cached_body(target) : nullptr;
                 if (target) core_list_push(pending, target);
             }
     }
