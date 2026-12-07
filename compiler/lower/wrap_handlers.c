@@ -754,6 +754,152 @@ handler_alias(core_translation_unit_t *definition, parse_tree_t *function,
     return ok;
 }
 
+static ir_func_t *
+handler_self_view(n00bb_link_analysis_t *analysis, core_translation_unit_t *definition,
+                    ir_func_t *operation, th_type *receiver, th_type *base)
+{
+    th_ctx *types = ir_ctx_types(analysis->ir_context);
+    if (!base) {
+        base = receiver;
+        while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr)))
+            base = th_named_arg(th_resolve(base), 0)->type;
+    }
+    th_param parameter = {.type = receiver, .mode = TH_IN};
+    th_type *signature = th_func_with_error(types, base, th_nil(types), &parameter, 1, nullptr, nullptr, 0);
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$wrap_view_%016llx", (unsigned long long)th_hash(types, signature));
+    ir_func_t *view = ir_func_find(operation->owner, core_buffer_string(&name));
+    if (!view) {
+        view = ir_func_add(operation->owner, core_buffer_string(&name), signature, IR_LINK_INTERNAL);
+        n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, definition);
+        ir_lower_context_t body = view ? n00bb_wrapper_body(analysis, definition, view, lower) : (ir_lower_context_t){0};
+        ir_value_t *value = view ? ir_param_add(view, CORE_STRING_STATIC("self"), receiver) : nullptr;
+        value = n00bb_wrapper_receiver(&body, value, base, operation->span);
+        ir_instr_t *ret = value ? ir_instr_add(body.block, IR_OP_RETURN) : nullptr;
+        bool ok = ret && ir_instr_operand_value(ret, value)
+            && ir_annot_set(analysis->ir_context, &view->annots,
+                (ir_annot_t){.key = N00BB_WRAP_HANDLER_TYPE_KEY, .kind = IR_ANNOT_TYPE, .t = receiver});
+        core_free(lower);
+        if (!ok) view = nullptr;
+    }
+    core_buffer_release(&name);
+    return view;
+}
+
+static bool
+handler_view_binding(core_translation_unit_t *definition, ir_func_t *view)
+{
+    n00bb_tu_state_t *state = tu_state(definition);
+    parse_sym_entry_t *existing = parse_symtab_lookup_in(module_scope(state), view->name);
+    if (existing) return true;
+    parse_tree_t *root = n00bb_wrap_parse_tree(state->grammar,
+        CORE_STRING_STATIC("private func projection(self: uint) -> uint {}"));
+    parse_tree_t *function = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("func-def"));
+    parse_tree_t *top = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("top-level-stmt"));
+    bool ok = function && handler_set_identifier(function, CORE_STRING_STATIC("projection"), view->name)
+        && n00bb_semantic_generated_declaration(definition, top, false);
+    parse_tree_t *parameter = n00bb_find_node(state->grammar, function, CORE_STRING_STATIC("pos-param"));
+    parse_sym_entry_t *symbol = ok ? parse_tree_sym(function) : nullptr;
+    parse_sym_entry_t *input = ok ? parse_tree_sym(parameter) : nullptr;
+    if (symbol && input) {
+        symbol->type = view->type;
+        symbol->is_synthetic = true;
+        input->is_synthetic = true;
+        input->type = th_func_param(th_resolve(view->type), 0)->type;
+        handler_prime_type(state, child_nt(state->grammar, parameter, CORE_STRING_STATIC("type-spec")), input->type);
+        ok = parse_sym_set_binding(symbol, N00BB_WRAP_FUNCTION_BINDING_KEY, view);
+    } else ok = false;
+    if (root) core_list_push(state->restored_wrapper_templates, root);
+    return ok;
+}
+
+static void
+handler_rename(parse_tree_t *node, core_string_t old, core_string_t name)
+{
+    if (!node || core_tree_is_leaf(node)) return;
+    handler_set_identifier(node, old, name);
+    for (size_t i = 0; i < core_tree_num_children(node); i++) handler_rename(core_tree_child(node, i), old, name);
+}
+
+static bool
+handler_receiver(core_translation_unit_t *definition, parse_tree_t *node, parse_sym_entry_t *self)
+{
+    core_string_t name = handler_identifier(node);
+    parse_scope_t *scope = nullptr;
+    for (parse_tree_t *at = node; at && !scope; at = parse_tree_parent(at)) scope = parse_tree_scope(at);
+    parse_sym_entry_t *symbol = scope && name.data ? parse_symtab_lookup_visible(
+        tu_state(definition)->annotations->symtab, scope, CORE_STRING_STATIC(""), name, node) : nullptr;
+    return symbol && canonical_symbol(symbol) == canonical_symbol(self);
+}
+
+static bool
+handler_internal_self(n00bb_link_analysis_t *analysis, core_translation_unit_t *definition,
+                        ir_func_t *operation, parse_tree_t *node, bool constructor,
+                        th_type *receiver, parse_sym_entry_t *self, th_type *forward, th_type *project,
+                        const handler_parameter_t *parameters, size_t fields, th_type *record)
+{
+    if (!node || core_tree_is_leaf(node)) return true;
+    parse_grammar_t *grammar = analysis->grammar;
+    core_string_t callee = nt_is(grammar, node, CORE_STRING_STATIC("postfix-expr"))
+        && core_tree_num_children(node) > 1 ? handler_identifier(core_tree_child(node, 0)) : (core_string_t){0};
+    bool next = core_string_eq(callee, CORE_STRING_STATIC("next"))
+        || core_string_eq(callee, CORE_STRING_STATIC("$wrap_next_default"));
+    if (next && !constructor) return true;
+    if (next) project = forward;
+    for (size_t c = 0; c < core_tree_num_children(node); c++) {
+        parse_tree_t *child = core_tree_child(node, c), *replacement = nullptr;
+        bool member = core_tree_num_children(child) == 3
+            && parse_tree_leaf_is(core_tree_child(child, 1), CORE_STRING_STATIC("."))
+            && handler_receiver(definition, core_tree_child(child, 0), self);
+        core_string_t field = member ? parse_tree_leaf_text(core_tree_child(child, 2)) : (core_string_t){0};
+        if (member) {
+            for (size_t f = 0; f < fields; f++) {
+                if (!parameters[f].field
+                    || !core_string_eq(th_record_member(th_resolve(record), parameters[f].argument)->name, field)) continue;
+                replacement = handler_argument_syntax(grammar, f, nt_is(grammar, child, CORE_STRING_STATIC("place")), parse_tree_find_first_terminal(child));
+                if (replacement) handler_replace_names(replacement, f + 1, parameters);
+                break;
+            }
+        }
+        bool bare = (nt_is(grammar, child, CORE_STRING_STATIC("postfix-expr")) || nt_is(grammar, child, CORE_STRING_STATIC("place")))
+            && core_tree_num_children(child) == 1 && handler_receiver(definition, child, self);
+        bool assigns = c == 0 && (nt_is(grammar, node, CORE_STRING_STATIC("assign-stmt"))
+            || nt_is(grammar, node, CORE_STRING_STATIC("binop-assign-stmt")));
+        bool wrapped = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr)) != nullptr;
+        th_type *owner = receiver;
+        if (member && !replacement) {
+            while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, owner, nullptr))) {
+                th_type *layout = th_fields_record(ir_ctx_types(analysis->ir_context), owner);
+                if (layout && th_record_lookup(th_resolve(layout), field)) break;
+                owner = th_named_arg(th_resolve(owner), 0)->type;
+            }
+        }
+        if (!replacement && wrapped && ((member && !th_same_type(owner, receiver)) || (bare && !assigns))) {
+            ir_func_t *view = handler_self_view(analysis, definition, operation, receiver, member ? owner : project);
+            if (!view || !handler_view_binding(definition, view)) return false;
+            core_buffer_t source = {0};
+            core_buffer_printf(&source, "func pending() { return wrapSelf(self)%s%.*s }",
+                member ? "." : "", (int)field.u8_bytes, field.data);
+            parse_tree_t *root = n00bb_wrap_parse_tree(grammar, core_buffer_string(&source));
+            core_buffer_release(&source);
+            parse_tree_t *call = n00bb_find_node(grammar, root, CORE_STRING_STATIC("postfix-expr"));
+            replacement = call ? parse_tree_clone(call) : nullptr;
+            parse_tree_free(root);
+            if (replacement) {
+                handler_rename(replacement, CORE_STRING_STATIC("wrapSelf"), view->name);
+                handler_rename(replacement, CORE_STRING_STATIC("self"), handler_identifier(member ? core_tree_child(child, 0) : child));
+            }
+        }
+        if (replacement) {
+            if (!core_tree_set_child(node, c, replacement)) return false;
+            handler_copy_location(replacement, parse_tree_find_first_terminal(child));
+            core_list_push(tu_state(definition)->restored_wrapper_templates, child);
+        } else if (!member && !handler_internal_self(analysis, definition, operation, child, constructor,
+                receiver, self, forward, project, parameters, fields, record)) return false;
+    }
+    return true;
+}
+
 static bool
 handler_affine(core_translation_unit_t *definition, ir_func_t *function, bool initializing)
 {
@@ -837,6 +983,31 @@ handler_bind_next(core_translation_unit_t *definition,
     return true;
 }
 
+static bool
+handler_continuation(n00bb_link_analysis_t *analysis, ir_func_t *helper, ir_func_t *continuation)
+{
+    ir_value_t *context = nullptr;
+    for (uint32_t p = 0; p < helper->n_params; p++)
+        if (ir_annot_get(&helper->params[p]->annots, N00BB_WRAP_CALL_CONTEXT_KEY)) context = helper->params[p];
+    for (uint32_t b = 0; continuation && context && b < helper->n_blocks; b++)
+        for (uint32_t i = 0; i < helper->blocks[b]->n_instrs; i++) {
+            ir_instr_t *call = helper->blocks[b]->instrs[i];
+            if (call->op != IR_OP_CALL || !ir_annot_get(&call->annots, N00BB_WRAP_CHAIN_KEY)) continue;
+            call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                .value = ir_func_address(continuation->owner, continuation)};
+            for (uint32_t p = 0; p < helper->n_params; p++)
+                if (ir_annot_get(&helper->params[p]->annots, N00BB_WRAP_CALL_CAPTURE_KEY)
+                    && !ir_instr_operand_value(call, helper->params[p])) return false;
+            if (!ir_instr_operand_value(call, context)
+                || !ir_instr_set_call_signature(call, continuation->type)
+                || !ir_annot_set(analysis->ir_context, &call->annots,
+                    (ir_annot_t){.key = N00BB_WRAP_CHAIN_KEY, .kind = IR_ANNOT_VALUE,
+                        .v = ir_func_address(continuation->owner, continuation)})) return false;
+            ir_instr_uses_changed(call);
+        }
+    return true;
+}
+
 static th_type *
 handler_filter_type(core_translation_unit_t *definition,
                     const n00bb_wrap_declaration_t *wrapper,
@@ -893,7 +1064,9 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
             parse_tree_t *alias = child_nt(grammar, binding, CORE_STRING_STATIC("pos-param"));
             if (!alias) alias = child_nt(grammar, binding, CORE_STRING_STATIC("default-param"));
             core_string_t name = alias ? n00bb_parameter_name(alias) : first_token_text(binding);
+            if (section && n00bb_wrap_constructor(clause)) continue;
             int64_t p = section ? n00bb_parameter_named(target, name) : (int64_t)positional++;
+            if (section && p < 0 && (clause->storage == N00BB_STORAGE_ALLOCATE || clause->storage == N00BB_STORAGE_RELEASE)) continue;
             if ((!alias && !core_string_eq(name, CORE_STRING_STATIC("_"))) || p < 0 || (uint64_t)p >= count || covered[p]) { *matches = false; continue; }
             covered[p] = true;
             if (aliases && !core_string_eq(name, CORE_STRING_STATIC("_"))) aliases[p] = alias;
@@ -904,6 +1077,16 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
         if (!covered[p] && !open[ir_func_parameter_is_optional(target, p) ? 1 : 0]) *matches = false;
     core_free(covered);
     return true;
+}
+
+static th_type *
+handler_constructor_inputs(n00bb_link_analysis_t *analysis, ir_func_t *operation)
+{
+    ir_annot_t *owner = ir_annot_get(&operation->annots, N00BB_WRAP_OPERATION_TYPE_KEY);
+    th_ctx *types = ir_ctx_types(analysis->ir_context);
+    th_type *reference = owner ? n00bb_reference_definition(types, owner->t) : nullptr;
+    th_type *fields = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
+    return fields ? th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_config")) : nullptr;
 }
 
 static bool
@@ -935,7 +1118,27 @@ handler_signature_matches(n00bb_link_analysis_t *analysis, core_translation_unit
         if (!syntax) continue;
         th_type *filter = handler_filter_type(definition, wrapper, syntax, inner);
         ok = filter != nullptr;
-        if (ok) *matches = th_match(filter, actual->type);
+        ir_annot_t *owner = p == 0 && n00bb_wrap_constructor(clause)
+            ? ir_annot_get(&target->annots, N00BB_WRAP_OPERATION_TYPE_KEY) : nullptr;
+        if (ok) *matches = th_match(filter, owner ? owner->t : actual->type);
+    }
+    if (ok && *matches && (clause->storage == N00BB_STORAGE_ALLOCATE || clause->storage == N00BB_STORAGE_RELEASE)) {
+        th_type *inputs = handler_constructor_inputs(analysis, target);
+        core_list_t(parse_tree_ptr_t) bindings = core_list_new(parse_tree_ptr_t);
+        n00bb_collect_nodes(analysis->grammar, child_nt(analysis->grammar, clause->signature,
+            CORE_STRING_STATIC("wrapper-key-bindings")), CORE_STRING_STATIC("pos-param"), &bindings);
+        for (size_t b = 0; ok && *matches && b < bindings.len; b++) {
+            core_string_t name = n00bb_parameter_name(bindings.data[b]);
+            if (n00bb_parameter_named(target, name) >= 0) continue;
+            th_type *input = inputs ? th_record_lookup(th_resolve(inputs), name) : nullptr;
+            if (!input) { ok = n00bb_wrap_error(definition, bindings.data[b], false,
+                CORE_STRING_STATIC("allocation input does not name a wrapper constructor input")); break; }
+            parse_tree_t *syntax = child_nt(analysis->grammar, bindings.data[b], CORE_STRING_STATIC("type-spec"));
+            th_type *filter = syntax ? handler_filter_type(definition, wrapper, syntax, inner) : input;
+            ok = filter != nullptr;
+            if (ok) *matches = th_match(filter, input);
+        }
+        core_list_free(bindings);
     }
     parse_tree_t *result = child_nt(analysis->grammar, clause->signature, CORE_STRING_STATIC("function-result"));
     parse_tree_t *types[] = {
@@ -955,7 +1158,7 @@ handler_signature_matches(n00bb_link_analysis_t *analysis, core_translation_unit
 
 static ir_func_t *
 compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
-                 const n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause, bool request)
+                 const n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause, bool request, ir_func_t *continuation)
 {
     core_translation_unit_t *definition = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
     n00bb_tu_state_t *state = definition ? tu_state(definition) : nullptr;
@@ -966,6 +1169,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     uint32_t participant = n00bb_wrapper_participant(operation);
     bool call_clause = ir_annot_get(&operation->annots, N00BB_WRAP_CALL_TARGET_KEY) != nullptr;
     bool storage = ir_annot_get(&operation->annots, N00BB_WRAP_STORAGE_KIND_KEY) != nullptr;
+    bool constructor = n00bb_wrap_constructor(clause);
     ir_annot_t *public_signature = ir_annot_get(&operation->annots, N00BB_WRAP_CALL_SIGNATURE_KEY);
     th_type *signature = target ? call_clause ? public_signature ? public_signature->t : target->type
         : n00bb_wrapper_inner_signature(analysis, operation) : nullptr;
@@ -1007,7 +1211,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
             CORE_STRING_STATIC("handler parameter pattern does not match the selected operation")), nullptr;
     }
     for (size_t p = 0; p < aliases.len; p++)
-        if (aliases.data[p] && p != participant && core_string_eq(n00bb_parameter_name(aliases.data[p]), CORE_STRING_STATIC("self"))) {
+        if (aliases.data[p] && p != participant && !(constructor && p == 0) && core_string_eq(n00bb_parameter_name(aliases.data[p]), CORE_STRING_STATIC("self"))) {
             core_list_free(aliases);
             return n00bb_wrap_error(definition, clause->node, false,
                 CORE_STRING_STATIC("the self alias must name the selected participant")), nullptr;
@@ -1017,17 +1221,37 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         const th_member *field = th_record_member(th_resolve(fields), f);
         if (core_string_eq(field->name, CORE_STRING_STATIC("__wrap_inner"))) continue;
         bool config = core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"));
-        if (storage && !config) continue;
-        core_string_t alias = config ? CORE_STRING_STATIC("config") : field->name;
-        if (!n00bb_wrap_mentions(request ? clause->guard : clause->body, alias)) continue;
+        if (config || (storage && !constructor)) continue;
+        core_string_t alias = field->name;
+        if (!n00bb_wrap_mentions(request ? clause->guard : clause->body, alias)
+            && !(constructor && !n00bb_wrap_zero_field(definition, field->type, 0))) continue;
+        if (constructor && wrapper->config
+            && n00bb_wrap_mentions(child_nt(analysis->grammar, clause->signature, CORE_STRING_STATIC("wrapper-key-bindings")), alias)) {
+            core_buffer_t hidden = {0};
+            core_buffer_printf(&hidden, "$wrap_field_%zu", f);
+            alias = store_semantic_string(state, core_buffer_string(&hidden));
+            core_buffer_release(&hidden);
+        }
         core_list_push(parameters, ((handler_parameter_t){.name = alias, .type = field->type,
-            .mode = config ? TH_IN : TH_INOUT, .field = !config, .config = config, .argument = -1}));
+            .mode = constructor && !n00bb_wrap_zero_field(definition, field->type, 0) ? TH_OUT : TH_INOUT,
+            .field = true, .argument = (int32_t)f}));
+    }
+    size_t field_count = parameters.len;
+    if (wrapper->config && (constructor || clause->storage == N00BB_STORAGE_ALLOCATE || clause->storage == N00BB_STORAGE_RELEASE)) {
+        th_type *inputs = th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_config"));
+        for (size_t i = 0; inputs && i < th_record_len(th_resolve(inputs)); i++) {
+            const th_member *input = th_record_member(th_resolve(inputs), i);
+            if (!constructor && !n00bb_wrap_mentions(child_nt(analysis->grammar, clause->signature,
+                    CORE_STRING_STATIC("wrapper-key-bindings")), input->name)) continue;
+            core_list_push(parameters, ((handler_parameter_t){.name = input->name, .type = input->type,
+                .mode = TH_IN, .config = true, .argument = (int32_t)i}));
+        }
     }
     size_t argument_start = parameters.len;
     for (size_t p = 0; p < th_func_nparams(signature); p++) {
         core_buffer_t arg = {0};
         core_buffer_printf(&arg, "$wrap_arg_%zu", p);
-        core_string_t alias = p == participant ? CORE_STRING_STATIC("self")
+        core_string_t alias = p == participant || (constructor && p == 0) ? CORE_STRING_STATIC("self")
             : aliases.data[p] ? n00bb_parameter_name(aliases.data[p]) : store_semantic_string(state, core_buffer_string(&arg));
         core_buffer_release(&arg);
         const th_param *parameter = th_func_param(signature, p);
@@ -1040,7 +1264,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
                 CORE_STRING_STATIC("an automatic resource request cannot read an out or modify argument; use an explicit acquisition set"));
             return nullptr;
         }
-        th_type *type = request && th_mode_by_reference(parameter->mode)
+        th_type *type = constructor && p == 0 ? wrapped->t : request && th_mode_by_reference(parameter->mode)
             ? th_ind(types, 0, parameter->type) : parameter->type;
         core_list_push(parameters, ((handler_parameter_t){.name = alias, .type = type,
             .mode = request ? TH_VIEW : parameter->mode, .argument = (int32_t)p}));
@@ -1118,7 +1342,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         core_buffer_release(&placeholder);
     }
     parse_tree_t *top = n00bb_find_node(analysis->grammar, root, CORE_STRING_STATIC("top-level-stmt"));
-    ok = ok && n00bb_semantic_generated_declaration(definition, top);
+    ok = ok && n00bb_semantic_generated_declaration(definition, top, true);
     core_list_t(parse_sym_entry_ptr_t) symbols = core_list_new(parse_sym_entry_ptr_t);
     parse_tree_t *function_signature = child_nt(analysis->grammar, function, CORE_STRING_STATIC("func-type-signature"));
     for (size_t p = 0; p < declarations.len; p++) core_list_push(symbols, parse_tree_sym(declarations.data[p]));
@@ -1127,7 +1351,8 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         if (!symbols.data[p]) { ok = false; break; }
         symbols.data[p]->type = parameters.data[p].type;
         int32_t argument = parameters.data[p].argument;
-        const ir_shape_t *shape = argument >= 0 && (uint32_t)argument < target->n_params
+        const ir_shape_t *shape = !parameters.data[p].field && !parameters.data[p].config
+            && argument >= 0 && (uint32_t)argument < target->n_params
             ? ir_value_shape(target->params[argument]) : nullptr;
         if (!handler_array_shape(state, symbols.data[p], parameters.data[p].type, shape)) {
             n00bb_wrap_error(definition, clause->node, true,
@@ -1138,10 +1363,19 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         if (parameters.data[p].next) ok = parse_sym_set_binding(symbols.data[p], N00BB_WRAP_NEXT_KEY, symbols.data[p]);
         ok = handler_prime_type(state, child_nt(analysis->grammar, declarations.data[p], CORE_STRING_STATIC("type-spec")), parameters.data[p].type);
     }
-    if (ok && !call_clause && aliases.data[participant] && !core_string_eq(n00bb_parameter_name(aliases.data[participant]), CORE_STRING_STATIC("self")))
-        ok = handler_alias(definition, function, n00bb_parameter_name(aliases.data[participant]), symbols.data[argument_start + participant]);
+    uint32_t receiver_parameter = constructor ? 0 : participant;
+    if (ok && (!call_clause || constructor) && aliases.data[receiver_parameter]
+        && !core_string_eq(n00bb_parameter_name(aliases.data[receiver_parameter]), CORE_STRING_STATIC("self")))
+        ok = handler_alias(definition, function, n00bb_parameter_name(aliases.data[receiver_parameter]), symbols.data[argument_start + receiver_parameter]);
     parse_sym_entry_t *descriptor = ok ? symbols.data[parameters.len - 2] : nullptr;
     if (ok && clause->descriptor.data) ok = handler_alias(definition, function, clause->descriptor, descriptor);
+    th_type *self_type = !call_clause ? th_func_param(signature, participant)->type
+        : constructor ? wrapped->t : !storage ? inner_argument->type : nullptr;
+    parse_sym_entry_t *self = self_type ? symbols.data[argument_start + (!call_clause ? participant : 0)] : nullptr;
+    if (call_clause && !storage)
+        for (size_t p = 0; p < parameters.len; p++) if (parameters.data[p].self) self = symbols.data[p];
+    if (self_type) ok = ok && handler_internal_self(analysis, definition, operation, copy, constructor,
+        self_type, self, constructor ? th_func_param(signature, 0)->type : nullptr, nullptr, parameters.data, field_count, fields);
     parse_tree_t *result = child_nt(analysis->grammar, function_signature, CORE_STRING_STATIC("function-result"));
     ok = ok && handler_prime_type(state, child_nt(analysis->grammar,
         child_nt(analysis->grammar, result, CORE_STRING_STATIC("return-type")), CORE_STRING_STATIC("union-tspec")), request ? th_var(types) : th_func_ret(signature))
@@ -1154,14 +1388,18 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
             descriptor, symbols.data + argument_start, call_clause ? operation : target, argument_start)
         && n00bb_classify_calls(analysis->grammar, &definition, 1);
     for (size_t p = 0; ok && p < parameters.len; p++)
-        if (parameters.data[p].argument >= 0 && parameters.data[p].mode == TH_IN
-            && (clause->descriptor.data || handler_rebinds(analysis->grammar, copy, parameters.data[p].name)))
+        if (!parameters.data[p].field
+            && parameters.data[p].argument >= 0 && parameters.data[p].mode == TH_IN
+            && (clause->descriptor.data || handler_rebinds(analysis->grammar, copy, parameters.data[p].name)
+                || ((size_t)parameters.data[p].argument < aliases.len && aliases.data[parameters.data[p].argument]
+                    && handler_rebinds(analysis->grammar, copy, n00bb_parameter_name(aliases.data[parameters.data[p].argument])))))
             symbols.data[p]->mutability = PARSE_SYM_MUTABLE;
     if (ok && storage) ok = handler_storage_environment(analysis->grammar, definition, copy,
         parse_symtab_scope_for_node(state->annotations->symtab, function), wrapper->symbol->member_scope);
     ir_func_t *helper = ok ? ir_func_add(operation->owner, core_buffer_string(&name), parse_tree_sym(function)->type, IR_LINK_INTERNAL) : nullptr;
     core_buffer_release(&name);
-    ok = helper && ir_func_set_callable_contract(helper, helper->type)
+    ok = helper && (!constructor || ir_annot_set_bool(analysis->ir_context, &helper->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY, true))
+        && ir_func_set_callable_contract(helper, helper->type)
         && ir_annot_set(analysis->ir_context, &helper->annots,
             (ir_annot_t){.key = N00BB_WRAP_HANDLER_TYPE_KEY, .kind = IR_ANNOT_TYPE, .t = wrapped->t})
         && ir_annot_set(analysis->ir_context, &helper->annots,
@@ -1171,8 +1409,12 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         handler_parameter_t parameter = parameters.data[p];
         ir_value_t *value = helper->params[p];
         if (parameter.field) ok = ir_annot_set(analysis->ir_context, &value->annots,
-            (ir_annot_t){.key = HANDLER_FIELD, .kind = IR_ANNOT_STR, .s = parameter.name});
-        else if (parameter.config) ok = ir_annot_set_bool(analysis->ir_context, &value->annots, HANDLER_CONFIG, true);
+            (ir_annot_t){.key = HANDLER_FIELD, .kind = IR_ANNOT_STR,
+                .s = th_record_member(th_resolve(fields), parameter.argument)->name});
+        else if (parameter.config) ok = parameter.argument < 0
+            ? ir_annot_set_bool(analysis->ir_context, &value->annots, HANDLER_CONFIG, true)
+            : ir_annot_set(analysis->ir_context, &value->annots,
+                (ir_annot_t){.key = HANDLER_CONFIG, .kind = IR_ANNOT_STR, .s = parameter.name});
         else if (parameter.self) ok = ir_annot_set_bool(analysis->ir_context, &value->annots, N00BB_WRAP_CALL_SELF_KEY, true);
         else if (parameter.capture) ok = ir_annot_set(analysis->ir_context, &value->annots,
             (ir_annot_t){.key = N00BB_WRAP_CALL_CAPTURE_KEY, .kind = IR_ANNOT_INT, .i = {.mag = parameter.argument}});
@@ -1184,7 +1426,9 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     }
     if (ok && storage) ok = ir_annot_set(analysis->ir_context, &helper->annots,
         (ir_annot_t){.key = N00BB_WRAP_STORAGE_KIND_KEY, .kind = IR_ANNOT_INT, .i = {.mag = clause->storage}});
-    ok = ok && handler_bind_next(definition, helper, target, !request && clause->storage == N00BB_STORAGE_INITIALIZE);
+    ok = ok && handler_bind_next(definition, helper, target, !request && clause->storage == N00BB_STORAGE_INITIALIZE && !constructor);
+    if (clause->storage == N00BB_STORAGE_INITIALIZE)
+        ok = ok && handler_continuation(analysis, helper, continuation);
     if (root) core_list_push(state->restored_wrapper_templates, root);
     core_list_free(parameters);
     core_list_free(aliases);
@@ -1341,13 +1585,18 @@ emit_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation, ir_func_t *h
         for (uint32_t p = 0; p < participant; p++) core_list_push(normalized, operation->params[p]);
     } else ok = inner != nullptr
         && n00bb_normalize_wrapper_arguments(analysis, &context, operation, inner, &normalized);
+    ir_value_t *receiver = nullptr;
+    ir_annot_t *storage_kind = ir_annot_get(&operation->annots, N00BB_WRAP_STORAGE_KIND_KEY);
+    if (storage_kind && storage_kind->i.mag == N00BB_STORAGE_INITIALIZE
+        && n00bb_wrap_declaration(n00bb_nominal_symbol(analysis,
+            th_func_param(th_resolve(operation->type), 0)->type, nullptr))) receiver = normalized.data[0];
     for (uint32_t p = 0; ok && p < helper->n_params; p++) {
         ir_value_t *formal = helper->params[p];
         ir_annot_t *field = ir_annot_get(&formal->annots, HANDLER_FIELD);
         ir_annot_t *argument = ir_annot_get(&formal->annots, HANDLER_ARGUMENT);
         ir_value_t *value = nullptr;
         th_type *type = th_func_param(signature, p)->type;
-        if (field) value = n00bb_field_storage(&context, object, field->s, type, span);
+        if (field) value = n00bb_field_storage(&context, receiver ? receiver : object, field->s, type, span);
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_SELF_KEY)) value = inner;
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CONTEXT_KEY)) value = object;
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CAPTURE_KEY))
@@ -1363,7 +1612,10 @@ emit_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation, ir_func_t *h
                 ir_value_t *storage = n00bb_field_storage(&context, object, CORE_STRING_STATIC("__wrap_config"), type, span);
                 value = storage ? n00bb_emit_indirect_read(&context, storage, type, span) : nullptr;
             }
-        } else if (argument) value = normalized.data[argument->i.mag];
+            ir_annot_t *input = ir_annot_get(&formal->annots, HANDLER_CONFIG);
+            if (value && input->kind == IR_ANNOT_STR) value = n00bb_storage_extract(&context, value, input->s, span);
+        } else if (argument) value = receiver && argument->i.mag == 0
+            ? n00bb_wrapper_receiver(&context, receiver, type, span) : normalized.data[argument->i.mag];
         else {
             ir_instr_t *unused = ir_lower_emit_instruction(&context, IR_OP_UNDEF, span);
             if (unused && ir_lower_set_temp_dest(&context, unused, CORE_STRING_STATIC("__wrap_next_"), type)) value = unused->dest;
@@ -1524,7 +1776,7 @@ weave_function_wrappers(n00bb_link_analysis_t *analysis, bool *expanded, ir_summ
         core_translation_unit_t *definition = unit_for_symbol(analysis->grammar, &analysis->units, symbol);
         for (size_t c = 0; ok && c < wrapper->clause_count; c++) {
             const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
-            if (clause->attachment != N00BB_WRAP_FUNCTION) continue;
+            if (clause->attachment != N00BB_WRAP_FUNCTION || clause->storage != N00BB_STORAGE_NONE) continue;
             parse_tree_t *name = child_nt(analysis->grammar, clause->target, CORE_STRING_STATIC("dotted-name"));
             if (clause->target) {
                 bool named = false;
@@ -1580,12 +1832,12 @@ weave_function_wrappers(n00bb_link_analysis_t *analysis, bool *expanded, ir_summ
                 (ir_annot_t){.key = N00BB_WRAP_INNER_EFFECTS_KEY, .kind = IR_ANNOT_INT, .i = {.mag = inner_effects}});
         core_buffer_release(&evidence);
         if (ok && selected) {
-            ir_func_t *helper = compile_handler(analysis, operation, wrapper, selected, false);
+            ir_func_t *helper = compile_handler(analysis, operation, wrapper, selected, false, nullptr);
             ok = helper && emit_handler(analysis, operation, helper)
                 && ir_annot_set(analysis->ir_context, &operation->annots,
                     (ir_annot_t){.key = N00BB_WRAP_SELECTED_CLAUSE_KEY, .kind = IR_ANNOT_INT, .i = {.mag = selected->ordinal}});
             if (ok && selected->guard) {
-                ir_func_t *recipe = compile_handler(analysis, operation, wrapper, selected, true);
+                ir_func_t *recipe = compile_handler(analysis, operation, wrapper, selected, true, nullptr);
                 ok = recipe && n00bb_validate_resource_recipe(analysis, definition, selected, recipe, operation)
                     && ir_annot_set(analysis->ir_context, &operation->annots,
                         (ir_annot_t){.key = N00BB_WRAP_RESOURCE_KEY, .kind = IR_ANNOT_VALUE,
@@ -1689,7 +1941,20 @@ n00bb_call_clause_matches(n00bb_link_analysis_t *analysis,
 {
     core_translation_unit_t *definition = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
     *matches = false;
-    if (clause->target && !n00bb_wrapper_named_target(analysis, definition,
+    if (n00bb_wrap_constructor(clause)) {
+        th_type *base = inner;
+        for (;;) {
+            if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr))) break;
+            base = th_named_arg(th_resolve(base), 0)->type;
+        }
+        const th_param *receiver = th_func_param(th_resolve(signature), 0);
+        th_type *actual = receiver ? receiver->type : nullptr;
+        while (actual && n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, actual, nullptr)))
+            actual = th_named_arg(th_resolve(actual), 0)->type;
+        if (!actual || !th_same_type(th_resolve(actual), th_resolve(base))) return true;
+        *matches = true;
+    }
+    if (!n00bb_wrap_constructor(clause) && clause->target && !n00bb_wrapper_named_target(analysis, definition,
             child_nt(analysis->grammar, clause->target, CORE_STRING_STATIC("dotted-name")), target, matches)) return false;
     if (clause->target && !*matches) return true;
     if (!handler_signature_matches(analysis, definition, wrapper, clause, target, signature, UINT32_MAX, inner, matches)) return false;
@@ -1703,30 +1968,12 @@ n00bb_emit_call_interceptor(n00bb_link_analysis_t *analysis, ir_func_t *operatio
     const n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause,
     ir_func_t *continuation)
 {
-    ir_func_t *helper = compile_handler(analysis, operation, wrapper, clause, false);
-    if (!helper) return false;
-    ir_value_t *context = nullptr;
-    for (uint32_t p = 0; p < helper->n_params; p++)
-        if (ir_annot_get(&helper->params[p]->annots, N00BB_WRAP_CALL_CONTEXT_KEY)) context = helper->params[p];
-    for (uint32_t b = 0; context && b < helper->n_blocks; b++)
-        for (uint32_t i = 0; i < helper->blocks[b]->n_instrs; i++) {
-            ir_instr_t *call = helper->blocks[b]->instrs[i];
-            if (call->op != IR_OP_CALL || !ir_annot_get(&call->annots, N00BB_WRAP_CHAIN_KEY)) continue;
-            call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
-                .value = ir_func_address(continuation->owner, continuation)};
-            for (uint32_t p = 0; p < helper->n_params; p++)
-                if (ir_annot_get(&helper->params[p]->annots, N00BB_WRAP_CALL_CAPTURE_KEY)
-                    && !ir_instr_operand_value(call, helper->params[p])) return false;
-            if (!ir_instr_operand_value(call, context)
-                || !ir_instr_set_call_signature(call, continuation->type)
-                || !ir_annot_set(analysis->ir_context, &call->annots,
-                    (ir_annot_t){.key = N00BB_WRAP_CHAIN_KEY, .kind = IR_ANNOT_VALUE,
-                        .v = ir_func_address(continuation->owner, continuation)})) return false;
-            ir_instr_uses_changed(call);
-        }
+    ir_func_t *helper = compile_handler(analysis, operation, wrapper, clause, false, continuation);
+    if (!helper || (clause->storage != N00BB_STORAGE_INITIALIZE
+        && !handler_continuation(analysis, helper, continuation))) return false;
     core_translation_unit_t *unit = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
     if (clause->guard) {
-        ir_func_t *recipe = compile_handler(analysis, operation, wrapper, clause, true);
+        ir_func_t *recipe = compile_handler(analysis, operation, wrapper, clause, true, nullptr);
         if (!recipe || !n00bb_validate_resource_recipe(analysis, unit, clause, recipe, operation)
             || !ir_annot_set(analysis->ir_context, &operation->annots,
                 (ir_annot_t){.key = N00BB_WRAP_RESOURCE_KEY, .kind = IR_ANNOT_VALUE,

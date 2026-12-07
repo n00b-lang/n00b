@@ -166,6 +166,8 @@ ir_value_t *n00bb_emit_wrapper_argument_access(ir_lower_context_t *context,
     ir_value_t *receiver, ir_value_t *index, ir_value_t *written,
     th_type *result_type, ir_span_t span);
 
+bool n00bb_storage_initialize_zeroed(n00bb_link_analysis_t *, ir_lower_context_t *, ir_value_t *, ir_value_t *, bool, ir_span_t);
+
 #endif
 
 ir_value_t *n00bb_wrapper_field_access(ir_lower_context_t *, ir_value_t *, core_string_t, th_type *, ir_value_t *, core_string_t, ir_span_t, void *);

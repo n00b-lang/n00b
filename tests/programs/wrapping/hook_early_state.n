@@ -1,6 +1,9 @@
 object Item { value: uint }
 wrapper Bad {
+    wrap func __init(self, ..., ** ...) {
+        let copy = state; state = new[Item]()
+        next()
+    }
     private state: Item
-    init before inner { let copy = state; state = new[Item]() }
 }
 var x = new[Bad[Item]]()

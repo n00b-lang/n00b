@@ -991,6 +991,8 @@ note_callee(liveness_t *liveness, ir_func_t *target)
     mark_linked(liveness, target);
     if (body && body != target) mark_linked(liveness, body);
     scan_function(liveness, target);
+    ir_annot_t *origin = ir_annot_get(&target->annots, N00BB_WRAP_CALL_ORIGIN_KEY);
+    if (origin && origin->v && origin->v->owner != target) note_callee(liveness, origin->v->owner);
 }
 
 static void

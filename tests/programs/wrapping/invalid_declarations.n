@@ -1,8 +1,6 @@
 wrapper Invalid {
-    config()
-    config()
-    init before inner {}
-    init before inner {}
+    wrap func __init(self, ..., ** ...) { next() }
+    wrap func __init(self, ..., ** ...) { next() }
     finalize {}
     finalize {}
     private next: uint
@@ -11,7 +9,7 @@ wrapper Invalid {
     wrap func get scope body { return next() }
     wrap call io.write on self { return next() }
     wrap func { return next() }
-    wrap func get as config { return next() }
+    wrap func get as self { return next() }
     wrap func get(next) { return next() }
     wrap func get(self = 1) { return next() }
 }
@@ -19,15 +17,16 @@ wrapper Bad_Scope {
     wrap call io.write scope anything { return next() }
 }
 
-wrapper Missing_Config_Type { config(start = 0) }
-wrapper Duplicate_Config { config(start: uint, start: uint) }
-wrapper Borrowed_Config { config(view service: 'Inner) }
+wrapper Missing_Config_Type { wrap func __init(self, ..., ** start = 0, ...) { next() } }
+wrapper Duplicate_Config { wrap func __init(self, ..., ** start: uint, start: uint, ...) { next() } }
+wrapper Borrowed_Config { wrap func __init(self, ..., ** view service: 'Inner, ...) { next() } }
 wrapper Private_Storage { private __wrap_inner: uint }
 
 wrapper Duplicate_Binding { wrap func get(self, self) { return next() } }
 wrapper Shadow_Descriptor { private state: uint; wrap func get as state { return next() } }
 wrapper Shadow_Field { private state: uint; wrap func get(state) { return next() } }
-wrapper Config_Variadic { config(*items: uint) }
+wrapper Old_Config { config() }
+wrapper Old_Init { init before inner {} }
 
 wrapper Wrong_Constraint where 'Other: Has_Length {}
 

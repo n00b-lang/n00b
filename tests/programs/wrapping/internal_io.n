@@ -13,7 +13,12 @@ func random_script() -> Array[u8] fail: sys.os.Errno {
 }
 let injected_failure = sys.os.Errno.EIO
 wrapper Scripted {
-    config(fault: bool = false)
+    private fault: bool
+    wrap func __init(self, ..., ** fault: bool = false, ...) {
+        self.fault = fault
+        next()
+    }
+
     opens: uint
     reads: uint
     closes: uint
@@ -44,7 +49,7 @@ wrapper Scripted {
     }
     wrap required call sys.random.fill(modify buffer: Array[u8]) {
         randoms += 1
-        if config.fault { fail injected_failure }
+        if fault { fail injected_failure }
         var at: uint = 0
         while at < buffer.len() { buffer[at] = cast[u8](at + 1); at += 1 }
     }

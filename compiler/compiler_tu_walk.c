@@ -1238,7 +1238,7 @@ declare_unit(parse_grammar_t *grammar, th_ctx *types,
 }
 
 bool
-n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t *node)
+n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t *node, bool body)
 {
     n00bb_tu_state_t *state = tu_state(unit);
     parse_symtab_t *symtab = state->annotations->symtab;
@@ -1248,7 +1248,7 @@ n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t
     parse_tree_walk_t *walk = parse_tree_walk_new(state->grammar, nullptr);
     if (walk) {
         parse_annot_register_declarations(walk, state->annotations);
-        parse_walk_on_stage(walk, PARSE_WALK_PREPARE, declaration_walk_prepare, nullptr);
+        if (!body) parse_walk_on_stage(walk, PARSE_WALK_PREPARE, declaration_walk_prepare, nullptr);
         parse_tree_walk_run(walk, node);
     }
     bool ok = walk && !parse_tree_walk_failed(walk);

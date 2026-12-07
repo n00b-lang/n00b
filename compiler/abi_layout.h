@@ -30,6 +30,8 @@ n00bb_abi_layout_packable(const ir_final_layout_t *layout)
         && layout->occupied[0].width < layout->intrinsic_bits;
 }
 
+bool n00bb_abi_wrapper_record(th_type *);
+
 bool n00bb_abi_publish_direct_layout(ir_module_t *module, th_type *type,
                                      const core_target_desc_t *target,
                                      bool *handled);

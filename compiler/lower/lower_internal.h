@@ -1253,6 +1253,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
 ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
                          th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object);
+
 ir_lower_result_t
 n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
                         th_type *result_type, ir_span_t span);
@@ -2154,6 +2155,7 @@ bool n00bb_marked_sink(n00bb_link_analysis_t *, core_translation_unit_t *, parse
 
 
 th_type *n00bb_storage_binding(ir_value_t *);
+const n00bb_wrap_declaration_t *n00bb_storage_wrapper(n00bb_link_analysis_t *, th_type *);
 core_translation_unit_t *n00bb_wrapper_root_unit(n00bb_link_analysis_t *);
 ir_func_t *n00bb_wrap_shadow_requirement(n00bb_link_analysis_t *, ir_func_t *);
 ir_value_t *n00bb_storage_method_context(n00bb_link_analysis_t *, ir_func_t *, ir_value_t *);
@@ -2171,4 +2173,6 @@ ir_lower_context_t n00bb_wrapper_body(n00bb_link_analysis_t *, core_translation_
 bool n00bb_wrapper_clone_annotation(core_string_t);
 ir_func_t *n00bb_wrapper_clone(ir_func_t *, ir_module_t *, core_string_t, th_type *);
 bool n00bb_wrapper_parameters(ir_func_t *, th_type *, const char *);
+bool n00bb_storage_allocation_handlers(n00bb_link_analysis_t *, ir_value_t *);
+ir_value_t *n00bb_wrapper_receiver(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);
 ir_value_t *n00bb_wrapper_forward_result(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);

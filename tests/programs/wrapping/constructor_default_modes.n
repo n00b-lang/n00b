@@ -7,7 +7,16 @@ func __init(self: Item, out target: uint, modify amount: uint, value: uint = ini
     amount += 1
     self.value = value
 }
-wrapper Tag { seen: uint; init before inner { require order == 1; seen = 2; order = order * 10 + seen } }
+wrapper Tag {
+    seen: uint
+    wrap func __init(layer, ..., ** ...) {
+        require order == 1
+        layer.seen = 2
+        order = order * 10 + seen
+        next()
+    }
+}
+
 func run() {
     var target: uint
     var amount: uint = 5

@@ -376,12 +376,28 @@ call_clause_in_body(call_context_t *state, const n00bb_wrap_clause_t *clause,
 }
 
 static bool
+call_handler_excluded(call_context_t *state, ir_func_t *function)
+{
+    ir_annot_t *handler = ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY);
+    if (!handler || state->explicit_scope) return false;
+    th_type *type = state->wrapped;
+    bool parent = false;
+    while (type && n00bb_wrap_declaration(n00bb_nominal_symbol(state->analysis, type, nullptr))) {
+        if (th_same_type(th_resolve(type), th_resolve(handler->t))) return !parent;
+        const th_arg *inner = th_named_arg(th_resolve(type), 0);
+        type = inner ? inner->type : nullptr;
+        parent = true;
+    }
+    return true;
+}
+
+static bool
 call_selected(call_context_t *state, ir_func_t *caller, ir_instr_t *call,
                ir_func_t *target, const n00bb_wrap_clause_t **selected)
 {
     *selected = nullptr;
     if (ir_annot_get(&call->annots, N00BB_WRAP_CHAIN_KEY)
-        || (!state->explicit_scope && ir_annot_get(&caller->annots, N00BB_WRAP_HANDLER_TYPE_KEY))
+        || call_handler_excluded(state, caller)
         || ir_annot_get(&target->annots, N00BB_WRAP_HANDLER_TYPE_KEY)) return true;
     for (size_t c = 0; c < state->wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &state->wrapper->clauses[c];
@@ -409,7 +425,7 @@ call_potential(call_context_t *state, ir_func_t *caller, ir_instr_t *call,
 {
     *answer = false;
     if (ir_annot_get(&call->annots, N00BB_WRAP_CHAIN_KEY)
-        || (!state->explicit_scope && ir_annot_get(&caller->annots, N00BB_WRAP_HANDLER_TYPE_KEY))
+        || call_handler_excluded(state, caller)
         || ir_annot_get(&target->annots, N00BB_WRAP_HANDLER_TYPE_KEY)) return true;
     core_translation_unit_t *unit = unit_for_symbol(state->analysis->grammar,
         &state->analysis->units, state->wrapper->symbol);
@@ -451,8 +467,8 @@ call_reachable(call_context_t *state, ir_func_t *function, bool *answer)
         ir_func_t *current = n00bb_cached_body(pending.data[f]);
         if (!current || !current->n_blocks || n00bb_axiom_of_function(current)
             || !core_dict_add(&seen, current, current)) continue;
-        bool handler = ir_annot_get(&current->annots, N00BB_WRAP_HANDLER_TYPE_KEY) != nullptr;
-        bool prefix = handler || ir_annot_get(&current->annots, N00BB_WRAP_OPERATION_TYPE_KEY);
+        bool handler = call_handler_excluded(state, current);
+        bool prefix = ir_annot_get(&current->annots, N00BB_WRAP_HANDLER_TYPE_KEY) || ir_annot_get(&current->annots, N00BB_WRAP_OPERATION_TYPE_KEY);
         for (uint32_t b = 0; ok && !*answer && b < current->n_blocks; b++)
             for (uint32_t i = 0; ok && !*answer && i < current->blocks[b]->n_instrs; i++) {
                 ir_instr_t *call = current->blocks[b]->instrs[i];
@@ -551,7 +567,7 @@ call_storage_target(call_context_t *state, ir_instr_t *call, ir_func_t *target)
 static bool
 call_rewrite(call_context_t *state, ir_func_t *function, ir_value_t *context, ir_instr_t *only)
 {
-    bool handler = ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY) != nullptr;
+    bool handler = call_handler_excluded(state, function);
     for (uint32_t b = 0; b < function->n_blocks; b++)
         for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
             ir_instr_t *call = function->blocks[b]->instrs[i];
@@ -979,7 +995,8 @@ n00bb_weave_internal_calls(n00bb_link_analysis_t *analysis, ir_func_t *operation
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         calls |= wrapper->clauses[c].attachment == N00BB_WRAP_CALL
             && wrapper->clauses[c].storage == N00BB_STORAGE_NONE;
-        storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
+        storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE
+            && !n00bb_wrap_constructor(&wrapper->clauses[c]);
     }
     bool ordinary_calls = calls;
     calls |= storage;
@@ -1029,6 +1046,16 @@ n00bb_weave_storage_constructor(n00bb_link_analysis_t *analysis, ir_instr_t *cal
     ir_func_t *target = n00bb_direct_call_target(call);
     th_type *signature = ir_instr_call_signature(call);
     if (!wrapper || !target || !signature) return false;
+    bool detours = false;
+    for (th_type *layer = binding; layer && th_kind_of(th_resolve(layer)) == TH_RECORD;
+            layer = th_record_lookup(th_resolve(layer), CORE_STRING_STATIC("outer"))) {
+        const n00bb_wrap_declaration_t *policy_wrapper = n00bb_storage_wrapper(analysis, layer);
+        for (size_t c = 0; policy_wrapper && c < policy_wrapper->clause_count; c++)
+            detours |= !n00bb_wrap_constructor(&policy_wrapper->clauses[c])
+                && (policy_wrapper->clauses[c].storage != N00BB_STORAGE_NONE
+                    || policy_wrapper->clauses[c].attachment == N00BB_WRAP_CALL);
+    }
+    if (!detours) return true;
     call_context_t state = {.analysis = analysis, .operation = call->block->owner,
         .root = call_origin(analysis, target), .wrapper = wrapper, .wrapped = policy->type, .storage_binding = binding,
         .storage = true, .bootstrap = true, .copies = core_list_new(call_copy_t),

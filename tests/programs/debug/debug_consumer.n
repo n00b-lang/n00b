@@ -24,9 +24,10 @@ func run(self: Item) {
     _ = __fd_write(2, "ordinary\n")
 }
 wrapper Capture {
-    config(events: Events)
+    private events: Events
+    wrap func __init(self, ..., ** events: Events, ...) { self.events = events; next() }
     wrap required call where performs(debug) as c {
-        config.events.calls += 1
+        events.calls += 1
         require c.args[0] == "my_debug" and c.args[1] == "intercepted"
     }
 }

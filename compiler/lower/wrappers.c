@@ -40,14 +40,12 @@ wrapper_helper(ir_lower_context_t *context, const n00bb_wrap_declaration_t *wrap
 
 static bool
 emit_hook(ir_lower_context_t *context, const n00bb_wrap_declaration_t *wrapper,
-          unsigned phase, ir_value_t *object,
-          ir_value_t *inner, ir_value_t *config, th_type *fields, ir_span_t span)
+          ir_value_t *object, ir_value_t *inner, th_type *fields, ir_span_t span)
 {
-    if (!(phase == 2 ? wrapper->finalize : phase ? wrapper->after : wrapper->before)) return true;
+    if (!wrapper->finalize) return true;
     n00bb_lower_context_t *lower = context->user;
     ir_func_t *function = wrapper_helper(context, wrapper,
-        phase == 2 ? wrapper->finalize_helper : phase ? wrapper->after_helper : wrapper->before_helper,
-        phase == 2 ? CORE_STRING_STATIC("finalize") : phase ? CORE_STRING_STATIC("after") : CORE_STRING_STATIC("before"));
+        wrapper->finalize_helper, CORE_STRING_STATIC("finalize"));
     ir_value_t *callee = function ? ir_func_address(function->owner, function) : nullptr;
     th_type *signature = function ? function->type : nullptr;
     if (!callee || !signature) return false;
@@ -58,7 +56,7 @@ emit_hook(ir_lower_context_t *context, const n00bb_wrap_declaration_t *wrapper,
     core_list_t(th_param) parameters = core_list_new(th_param);
     core_list_t(parse_sym_entry_ptr_t) formals = core_list_new(parse_sym_entry_ptr_t);
     parse_sym_entry_t *rest = nullptr;
-    parse_tree_t *syntax = phase == 2 ? wrapper->finalize_helper : phase ? wrapper->after_helper : wrapper->before_helper;
+    parse_tree_t *syntax = wrapper->finalize_helper;
     if (function->n_params != th_func_nparams(signature) && syntax)
         collect_ir_parameters(lower->grammar, child_nt(lower->grammar, syntax,
             CORE_STRING_STATIC("func-type-signature")), &formals, &rest);
@@ -68,10 +66,7 @@ emit_hook(ir_lower_context_t *context, const n00bb_wrap_declaration_t *wrapper,
         core_string_t name = formals.len ? formals.data[i]->name : function->params[i]->name;
         ir_value_t *argument = nullptr;
         th_type *type = nullptr;
-        if (core_string_eq(name, CORE_STRING_STATIC("config"))) {
-            argument = config;
-            type = config ? config->type : nullptr;
-        } else if (core_string_eq(name, CORE_STRING_STATIC("self"))) {
+        if (core_string_eq(name, CORE_STRING_STATIC("self"))) {
             inner_parameter = i;
             argument = inner;
             type = inner ? inner->type : nullptr;
@@ -203,12 +198,7 @@ n00bb_generate_wrapper_finalizer(n00bb_link_analysis_t *analysis, ir_func_t *fun
     ir_value_t *inner_place = ok ? wrapper_storage(&context, object,
         CORE_STRING_STATIC("__wrap_inner"), argument->type, span) : nullptr;
     ir_value_t *inner = inner_place ? n00bb_emit_indirect_read(&context, inner_place, argument->type, span) : nullptr;
-    th_type *config_type = th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_config"));
-    ir_value_t *config_place = config_type ? wrapper_storage(&context, object,
-        CORE_STRING_STATIC("__wrap_config"), config_type, span) : nullptr;
-    ir_value_t *config = config_place ? n00bb_emit_indirect_read(&context, config_place, config_type, span) : nullptr;
-    ok = ok && inner && (!config_type || config)
-        && emit_hook(&context, wrapper, 2, object, inner, config, th_resolve(fields), span);
+    ok = ok && inner && emit_hook(&context, wrapper, object, inner, th_resolve(fields), span);
     th_env_method_t method = {0};
     if (ok && n00bb_type_finalizer(unit, argument->type, &method)) {
         ir_module_t *owner = nullptr;
@@ -278,11 +268,11 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
         if (core_string_eq(field->name, CORE_STRING_STATIC("__wrap_inner"))
             || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))
             || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_life"))) continue;
-        if (!n00bb_wrap_mentions(wrapper->before, field->name)
-            && !n00bb_wrap_mentions(wrapper->after, field->name)
-            && !n00bb_wrap_zero_field(lower->unit, field->type, 0))
+        bool constructor = false;
+        for (size_t c = 0; c < wrapper->clause_count; c++) constructor |= n00bb_wrap_constructor(&wrapper->clauses[c]);
+        if (!constructor && !n00bb_wrap_zero_field(lower->unit, field->type, 0))
             return construction_error(context, visit,
-                CORE_STRING_STATIC("a nonzero wrapper field needs an initialization hook"));
+                CORE_STRING_STATIC("a nonzero wrapper field needs a constructor"));
     }
     ir_value_t *config = configs ? configs[depth] : nullptr;
     bool storage = false;
@@ -303,15 +293,11 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
         if (!storage || !n00bb_emit_store(context, storage, config, true, span))
             return lower_internal(context, span, "could not retain wrapper configuration");
     }
-    if (!emit_hook(context, wrapper, false, object, nullptr, config, fields, span))
-        return lower_internal(context, span, "could not invoke wrapper before hook");
     ir_value_t *place = wrapper_storage(context, object, CORE_STRING_STATIC("__wrap_inner"), inner_type, span);
     ir_value_t *view = place ? n00bb_emit_indirect_read(context, place, inner_type, span) : nullptr;
     ir_lower_result_t inner = view ? construct_layer(context, visit, inner_type, span, configs, policies, depth + 1, view)
         : lower_internal(context, span, "could not project wrapper storage");
     if (inner.status != IR_LOWER_VALUE || !inner.value) return inner;
-    if (!emit_hook(context, wrapper, true, object, inner.value, config, fields, span))
-        return lower_internal(context, span, "could not invoke wrapper after hook");
     if (!set_life(context, object, 1, span))
         return lower_internal(context, span, "could not publish wrapper lifecycle state");
     return (ir_lower_result_t){.status = IR_LOWER_VALUE, .value = object};
@@ -403,7 +389,7 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
     ir_value_t *callee = function ? ir_func_address(function->owner, function) : nullptr;
     th_type *signature = function ? function->type : nullptr;
     if (!callee || !signature) {
-        construction_error(context, visit, CORE_STRING_STATIC("cached wrapper configuration is not implemented yet"));
+        construction_error(context, visit, CORE_STRING_STATIC("could not resolve cached wrapper constructor inputs"));
         return nullptr;
     }
     signature = th_resolve(signature);
@@ -423,7 +409,7 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         for (size_t p = 0; p < count; p++)
             if (core_string_eq(name, (formals.len ? formals.data[p]->name : function->params[p]->name))) known = true;
         if (!known) {
-            construction_error(context, visit, CORE_STRING_STATIC("unknown wrapper configuration argument"));
+            construction_error(context, visit, CORE_STRING_STATIC("unknown wrapper constructor argument"));
             ok = false;
         }
     }
@@ -440,8 +426,8 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         matched += matches;
         if (matches > 1 || (!matches && !ir_func_parameter_is_optional(function, (uint32_t)p))) {
             construction_error(context, visit, matches > 1
-                ? CORE_STRING_STATIC("duplicate wrapper configuration argument")
-                : CORE_STRING_STATIC("missing required wrapper configuration argument"));
+                ? CORE_STRING_STATIC("duplicate wrapper constructor argument")
+                : CORE_STRING_STATIC("missing required wrapper constructor argument"));
             ok = false;
             break;
         }
@@ -464,7 +450,7 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         core_list_push(values, value);
     }
     if (ok && matched != keywords->len) {
-        construction_error(context, visit, CORE_STRING_STATIC("unknown wrapper configuration argument"));
+        construction_error(context, visit, CORE_STRING_STATIC("unknown wrapper constructor argument"));
         ok = false;
     }
     th_type *concrete = ok ? th_func_with_error(ir_module_types(context->module), type,

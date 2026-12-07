@@ -1094,7 +1094,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     if (!no_function_body && !callee_value)
         return lower_internal(context, span,
                               "call target has no function declaration");
-    if (!no_function_body && caller_state && caller_state->link_analysis->has_wrappers) {
+    if (!no_function_body && caller_state && caller_state->link_analysis->has_wrappers
+        && !ir_annot_get(&callee_function->annots, N00BB_WRAP_HANDLER_TYPE_KEY)) {
         parse_tree_t *arguments = call_arguments_node(visit->grammar, call_node);
         bool liftable = false;
         for (size_t w = 0; !liftable && w < lower->withs.len; w++)

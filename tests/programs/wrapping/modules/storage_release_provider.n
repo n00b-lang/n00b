@@ -8,22 +8,28 @@ object Item { value: uint; private data: Array[uint] }
 func __init(self: Item) { self.data = new[Array[uint]](3) }
 func read(self: Item) -> uint { return self.value }
 wrapper Observe {
-    config(counter: Counter, pool: sys.pool.Handle)
-    wrap required call storage.allocate as c { return config.pool.allocate(c.request) }
-    wrap required call storage.release {
-        config.counter.released += 1
-        if config.counter.depth != 0 { config.counter.inside += 1 } else { config.counter.outside += 1 }
+    wrap func __init(self, ..., ** counter: Counter, pool: sys.pool.Handle, ...) {
+        next()
+    }
+
+    wrap required call storage.allocate(..., ** pool: sys.pool.Handle, ...) as c { return pool.allocate(c.request) }
+    wrap required call storage.release(..., ** counter: Counter, ...) {
+        counter.released += 1
+        if counter.depth != 0 { counter.inside += 1 } else { counter.outside += 1 }
         next()
     }
 }
 wrapper Around {
-    config(counter: Counter)
-    wrap required call storage.release {
-        config.counter.depth += 1
-        config.counter.layers += 1
+    wrap func __init(self, ..., ** counter: Counter, ...) {
         next()
-        config.counter.depth -= 1
-        config.counter.layers += 1
+    }
+
+    wrap required call storage.release(..., ** counter: Counter, ...) {
+        counter.depth += 1
+        counter.layers += 1
+        next()
+        counter.depth -= 1
+        counter.layers += 1
     }
 }
 func create(counter: Counter, pool: sys.pool.Handle) {

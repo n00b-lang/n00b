@@ -20,11 +20,16 @@ func invariant(view self: Protected_Pair) -> bool { return self.probe.active and
 func change(self: Protected_Pair) { self.left += 1; self.right += 1 }
 func value(self: Protected_Pair) -> uint { return self.left }
 wrapper Protection_Window {
-    config(probe: Protection_Probe)
+    private probe: Protection_Probe
+    wrap func __init(self, ..., ** probe: Protection_Probe, ...) {
+        self.probe = probe
+        next()
+    }
+
     wrap func where may_read(self) or may_write(self) {
-        config.probe.active = true
+        probe.active = true
         let result = next()
-        config.probe.active = false
+        probe.active = false
         return result
     }
 }

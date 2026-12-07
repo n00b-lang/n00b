@@ -32,8 +32,12 @@ private func check_success(valid: bool) {
     if !valid { panic("data invariant failed on successful exit") }
 }
 wrapper Invariant where 'Inner: Data_Invariant {
+    wrap func __init(self, ..., ** ...) {
+        state = (owner = 0, depth = 0)
+        next()
+    }
     private state: State
-    init before inner { state = (owner = 0, depth = 0) }
+
     wrap func where may_write(self) {
         with boundary(ref state) {
             check_entry(self.invariant())
