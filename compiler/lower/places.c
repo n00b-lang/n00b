@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 
 static bool
 n00bb_mark_reference_address(ir_lower_context_t *context, ir_value_t *address,
@@ -535,6 +536,25 @@ n00bb_field_storage(ir_lower_context_t *context, ir_value_t *base,
     if (!held || th_kind_of(held) != TH_INDIRECTION
         || th_option_item(th_resolve(th_ind_referent(held))))
         return nullptr;
+    if (core_string_eq(name, CORE_STRING_STATIC("__wrap_inner"))) {
+        th_ctx *types = ir_module_types(context->module);
+        th_type *fields = th_type_definition(types, th_ind_referent(held));
+        th_type *payload = fields ? th_record_lookup(th_resolve(fields), name) : nullptr;
+        core_string_t marker = {0};
+        if (payload && th_named_info(th_resolve(payload), &marker, nullptr, nullptr)
+            && core_string_eq(marker, N00BB_WRAP_PAYLOAD_NAME)) {
+            ir_value_t *address = emit_address(context, IR_OP_FIELD, payload, storage, nullptr, name, span);
+            ir_instr_t *cast = address ? ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, span) : nullptr;
+            char buffer[64];
+            ir_local_t *local = cast ? ir_local_add(context->function,
+                n00bb_format_name(buffer, sizeof(buffer), "__wrap_inner_view_%llu",
+                    (unsigned long long)context->next_value_id++), type) : nullptr;
+            if (local) local->synthetic = true;
+            return local && ir_lower_set_temp_dest(context, cast, CORE_STRING_STATIC("__wrap_inner_"), type)
+                && ir_instr_operand_value(cast, address) && n00bb_emit_local_write(context, local, cast->dest, span)
+                ? emit_address(context, IR_OP_ADDRESS_OF, type, nullptr, local, (core_string_t){0}, span) : nullptr;
+        }
+    }
     ir_value_t *field = emit_address(context, IR_OP_FIELD, type, storage,
                                      nullptr, name, span);
     if (field && n00bb_open_type(context, th_ind_referent(held)))

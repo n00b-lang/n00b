@@ -162,18 +162,6 @@ n00bb_wrapper_check_active(ir_lower_context_t *context, ir_value_t *object, ir_s
     return ok;
 }
 
-static bool
-own_inner(ir_lower_context_t *context, ir_value_t *object)
-{
-    ir_instr_t *cast = object && object->kind == IR_VAL_INSTR ? object->def : nullptr;
-    ir_value_t *fields = cast && (cast->op == IR_OP_NOMINAL_CAST || cast->op == IR_OP_LOAD) && cast->n_operands
-        ? ir_operand_value(&cast->operands[0]) : nullptr;
-    ir_instr_t *allocation = fields && fields->kind == IR_VAL_INSTR ? fields->def : nullptr;
-    return allocation && (allocation->op == IR_OP_ALLOC || allocation->op == IR_OP_ALLOC_USING)
-        && ir_annot_set_bool(ir_module_ctx(context->module), &allocation->annots,
-            N00BB_WRAP_INNER_ALLOCATION_KEY, true);
-}
-
 bool
 n00bb_generate_wrapper_finalizer(n00bb_link_analysis_t *analysis, ir_func_t *function)
 {
@@ -250,11 +238,11 @@ n00bb_generate_wrapper_finalizer(n00bb_link_analysis_t *analysis, ir_func_t *fun
 }
 
 static ir_lower_result_t
-construct_layer(ir_lower_context_t *, parse_visit_t *, th_type *, ir_span_t, ir_value_t **, size_t);
+construct_layer(ir_lower_context_t *, parse_visit_t *, th_type *, ir_span_t, ir_value_t **, ir_value_t **, size_t, ir_value_t *);
 
 static ir_lower_result_t
 construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
-                th_type *result_type, ir_span_t span, ir_value_t **configs, size_t depth)
+                th_type *result_type, ir_span_t span, ir_value_t **configs, ir_value_t **policies, size_t depth, ir_value_t *object)
 {
     n00bb_lower_context_t *lower = context->user;
     n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
@@ -263,12 +251,8 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
     parse_sym_entry_t *symbol = analysis
         ? n00bb_nominal_symbol(analysis, result_type, nullptr) : nullptr;
     const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(symbol);
-    if (!wrapper) {
-        ir_lower_result_t result = n00bb_lower_dispatch_new(context, visit, result_type, span, true);
-        if (depth && result.status == IR_LOWER_VALUE && !own_inner(context, result.value))
-            return lower_internal(context, span, "could not retain wrapper base finalization ownership");
-        return result;
-    }
+    if (!wrapper)
+        return n00bb_lower_dispatch_new(context, visit, result_type, span, true, object);
     if (!n00bb_wrap_function_handlers(wrapper))
         return construction_error(context, visit,
             CORE_STRING_STATIC("wrapper construction and handler composition are not implemented yet"));
@@ -304,17 +288,10 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
     bool storage = false;
     for (size_t c = 0; c < wrapper->clause_count; c++)
         storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
-    if (storage) {
-        lower->storage_context = n00bb_storage_context(context, result_type, config, span);
-        if (!lower->storage_context)
-            return lower_internal(context, span, "could not bootstrap allocation context");
-    }
-    ir_value_t *object = n00bb_object_allocate(context, result_type, nullptr, span);
+    if (!object) object = n00bb_object_allocate(context, result_type, nullptr, span);
     if (!object) return lower_internal(context, span, "could not obtain wrapper storage");
-    if (depth && !own_inner(context, object))
-        return lower_internal(context, span, "could not retain wrapper layer finalization ownership");
     if (storage) {
-        ir_value_t *domain = n00bb_storage_extract(context, lower->storage_context,
+        ir_value_t *domain = n00bb_storage_extract(context, policies[depth],
             CORE_STRING_STATIC("domain"), span);
         ir_value_t *place = wrapper_storage(context, object, CORE_STRING_STATIC("__wrap_domain"),
             th_name(types, CORE_STRING_STATIC("uint")), span);
@@ -328,12 +305,11 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
     }
     if (!emit_hook(context, wrapper, false, object, nullptr, config, fields, span))
         return lower_internal(context, span, "could not invoke wrapper before hook");
-    ir_lower_result_t inner = construct_layer(context, visit, inner_type, span, configs, depth + 1);
+    ir_value_t *place = wrapper_storage(context, object, CORE_STRING_STATIC("__wrap_inner"), inner_type, span);
+    ir_value_t *view = place ? n00bb_emit_indirect_read(context, place, inner_type, span) : nullptr;
+    ir_lower_result_t inner = view ? construct_layer(context, visit, inner_type, span, configs, policies, depth + 1, view)
+        : lower_internal(context, span, "could not project wrapper storage");
     if (inner.status != IR_LOWER_VALUE || !inner.value) return inner;
-    ir_value_t *place = wrapper_storage(context, object,
-        CORE_STRING_STATIC("__wrap_inner"), inner_type, span);
-    if (!place || !n00bb_emit_store(context, place, inner.value, true, span))
-        return lower_internal(context, span, "could not initialize wrapper inner storage");
     if (!emit_hook(context, wrapper, true, object, inner.value, config, fields, span))
         return lower_internal(context, span, "could not invoke wrapper after hook");
     if (!set_life(context, object, 1, span))
@@ -343,11 +319,11 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
 
 static ir_lower_result_t
 construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
-                th_type *type, ir_span_t span, ir_value_t **configs, size_t depth)
+                th_type *type, ir_span_t span, ir_value_t **configs, ir_value_t **policies, size_t depth, ir_value_t *object)
 {
     n00bb_lower_context_t *lower = context->user;
     ir_value_t *previous = lower->storage_context;
-    ir_lower_result_t result = construct_layer_body(context, visit, type, span, configs, depth);
+    ir_lower_result_t result = construct_layer_body(context, visit, type, span, configs, policies, depth, object);
     lower->storage_context = previous;
     return result;
 }
@@ -567,12 +543,27 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         core_list_push(configs, config);
         current = argument->type;
     }
+    ir_value_t *previous_storage = lower->storage_context;
+    core_list_t(n00bb_ir_value_ptr_t) policies = core_list_new(n00bb_ir_value_ptr_t);
+    current = result_type;
+    for (size_t depth = 0; ok && depth < layers.len; depth++) {
+        const n00bb_wrap_declaration_t *wrapper = layers.data[depth].wrapper;
+        bool storage = false;
+        for (size_t c = 0; c < wrapper->clause_count; c++) storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
+        ir_value_t *policy = storage ? n00bb_storage_context(context, current, configs.data[depth], span) : nullptr;
+        if (storage) lower->storage_context = policy;
+        ok = !storage || policy != nullptr;
+        core_list_push(policies, policy);
+        current = th_named_arg(th_resolve(current), 0)->type;
+    }
     const n00bb_written_call_t *previous_arguments = lower->constructor_arguments;
     lower->constructor_arguments = &inner;
     ir_lower_result_t result = ok
-        ? construct_layer(context, visit, result_type, span, configs.data, 0)
+        ? construct_layer(context, visit, result_type, span, configs.data, policies.data, 0, nullptr)
         : (ir_lower_result_t){.status = IR_LOWER_FAILED};
     lower->wrapper_context = previous_context;
+    lower->storage_context = previous_storage;
+    core_list_free(policies);
     lower->constructor_arguments = previous_arguments;
     for (size_t l = 0; l < layers.len; l++) core_list_free(layers.data[l].arguments);
     core_list_free(layers);

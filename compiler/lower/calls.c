@@ -21,7 +21,7 @@ n00bb_lower_dispatch_call(ir_lower_context_t *context, parse_visit_t *visit,
                           th_type *result_type, ir_span_t span);
 ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
-                         th_type *result_type, ir_span_t span, bool wrapped);
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object);
 
 
 static ir_value_t *
@@ -1640,7 +1640,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
 
 ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
-                         th_type *result_type, ir_span_t span, bool wrapped)
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object)
 {
     th_ctx *types = ir_module_types(context->module);
     parse_tree_t *args = child_nt(visit->grammar, visit->node,
@@ -1656,6 +1656,9 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
         && ir_lower_set_temp_dest(context, allocation,
                CORE_STRING_STATIC("__n00bb_new_storage_"), address_type)
         && ir_instr_operand_type(allocation, result_type);
+    if (ok && object) ok = n00bb_emit_indirect_write(context, allocation->dest, object, span)
+        && ir_annot_set(ir_module_ctx(context->module), &allocation->annots,
+            (ir_annot_t){.key = N00BB_WRAPPED_CONSTRUCTOR_KEY, .kind = IR_ANNOT_VALUE, .v = object});
     ir_instr_t *init = ok
         ? ir_lower_emit_instruction(context, IR_OP_DISPATCH, span) : nullptr;
     ok = init
@@ -1677,7 +1680,10 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
     if (ok && lower->storage_context)
         ok = ir_annot_set(lower->ir_context, &allocation->annots,
             (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,
-                         .v = lower->storage_context});
+                         .v = lower->storage_context})
+            && ir_annot_set(lower->ir_context, &init->annots,
+                (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,
+                    .v = lower->storage_context});
     if (ok && wrapped)
         ok = ir_annot_set(lower->ir_context, &init->annots,
             (ir_annot_t){.key = N00BB_WRAPPED_CONSTRUCTOR_KEY,
@@ -1709,7 +1715,7 @@ n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
         ? link_use_site_for_node(caller_state, visit->node) : nullptr;
     parse_sym_entry_t *symbol = site ? site->symbol : nullptr;
     if (lower && !symbol)
-        return n00bb_lower_dispatch_new(context, visit, result_type, span, false);
+        return n00bb_lower_dispatch_new(context, visit, result_type, span, false, nullptr);
     if (!lower || !caller_state || !analysis || !symbol
         || symbol->kind != PARSE_SYM_FUNCTION)
         return lower_internal(context, span,

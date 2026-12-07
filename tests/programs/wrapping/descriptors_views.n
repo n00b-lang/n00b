@@ -44,3 +44,6 @@ let prefixed = new[Prefix[Item]]()
 let original = "hello"
 require prefixed.put("key", original, suffix = "?") == "key:prefix:hello?:after"
 require original == "hello"
+
+let layered = new[Prefix[Prefix[Item]]]()
+require layered.put("key", "value") == "key:prefix:prefix:value!:after:after"

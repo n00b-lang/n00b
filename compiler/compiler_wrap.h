@@ -114,7 +114,7 @@ bool n00bb_semantic_trait_ahead(core_translation_unit_t *unit, parse_sym_entry_t
 bool n00bb_wrap_prepare_constraints(core_translation_unit_t *unit, parse_tree_t *node);
 core_string_t *n00bb_trait_name_parts(parse_tree_t *node, size_t *count);
 
-#define N00BB_WRAP_METADATA_VERSION 7
+#define N00BB_WRAP_METADATA_VERSION 8
 
 #define N00BB_WRAP_DEFAULTS_KEY CORE_STRING_STATIC("n00bb.wrapper-defaults")
 #define N00BB_WRAP_DEFAULT_SELF_KEY CORE_STRING_STATIC("n00bb.wrapper-default-self")
@@ -243,3 +243,5 @@ bool n00bb_storage_protocol_instruction(const struct ir_instr_t *instruction);
 #define N00BB_WRAP_SHADOW_IMPL_KEY CORE_STRING_STATIC("n00bb.wrapper-shadow-implementation")
 struct ir_func_t *n00bb_wrap_shadow_implementation(struct n00bb_link_analysis_t *analysis,
     th_type *receiver, core_string_t trait, core_string_t method);
+
+#define N00BB_WRAP_PAYLOAD_NAME CORE_STRING_STATIC("__wrap_Payload")

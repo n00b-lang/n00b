@@ -332,13 +332,15 @@ wrapper_config_source(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
 {
     const th_param *parameter = th_func_param(th_resolve(callee->type), source->param);
     th_type *type = parameter ? wrapper_call_type(analysis, call, callee, parameter->type) : nullptr;
-    for (uint32_t d = 0; type && d + 1 < source->depth; d += 2) {
-        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr))
-            || !core_string_eq(source->steps[d], CORE_STRING_STATIC("__value"))) return false;
-        if (core_string_eq(source->steps[d + 1], CORE_STRING_STATIC("__wrap_config"))) return true;
-        if (!core_string_eq(source->steps[d + 1], CORE_STRING_STATIC("__wrap_inner"))) return false;
+    uint32_t d = 0;
+    if (d < source->depth && core_string_eq(source->steps[d], CORE_STRING_STATIC("__value"))) d++;
+    while (type && d < source->depth) {
+        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr))) return false;
+        if (core_string_eq(source->steps[d], CORE_STRING_STATIC("__wrap_config"))) return true;
+        if (!core_string_eq(source->steps[d++], CORE_STRING_STATIC("__wrap_inner"))) return false;
         const th_arg *inner = th_named_arg(th_resolve(type), 0);
         type = inner ? inner->type : nullptr;
+        if (d < source->depth && core_string_eq(source->steps[d], CORE_STRING_STATIC("__value"))) d++;
     }
     return false;
 }
