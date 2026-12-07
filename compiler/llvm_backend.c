@@ -15091,6 +15091,17 @@ clear_ended_frame_slots(LLVMModuleRef module, LLVMBuilderRef builder)
                 if (bytes > old) core_dict_put(&storage_sizes, storage, (void *)(uintptr_t)bytes);
             }
         bool ok = true;
+        core_dict_foreach(&storage_sizes, entry) {
+            LLVMValueRef storage = entry->key;
+            if (!LLVMIsAAllocaInst(storage)
+                || LLVMGetInstructionParent(storage) != LLVMGetFirstBasicBlock(function)) continue;
+            LLVMValueRef next = LLVMGetNextInstruction(storage);
+            if (!next) { ok = false; break; }
+            LLVMPositionBuilderBefore(builder, next);
+            ok = clear_frame_storage(builder, storage,
+                (uint32_t)(uintptr_t)entry->value) != nullptr;
+            if (!ok) break;
+        }
         for (LLVMBasicBlockRef block = mapped ? LLVMGetFirstBasicBlock(function) : nullptr;
                 ok && block; block = LLVMGetNextBasicBlock(block))
             for (LLVMValueRef instruction = LLVMGetFirstInstruction(block); ok && instruction;) {
