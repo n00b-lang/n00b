@@ -3221,7 +3221,7 @@ static ty_overload_t overload_choice(void *context, const ir_instr_t *at,
         bool indexed = constant_index(index, at, &position);
         if (!indexed || position >= th_func_nparams(arguments)) return TY_OVERLOAD_FAILS;
         const th_param *slot = th_func_param(arguments, position);
-        if (write && !th_mode_by_reference(slot->mode)) return TY_OVERLOAD_FAILS;
+        if (write && slot->mode == TH_VIEW) return TY_OVERLOAD_FAILS;
         th_ctx *types = ir_ctx_types(index->analysis->ir_context);
         th_param parameters[] = {
             {.type = view_type, .mode = TH_IN},

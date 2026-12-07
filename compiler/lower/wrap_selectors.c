@@ -37,29 +37,13 @@ selector_parameter(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
                    ir_func_t *target, core_string_t name, uint32_t participant)
 {
     if (core_string_eq(name, CORE_STRING_STATIC("self"))) return participant;
-    core_list_t(n00bb_tree_ptr_t) pending = core_list_new(n00bb_tree_ptr_t);
-    if (clause->signature) core_list_push(pending, clause->signature);
+    parse_tree_t **aliases = core_alloc_array(parse_tree_t *, target->n_params);
+    bool matches = false;
     int64_t result = -1;
-    size_t parameter = 0;
-    for (size_t p = 0; p < pending.len; p++) {
-        parse_tree_t *node = pending.data[p];
-        if (nt_is(grammar, node, CORE_STRING_STATIC("pos-param"))) {
-            for (size_t c = 0; c < core_tree_num_children(node); c++) {
-                parse_tree_t *child = core_tree_child(node, c);
-                if (core_tree_is_leaf(child) && parse_token_tid(parse_node_token(child)) == PARSE_TOK_IDENTIFIER) {
-                    if (core_string_eq(parse_tree_leaf_text(child), name)) result = (int64_t)parameter;
-                    break;
-                }
-            }
-            parameter++;
-        } else {
-            for (size_t c = 0; c < core_tree_num_children(node); c++) {
-                parse_tree_t *child = core_tree_child(node, c);
-                if (!core_tree_is_leaf(child)) core_list_push(pending, child);
-            }
-        }
-    }
-    core_list_free(pending);
+    if ((!target->n_params || aliases) && n00bb_wrap_bindings(grammar, clause, target, target->type, aliases, &matches) && matches)
+        for (uint32_t p = 0; p < target->n_params; p++)
+            if (aliases[p] && core_string_eq(n00bb_parameter_name(aliases[p]), name)) result = p;
+    core_free(aliases);
     return result >= 0 ? result : n00bb_parameter_named(target, name);
 }
 

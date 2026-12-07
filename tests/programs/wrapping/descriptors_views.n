@@ -10,20 +10,37 @@ wrapper Count {
     calls: uint
     wrap required func add(self, value) as c {
         value = 90
-        require c.args[1] == 3
+        require c.args[1] == 90
         let args = c.args
-        require inspect(args) == 3
+        require inspect(args) == 90
         require initial(args) == 0
+        args[1] = 91
+        require value == 91 and c.args[1] == 91
         calls += inspect(args)
-        return next()
+        next()
     }
     wrap required func echo as c { return argument_text(c.args) }
 }
 func run() {
     let x = new[Count[Item]]()
-    require x.add() == 3
-    require x.calls == 3
+    require x.add() == 91
+    require x.calls == 91
     require evaluations == 1
     require x.echo("typed") == "typed"
 }
 run()
+
+func put(target: Item, key: string, value: string, suffix: string = "!") -> string {
+    return key + ":" + value + suffix
+}
+wrapper Prefix {
+    wrap required func put(self, _, ..., ** value: string, ...) {
+        value = "prefix:" + value
+        next()
+        result = result + ":after"
+    }
+}
+let prefixed = new[Prefix[Item]]()
+let original = "hello"
+require prefixed.put("key", original, suffix = "?") == "key:prefix:hello?:after"
+require original == "hello"

@@ -229,7 +229,7 @@ validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
             CORE_STRING_STATIC("variadic wrapper target bindings are not implemented yet"));
     if (formal) {
         core_string_t name = n00bb_parameter_name(node);
-        if (formal_count(grammar, signature, name) > 1)
+        if (!core_string_eq(name, CORE_STRING_STATIC("_")) && formal_count(grammar, signature, name) > 1)
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("wrapper target binding names must be distinct"));
         if (nt_is(grammar, node, CORE_STRING_STATIC("default-param")))
