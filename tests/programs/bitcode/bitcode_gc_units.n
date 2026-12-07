@@ -1286,9 +1286,9 @@ func gc_pool_lifecycle() {
     let object: Pooled_Finalized = (unsafe_cast[Ref[Pooled_Finalized]] (ref address)).__value
     object.domain = domain
     sys.gc.mark.marker_init(marker, heap, false)
-    sys.gc.heap.lock(heap)
+    sys.locks.mutex_lock(ref heap.__value.lock)
     sys.gc.finalize.find_dead_locked(ref marker)
-    sys.gc.heap.unlock(heap)
+    sys.locks.mutex_unlock(ref heap.__value.lock)
     require sys.gc.finalize.run(heap, 0) == 1
     require pooled_finalized == 1
     require object.domain == nil
@@ -1365,9 +1365,9 @@ func gc_captured_storage_release() {
     sys.gc.mark.drain_to_termination(ref marker)
     require sys.gc.mark.is_marked(heap, context)
     require !sys.gc.mark.is_marked(heap, payload)
-    sys.gc.heap.lock(heap)
+    sys.locks.mutex_lock(ref heap.__value.lock)
     sys.gc.finalize.find_dead_locked(ref marker)
-    sys.gc.heap.unlock(heap)
+    sys.locks.mutex_unlock(ref heap.__value.lock)
     sys.gc.mark.drain_to_termination(ref marker)
     require sys.gc.finalize.run(heap, 0) == 1
     require pooled_finalized == 2
