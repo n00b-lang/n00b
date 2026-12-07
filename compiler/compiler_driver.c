@@ -4944,7 +4944,10 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
         if (!ok && !failure->message.byte_len)
             core_buffer_puts(&failure->message,
                 "a generic call could not be specialized");
-        if (ok && analysis->has_wrappers) ok = n00bb_weave_function_wrappers(analysis);
+        if (ok && analysis->has_wrappers)
+            ok = n00bb_weave_function_wrappers(analysis)
+                && n00bb_validate_wrapper_matches(analysis, &analysis->units,
+                                                   diagnostics, false);
         bool reached = ok && build_reachable_functions(analysis,
             &analysis->units, diagnostics);
         if (ok && !reached && !failure->message.byte_len)
@@ -5813,6 +5816,9 @@ n00bb_compile_analyze(n00bb_compile_t *c)
         located = specialize_calls(link_analysis, !emit_program,
                                    cli_diagnostics,
                                    analyzed_late ? &deferred : nullptr, required_wrappers);
+    if (located && (build_command || check_command))
+        located = n00bb_validate_wrapper_matches(link_analysis,
+            &link_analysis->units, cli_diagnostics, true);
     if (located && emit_program && !specialize)
         located = report_boxed_operators(link_analysis);
     if (analyzed_late && cache && link_analysis->summaries)
