@@ -928,7 +928,12 @@
 <wrapper-required> ::= %"required"
 <wrapper-attachment> ::= %"func" | %"call"
 <wrapper-target> ::= <dotted-name> <wrapper-target-signature>?
-<wrapper-target-signature> ::= <param-decl> <function-result>?
+<wrapper-target-signature> ::= %"(" <wrapper-pos-bindings>? %","? %")" <function-result>?
+                           | %"(" <wrapper-pos-bindings> %"," <wrapper-key-bindings> %","? %")" <function-result>?
+                           | %"(" <wrapper-key-bindings> %","? %")" <function-result>?
+<wrapper-pos-bindings> ::= <wrapper-binding> (%"," <wrapper-binding>)*
+<wrapper-key-bindings> ::= %"**" <wrapper-binding> (%"," <wrapper-binding>)*
+<wrapper-binding> ::= <pos-param> | <default-param> | %"_" | %"..."
 <wrapper-participant> ::= %"on" %IDENTIFIER
 <wrapper-predicate> ::= %"where" <expression>
 <wrapper-scope> ::= %"scope" %IDENTIFIER

@@ -146,6 +146,8 @@ bool n00bb_wrap_function_handlers(const n00bb_wrap_declaration_t *wrapper);
 th_type *n00bb_wrapper_arguments_type(th_ctx *types, th_type *signature);
 th_type *n00bb_wrapper_arguments_signature(th_type *type);
 struct ir_func_t;
+bool n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
+    const struct ir_func_t *target, th_type *signature, parse_tree_t **aliases, bool *matches);
 struct ir_instr_t;
 bool n00bb_wrap_argument_specialization(struct ir_func_t *function, const struct ir_instr_t *call);
 
