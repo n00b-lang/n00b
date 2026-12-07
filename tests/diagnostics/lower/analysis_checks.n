@@ -110,7 +110,7 @@ func run(entry: Entry, other: Ref[Entry]) -> int {
 var entry: Entry = (value = 4)
 require run(entry, ref entry) > 0
 func loud() -> bool {
-    raw_debug("x\n")
+    __fd_write(2, "x\n")
     return true
 }
 

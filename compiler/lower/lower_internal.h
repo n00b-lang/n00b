@@ -2142,7 +2142,6 @@ bool n00bb_wrapper_predicate(n00bb_link_analysis_t *, core_translation_unit_t *,
 ir_summaries_t *n00bb_wrapper_stage_summaries(n00bb_link_analysis_t *, ir_summaries_t *, ir_func_t *);
 
 bool n00bb_collect_program_roots(n00bb_link_analysis_t *, core_list_t(core_translation_unit_ptr_t) *, core_diagnostics_t *, core_list_t(n00bb_ir_func_ptr_t) *);
-bool n00bb_validate_wrapper_matches(n00bb_link_analysis_t *, core_list_t(core_translation_unit_ptr_t) *, core_diagnostics_t *);
 
 bool n00bb_resolve_effect(parse_grammar_t *grammar, core_translation_unit_t *unit,
                           core_string_t name, core_buffer_t *out);

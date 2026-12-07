@@ -15,55 +15,16 @@ matching_needs_evidence(n00bb_link_analysis_t *analysis, ir_func_t *function)
 #include "ir/pass.h"
 
 typedef struct {
-    ir_func_t *function;
-    th_type *signature;
+    core_list_t(n00bb_ir_func_ptr_t) functions;
+    core_dict_t seen;
 } wrapper_match_work_t;
-core_list_decl(wrapper_match_work_t);
-
-typedef struct {
-    th_ctx *types;
-    th_type **variables;
-    th_type **arguments;
-    size_t count;
-} wrapper_match_types_t;
 
 static void
-matching_enqueue(n00bb_link_analysis_t *analysis,
-                  core_list_t(wrapper_match_work_t) *pending,
-                  ir_func_t *function, th_type *signature)
+matching_enqueue(wrapper_match_work_t *pending, ir_func_t *function)
 {
     function = function ? n00bb_cached_body(function) : nullptr;
-    if (!function) return;
-    th_ctx *types = ir_ctx_types(analysis->ir_context);
-    if (!signature || !th_is_closed(types, signature)) signature = nullptr;
-    for (size_t i = 0; i < pending->len; i++) {
-        wrapper_match_work_t work = pending->data[i];
-        if (work.function != function) continue;
-        if ((!work.signature && !signature)
-            || (work.signature && signature
-                && th_hash(types, work.signature) == th_hash(types, signature))) return;
-    }
-    core_list_push(*pending, ((wrapper_match_work_t){function, signature}));
-}
-
-static th_type *
-matching_type(const wrapper_match_types_t *context, th_type *type)
-{
-    return type && context->count ? th_type_clone_replacing(context->types, type,
-        (const th_type *const *)context->variables, context->arguments, context->count) : type;
-}
-
-static wrapper_match_types_t
-matching_types(n00bb_link_analysis_t *analysis, wrapper_match_work_t work)
-{
-    wrapper_match_types_t context = {.types = ir_ctx_types(analysis->ir_context)};
-    if (!work.signature || th_is_closed(context.types, work.function->type)) return context;
-    context.count = th_free_vars(context.types, work.function->type, &context.variables);
-    context.arguments = core_alloc_array(th_type *, context.count);
-    for (size_t i = 0; i < context.count; i++) context.arguments[i] = th_var(context.types);
-    th_type *signature = matching_type(&context, work.function->type);
-    if (!signature || !th_match(signature, work.signature)) context.count = 0;
-    return context;
+    if (function && core_dict_add(&pending->seen, function, function))
+        core_list_push(pending->functions, function);
 }
 
 typedef struct {
@@ -306,7 +267,7 @@ matching_explain(n00bb_link_analysis_t *analysis,
 static bool
 matching_finalizer(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
                    ir_func_t *caller, th_type *type,
-                   core_list_t(wrapper_match_work_t) *pending, bool *discovered)
+                   wrapper_match_work_t *pending, bool *discovered)
 {
     th_ctx *types = ir_ctx_types(analysis->ir_context);
     if (!type || !th_is_closed(types, type)) return true;
@@ -325,7 +286,7 @@ matching_finalizer(n00bb_link_analysis_t *analysis, core_translation_unit_t *uni
     bool ok = instance && n00bb_generate_wrapper_finalizer(analysis, instance);
     if (ok) {
         *discovered |= !built && ir_annot_bool(&instance->annots, CORE_STRING_STATIC("n00bb.wrapper-finalizer-built"));
-        matching_enqueue(analysis, pending, instance, signature);
+        matching_enqueue(pending, instance);
     }
     core_free(lower);
     return ok;
@@ -334,24 +295,25 @@ matching_finalizer(n00bb_link_analysis_t *analysis, core_translation_unit_t *uni
 bool
 n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
                                core_list_t(core_translation_unit_ptr_t) *units,
-                               core_diagnostics_t *diagnostics)
+                               core_diagnostics_t *diagnostics, bool complete)
 {
     if (!analysis->has_wrappers && !analysis->wrappers_explain) return true;
     core_list_t(n00bb_ir_func_ptr_t) roots = core_list_new(n00bb_ir_func_ptr_t);
-    core_list_t(wrapper_match_work_t) pending = core_list_new(wrapper_match_work_t);
+    wrapper_match_work_t pending = {.functions = core_list_new(n00bb_ir_func_ptr_t)};
+    core_dict_init(&pending.seen, nullptr, nullptr);
+    th_ctx *types = ir_ctx_types(analysis->ir_context);
     core_list_t(n00bb_ir_func_ptr_t) operations = core_list_new(n00bb_ir_func_ptr_t);
     core_list_t(wrapper_application_t) applications = core_list_new(wrapper_application_t);
     core_dict_t operation_set;
     core_dict_init(&operation_set, nullptr, nullptr);
     bool ok = n00bb_collect_program_roots(analysis, units, diagnostics, &roots);
-    for (size_t f = 0; f < roots.len; f++) matching_enqueue(analysis, &pending, roots.data[f], roots.data[f]->type);
+    for (size_t f = 0; f < roots.len; f++) matching_enqueue(&pending, roots.data[f]);
     bool discovered = false;
-    for (size_t f = 0; ok && f < pending.len; f++) {
-        ir_func_t *function = pending.data[f].function;
+    for (size_t f = 0; ok && f < pending.functions.len; f++) {
+        ir_func_t *function = pending.functions.data[f];
         if (!function->n_blocks) continue;
         core_translation_unit_t *unit = n00bb_unit_for_function(analysis, function);
         if (!unit) continue;
-        wrapper_match_types_t context = matching_types(analysis, pending.data[f]);
         core_list_t(n00bb_ir_block_ptr_t) blocks = core_list_new(n00bb_ir_block_ptr_t);
         core_dict_t visited;
         core_dict_init(&visited, nullptr, nullptr);
@@ -363,12 +325,12 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
             for (uint32_t i = 0; i < block->n_instrs; i++) {
                 ir_instr_t *instruction = block->instrs[i];
                 if (instruction->op == IR_OP_ALLOC_USING
-                    && th_is_closed(context.types, function->type)
+                    && th_is_closed(types, function->type)
                     && !ir_annot_bool(&instruction->annots, N00BB_WRAP_STORAGE_BOUND_KEY))
                     discovered = true;
                 ir_annot_t *constructed = ir_annot_get(&instruction->annots, N00BB_WRAP_CONSTRUCTED_TYPE_KEY);
                 if (constructed && constructed->kind == IR_ANNOT_TYPE) {
-                    th_type *type = matching_type(&context, constructed->t);
+                    th_type *type = constructed->t;
                     matching_application(analysis, type, unit, instruction->span, &applications);
                     if (!matching_finalizer(analysis, unit, function, type, &pending, &discovered)) {
                         ok = false;
@@ -378,15 +340,15 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
                 if (instruction->op == IR_OP_TRAIT_METHOD && instruction->n_operands == 4
                     && instruction->operands[1].kind == IR_OPD_NAME) {
                     ir_value_t *receiver = ir_operand_value(&instruction->operands[2]);
-                    th_type *type = receiver ? matching_type(&context, receiver->type) : nullptr;
-                    ir_func_t *operation = type && th_is_closed(context.types, type)
+                    th_type *type = receiver ? receiver->type : nullptr;
+                    ir_func_t *operation = type && th_is_closed(types, type)
                         ? n00bb_wrapper_operation(analysis, type, instruction->operands[1].name, SIZE_MAX) : nullptr;
                     if (operation && instruction->dest)
                         operation = n00bb_wrapper_instance(analysis, operation,
-                            matching_type(&context, instruction->dest->type));
+                            instruction->dest->type);
                     if (operation) {
                         matching_operation(analysis, operation, unit, instruction->span, &operations, &operation_set, &applications);
-                        matching_enqueue(analysis, &pending, operation, operation->type);
+                        matching_enqueue(&pending, operation);
                         discovered |= matching_needs_evidence(analysis, operation);
                     }
                 }
@@ -397,11 +359,10 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
                     if (!target) continue;
                     th_type *signature = instruction->op == IR_OP_CALL && o == 0
                         ? ir_instr_call_signature(instruction) : value->type;
-                    signature = matching_type(&context, signature);
                     target = n00bb_wrapper_instance(analysis, target, signature);
                     if (!target) { ok = false; continue; }
                     matching_operation(analysis, target, unit, instruction->span, &operations, &operation_set, &applications);
-                    matching_enqueue(analysis, &pending, target, signature);
+                    matching_enqueue(&pending, target);
                     discovered |= matching_needs_evidence(analysis, target);
                 }
             }
@@ -417,18 +378,18 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
         }
         core_dict_free(&visited);
         core_list_free(blocks);
-        core_free(context.arguments);
     }
     if (discovered) {
         core_dict_free(&operation_set);
         core_list_free(roots);
-        core_list_free(pending);
+        core_list_free(pending.functions);
+        core_dict_free(&pending.seen);
         core_list_free(operations);
         core_list_free(applications);
         return n00bb_weave_function_wrappers(analysis)
-            && n00bb_validate_wrapper_matches(analysis, units, diagnostics);
+            && n00bb_validate_wrapper_matches(analysis, units, diagnostics, complete);
     }
-    if (ok && analysis->wrappers_explain) ok = matching_explain(analysis, &applications, &operations);
+    if (ok && complete && analysis->wrappers_explain) ok = matching_explain(analysis, &applications, &operations);
     for (size_t a = 0; ok && a < applications.len; a++) {
         wrapper_application_t application = applications.data[a];
         parse_sym_entry_t *symbol = n00bb_nominal_symbol(analysis, application.type, nullptr);
@@ -441,7 +402,7 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
             ok = false;
             continue;
         }
-        for (size_t c = 0; wrapper && c < wrapper->clause_count; c++) {
+        for (size_t c = 0; complete && wrapper && c < wrapper->clause_count; c++) {
             if (!wrapper->clauses[c].required) continue;
             if (matching_has_clause(&operations, application.type, c)) continue;
             core_buffer_t message = {0};
@@ -457,7 +418,8 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
     }
     core_dict_free(&operation_set);
     core_list_free(roots);
-    core_list_free(pending);
+    core_list_free(pending.functions);
+    core_dict_free(&pending.seen);
     core_list_free(operations);
     core_list_free(applications);
     return ok;

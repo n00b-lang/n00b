@@ -513,7 +513,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     ok = ok && publish_declared_aggregate_layouts(analysis)
         && publish_interned_variant_layouts(analysis)
         && build_reachable_functions(analysis, &units, diagnostics)
-        && n00bb_validate_wrapper_matches(analysis, &units, diagnostics);
+        && n00bb_validate_wrapper_matches(analysis, &units, diagnostics, false);
 
     bool members_bound = ok && bind_field_member_uses(analysis);
     ok = ok && members_bound;
