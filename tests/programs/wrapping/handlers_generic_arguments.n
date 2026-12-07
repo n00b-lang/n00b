@@ -1,4 +1,6 @@
 object Item { value: uint }
+record Settings { value: int; label: string }
+func configured(self: Item, settings: Settings) -> int { require settings.label == "ok"; return settings.value }
 func echo(self: Item, value: 'T) -> 'T { return value }
 func choose(self: Item, value: 'T, other: 'T = value) -> 'T { return other }
 func fill(self: Item, out target: 'T, value: 'T) { target = value }
@@ -9,6 +11,7 @@ wrapper Count {
  wrap func choose { calls += 1; return next() }
  wrap func fill { calls += 1; return next() }
  wrap func take { calls += 1; return next() }
+ wrap func configured { calls += 1; return next() }
 }
 wrapper Outer { seen: uint; wrap required func where may_write(self) { seen += 1; return next() } }
 wrapper ByType {
@@ -39,7 +42,9 @@ x.fill(text, "filled")
 require text == "filled"
 require x.take(cast[uint] 11) == 11
 require x.take("owned") == "owned"
-require x.calls == 9
+require x.configured((value = 42, label = "ok")) == 42
+require x.configured(settings = (value = 43, label = "ok")) == 43
+require x.calls == 11
 let y = new[ByType[Item]]()
 require y.echo(cast[uint] 7) == 8
 require y.echo("value") == "value!"
