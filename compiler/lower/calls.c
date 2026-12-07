@@ -277,6 +277,15 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
     for (size_t i = 0; ok && i < keywords.len; i++) {
         parse_tree_t *expression = child_nt(grammar, keywords.data[i],
             CORE_STRING_STATIC("expression"));
+        core_string_t keyword = call_keyword_name(keywords.data[i]);
+        if (annotating->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)) {
+            bool included = false;
+            for (size_t k = 0; k < annotating->constructor_arguments->keywords.len; k++) {
+                const n00bb_call_argument_t *argument = &annotating->constructor_arguments->keywords.data[k];
+                if (argument->expression == expression) { keyword = argument->name; included = true; }
+            }
+            if (!included) continue;
+        }
         ir_value_t *value = expression
             ? ir_lower_node_value(context, expression) : nullptr;
         if (value && (ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
@@ -285,13 +294,22 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
             ok = value && ir_instr_move(value->def, dispatch->block, dispatch->index);
         }
         ok = ok && value && ir_instr_operand_named(dispatch,
-            call_keyword_name(keywords.data[i]), value);
+            keyword, value);
     }
     core_list_free(keywords);
     n00bb_lower_context_t *lower = context->user;
-    if (ok && call)
-        core_dict_put(&tu_state(lower->unit)->dispatch_calls, dispatch,
-                      n00bb_written_call_record(grammar, call, arguments));
+    if (ok && call) {
+        n00bb_written_call_t *written = n00bb_written_call_record(grammar, call, arguments);
+        if (written && lower->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)) {
+            written->keywords.len = 0;
+            for (size_t k = 0; k < lower->constructor_arguments->keywords.len; k++) {
+                n00bb_call_argument_t argument = lower->constructor_arguments->keywords.data[k];
+                argument.expression = nullptr;
+                core_list_push(written->keywords, argument);
+            }
+        }
+        core_dict_put(&tu_state(lower->unit)->dispatch_calls, dispatch, written);
+    }
     return ok;
 }
 

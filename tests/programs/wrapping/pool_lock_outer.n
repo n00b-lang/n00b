@@ -1,16 +1,13 @@
 import sys.pool
 import sys.locks
-object Events { calls: uint }
 wrapper Log {
-    config(events: Events)
-    wrap func where may_read(self) or may_write(self) { config.events.calls += 1; return next() }
+    calls: uint
+    wrap func where may_read(self) or may_write(self) { calls += 1; return next() }
 }
 let first_pool = new[sys.pool.Handle]()
 let second_pool = new[sys.pool.Handle]()
-let first_events = new[Events]()
-let second_events = new[Events]()
-let first = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]]() with wrappers((events = first_events), (), (pool = first_pool))
-let second = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]]() with wrappers((events = second_events), (), (pool = second_pool))
+let first = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = first_pool)
+let second = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = second_pool)
 var index: uint = 0
 while index < 100 {
     _ = first.put(index, "first")
@@ -21,5 +18,5 @@ let found = first.get(7)
 require found != nil and found == "first"
 let other = second.get(7)
 require other != nil and other == "second"
-require first_events.calls == 101 and second_events.calls == 2
+require first.calls == 101 and second.calls == 2
 require !first_pool.reset() and !second_pool.reset()

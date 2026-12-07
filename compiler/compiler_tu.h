@@ -642,6 +642,7 @@ const th_member *static_variant_arm(n00bb_tu_state_t *state, th_type *type,
                                     const n00bb_static_value_t *value);
 th_type *n00bb_record_shape(n00bb_tu_state_t *state, th_type *type);
 bool n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type);
+bool n00bb_constructor_argument(n00bb_tu_state_t *, th_type *, core_string_t);
 void remember_link_use_site(parse_grammar_t *grammar,
                             core_translation_unit_t *unit,
                             n00bb_tu_state_t *state, parse_tree_t *node);

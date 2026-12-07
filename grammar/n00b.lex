@@ -44,7 +44,7 @@
                    "rejects", "scope", "open", "has", "is", "default",
                    "wrapper", "wrap", "required", "requires", "field",
                    "config", "init", "before", "after", "inner",
-                   "finalize", "on", "wrappers")
+                   "finalize", "on")
 @lex-ident-profile("n00b-identifiers",
 		   normalize("nfc"),
 		   mixed_scripts("diagnose"),

@@ -2914,9 +2914,126 @@ n00bb_rewrite_condition(n00bb_rewrite_t *rewrite, ir_instr_t *in)
         || n00bb_rewrite_flags_condition(rewrite, in);
 }
 
+ir_value_t *
+n00bb_wrapper_field_operator(ir_lower_context_t *context, core_string_t method,
+                             ir_value_t *left, ir_value_t *right, th_type *type, void *opaque)
+{
+    n00bb_rewrite_t *outer = opaque;
+    n00bb_rewrite_t rewrite;
+    if (!n00bb_rewrite_open(&rewrite, tu_state(outer->unit)->link_analysis,
+        outer->grammar, outer->unit, context->function)) return nullptr;
+    rewrite.dispatch = outer->dispatch;
+    ir_instr_t *operation = ir_lower_emit_instruction(context, IR_OP_DISPATCH, context->function->span);
+    bool ready = operation && ir_lower_set_temp_dest(context, operation, CORE_STRING_STATIC("__wrap_updated_"), type)
+        && ir_instr_operand_name(operation, method) && ir_instr_operand_value(operation, left)
+        && ir_instr_operand_value(operation, right);
+    ir_instr_t *ret = ready ? ir_instr_add(context->block, IR_OP_RETURN) : nullptr;
+    bool ok = ret && ir_instr_operand_value(ret, operation->dest)
+        && n00bb_rewrite_dispatch(&rewrite, operation);
+    ir_value_t *result = ok ? ir_operand_value(&ret->operands[0]) : nullptr;
+    if (ret) { context->block = ret->block; ok = ir_instr_erase(ret) && ok; }
+    ok = ir_block_erase(rewrite.scratch) && ok;
+    core_list_free(rewrite.abandoned);
+    core_free(rewrite.lower);
+    return ok ? result : nullptr;
+}
+
+static ir_value_t *
+wrapped_field_base(n00bb_rewrite_t *rewrite, ir_value_t *value, core_string_t *name)
+{
+    ir_instr_t *field = value ? value->def : nullptr;
+    if (field && field->op == IR_OP_LOAD && field->n_operands == 1) {
+        value = ir_operand_value(&field->operands[0]);
+        field = value ? value->def : nullptr;
+    }
+    if (!field || (field->op != IR_OP_FIELD && field->op != IR_OP_EXTRACT)
+        || field->n_operands != 2 || field->operands[1].kind != IR_OPD_NAME
+        || field->span.implied) return nullptr;
+    ir_value_t *base = ir_operand_value(&field->operands[0]);
+    while (base && base->def && base->def->n_operands == 1
+        && (base->def->op == IR_OP_NOMINAL_CAST || base->def->op == IR_OP_ADDRESS_OF))
+        base = ir_operand_value(&base->def->operands[0]);
+    if (!base || !n00bb_wrap_declaration(n00bb_nominal_symbol(
+        tu_state(rewrite->unit)->link_analysis, base->type, nullptr))) return nullptr;
+    *name = field->operands[1].name;
+    return base;
+}
+
+static bool
+rewrite_wrapper_field(n00bb_rewrite_t *rewrite, ir_instr_t *in, bool *handled)
+{
+    *handled = false;
+    ir_func_t *function = rewrite->context.function;
+    bool compound = ir_annot_bool(&in->annots, N00BB_COMPOUND_KEY);
+    ir_value_t *read = compound && in->n_operands == 3 ? ir_operand_value(&in->operands[1]) : nullptr;
+    ir_value_t *place = in->op == IR_OP_STORE ? ir_operand_value(&in->operands[0]) : nullptr;
+    core_string_t name = {0};
+    ir_value_t *base = wrapped_field_base(rewrite, read ? read : place ? place : in->dest, &name);
+    if (!base) return true;
+    *handled = true;
+    if (in->op == IR_OP_FIELD) {
+        th_type *shape = th_fields_record(ir_module_types(function->owner), base->type);
+        if (shape && th_record_lookup(shape, name)) { *handled = false; return true; }
+        for (uint32_t b = 0; b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *user = function->blocks[b]->instrs[i];
+                for (uint32_t o = 0; o < user->n_operands; o++) {
+                    if (ir_operand_value(&user->operands[o]) != in->dest) continue;
+                    if (!o && (user->op == IR_OP_LOAD || user->op == IR_OP_STORE)) continue;
+                    n00bb_report(core_translation_unit_diagnostics(rewrite->unit), rewrite->unit,
+                        N00B_DIAG_WRAPPER_DECLARATION, n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+                        N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a reference to a wrapped field may outlive its protection"))));
+                    return false;
+                }
+            }
+        return true;
+    }
+    if (!compound && !place) {
+        for (uint32_t b = 0; b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *user = function->blocks[b]->instrs[i];
+                if (ir_annot_bool(&user->annots, N00BB_COMPOUND_KEY)
+                    && user->n_operands == 3 && ir_operand_value(&user->operands[1]) == in->dest) return true;
+            }
+    }
+    ir_value_t *value = compound ? ir_operand_value(&in->operands[2])
+        : place ? ir_operand_value(&in->operands[1]) : nullptr;
+    core_string_t assignment = place ? CORE_STRING_STATIC("=") : (core_string_t){0};
+    if (compound) {
+        const n00bb_binary_operator_t *operator = n00bb_binary_operator_method(in->operands[0].name);
+        if (!operator) return false;
+        assignment = operator->assign_spelling;
+    }
+    ir_instr_t *store = nullptr;
+    for (uint32_t b = 0; compound && b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *user = function->blocks[b]->instrs[i];
+            if (user->op == IR_OP_STORE && user->n_operands == 2
+                && ir_operand_value(&user->operands[1]) == in->dest) store = user;
+        }
+    if (compound && !store) return false;
+    th_type *member = read ? read->type : place ? th_ind_referent(th_resolve(place->type)) : in->dest->type;
+    ir_value_t *result = n00bb_wrapper_field_access(&rewrite->context, base, name, member, value, assignment, in->span, rewrite);
+    if (!result) return false;
+    if (store) {
+        core_list_push(rewrite->abandoned, ir_operand_value(&store->operands[0]));
+        if (!ir_instr_erase(store)) return false;
+        core_list_push(rewrite->abandoned, read);
+    }
+    if (place) {
+        core_list_push(rewrite->abandoned, place);
+        return n00bb_rewrite_splice(rewrite, in) && ir_instr_erase(in);
+    }
+    return n00bb_rewrite_replace(rewrite, in, result);
+}
+
 static bool
 n00bb_rewrite_instruction(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 {
+    bool wrapped_field = false;
+    if (!rewrite_wrapper_field(rewrite, in, &wrapped_field)) return false;
+    if (wrapped_field) return true;
+
     parse_sym_entry_t *intrinsic = n00bb_rewrite_intrinsic_symbol(rewrite, in);
     if (intrinsic)
         return n00bb_rewrite_intrinsic(rewrite, in, intrinsic);

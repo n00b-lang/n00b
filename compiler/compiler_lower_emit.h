@@ -167,3 +167,6 @@ ir_value_t *n00bb_emit_wrapper_argument_access(ir_lower_context_t *context,
     th_type *result_type, ir_span_t span);
 
 #endif
+
+ir_value_t *n00bb_wrapper_field_access(ir_lower_context_t *, ir_value_t *, core_string_t, th_type *, ir_value_t *, core_string_t, ir_span_t, void *);
+ir_value_t *n00bb_wrapper_field_operator(ir_lower_context_t *, core_string_t, ir_value_t *, ir_value_t *, th_type *, void *);

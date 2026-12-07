@@ -518,11 +518,6 @@ n00bb_lower_array_new(ir_lower_context_t *context, parse_visit_t *visit,
         : nullptr;
     if (n00bb_wrap_declaration(wrapper_symbol))
         return n00bb_lower_wrapper_new(context, visit, result_type, span);
-    if (child_nt(visit->grammar, visit->node, CORE_STRING_STATIC("wrapper-configuration"))) {
-        n00bb_wrap_error(lower->unit, visit->node, false,
-            CORE_STRING_STATIC("with wrappers requires a wrapped construction"));
-        return (ir_lower_result_t){.status = IR_LOWER_FAILED};
-    }
     if (th_kind_of(resolved_type) != TH_SEQUENCE)
         return n00bb_lower_constructor_new(context, visit, result_type, span);
 

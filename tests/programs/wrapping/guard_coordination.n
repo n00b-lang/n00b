@@ -58,8 +58,8 @@ wrapper Replace {
 wrapper Forward { wrap func get { return next() } }
 let a = new[Probe](1)
 let b = new[Probe](2)
-let left = new[Watch[Item]]() with wrappers((probe = a))
-let right = new[Watch[Item]]() with wrappers((probe = b))
+let left = new[Watch[Item]](outer.probe = a)
+let right = new[Watch[Item]](outer.probe = b)
 left.put(7)
 require a.acquired == 1 and a.released == 1 and a.held == 0
 require left.noop() == 1
@@ -74,17 +74,17 @@ require a.acquired == 4 and a.released == 4 and a.held == 0
 var caught = false
 try { left.broken(true)! } fail(error) { require error == "body"; caught = true }
 require caught and a.acquired == 5 and a.released == 5 and a.held == 0
-let replacement = new[Replace[Item]]() with wrappers((probe = a))
+let replacement = new[Replace[Item]](outer.probe = a)
 require replacement.replaced() == 99
 require a.acquired == 6 and a.released == 6 and a.held == 0
-let nested = new[Watch[Watch[Item]]]() with wrappers((probe = b), (probe = a))
+let nested = new[Watch[Watch[Item]]](outer.probe = b, inner.probe = a)
 require nested.get() == 0
 require a.acquired == 7 and a.released == 7
 require b.acquired == 3 and b.released == 3
-let forwarded = new[Forward[Watch[Item]]]() with wrappers((), (probe = a))
+let forwarded = new[Forward[Watch[Item]]](inner.probe = a)
 require forwarded.get() == 0
 require a.acquired == 8 and a.released == 8
-let other_nested = new[Watch[Watch[Item]]]() with wrappers((probe = a), (probe = b))
+let other_nested = new[Watch[Watch[Item]]](outer.probe = a, inner.probe = b)
 transfer(nested, other_nested)
 transfer(other_nested, nested)
 transfer(left, nested)

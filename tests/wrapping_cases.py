@@ -69,4 +69,4 @@ for start, batch in enumerate(batches):
         if not all(message in lines for message in cases[name]):
             sys.stderr.write(output)
             raise SystemExit("missing rejection: " + name)
-print(f"wrappers: 21 runtime examples, 9 runtime guards in 2 builds, {len(cases)} rejection cases")
+print(f"wrappers: 22 runtime examples, 9 runtime guards in 2 builds, {len(cases)} rejection cases")

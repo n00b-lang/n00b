@@ -561,6 +561,7 @@ struct n00bb_lower_context {
     uint64_t next_block_id;
     uint64_t next_control_order;
     bool solved;
+    const n00bb_written_call_t *constructor_arguments;
 };
 
 void

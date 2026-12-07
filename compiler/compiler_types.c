@@ -1472,6 +1472,8 @@ static th_type *field_signature(void *context, th_type *receiver,
 {
     n00bb_dispatch_index_t *index = context;
     th_ctx                 *types = ir_ctx_types(index->analysis->ir_context);
+    if (th_kind_of(th_resolve(receiver)) == TH_INDIRECTION) receiver = th_ind_referent(th_resolve(receiver));
+    receiver = n00bb_shape_object(types, receiver);
     bool                    variant = false;
     parse_sym_entry_t      *arm     = n00bb_case_member(index, receiver, name,
                                                         &variant);
@@ -1480,6 +1482,16 @@ static th_type *field_signature(void *context, th_type *receiver,
         return n00bb_variant_arm_payload_type(types, receiver, arm);
     }
 
+    if (n00bb_wrap_declaration(n00bb_nominal_symbol(index->analysis, receiver, nullptr))) {
+        const th_arg *inner = th_named_arg(th_resolve(receiver), 0);
+        core_translation_unit_t *owner = nullptr;
+        if (inner) (void)n00bb_nominal_symbol(index->analysis, inner->type, &owner);
+        th_type *shape = inner ? th_fields_record(types, inner->type) : nullptr;
+        if (!shape && owner) shape = n00bb_record_shape(tu_state(owner), inner->type);
+        th_type *field = shape ? th_record_lookup(shape, name) : nullptr;
+        if (field) return field;
+        if (inner) return field_signature(context, inner->type, name);
+    }
     return n00bb_flagset_flag(index, receiver, name) ? receiver : nullptr;
 }
 
@@ -5471,12 +5483,6 @@ bool n00bb_check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
             N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("wrapper argument storage is accessible only through typed indexing"))));
         return false;
     }
-    if (n00bb_wrap_type_has_resources(analysis, receiver)) {
-        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
-            n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
-            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("direct field access through a resource-enforcing wrapper requires a protected operation; use a snapshot instead"))));
-        return false;
-    }
     core_translation_unit_t *owner = nullptr;
     parse_scope_t           *scope = record_scope_for_type(analysis, receiver,
                                                            &owner);
@@ -5484,6 +5490,13 @@ bool n00bb_check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
         ? parse_symtab_lookup_in(scope, in->operands[1].name)
         : nullptr;
 
+    while (!field && n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr))) {
+        const th_arg *inner = th_named_arg(th_resolve(receiver), 0);
+        if (!inner) break;
+        receiver = inner->type;
+        scope = record_scope_for_type(analysis, receiver, &owner);
+        field = scope ? parse_symtab_lookup_in(scope, in->operands[1].name) : nullptr;
+    }
     if (field && owner == unit && field->is_field
         && member_is_private(field, field->owner_type)
         && n00bb_wrap_declaration(field->owner_type)) {

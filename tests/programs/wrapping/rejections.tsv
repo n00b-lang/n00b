@@ -28,6 +28,7 @@ hook_early_state	a wrapper field may be read before initialization
 constructor_alias	wrapper construction may retain an unwrapped alias
 config_missing	missing required wrapper configuration argument
 config_type	but this argument is `string`
+config_type	is ambiguous; qualify it
 constraint_missing	does not implement required trait
 constraint_exclusion	excluded by the wrapper constraints
 constraint_method	does not satisfy required method
@@ -60,10 +61,10 @@ internal_opaque	opaque callback coverage cannot be proved
 internal_stored_alias	callable provenance is mixed or unknown
 guard_optional_recipe	an automatic resource request cannot depend on an optional
 guard_impure	an automatic resource request must be non-failing
-lock_field_write	direct field access through a resource-enforcing wrapper
 lock_interior_ref	a wrapped operation may expose an unwrapped alias
 effect_origin_checks	is not a declared or intrinsic source of effect `output`
 effect_origin_checks	is a declared or intrinsic source of effect `output`
-config_on_plain	with wrappers requires a wrapped construction
+config_on_plain	takes no arguments
 literal_attach	wrapped values must be freshly constructed with new
 projection_escape	wrapper inner storage is accessible only to the compiler
+lock_field_address	a reference to a wrapped field may outlive its protection

@@ -12,4 +12,4 @@ wrapper Invalid {
     }
 }
 let cache = new[Cache[Item]]()
-let value = new[Invalid[Item]]() with wrappers((cache = cache))
+let value = new[Invalid[Item]](outer.cache = cache)

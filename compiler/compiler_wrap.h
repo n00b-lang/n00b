@@ -124,6 +124,8 @@ core_string_t *n00bb_trait_name_parts(parse_tree_t *node, size_t *count);
 
 #define N00BB_WRAP_DEFAULT_FACTORY_KEY CORE_STRING_STATIC("n00bb.wrapper-default-factory")
 
+#define N00BB_WRAP_FIELD_OPERATION_KEY CORE_STRING_STATIC("n00bb.wrapper-field-operation")
+
 #define N00BB_WRAP_OPERATION_TYPE_KEY CORE_STRING_STATIC("n00bb.wrapper-operation-type")
 #define N00BB_WRAP_OPERATION_TARGET_KEY CORE_STRING_STATIC("n00bb.wrapper-operation-target")
 #define N00BB_WRAP_BOUND_TARGET_KEY CORE_STRING_STATIC("n00bb.wrapper-bound-target")

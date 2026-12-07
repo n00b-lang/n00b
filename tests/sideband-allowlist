@@ -827,3 +827,5 @@ macro	N00BB_WRAP_SLOT_ACCESS_KEY	argument-view operation identifies its typed sl
 macro	N00BB_WRAP_SPECIALIZE_KEY	wrapper function retains typed specialize metadata through cloning and frozen interfaces
 macro	N00BB_WRAP_STORAGE_BINDING_KEY	wrapper function retains typed storage binding metadata through cloning and frozen interfaces
 macro	N00BB_WRAP_VIEW_SLOT_KEY	lowered binding identifies its protected argument-view slot
+key	n00bb.wrapper-field-operation	field operations preserve ordinary field-value copy and alias semantics through wrapper dispatch
+macro	N00BB_WRAP_FIELD_OPERATION_KEY	field operations retain ordinary value-copy semantics across cloned and cached handler chains

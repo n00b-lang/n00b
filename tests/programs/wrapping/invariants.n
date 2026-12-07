@@ -29,6 +29,6 @@ wrapper Protection_Window {
     }
 }
 let probe = new[Protection_Probe]()
-let protected = new[sys.locks.Lock[Protection_Window[sys.invariants.Invariant[Protected_Pair]]]](probe) with wrappers((), (probe = probe), ())
+let protected = new[sys.locks.Lock[Protection_Window[sys.invariants.Invariant[Protected_Pair]]]](probe, inner.probe = probe)
 protected.change()
 require protected.value() == 1 and !probe.active
