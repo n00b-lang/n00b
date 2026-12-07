@@ -70,6 +70,14 @@ n00bb_storage_binding(ir_value_t *policy)
     return type && th_kind_of(type) == TH_RECORD && th_record_lookup(type, CORE_STRING_STATIC("wrapper")) ? type : nullptr;
 }
 
+const n00bb_wrap_declaration_t *
+n00bb_storage_wrapper(n00bb_link_analysis_t *analysis, th_type *binding)
+{
+    th_type *witness = binding ? th_record_lookup(th_resolve(binding), CORE_STRING_STATIC("wrapper")) : nullptr;
+    return witness ? n00bb_wrap_declaration(n00bb_nominal_symbol(
+        analysis, th_ind_referent(th_option_item(witness)), nullptr)) : nullptr;
+}
+
 static bool
 storage_bind_value(ir_lower_context_t *context, ir_value_t *value, th_type *binding)
 {
@@ -190,7 +198,7 @@ n00bb_wrapper_body(n00bb_link_analysis_t *analysis, core_translation_unit_t *uni
 static ir_func_t *
 storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
                   th_type *context_type, th_type *binding, th_type *public_signature,
-                  ir_func_t *target, n00bb_storage_target_t kind,
+                  ir_func_t *target, n00bb_storage_target_t kind, bool wrapped_constructor,
                   ir_span_t span)
 {
     core_translation_unit_t *unit = unit_for_ir_module(analysis, module);
@@ -199,23 +207,48 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
     th_type *witness = th_record_lookup(th_resolve(binding), CORE_STRING_STATIC("wrapper"));
     th_type *wrapped = witness ? th_ind_referent(th_option_item(witness)) : nullptr;
     if (!unit || !wrapped || !target) return nullptr;
+    th_type *base = wrapped;
+    while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr)))
+        base = th_named_arg(th_resolve(base), 0)->type;
+    bool constructing = wrapped_constructor && kind == N00BB_STORAGE_INITIALIZE
+        && th_same_type(th_func_param(th_resolve(public_signature), 0)->type, base);
+    bool site = false;
+    for (th_type *node = binding; node && th_kind_of(th_resolve(node)) == TH_RECORD;
+            node = th_record_lookup(th_resolve(node), CORE_STRING_STATIC("outer"))) {
+        const n00bb_wrap_declaration_t *policy = n00bb_storage_wrapper(analysis, node);
+        for (size_t c = 0; policy && c < policy->clause_count; c++)
+            site |= policy->clauses[c].storage == kind && (n00bb_wrap_mentions(policy->clauses[c].body, CORE_STRING_STATIC("site"))
+                || n00bb_wrap_mentions(policy->clauses[c].guard, CORE_STRING_STATIC("site")));
+    }
+    uint64_t identity[] = {core_string_hash(ir_module_name(target->owner)), core_string_hash(target->name),
+        th_hash(types, target->type), th_hash(types, binding), th_hash(types, public_signature),
+        th_hash(types, context_type), constructing, site ? core_string_hash(ir_file_path(module, span.file)) : 0,
+        site ? span.start_byte : 0, site ? span.end_byte : 0};
+    uint64_t key = core_xxh3_64bits_raw(identity, sizeof(identity));
     size_t count = th_func_nparams(public_signature);
     core_list_t(th_param) parameters = core_list_new(th_param);
     for (size_t p = 0; p < count; p++) core_list_push(parameters, *th_func_param(public_signature, p));
     core_list_push(parameters, ((th_param){.mode = TH_IN, .type = context_type}));
     th_type *operation_signature = th_func_with_error(types, th_func_ret(public_signature),
         th_func_error(public_signature), parameters.data, parameters.len, nullptr, nullptr, 0);
-    core_list_free(parameters);
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "$storage_operation_%zu", ir_func_count(module));
-    ir_func_t *continuation = storage_function(analysis, module, core_buffer_string(&name), operation_signature, wrapped, span);
+    if (kind == N00BB_STORAGE_INITIALIZE) core_buffer_printf(&name, "$storage_operation_%016llx", (unsigned long long)key);
+    else core_buffer_printf(&name, "$storage_operation_%zu", ir_func_count(module));
+    ir_func_t *continuation = ir_func_find(module, core_buffer_string(&name));
+    bool prepared = continuation != nullptr;
+    if (!continuation) continuation = storage_function(analysis, module, core_buffer_string(&name), operation_signature, wrapped, span);
     core_buffer_release(&name);
     n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
-    ir_lower_context_t body = n00bb_wrapper_body(analysis, unit, continuation, lower);
-    bool target_context = ir_annot_get(&target->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY) != nullptr;
-    ir_value_t *result = storage_call(&body, target, target_context ? target->type : public_signature,
-        continuation->params, count + (target_context ? 1 : 0), span);
-    bool ok = storage_finish(analysis, continuation, &body, result);
+    ir_lower_context_t body = {0};
+    ir_value_t *result = nullptr;
+    bool ok = continuation && th_same_type(continuation->type, operation_signature);
+    if (ok && !prepared) {
+        body = n00bb_wrapper_body(analysis, unit, continuation, lower);
+        bool target_context = ir_annot_get(&target->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY) != nullptr;
+        result = storage_call(&body, target, target_context ? target->type : public_signature,
+            continuation->params, count + (target_context ? 1 : 0), span);
+        ok = storage_finish(analysis, continuation, &body, result);
+    }
     th_type *node = binding;
     for (size_t layer = 0; ok && th_kind_of(th_resolve(node)) == TH_RECORD; layer++) {
         th_type *owner_ref = th_record_lookup(th_resolve(node), CORE_STRING_STATIC("wrapper"));
@@ -225,13 +258,32 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
         if (!wrapper) { ok = false; break; }
         bool participates = false;
         for (size_t c = 0; c < wrapper->clause_count; c++)
-            participates |= wrapper->clauses[c].storage == kind;
+            participates |= wrapper->clauses[c].storage == kind
+                && (constructing || !n00bb_wrap_constructor(&wrapper->clauses[c]));
         if (!participates) {
             node = th_record_lookup(th_resolve(node), CORE_STRING_STATIC("outer"));
             continue;
         }
-        core_buffer_printf(&name, "$storage_layer_%zu", ir_func_count(module));
-        ir_func_t *operation = storage_function(analysis, module, core_buffer_string(&name), operation_signature, owner, span);
+        th_type *forward_signature = public_signature;
+        if (constructing) {
+            parameters.data[0] = *th_func_param(th_resolve(continuation->type), 0);
+            forward_signature = th_func_with_error(types, th_func_ret(public_signature), th_func_error(public_signature),
+                parameters.data, count, nullptr, nullptr, 0);
+            parameters.data[0].type = owner;
+            operation_signature = th_func_with_error(types, th_func_ret(public_signature), th_func_error(public_signature),
+                parameters.data, parameters.len, nullptr, nullptr, 0);
+        }
+        if (kind == N00BB_STORAGE_INITIALIZE) core_buffer_printf(&name, "$storage_layer_%016llx_%zu", (unsigned long long)key, layer);
+        else core_buffer_printf(&name, "$storage_layer_%zu", ir_func_count(module));
+        ir_func_t *operation = ir_func_find(module, core_buffer_string(&name));
+        if (operation) {
+            core_buffer_release(&name);
+            ok = th_same_type(operation->type, operation_signature);
+            if (ir_annot_get(&operation->annots, N00BB_WRAP_SELECTED_CLAUSE_KEY)) continuation = operation;
+            node = th_record_lookup(th_resolve(node), CORE_STRING_STATIC("outer"));
+            continue;
+        }
+        operation = storage_function(analysis, module, core_buffer_string(&name), operation_signature, owner, span);
         core_buffer_release(&name);
         ok = operation
             && ir_annot_set(analysis->ir_context, &operation->annots,
@@ -245,13 +297,18 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
             && ir_annot_set(analysis->ir_context, &operation->annots,
                 (ir_annot_t){.key = N00BB_WRAP_CALL_TARGET_KEY, .kind = IR_ANNOT_VALUE, .v = ir_func_address(target->owner, target)})
             && ir_annot_set(analysis->ir_context, &operation->annots,
-                (ir_annot_t){.key = N00BB_WRAP_CALL_SIGNATURE_KEY, .kind = IR_ANNOT_TYPE, .t = public_signature})
+                (ir_annot_t){.key = N00BB_WRAP_CALL_SIGNATURE_KEY, .kind = IR_ANNOT_TYPE, .t = forward_signature})
             && ir_annot_set(analysis->ir_context, &operation->annots,
                 (ir_annot_t){.key = N00BB_WRAP_PARTICIPANT_KEY, .kind = IR_ANNOT_INT, .i = {.mag = count}})
             && ir_annot_set(analysis->ir_context, &operation->annots,
                 (ir_annot_t){.key = N00BB_WRAP_BOUND_TARGET_KEY, .kind = IR_ANNOT_VALUE, .v = ir_func_address(continuation->owner, continuation)});
         body = n00bb_wrapper_body(analysis, unit, operation, lower);
-        result = storage_call(&body, continuation, continuation->type, operation->params, count + 1, span);
+        ir_value_t **arguments = core_alloc_array(ir_value_t *, count + 1);
+        for (size_t p = 0; p <= count; p++) arguments[p] = operation->params[p];
+        if (constructing)
+            arguments[0] = n00bb_wrapper_receiver(&body, arguments[0], th_func_param(th_resolve(continuation->type), 0)->type, span);
+        result = storage_call(&body, continuation, continuation->type, arguments, count + 1, span);
+        core_free(arguments);
         ok = ok && storage_finish(analysis, operation, &body, result);
         bool needs_summary = false;
         for (size_t c = 0; c < wrapper->clause_count; c++)
@@ -265,7 +322,7 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
             const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
             if (clause->storage != kind) continue;
             bool matches = false;
-            ok = n00bb_call_clause_matches(analysis, wrapper, clause, operation, public_signature,
+            ok = n00bb_call_clause_matches(analysis, wrapper, clause, operation, forward_signature,
                 th_named_arg(th_resolve(owner), 0)->type, summaries, nullptr, &matches);
             if (!ok || !matches) continue;
             if (selected) {
@@ -276,6 +333,12 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
             selected = clause;
         }
         ir_summaries_free(summaries);
+        for (size_t c = 0; ok && constructing && !selected && c < wrapper->clause_count; c++)
+            if (n00bb_wrap_constructor(&wrapper->clauses[c])) {
+                core_translation_unit_t *definition = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
+                ok = n00bb_wrap_error(definition, wrapper->clauses[c].node, false,
+                    CORE_STRING_STATIC("wrapper constructor does not match the selected inner constructor"));
+            }
         if (ok && selected) {
             ok = n00bb_emit_call_interceptor(analysis, operation, wrapper, selected, continuation);
             if (ok) continuation = operation;
@@ -289,6 +352,7 @@ storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
         node = th_record_lookup(th_resolve(node), CORE_STRING_STATIC("outer"));
     }
     core_free(lower);
+    core_list_free(parameters);
     return ok ? continuation : nullptr;
 }
 
@@ -297,13 +361,20 @@ storage_has_target(n00bb_link_analysis_t *analysis, th_type *context, n00bb_stor
 {
     for (; context && th_kind_of(th_resolve(context)) == TH_RECORD;
             context = th_record_lookup(th_resolve(context), CORE_STRING_STATIC("outer"))) {
-        th_type *witness = th_record_lookup(th_resolve(context), CORE_STRING_STATIC("wrapper"));
-        th_type *wrapped = witness ? th_ind_referent(th_option_item(witness)) : nullptr;
-        const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, wrapped, nullptr));
+        const n00bb_wrap_declaration_t *wrapper = n00bb_storage_wrapper(analysis, context);
         for (size_t c = 0; wrapper && c < wrapper->clause_count; c++)
             if (wrapper->clauses[c].storage == kind) return true;
     }
     return false;
+}
+
+bool
+n00bb_storage_allocation_handlers(n00bb_link_analysis_t *analysis, ir_value_t *policy)
+{
+    th_type *binding = n00bb_storage_binding(policy);
+    return storage_has_target(analysis, binding, N00BB_STORAGE_ALLOCATE)
+        || storage_has_target(analysis, binding, N00BB_STORAGE_RELEASE)
+        || storage_has_target(analysis, binding, N00BB_STORAGE_FINALIZE);
 }
 
 static ir_value_t *
@@ -352,7 +423,7 @@ storage_finalizer_bridge(n00bb_link_analysis_t *analysis, ir_module_t *module,
     th_param receiver = {.mode = TH_CONSUME, .type = payload_ref};
     th_type *signature = storage_signature(types, th_nil(types), &receiver, 1);
     ir_func_t *operation = target ? storage_operation(analysis, module, policy, binding, signature,
-        target, N00BB_STORAGE_FINALIZE, span) : nullptr;
+        target, N00BB_STORAGE_FINALIZE, false, span) : nullptr;
     ir_instr_t *object = ir_lower_emit_instruction(&body, IR_OP_NOMINAL_CAST, span);
     ir_local_t *local = ir_local_add(bridge, CORE_STRING_STATIC("__wrap_finalized_object"), payload);
     ok = context && operation && object && local
@@ -389,7 +460,7 @@ storage_capture_release(n00bb_link_analysis_t *analysis, ir_lower_context_t *ins
     th_param release_parameter = {.mode = TH_CONSUME, .type = allocation};
     th_type *release_signature = storage_signature(types, nil, &release_parameter, 1);
     ir_func_t *release = storage_operation(analysis, module, policy->type, binding, release_signature,
-        n00bb_storage_runtime(analysis, CORE_STRING_STATIC("release")), N00BB_STORAGE_RELEASE, span);
+        n00bb_storage_runtime(analysis, CORE_STRING_STATIC("release")), N00BB_STORAGE_RELEASE, false, span);
     if (!release) return nullptr;
     th_type *witness = th_record_lookup(th_resolve(binding), CORE_STRING_STATIC("wrapper"));
     th_type *wrapped = witness ? th_ind_referent(th_option_item(witness)) : nullptr;
@@ -468,8 +539,22 @@ storage_lifecycle(n00bb_link_analysis_t *analysis, ir_instr_t *call, ir_value_t 
     ir_span_t span = call->span;
     span.file = ir_file_add(module, ir_file_path(call->block->owner->owner, span.file));
     ir_func_t *operation = storage_operation(analysis, module,
-        policy->type, n00bb_storage_binding(policy), signature, target, kind, span);
+        policy->type, n00bb_storage_binding(policy), signature, target, kind,
+        ir_annot_get(&call->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY) != nullptr, span);
     if (!operation) return false;
+    if (kind == N00BB_STORAGE_INITIALIZE) {
+        th_type *receiver_type = th_func_param(th_resolve(operation->type), 0)->type;
+        if (th_mode_by_reference(th_func_param(th_resolve(operation->type), 0)->mode))
+            receiver_type = th_ind(ir_module_types(module), 0, receiver_type);
+        ir_value_t *receiver = ir_operand_value(&call->operands[1]);
+        if (!th_same_type(receiver->type, receiver_type)) {
+            ir_lower_context_t insertion = {.module = call->block->owner->owner, .function = call->block->owner, .block = call->block};
+            ir_instr_t *cast = ir_instr_insert(call->block, IR_OP_NOMINAL_CAST, call->index);
+            if (!cast || !ir_lower_set_temp_dest(&insertion, cast, CORE_STRING_STATIC("__wrap_constructing_"), receiver_type)
+                || !ir_instr_operand_value(cast, receiver)) return false;
+            call->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE, .value = cast->dest};
+        }
+    }
     call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
         .value = ir_func_address(operation->owner, operation)};
     bool ok = (context || ir_instr_operand_value(call, policy))
@@ -531,7 +616,7 @@ storage_bind(n00bb_link_analysis_t *analysis, ir_instr_t *allocation)
     th_param request_parameter = {.mode = TH_IN, .type = request_type};
     th_type *public_signature = storage_signature(types, block_type, &request_parameter, 1);
     ir_func_t *continuation = storage_operation(analysis, module, context_type, binding, public_signature,
-        n00bb_storage_runtime(analysis, CORE_STRING_STATIC("allocate")), N00BB_STORAGE_ALLOCATE, span);
+        n00bb_storage_runtime(analysis, CORE_STRING_STATIC("allocate")), N00BB_STORAGE_ALLOCATE, false, span);
     ir_func_t *commit = n00bb_storage_runtime(analysis, CORE_STRING_STATIC("compiler_commit"));
     if (!continuation || !commit) return false;
     n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
@@ -638,12 +723,39 @@ n00bb_storage_initialize_call(n00bb_link_analysis_t *analysis, ir_instr_t *call,
     return storage_lifecycle(analysis, call, policy, N00BB_STORAGE_INITIALIZE, signature);
 }
 
+bool
+n00bb_storage_initialize_zeroed(n00bb_link_analysis_t *analysis, ir_lower_context_t *context,
+                                ir_value_t *object, ir_value_t *policy, bool wrapped, ir_span_t span)
+{
+    if (!policy || !storage_has_target(analysis, n00bb_storage_binding(policy), N00BB_STORAGE_INITIALIZE)) return true;
+    th_ctx *types = ir_module_types(context->module);
+    th_param parameter = {.type = object->type, .mode = TH_IN};
+    th_type *signature = storage_signature(types, th_nil(types), &parameter, 1);
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$storage_zero_init_%016llx", (unsigned long long)th_hash(types, object->type));
+    ir_func_t *target = ir_func_find(context->module, core_buffer_string(&name));
+    if (!target) {
+        target = ir_func_add(context->module, core_buffer_string(&name), signature, IR_LINK_INTERNAL);
+        ir_block_t *entry = target ? ir_block_add(target, CORE_STRING_STATIC("entry")) : nullptr;
+        ir_instr_t *ret = entry ? ir_instr_add(entry, IR_OP_RETURN) : nullptr;
+        if (!ret || !ir_param_add(target, CORE_STRING_STATIC("self"), object->type)
+            || !ir_annot_set(analysis->ir_context, &target->annots,
+                (ir_annot_t){.key = N00BB_ZEROED_NEW_KEY, .kind = IR_ANNOT_TYPE, .t = object->type})) target = nullptr;
+    }
+    core_buffer_release(&name);
+    ir_value_t *result = target ? storage_call(context, target, signature, &object, 1, span) : nullptr;
+    return result && (!wrapped || ir_annot_set_bool(analysis->ir_context, &result->def->annots,
+        N00BB_WRAPPED_CONSTRUCTOR_KEY, true)) && ir_annot_set(analysis->ir_context, &result->def->annots,
+        (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE, .v = policy});
+}
+
 static bool
 storage_constructor(n00bb_link_analysis_t *analysis, ir_instr_t *call)
 {
     ir_func_t *target = call->op == IR_OP_CALL ? n00bb_direct_call_target(call) : nullptr;
     if (!target || call->n_operands < 2
-        || !core_string_eq(n00bb_function_root(target->name), CORE_STRING_STATIC("__init"))
+        || (!core_string_eq(n00bb_function_root(target->name), CORE_STRING_STATIC("__init"))
+            && !ir_annot_get(&target->annots, N00BB_ZEROED_NEW_KEY))
         || ir_annot_get(&target->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY)) return true;
     ir_annot_t *context = ir_annot_get(&call->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY);
     ir_value_t *policy = context && context->kind == IR_ANNOT_VALUE ? context->v

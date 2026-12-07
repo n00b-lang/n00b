@@ -1,32 +1,33 @@
-invalid_declarations	each configuration or lifecycle hook only once
-invalid_declarations	a wrapper field cannot shadow self, next, or config
+invalid_declarations	a wrapper may declare only one constructor
+invalid_declarations	a wrapper may declare only one finalizer
+invalid_declarations	a wrapper field cannot shadow self or next
 invalid_declarations	a wrapper field needs an explicit type
 invalid_declarations	only the implicit 'Inner type parameter
 invalid_declarations	scope is valid only on wrap call
 invalid_declarations	on is valid only on wrap func
 invalid_declarations	a wrap clause needs a target or a where predicate
-invalid_declarations	a descriptor cannot shadow self, next, or config
+invalid_declarations	a descriptor cannot shadow self or next
 invalid_declarations	a target binding shadows wrapper state or a reserved handler binding
 invalid_declarations	a target binding cannot declare a default argument
 invalid_declarations	wrapper scope must be body, implementation, or execution
-invalid_declarations	wrapper configuration parameters need explicit types
-invalid_declarations	wrapper configuration parameter names must be distinct
-invalid_declarations	retained wrapper configuration requires in or consume parameters
+invalid_declarations	wrapper constructor inputs need explicit types
+invalid_declarations	wrapper constructor input names must be distinct
+invalid_declarations	wrapper constructor inputs require in or consume parameters
 invalid_declarations	a wrapper field conflicts with compiler-owned inner storage
 invalid_declarations	wrapper target binding names must be distinct
 invalid_declarations	a descriptor cannot shadow a wrapper field
-invalid_declarations	wrapper configuration does not accept variadic parameters
+invalid_declarations	use wrap func __init(...) for wrapper construction
 invalid_declarations	cannot find trait
 arity	takes 1 type argument
 value_base	wrapper bases must be object types
 field_conflict	exposed wrapper field
 required_missing	no accessible required field `tag`
 required_type	required wrapper field `tag` has an incompatible type
-nonzero_state	a nonzero wrapper field needs an initialization hook
+nonzero_state	a nonzero wrapper field needs a constructor
 hook_partial_state	is not assigned on every path to this return
 hook_early_state	a wrapper field may be read before initialization
 constructor_alias	wrapper construction may retain an unwrapped alias
-config_missing	missing required wrapper configuration argument
+config_missing	missing required wrapper constructor argument
 config_type	but this argument is `string`
 config_type	is ambiguous; qualify it
 constraint_missing	does not implement required trait

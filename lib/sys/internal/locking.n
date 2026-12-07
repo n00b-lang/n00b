@@ -2,11 +2,13 @@ import internal.locks
 import internal.guards
 
 wrapper Lock {
-    private gate: internal.locks.Rw_Lock
-    init before inner {
+    wrap func __init(self, ..., ** ...) {
         gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
         internal.locks.rw_lock_init(ref gate)
+        next()
     }
+    private gate: internal.locks.Rw_Lock
+
     wrap func where may_write(self) with internal.locks.write_lock(ref gate) {
         return next()
     }

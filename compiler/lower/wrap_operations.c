@@ -13,6 +13,21 @@ n00bb_wrapper_clone_annotation(core_string_t key)
         || core_string_eq(key, N00BB_WRAP_RESOURCE_KEY);
 }
 
+ir_value_t *
+n00bb_wrapper_receiver(ir_lower_context_t *context, ir_value_t *value, th_type *target, ir_span_t span)
+{
+    span.implied = true;
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    while (value && !th_same_type(value->type, target)) {
+        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, value->type, nullptr))) return nullptr;
+        th_type *inner = th_named_arg(th_resolve(value->type), 0)->type;
+        ir_value_t *place = n00bb_field_storage(context, value, CORE_STRING_STATIC("__wrap_inner"), inner, span);
+        value = place ? n00bb_emit_indirect_read(context, place, inner, span) : nullptr;
+    }
+    return value;
+}
+
 ir_func_t *
 n00bb_wrapper_clone(ir_func_t *source, ir_module_t *module,
                      core_string_t name, th_type *binding)

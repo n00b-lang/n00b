@@ -47,3 +47,50 @@ require original == "hello"
 
 let layered = new[Prefix[Prefix[Item]]]()
 require layered.put("key", "value") == "key:prefix:prefix:value!:after:after"
+
+object RedirectedItem { value: uint }
+func __init(self: RedirectedItem, value: uint) { self.value = value }
+func redirected_get(self: RedirectedItem) -> uint { return self.value }
+wrapper ReceiverCounter { calls: uint; wrap func redirected_get { calls += 1; next() } }
+let receiver_replacement = new[ReceiverCounter[RedirectedItem]](8)
+wrapper RedirectReceiver {
+    wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next() }
+}
+let receiver_original = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](7)
+require receiver_original.redirected_get() == 8
+require receiver_original.value == 7
+require receiver_original.calls == 0 and receiver_replacement.calls == 1
+
+var boundary_events: uint = 0
+object BoundaryItem { boundary_value: uint }
+func __init(self: BoundaryItem, boundary_value: uint) { self.boundary_value = boundary_value }
+func boundary_event(boundary_value: uint) -> uint { boundary_events += boundary_value; return boundary_value }
+func boundary_get(self: BoundaryItem) -> uint { return self.boundary_value }
+func boundary_helper(self: BoundaryItem) -> uint { return self.boundary_get() }
+wrapper BoundaryInner {
+    stamp: uint
+    inner_calls: uint
+    wrap func boundary_get { inner_calls += 1; _ = boundary_event(1); next() }
+}
+wrapper BoundaryMiddle {}
+object BoundaryLocal { boundary_value: uint }
+let boundary_other = new[BoundaryInner[BoundaryItem]](7)
+wrapper BoundaryOuter {
+    outer_calls: uint
+    wrap func boundary_get(receiver, ..., ** ...) {
+        self.stamp += 1
+        require receiver.stamp == 1
+        if true { let self = new[BoundaryLocal](); self.boundary_value = 3; require self.boundary_value == 3 }
+        outer_calls += 1
+        require self.boundary_get() == 7 and boundary_helper(self) == 7
+        require boundary_other.boundary_get() == 7
+        _ = boundary_event(10)
+        next()
+    }
+    wrap required call boundary_event(boundary_value) { return next(boundary_value + 100) }
+}
+let boundary_value = new[BoundaryOuter[BoundaryMiddle[BoundaryInner[BoundaryItem]]]](7)
+require boundary_value.boundary_get() == 7
+require boundary_value.stamp == 1
+require boundary_value.outer_calls == 1 and boundary_value.inner_calls == 1 and boundary_other.inner_calls == 1
+require boundary_events == 112

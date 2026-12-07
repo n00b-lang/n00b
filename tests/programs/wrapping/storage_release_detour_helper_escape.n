@@ -6,9 +6,12 @@ func retain_and_release(consume allocation: sys.storage.Allocation['T], cache: C
     sys.storage.release(allocation)
 }
 wrapper Invalid {
-    config(cache: Cache[Item])
-    wrap required call storage.release(consume allocation: sys.storage.Allocation[Item]) as c {
-        retain_and_release(c.allocation, config.cache)
+    wrap func __init(self, ..., ** cache: Cache[Item], ...) {
+        next()
+    }
+
+    wrap required call storage.release(consume allocation: sys.storage.Allocation[Item], ** cache: Cache[Item], ...) as c {
+        retain_and_release(c.allocation, cache)
     }
 }
 let cache = new[Cache[Item]]()

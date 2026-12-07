@@ -23,6 +23,7 @@ core_string_t n00bb_storage_target_name(n00bb_storage_target_t);
 n00bb_storage_target_t n00bb_wrap_storage_target(parse_grammar_t *, parse_tree_t *);
 bool n00bb_wrap_uses_storage(parse_grammar_t *, parse_tree_t *);
 
+
 typedef struct {
     parse_tree_t *node;
     parse_tree_t *target;
@@ -38,6 +39,8 @@ typedef struct {
     uint32_t ordinal;
     bool required;
 } n00bb_wrap_clause_t;
+
+bool n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause);
 
 typedef struct {
     core_string_t source;
@@ -94,7 +97,7 @@ bool n00bb_wrap_resolve_constraints(parse_grammar_t *grammar,
 #define N00BB_WRAPPED_CONSTRUCTOR_KEY CORE_STRING_STATIC("n00bb.wrapped-constructor")
 
 bool n00bb_wrap_prepare_hooks(core_translation_unit_t *unit);
-bool n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t *node);
+bool n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t *node, bool body);
 
 bool n00bb_wrap_mentions(parse_tree_t *node, core_string_t name);
 
@@ -114,7 +117,7 @@ bool n00bb_semantic_trait_ahead(core_translation_unit_t *unit, parse_sym_entry_t
 bool n00bb_wrap_prepare_constraints(core_translation_unit_t *unit, parse_tree_t *node);
 core_string_t *n00bb_trait_name_parts(parse_tree_t *node, size_t *count);
 
-#define N00BB_WRAP_METADATA_VERSION 8
+#define N00BB_WRAP_METADATA_VERSION 9
 
 #define N00BB_WRAP_DEFAULTS_KEY CORE_STRING_STATIC("n00bb.wrapper-defaults")
 #define N00BB_WRAP_DEFAULT_SELF_KEY CORE_STRING_STATIC("n00bb.wrapper-default-self")

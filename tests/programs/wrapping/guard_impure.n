@@ -8,11 +8,13 @@ func impure(lock: Ref[sys.locks.Rw_Lock]) -> sys.locks.Rw_Request {
 object Item { value: uint }
 func get(self: Item) -> uint { return self.value }
 wrapper Bad {
-    private gate: sys.locks.Rw_Lock
-    init before inner {
+    wrap func __init(self, ..., ** ...) {
         gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
         sys.locks.rw_lock_init(ref gate)
+        next()
     }
+    private gate: sys.locks.Rw_Lock
+
     wrap func get with impure(ref gate) { return next() }
 }
 let value = new[Bad[Item]]()

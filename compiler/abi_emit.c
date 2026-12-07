@@ -1164,6 +1164,7 @@ publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
             if (symbol && parse_sym_binding(symbol,
                     CORE_STRING_STATIC("n00bb.record-layout-request")))
                 continue;
+            bool wrapper = n00bb_abi_wrapper_record(definition);
             size_t count = th_record_len(definition);
             if (count > UINT32_MAX) return false;
             bool variant = false;
@@ -1199,7 +1200,7 @@ publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
                 else
                     members[j] = (n00bb_abi_record_member_t){
                         .name = field->name, .type = child,
-                        .ordinal = (uint32_t)j,
+                        .ordinal = wrapper ? core_string_eq(field->name, CORE_STRING_STATIC("__wrap_inner")) ? 0 : (uint32_t)j + 1 : (uint32_t)j,
                         .packed = n00bb_abi_layout_packable(layout)
                             && !layout->n_reserved,
                     };
@@ -1209,7 +1210,7 @@ publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
                     ? n00bb_abi_publish_variant_layout(module, type,
                         target, arms, count)
                     : n00bb_abi_publish_record_layout(module, type,
-                        target, N00BB_RECORD_DEFAULT, false, members, count);
+                        target, wrapper ? N00BB_RECORD_ORDERED : N00BB_RECORD_DEFAULT, false, members, count);
                 if (!ready) {
                     core_free(arms);
                     core_free(members);

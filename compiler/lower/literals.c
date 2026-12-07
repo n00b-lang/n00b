@@ -228,6 +228,7 @@ n00bb_object_allocate(ir_lower_context_t *context, th_type *object_type,
     th_type *shape = reference ? th_ind_referent(reference) : nullptr;
     n00bb_lower_context_t *lower = context->user;
     ir_value_t *policy = lower ? lower->storage_context : nullptr;
+    if (policy && !n00bb_storage_allocation_handlers(tu_state(lower->unit)->link_analysis, policy)) policy = nullptr;
     ir_instr_t *allocation = shape
         ? ir_lower_emit_instruction(context, policy ? IR_OP_ALLOC_USING : IR_OP_ALLOC, span) : nullptr;
     if (!allocation

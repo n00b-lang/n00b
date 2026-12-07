@@ -740,10 +740,7 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                     member_scope = record_scope_for_type(analysis,
                         n00bb_shape_object(ir_module_types(module), type),
                         nullptr);
-                th_type *inner_payload = th_record_lookup(definition, CORE_STRING_STATIC("__wrap_inner"));
-                core_string_t marker = {0};
-                bool wrapper = inner_payload && th_named_info(th_resolve(inner_payload), &marker, nullptr, nullptr)
-                    && core_string_eq(marker, N00BB_WRAP_PAYLOAD_NAME);
+                bool wrapper = n00bb_abi_wrapper_record(definition);
                 for (size_t j = 0; ready && j < count; j++) {
                     const th_member *member = th_record_member(definition,
                                                                 j);

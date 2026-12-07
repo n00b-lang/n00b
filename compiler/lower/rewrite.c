@@ -2539,6 +2539,10 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
                          : variant ? n00bb_emit_unset_variant(rewrite, storage,
                                                               built, in->span)
                                    : storage;
+        ir_annot_t *policy = ir_annot_get(&in->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY);
+        if (object && made && !n00bb_storage_initialize_zeroed(tu_state(rewrite->unit)->link_analysis,
+                &rewrite->context, made, policy && policy->kind == IR_ANNOT_VALUE ? policy->v : nullptr,
+                ir_annot_get(&in->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY) != nullptr, in->span)) return false;
         return made && made->def
             && ir_annot_set(ir_module_ctx(rewrite->context.module),
                             &made->def->annots,

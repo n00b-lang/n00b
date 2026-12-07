@@ -38,20 +38,30 @@ func broken(self: Item, fail_now: bool) -> uint fail: string {
 }
 func replaced(self: Item) -> uint { return self.value }
 wrapper Watch {
-    config(probe: Probe)
-    wrap func where may_write(self) with request(config.probe, 2) {
-        require config.probe.held == 2
+    private probe: Probe
+    wrap func __init(self, ..., ** probe: Probe, ...) {
+        self.probe = probe
+        next()
+    }
+
+    wrap func where may_write(self) with request(probe, 2) {
+        require probe.held == 2
         return next()
     }
-    wrap func where may_read(self) and !may_write(self) with request(config.probe, 1) {
-        require config.probe.held >= 1
+    wrap func where may_read(self) and !may_write(self) with request(probe, 1) {
+        require probe.held >= 1
         return next()
     }
 }
 wrapper Replace {
-    config(probe: Probe)
-    wrap func replaced with request(config.probe, 1) {
-        require config.probe.held >= 1
+    private probe: Probe
+    wrap func __init(self, ..., ** probe: Probe, ...) {
+        self.probe = probe
+        next()
+    }
+
+    wrap func replaced with request(probe, 1) {
+        require probe.held >= 1
         return cast[uint] 99
     }
 }

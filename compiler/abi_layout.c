@@ -506,6 +506,15 @@ publish_direct_or_alias(ir_module_t *module, th_type *type,
 }
 
 bool
+n00bb_abi_wrapper_record(th_type *definition)
+{
+    th_type *payload = th_record_lookup(th_resolve(definition), CORE_STRING_STATIC("__wrap_inner"));
+    core_string_t name = {0};
+    return payload && th_named_info(th_resolve(payload), &name, nullptr, nullptr)
+        && core_string_eq(name, CORE_STRING_STATIC("__wrap_Payload"));
+}
+
+bool
 n00bb_abi_publish_direct_layout(ir_module_t *module, th_type *type,
                                 const core_target_desc_t *target,
                                 bool *handled)

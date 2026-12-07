@@ -108,8 +108,10 @@ n00bb_wrap_uses_storage(parse_grammar_t *grammar, parse_tree_t *node)
 {
     if (!node || core_tree_is_leaf(node)) return false;
     if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-clause"))
-        && n00bb_wrap_storage_target(grammar, child_nt(grammar, node,
-            CORE_STRING_STATIC("wrapper-target"))) != N00BB_STORAGE_NONE) return true;
+        && (n00bb_wrap_storage_target(grammar, child_nt(grammar, node,
+            CORE_STRING_STATIC("wrapper-target"))) != N00BB_STORAGE_NONE
+            || core_string_eq(first_token_text(child_nt(grammar, node,
+                CORE_STRING_STATIC("wrapper-target"))), CORE_STRING_STATIC("__init")))) return true;
     for (size_t i = 0; i < core_tree_num_children(node); i++)
         if (n00bb_wrap_uses_storage(grammar, core_tree_child(node, i))) return true;
     return false;
@@ -120,8 +122,7 @@ reserved(core_string_t name)
 {
     return core_string_starts_with(name, CORE_STRING_STATIC("__wrap_"))
         || core_string_eq(name, CORE_STRING_STATIC("self"))
-        || core_string_eq(name, CORE_STRING_STATIC("next"))
-        || core_string_eq(name, CORE_STRING_STATIC("config"));
+        || core_string_eq(name, CORE_STRING_STATIC("next"));
 }
 
 static core_string_t
@@ -194,21 +195,21 @@ validate_config(parse_grammar_t *grammar, core_translation_unit_t *unit,
     if (!node || core_tree_is_leaf(node)) return true;
     if (nt_is(grammar, node, CORE_STRING_STATIC("vargs-param")))
         return n00bb_wrap_error(unit, node, false,
-            CORE_STRING_STATIC("wrapper configuration does not accept variadic parameters"));
+            CORE_STRING_STATIC("wrapper constructor inputs do not accept variadic parameters"));
     if (formal_node(grammar, node)) {
         core_string_t name = n00bb_parameter_name(node);
         if (formal_count(grammar, signature, name) > 1)
             return n00bb_wrap_error(unit, node, false,
-                CORE_STRING_STATIC("wrapper configuration parameter names must be distinct"));
+                CORE_STRING_STATIC("wrapper constructor input names must be distinct"));
         if (!child_nt(grammar, node, CORE_STRING_STATIC("type-spec")))
             return n00bb_wrap_error(unit, node, false,
-                CORE_STRING_STATIC("wrapper configuration parameters need explicit types"));
+                CORE_STRING_STATIC("wrapper constructor inputs need explicit types"));
         core_string_t first = first_token_text(node);
         if (core_string_eq(first, CORE_STRING_STATIC("out"))
             || core_string_eq(first, CORE_STRING_STATIC("modify"))
             || core_string_eq(first, CORE_STRING_STATIC("view")))
             return n00bb_wrap_error(unit, node, false,
-                CORE_STRING_STATIC("retained wrapper configuration requires in or consume parameters"));
+                CORE_STRING_STATIC("wrapper constructor inputs require in or consume parameters"));
         return validate_type_variables(grammar, unit, node);
     }
     bool ok = true;
@@ -217,10 +218,53 @@ validate_config(parse_grammar_t *grammar, core_translation_unit_t *unit,
     return ok;
 }
 
+bool
+n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause)
+{
+    return clause && clause->attachment == N00BB_WRAP_FUNCTION
+        && core_string_eq(first_token_text(clause->target), CORE_STRING_STATIC("__init"));
+}
+
+static void append_type_syntax(core_buffer_t *, parse_tree_t *);
+
+static bool
+constructor_inputs(parse_grammar_t *grammar, core_translation_unit_t *unit,
+                     n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause)
+{
+    for (size_t c = 0; c < wrapper->clause_count; c++)
+        if (n00bb_wrap_constructor(&wrapper->clauses[c]))
+            return n00bb_wrap_error(unit, clause->node, false,
+                CORE_STRING_STATIC("a wrapper may declare only one constructor"));
+    core_list_t(parse_tree_ptr_t) parameters = core_list_new(parse_tree_ptr_t);
+    parse_tree_t *keywords = child_nt(grammar, clause->signature, CORE_STRING_STATIC("wrapper-key-bindings"));
+    n00bb_collect_nodes(grammar, keywords, CORE_STRING_STATIC("wrapper-binding"), &parameters);
+    core_buffer_t source = {0};
+    core_buffer_puts(&source, "wrapper Placeholder { config(");
+    size_t count = 0;
+    for (size_t p = 0; p < parameters.len; p++) {
+        parse_tree_t *formal = child_nt(grammar, parameters.data[p], CORE_STRING_STATIC("pos-param"));
+        if (!formal) formal = child_nt(grammar, parameters.data[p], CORE_STRING_STATIC("default-param"));
+        if (!formal) continue;
+        if (count++) core_buffer_puts(&source, ", ");
+        append_type_syntax(&source, formal);
+    }
+    core_list_free(parameters);
+    core_buffer_puts(&source, ") }");
+    parse_tree_t *root = count ? n00bb_wrap_parse_tree(grammar, core_buffer_string(&source)) : nullptr;
+    core_buffer_release(&source);
+    if (!count) return true;
+    if (wrapper->config) { parse_tree_free(root); return n00bb_wrap_error(unit, clause->node, false,
+        CORE_STRING_STATIC("constructor inputs replace the config declaration")); }
+    wrapper->config = n00bb_find_node(grammar, root, CORE_STRING_STATIC("wrapper-config"));
+    if (!wrapper->config) { parse_tree_free(root); return false; }
+    core_list_push(tu_state(unit)->restored_wrapper_templates, root);
+    return validate_config(grammar, unit, keywords, keywords);
+}
+
 static bool
 validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
                     const n00bb_wrap_declaration_t *wrapper, parse_tree_t *signature,
-                    parse_tree_t *node, core_string_t descriptor)
+                    parse_tree_t *node, core_string_t descriptor, bool inputs)
 {
     if (!node || core_tree_is_leaf(node)) return true;
     bool formal = formal_node(grammar, node);
@@ -236,9 +280,10 @@ validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("a target binding cannot declare a default argument"));
         if (core_string_eq(name, CORE_STRING_STATIC("next"))
-            || core_string_eq(name, CORE_STRING_STATIC("config"))
             || (descriptor.u8_bytes && core_string_eq(name, descriptor))
-            || field_named(grammar, wrapper->declaration, name))
+            || (field_named(grammar, wrapper->declaration, name)
+                && !(inputs && n00bb_wrap_mentions(child_nt(grammar, signature,
+                    CORE_STRING_STATIC("wrapper-key-bindings")), name))))
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("a target binding shadows wrapper state or a reserved handler binding"));
         return validate_type_variables(grammar, unit, node);
@@ -246,7 +291,7 @@ validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
     bool ok = true;
     for (size_t i = 0; i < core_tree_num_children(node); i++)
         if (!validate_bindings(grammar, unit, wrapper, signature,
-                               core_tree_child(node, i), descriptor)) ok = false;
+                               core_tree_child(node, i), descriptor, inputs)) ok = false;
     return ok;
 }
 
@@ -272,6 +317,8 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
         clause.signature = clause.target ? child_nt(grammar, clause.target,
             CORE_STRING_STATIC("wrapper-target-signature")) : nullptr;
         clause.storage = n00bb_wrap_storage_target(grammar, clause.target);
+        bool constructor = n00bb_wrap_constructor(&clause);
+        if (constructor) clause.storage = N00BB_STORAGE_INITIALIZE;
         if (clause.storage == N00BB_STORAGE_INVALID)
             return n00bb_wrap_error(unit, clause.target, false,
                 CORE_STRING_STATIC("storage targets are allocate, initialize, finalize, and release"));
@@ -300,34 +347,32 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
         if (clause.signature
             && (!validate_type_variables(grammar, unit, clause.signature)
                 || !validate_bindings(grammar, unit, wrapper,
-                    clause.signature, clause.signature, clause.descriptor))) return false;
+                    clause.signature, constructor ? child_nt(grammar, clause.signature,
+                        CORE_STRING_STATIC("wrapper-pos-bindings")) : clause.signature, clause.descriptor,
+                    clause.storage == N00BB_STORAGE_ALLOCATE || clause.storage == N00BB_STORAGE_RELEASE))) return false;
+        if (constructor && !constructor_inputs(grammar, unit, wrapper, &clause)) return false;
         if (descriptor && field_named(grammar, wrapper->declaration, clause.descriptor))
             return n00bb_wrap_error(unit, descriptor, false,
                 CORE_STRING_STATIC("a descriptor cannot shadow a wrapper field"));
         if (descriptor && reserved(clause.descriptor))
             return n00bb_wrap_error(unit, descriptor, false,
-                CORE_STRING_STATIC("a descriptor cannot shadow self, next, or config"));
+                CORE_STRING_STATIC("a descriptor cannot shadow self or next"));
         if (!core_arena_try_reserve_raw(&state->semantic_values,
                 (void **)&wrapper->clauses, &wrapper->clause_capacity,
                 wrapper->clause_count + 1, sizeof(*wrapper->clauses))) return false;
         wrapper->clauses[wrapper->clause_count++] = clause;
         return true;
     }
-    parse_tree_t **hook = nullptr;
-    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-config"))) hook = &wrapper->config;
-    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-finalize"))) hook = &wrapper->finalize;
-    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-init"))) {
-        parse_tree_t *phase = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-init-phase"));
-        hook = core_string_eq(first_token_text(phase), CORE_STRING_STATIC("before"))
-            ? &wrapper->before : &wrapper->after;
-    }
-    if (hook) {
-        if (*hook)
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-config"))
+        || nt_is(grammar, node, CORE_STRING_STATIC("wrapper-init")))
+        return n00bb_wrap_error(unit, node, false,
+            CORE_STRING_STATIC("use wrap func __init(...) for wrapper construction"));
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-finalize"))) {
+        if (wrapper->finalize)
             return n00bb_wrap_error(unit, node, false,
-                CORE_STRING_STATIC("a wrapper may declare each configuration or lifecycle hook only once"));
-        *hook = node;
-        return hook != &wrapper->config
-            || validate_config(grammar, unit, node, node);
+                CORE_STRING_STATIC("a wrapper may declare only one finalizer"));
+        wrapper->finalize = node;
+        return true;
     }
     if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-field-requirement"))) {
         if (!core_arena_try_reserve_raw(&state->semantic_values,
@@ -348,7 +393,7 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
                 CORE_STRING_STATIC("the __wrap_ field prefix is reserved for compiler storage"));
         if (reserved(name))
             return n00bb_wrap_error(unit, node, false,
-                CORE_STRING_STATIC("a wrapper field cannot shadow self, next, or config"));
+                CORE_STRING_STATIC("a wrapper field cannot shadow self or next"));
         if (!child_nt(grammar, node, CORE_STRING_STATIC("type-spec")))
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("a wrapper field needs an explicit type"));
@@ -698,8 +743,8 @@ prepare_config(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper)
 {
     if (!wrapper->config || wrapper->config_helper) return true;
     n00bb_tu_state_t *state = tu_state(unit);
-    parse_tree_t *syntax = n00bb_wrap_parse_tree(state->grammar, wrapper->source);
-    parse_tree_t *config = n00bb_find_node(state->grammar, syntax, CORE_STRING_STATIC("wrapper-config"));
+    parse_tree_t *syntax = parse_tree_clone(wrapper->config);
+    parse_tree_t *config = syntax;
     if (!config) { parse_tree_free(syntax); return false; }
     core_buffer_t source = {0};
     core_buffer_printf(&source, "private func placeholder");
@@ -744,12 +789,12 @@ prepare_config(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper)
     parse_tree_free(root);
     if (!copy || !core_tree_add_child(n00bb_tu_parsed_tree(state), copy)) { parse_tree_free(copy); return false; }
     wrapper->config_helper = n00bb_find_node(state->grammar, copy, CORE_STRING_STATIC("func-def"));
-    return n00bb_semantic_generated_declaration(unit, copy);
+    return n00bb_semantic_generated_declaration(unit, copy, false);
 }
 
 static bool
 prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
-             parse_tree_t *hook, unsigned phase, parse_tree_t **saved)
+             parse_tree_t *hook, parse_tree_t **saved)
 {
     if (!hook || *saved) return true;
     n00bb_tu_state_t *state = tu_state(unit);
@@ -763,25 +808,15 @@ prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
         if (!field->is_field || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))
             || !n00bb_wrap_mentions(hook, field->name)) continue;
         if (count++) core_buffer_printf(&source, ", ");
-        bool initializes = phase != 2 && (!phase || !n00bb_wrap_mentions(wrapper->before, field->name));
-        bool nonzero = !n00bb_wrap_zero_field(unit, field->type, 0);
-        core_buffer_printf(&source, "%s %.*s: ",
-            initializes && nonzero ? "out" : "modify", (int)field->name.u8_bytes, field->name.data);
+        core_buffer_printf(&source, "modify %.*s: ", (int)field->name.u8_bytes, field->name.data);
         append_type_syntax(&source, child_nt(state->grammar,
             field_named(state->grammar, syntax, field->name), CORE_STRING_STATIC("type-spec")));
     }
-    if (wrapper->config && n00bb_wrap_mentions(hook, CORE_STRING_STATIC("config"))) {
+    if (n00bb_wrap_mentions(hook, CORE_STRING_STATIC("self"))) {
         if (count++) core_buffer_printf(&source, ", ");
-        core_buffer_printf(&source, "config: ");
-        append_config_type(state->grammar, &source,
-            n00bb_find_node(state->grammar, syntax, CORE_STRING_STATIC("wrapper-config")));
+        core_buffer_printf(&source, "self: 'Inner");
     }
-    if (phase && n00bb_wrap_mentions(hook, CORE_STRING_STATIC("self"))) {
-        if (count++) core_buffer_printf(&source, ", ");
-        core_buffer_printf(&source, "%sself: 'Inner", phase == 2 ? "" : "view ");
-    }
-    core_buffer_printf(&source, ")");
-    if (phase == 2) core_buffer_printf(&source, " -> nil fail: nil");
+    core_buffer_printf(&source, ") -> nil fail: nil");
     if (wrapper->constraints && core_string_find(core_buffer_string(&source), CORE_STRING_STATIC("'Inner")) >= 0) {
         core_buffer_putc(&source, ' ');
         append_type_syntax(&source, n00bb_find_node(state->grammar, syntax, CORE_STRING_STATIC("where-clause")));
@@ -793,8 +828,8 @@ prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
     parse_tree_t *function = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("func-def"));
     if (!function) { parse_tree_free(root); n00bb_tu_internal_error(unit, hook, "generating wrapper hooks", "could not parse the generated signature"); return false; }
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "$wrap_%.*s_%s", (int)wrapper->symbol->name.u8_bytes,
-        wrapper->symbol->name.data, phase == 2 ? "finalize" : phase ? "after" : "before");
+    core_buffer_printf(&name, "$wrap_%.*s_finalize", (int)wrapper->symbol->name.u8_bytes,
+        wrapper->symbol->name.data);
     parse_tree_t *identifier = parse_tree_make_synthetic_token(PARSE_TOK_IDENTIFIER,
         core_buffer_string(&name));
     core_buffer_release(&name);
@@ -820,7 +855,7 @@ prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
         parse_tree_free(copy); n00bb_tu_internal_error(unit, hook, "generating wrapper hooks", "could not attach the generated function"); return false;
     }
     *saved = n00bb_find_node(state->grammar, copy, CORE_STRING_STATIC("func-def"));
-    return n00bb_semantic_generated_declaration(unit, copy);
+    return n00bb_semantic_generated_declaration(unit, copy, false);
 }
 
 static bool
@@ -842,7 +877,7 @@ prepare_finalizer(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapp
         return false;
     }
     wrapper->finalizer_declaration = n00bb_find_node(state->grammar, copy, CORE_STRING_STATIC("func-def"));
-    return n00bb_semantic_generated_declaration(unit, copy);
+    return n00bb_semantic_generated_declaration(unit, copy, false);
 }
 
 bool
@@ -857,9 +892,7 @@ n00bb_wrap_prepare_hooks(core_translation_unit_t *unit)
             n00bb_wrap_declaration_t *wrapper = (void *)n00bb_wrap_declaration(symbol);
             if (!wrapper) continue;
             ok = prepare_config(unit, wrapper)
-                && prepare_hook(unit, wrapper, wrapper->before, false, &wrapper->before_helper)
-                && prepare_hook(unit, wrapper, wrapper->after, 1, &wrapper->after_helper)
-                && prepare_hook(unit, wrapper, wrapper->finalize, 2, &wrapper->finalize_helper)
+                && prepare_hook(unit, wrapper, wrapper->finalize, &wrapper->finalize_helper)
                 && prepare_finalizer(unit, wrapper);
         }
     core_list_free(scopes);

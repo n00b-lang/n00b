@@ -1,7 +1,6 @@
 object Item { value: uint }
 wrapper Partial {
-    config(enabled: bool = true)
     private state: Item
-    init before inner { if config.enabled { state = new[Item]() } }
+    wrap func __init(self, ..., ** ...) { next() }
 }
 let x = new[Partial[Item]]()

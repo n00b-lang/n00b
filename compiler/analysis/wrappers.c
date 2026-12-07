@@ -59,7 +59,8 @@ validate_hook_initialization(n00bb_link_analysis_t *analysis,
         const th_param *parameter = th_func_param(signature, p);
         ir_annot_t *argument = p < function->n_params
             ? ir_annot_get(&function->params[p]->annots, N00BB_WRAP_HANDLER_ARGUMENT_KEY) : nullptr;
-        bool receiver = initializing && argument && argument->i.mag == 0;
+        bool receiver = initializing && !ir_annot_bool(&function->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
+            && argument && argument->i.mag == 0;
         if (!parameter || (parameter->mode != TH_OUT && !receiver)) continue;
         ir_splace_t target = {.kind = IR_SPLACE_PARAM, .param = p, .type = parameter->type};
         ir_summary_state_query_t *query = receiver ? nullptr : ir_summary_state_query(analysis->summaries,

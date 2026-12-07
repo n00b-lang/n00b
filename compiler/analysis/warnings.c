@@ -1272,7 +1272,7 @@ warn_ignored_results(n00bb_link_analysis_t *analysis,
         for (uint32_t b = 0; facts && b < function->n_blocks; b++)
             for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
                 const ir_instr_t *in = function->blocks[b]->instrs[i];
-                if (calls_failed_function(analysis, in)
+                if (calls_failed_function(analysis, in) || ir_annot_get((ir_annots_t *)&in->annots, N00BB_WRAP_CHAIN_KEY)
                     || !ir_summary_facts_ignored_result(facts, in)) continue;
                 n00bb_rule_chain_t chain = {.ignored = true};
                 ir_summary_facts_explain_ignored_result(
@@ -1465,6 +1465,7 @@ warn_unused_params(n00bb_link_analysis_t *analysis)
             ? unit_for_ir_module(analysis, function->owner) : nullptr;
         if (!unit || tu_state(unit)->interface_module
             || ir_annot_get(&function->annots, N00BB_WRAP_DEFINITION_KEY)
+            || ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY)
             || function_signature_fixed(function, &taken)) continue;
         ir_span_t span = ir_func_report_span(function);
         if (!span.start_line) continue;
