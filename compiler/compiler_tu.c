@@ -1239,7 +1239,8 @@ n00bb_field_declaration_types(parse_grammar_t *grammar,
                                         CORE_STRING_STATIC("Inner"), nullptr);
         if (!inner) { core_list_free(fields); return false; }
         core_list_push(members, ((th_member){
-            .name = CORE_STRING_STATIC("__wrap_inner"), .type = inner,
+            .name = CORE_STRING_STATIC("__wrap_inner"), .type = th_apply(state->types,
+                N00BB_WRAP_PAYLOAD_NAME, &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1),
         }));
         core_list_push(members, ((th_member){
             .name = CORE_STRING_STATIC("__wrap_life"),
@@ -5784,8 +5785,18 @@ n00bb_reference_definition(th_ctx *types, th_type *type)
     th_type *definition = type && types && th_kind_of(type) == TH_NAMED
         ? th_type_definition(types, type) : nullptr;
     definition = definition ? th_resolve(definition) : nullptr;
-    return definition && th_kind_of(definition) == TH_INDIRECTION
-        ? definition : nullptr;
+    if (!definition || th_kind_of(definition) != TH_INDIRECTION) return nullptr;
+    th_type *fields = th_type_definition(types, th_ind_referent(definition));
+    th_type *payload = fields ? th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_inner")) : nullptr;
+    core_string_t name = {0};
+    if (payload && th_named_info(th_resolve(payload), &name, nullptr, nullptr)
+        && core_string_eq(name, N00BB_WRAP_PAYLOAD_NAME) && th_is_closed(types, payload)) {
+        const th_arg *inner = th_named_arg(th_resolve(payload), 0);
+        th_type *reference = inner ? n00bb_reference_definition(types, inner->type) : nullptr;
+        th_type *record = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
+        if (!record || !th_type_define(types, payload, record)) return nullptr;
+    }
+    return definition;
 }
 
 static bool

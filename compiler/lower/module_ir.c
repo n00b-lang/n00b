@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 #include "sequence_transfer.h"
 
 static bool
@@ -280,6 +281,8 @@ register_record_types(parse_grammar_t *grammar,
                                       representation)))
             && pin_bit_fields(destination, types->shape,
                               scope->first_in_scope, true);
+        if (valid && n00bb_wrap_declaration(parse_tree_sym(scope->node)))
+            valid = ir_layout_pin_member(destination, types->shape, CORE_STRING_STATIC("__wrap_inner"), 0, 0);
         if (!valid && n00bb_unit_failed(unit)) {
             parse_sym_entry_t *record_symbol = parse_tree_sym(scope->node);
             if (record_symbol)

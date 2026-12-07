@@ -1252,7 +1252,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
 
 ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
-                         th_type *result_type, ir_span_t span, bool wrapped);
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object);
 ir_lower_result_t
 n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
                         th_type *result_type, ir_span_t span);

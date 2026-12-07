@@ -47,15 +47,15 @@ let pool = new[sys.pool.Handle]()
 create(counter, pool)
 require !pool.reset()
 collect()
-require counter.released == 3 and counter.layers == 8 and counter.depth == 0
-require counter.inside == 3 and counter.outside == 0
+require counter.released == 2 and counter.layers == 4 and counter.depth == 0
+require counter.inside == 2 and counter.outside == 0
 require pool.reset()
 let reverse_counter = new[Counter]()
 let reverse_pool = new[sys.pool.Handle]()
 create_reverse(reverse_counter, reverse_pool)
 require !reverse_pool.reset()
 collect()
-require reverse_counter.released == 4
-require reverse_counter.layers == 6
-require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 4
+require reverse_counter.released == 2
+require reverse_counter.layers == 4
+require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 2
 require reverse_pool.reset()

@@ -255,6 +255,8 @@ n00bb_emit_fresh_object(ir_lower_context_t *context, ir_value_t *storage,
                         th_type *object_type, ir_span_t span)
 {
     ir_instr_t *source = storage && storage->kind == IR_VAL_INSTR ? storage->def : nullptr;
+    ir_annot_t *constructed = source ? ir_annot_get(&source->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY) : nullptr;
+    if (constructed && constructed->kind == IR_ANNOT_VALUE) return constructed->v;
     ir_annot_t *policy = source ? ir_annot_get(&source->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY) : nullptr;
     n00bb_lower_context_t *lower = context->user;
     ir_value_t *previous = lower->storage_context;

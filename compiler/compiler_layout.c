@@ -1,5 +1,6 @@
 #include <string.h>
 #include "compiler_tu.h"
+#include "compiler_wrap.h"
 #include "cached_body.h"
 #include "lib/dict.h"
 #include "compiler_link.h"
@@ -684,6 +685,21 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                     progress = progress || handled;
                     continue;
                 }
+                core_string_t type_name = {0};
+                if (th_named_info(type, &type_name, nullptr, nullptr)
+                    && core_string_eq(type_name, N00BB_WRAP_PAYLOAD_NAME)) {
+                    const th_arg *inner = th_named_arg(type, 0);
+                    th_type *reference = inner ? n00bb_reference_definition(ir_module_types(module), inner->type) : nullptr;
+                    th_type *payload = reference ? th_ind_referent(reference) : nullptr;
+                    if (payload) ir_type_intern(module, payload);
+                    const ir_final_layout_t *layout = payload
+                        ? ir_layout_final_visible(module, payload, analysis->target.triple) : nullptr;
+                    if (layout) {
+                        valid = ir_layout_publish_final(module, type, analysis->target.triple, layout);
+                        progress |= valid;
+                    }
+                    continue;
+                }
                 if (!definition || th_kind_of(definition) != TH_RECORD)
                     continue;
                 core_translation_unit_t *owner = nullptr;
@@ -724,6 +740,10 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                     member_scope = record_scope_for_type(analysis,
                         n00bb_shape_object(ir_module_types(module), type),
                         nullptr);
+                th_type *inner_payload = th_record_lookup(definition, CORE_STRING_STATIC("__wrap_inner"));
+                core_string_t marker = {0};
+                bool wrapper = inner_payload && th_named_info(th_resolve(inner_payload), &marker, nullptr, nullptr)
+                    && core_string_eq(marker, N00BB_WRAP_PAYLOAD_NAME);
                 for (size_t j = 0; ready && j < count; j++) {
                     const th_member *member = th_record_member(definition,
                                                                 j);
@@ -763,7 +783,7 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                     members[j] = (n00bb_abi_record_member_t){
                         .name = member->name,
                         .type = child_type,
-                        .ordinal = (uint32_t)j,
+                        .ordinal = wrapper ? core_string_eq(member->name, CORE_STRING_STATIC("__wrap_inner")) ? 0 : (uint32_t)j + 1 : (uint32_t)j,
                         .packed = packable,
                         .inline_element_type = inline_element,
                         .inline_element_count = inline_count,
@@ -775,7 +795,7 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                     };
                 }
                 if (ready) {
-                    n00bb_record_policy_t policy =
+                    n00bb_record_policy_t policy = wrapper ||
                         requested_record_symbol_for_type(analysis, type,
                             N00BB_RECORD_ORDERED, nullptr)
                         ? N00BB_RECORD_ORDERED : N00BB_RECORD_DEFAULT;

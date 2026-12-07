@@ -645,7 +645,9 @@ storage_constructor(n00bb_link_analysis_t *analysis, ir_instr_t *call)
     if (!target || call->n_operands < 2
         || !core_string_eq(n00bb_function_root(target->name), CORE_STRING_STATIC("__init"))
         || ir_annot_get(&target->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY)) return true;
-    ir_value_t *policy = storage_allocation_policy(ir_operand_value(&call->operands[1]), 0);
+    ir_annot_t *context = ir_annot_get(&call->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY);
+    ir_value_t *policy = context && context->kind == IR_ANNOT_VALUE ? context->v
+        : storage_allocation_policy(ir_operand_value(&call->operands[1]), 0);
     th_ctx *types = ir_ctx_types(analysis->ir_context);
     th_type *signature = ir_instr_call_signature(call);
     if (!policy || !signature || !th_is_closed(types, signature) || !th_is_closed(types, policy->type)) return true;
