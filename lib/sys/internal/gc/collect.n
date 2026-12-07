@@ -165,9 +165,9 @@ func scan_stack(marker: Ref[internal.gc.core.Marker], sp: Ref[byte],
                                        ceiling, frame_info)
         }
         if !mapped {
-            scan_words(marker, start, frame)
+            scan_words(marker, start, frame_record)
         }
-        start = frame
+        start = __gc_byte_offset(frame_record, frame_record_words * width)
         return_address = stack_word_at(__gc_byte_offset(frame_record, width))
         if caller <= address or caller >= limit {
             break
