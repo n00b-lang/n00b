@@ -2690,6 +2690,11 @@ static overload_outcome_t choose_overload(
                                &option.defaulted)) {
             continue;
         }
+        if (site->candidates.len == 1) {
+            *chosen = symbol;
+            overload_options_free(&options);
+            return OVERLOAD_CHOSEN;
+        }
         option.fits   = core_alloc_array(overload_fit_t, count + 1);
         option.params = core_alloc_array(th_type *, count + 1);
         for (size_t i = 0; i < count; i++) {
