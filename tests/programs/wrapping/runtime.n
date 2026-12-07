@@ -9,6 +9,7 @@ import forwarding_failure
 import internal_callbacks
 import internal_scope_override
 import internal_io
+import lock_field_write
 import lock_concurrency
 import lock_callbacks
 import guard_upgrade

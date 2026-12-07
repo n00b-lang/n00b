@@ -272,7 +272,7 @@ wrapper_adapter_target(n00bb_link_analysis_t *analysis, th_type *receiver,
     if (!signature || implementation->n_params != th_func_nparams(signature)) return false;
     th_mode mode = th_func_param(signature, participant)->mode;
     if (mode == TH_OUT || mode == TH_INOUT) return false;
-    ir_func_t *origin = link_ir_function_for_symbol(analysis, inner->function);
+    ir_func_t *origin = inner->function ? link_ir_function_for_symbol(analysis, inner->function) : implementation;
     origin = origin ? n00bb_cached_body(origin) : nullptr;
     if (!origin) return false;
     core_buffer_t identity = {0};
@@ -310,6 +310,8 @@ wrapper_adapter_target(n00bb_link_analysis_t *analysis, th_type *receiver,
     }
     core_buffer_release(&name);
     if (!adapter) return false;
+    if (ir_annot_bool(&implementation->annots, N00BB_WRAP_FIELD_OPERATION_KEY)
+        && !ir_annot_set_bool(analysis->ir_context, &adapter->annots, N00BB_WRAP_FIELD_OPERATION_KEY, true)) return false;
     if (bound_requirements && !ir_annot_set(analysis->ir_context, &adapter->annots,
         (ir_annot_t){.key = N00BB_WRAP_REQUIREMENTS_KEY, .kind = IR_ANNOT_TYPE, .t = bound_requirements})) return false;
     if (!th_is_closed(types, adapter->type)
@@ -317,6 +319,83 @@ wrapper_adapter_target(n00bb_link_analysis_t *analysis, th_type *receiver,
     *target = (n00bb_dispatch_target_t){.kind = N00BB_TARGET_WRAPPED,
         .signature = adapter->type, .function = inner->function, .rival = inner->rival, .adapter = adapter};
     return true;
+}
+
+static bool
+field_operation_target(ir_lower_context_t *context, th_type *receiver,
+                       core_string_t name, th_type *member, th_type *value,
+                       core_string_t assignment, void *rewriting, n00bb_dispatch_target_t *target)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    th_ctx *types = ir_module_types(context->module);
+    const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr));
+    th_type *reference = n00bb_reference_definition(types, receiver);
+    th_type *fields = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
+    if (wrapper && fields && !th_record_lookup(th_resolve(fields), name)) {
+        const th_arg *inner = th_named_arg(th_resolve(receiver), 0);
+        n00bb_dispatch_target_t operation = {0};
+        return inner && field_operation_target(context, inner->type, name, member, value, assignment, rewriting, &operation)
+            && wrapper_adapter_target(analysis, receiver, 0, &operation, target);
+    }
+    th_param parameters[] = {{.type = receiver, .mode = TH_IN}, {.type = value, .mode = TH_IN}};
+    bool compound = value && !core_string_eq(assignment, CORE_STRING_STATIC("="));
+    th_type *signature = th_func_with_error(types, value && !compound ? th_nil(types) : member,
+        th_nil(types), parameters, value ? 2 : 1, nullptr, nullptr, 0);
+    core_buffer_t identity = {0};
+    core_buffer_printf(&identity, "$wrap_field_%016llx_%.*s_%.*s",
+        (unsigned long long)th_hash(types, signature), (int)name.u8_bytes, name.data,
+        (int)assignment.u8_bytes, assignment.data);
+    ir_func_t *function = ir_func_find(context->module, core_buffer_string(&identity));
+    if (!function) {
+        function = ir_func_add(context->module, core_buffer_string(&identity), signature, IR_LINK_INTERNAL);
+        bool ok = function && ir_annot_set_bool(analysis->ir_context, &function->annots, N00BB_WRAP_FIELD_OPERATION_KEY, true)
+            && ir_param_add(function, CORE_STRING_STATIC("self"), receiver)
+            && (!value || ir_param_add(function, CORE_STRING_STATIC("value"), value));
+        ir_lower_context_t body = *context;
+        body.function = function;
+        body.block = ok ? ir_block_add(function, CORE_STRING_STATIC("entry")) : nullptr;
+        ir_span_t span = context->function->span;
+        span.implied = true;
+        ir_value_t *place = body.block ? n00bb_field_storage(&body, function->params[0], name, member, span) : nullptr;
+        ir_value_t *result = value ? function->params[1] : nullptr;
+        if (!value || compound) {
+            ir_value_t *read = place ? n00bb_emit_indirect_read(&body, place, member, span) : nullptr;
+            if (compound) {
+                const n00bb_binary_operator_t *operator = n00bb_binary_operator_assigned(assignment);
+                result = read && operator ? n00bb_wrapper_field_operator(&body, operator->method, read, result, member, rewriting) : nullptr;
+            } else result = read;
+        }
+        ok = place && result && (!value || n00bb_emit_indirect_write(&body, place, result, span));
+        ir_instr_t *ret = ok ? ir_instr_add(body.block, IR_OP_RETURN) : nullptr;
+        ok = ret && ((value && !compound) || ir_instr_operand_value(ret, result));
+        if (!ok) function = nullptr;
+    }
+    core_buffer_release(&identity);
+    if (!function) return false;
+    *target = (n00bb_dispatch_target_t){.kind = N00BB_TARGET_FUNCTION, .adapter = function, .signature = signature};
+    return true;
+}
+
+ir_value_t *
+n00bb_wrapper_field_access(ir_lower_context_t *context, ir_value_t *base,
+                           core_string_t name, th_type *member, ir_value_t *value,
+                           core_string_t assignment, ir_span_t span, void *rewriting)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    ir_operand_t operands[] = {{.kind = IR_OPD_VALUE, .value = base}, {.kind = IR_OPD_NAME, .name = name}};
+    ir_instr_t access = {.op = IR_OP_EXTRACT, .operands = operands, .n_operands = 2, .span = span};
+    n00bb_dispatch_target_t target = {0};
+    if (!n00bb_check_field_access(ir_module_types(context->module), analysis, lower->unit, &access)
+        || !field_operation_target(context, base->type, name, member, value ? value->type : nullptr, assignment, rewriting, &target)) return nullptr;
+    ir_instr_t *call = ir_lower_emit_instruction(context, IR_OP_CALL, span);
+    bool ok = call && ir_lower_set_temp_dest(context, call, CORE_STRING_STATIC("__wrap_field_"),
+        value && core_string_eq(assignment, CORE_STRING_STATIC("=")) ? th_nil(ir_module_types(context->module)) : member)
+        && ir_instr_operand_value(call, ir_func_address(target.adapter->owner, target.adapter))
+        && ir_instr_operand_value(call, base) && (!value || ir_instr_operand_value(call, value))
+        && ir_instr_set_call_signature(call, target.signature);
+    return ok ? call->dest : nullptr;
 }
 
 bool

@@ -43,8 +43,8 @@ func acquisition_failure() {
     let second = new[guard_coordination.Probe](32)
     first.report = true
     second.deny = true
-    let left = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = first))
-    let right = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = second))
+    let left = new[guard_coordination.Watch[guard_coordination.Item]](outer.probe = first)
+    let right = new[guard_coordination.Watch[guard_coordination.Item]](outer.probe = second)
     guard_coordination.transfer(right, left)
 }
 callback Action { call() -> nil; handler() -> nil }
@@ -54,8 +54,8 @@ func enter(self: guard_coordination.Item, action: Action) { self.value += 1; act
 func order_failure() {
     let low_probe = new[guard_coordination.Probe](41)
     let high_probe = new[guard_coordination.Probe](42)
-    low = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = low_probe))
-    let high = new[guard_coordination.Watch[guard_coordination.Item]]() with wrappers((probe = high_probe))
+    low = new[guard_coordination.Watch[guard_coordination.Item]](outer.probe = low_probe)
+    let high = new[guard_coordination.Watch[guard_coordination.Item]](outer.probe = high_probe)
     high.enter(callback[Action](ref enter_low))
 }
 func get(self: Item) -> uint { return 1 }

@@ -52,3 +52,15 @@ __atomic_store(ref done, false)
 require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref reading))
 require left.read_barrier() == 101
 wait_done()
+
+func field_worker() {
+    var index: uint = 0
+    while index < 100 { right.count += 1; index += 1 }
+    __atomic_store(ref done, true)
+}
+__atomic_store(ref done, false)
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref field_worker))
+i = 0
+while i < 100 { right.count += 1; i += 1 }
+wait_done()
+require right.count == 300

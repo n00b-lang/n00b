@@ -4,4 +4,7 @@ wrapper Config {
     observed: uint
     init before inner { observed = config.start }
 }
-var x = new[Config[Item]]() with wrappers((start = "bad"))
+var x = new[Config[Item]](outer.start = "bad")
+
+wrapper Shared { config(start: uint = 0) }
+var ambiguous = new[Config[Shared[Item]]](start = 1)

@@ -635,7 +635,7 @@
 <positional-args> @nospace($1) ::= <expression> (%"," <expression>)*
 <keyword-args> @nospace($1) ::= <call-kw-arg> (%"," <call-kw-arg>)*
 
-<call-kw-arg> ::= %IDENTIFIER <assign-op> <expression>
+<call-kw-arg> ::= <dotted-name> <assign-op> <expression>
 
 <primary> ::= <simple-lit>
             | <embed-lit>
@@ -666,7 +666,7 @@
                       | %"may_carry"
 <effect-query-name> @nospace ::= %IDENTIFIER (%"." %IDENTIFIER)*
 
-<new-expr> @nospace ::= %"new" (%"[" <type-spec> %"]")? %"(" <call-args>? %")" <wrapper-configuration>?
+<new-expr> @nospace ::= %"new" (%"[" <type-spec> %"]")? %"(" <call-args>? %")"
 
 <callback-expr> @nospace ::= %"callback" %"[" <type-spec> %"]" %"(" <call-args>? %")"
 
@@ -934,7 +934,4 @@
 <wrapper-scope> ::= %"scope" %IDENTIFIER
 <wrapper-descriptor> ::= %"as" %IDENTIFIER
 <wrapper-guard> ::= %"with" <expression>
-<wrapper-configuration> ::= %"with" %"wrappers" %"(" <wrapper-config-packs> %")"
-<wrapper-config-packs> ::= <wrapper-config-pack> (%"," <wrapper-config-pack>)* %","?
-<wrapper-config-pack> ::= %"(" <keyword-args>? %")"
 

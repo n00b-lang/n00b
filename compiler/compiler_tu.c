@@ -1345,17 +1345,12 @@ n00bb_record_shape(n00bb_tu_state_t *state, th_type *type)
 }
 
 bool
-n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
+n00bb_constructor_argument(n00bb_tu_state_t *caller, th_type *type, core_string_t name)
 {
-    n00bb_tu_state_t *caller = unit ? tu_state(unit) : nullptr;
+    core_translation_unit_t *unit = caller ? caller->unit : nullptr;
     n00bb_link_analysis_t *analysis = caller ? caller->link_analysis : nullptr;
     type = type ? th_resolve(type) : nullptr;
     if (!analysis || !type || th_kind_of(type) != TH_NAMED) return false;
-    uint64_t key = th_hash(caller->types, type);
-    bool cached = false;
-    uintptr_t known = (uintptr_t)core_dict_get(&caller->constructor_types, key,
-                                              &cached);
-    if (cached) return known == 2;
     bool found = false;
     for (size_t i = 0; analysis && type && !found
          && i < analysis->units.len; i++) {
@@ -1377,22 +1372,50 @@ n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
                     && th_kind_of(signature) == TH_FUNCTION
                     && th_func_nparams(signature)
                     ? th_func_param(signature, 0) : nullptr;
-                found = self && th_env_type_pattern_subsumes(self->type, type);
+                size_t parameter = 0;
+                found = self && th_env_type_pattern_subsumes(self->type, type)
+                    && (!name.data || (function_parameter_named(state->grammar, symbol,
+                        callable_formal_parameters(state->grammar, symbol), name, &parameter) && parameter));
             }
         core_list_free(scopes);
     }
-    core_dict_put(&caller->constructor_types, key, found ? 2 : 1);
     return found;
+}
+bool
+n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
+{
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    if (!state || !type) return false;
+    uint64_t key = th_hash(state->types, type);
+    uintptr_t known = (uintptr_t)core_dict_get(&state->constructor_types, key, nullptr);
+    if (known) return known == 2;
+    bool found = n00bb_constructor_argument(state, type, (core_string_t){0});
+    core_dict_put(&state->constructor_types, key, found ? 2 : 1);
+    return found;
+}
+
+static void
+keyword_name_text(parse_tree_t *node, core_buffer_t *text)
+{
+    if (core_tree_is_leaf(node)) core_buffer_append_string(text, parse_tree_leaf_text(node));
+    else for (size_t i = 0; i < core_tree_num_children(node); i++) keyword_name_text(core_tree_child(node, i), text);
 }
 
 core_string_t
 call_keyword_name(parse_tree_t *argument)
 {
-    parse_tree_t *name = argument && !core_tree_is_leaf(argument)
-        && core_tree_num_children(argument)
-        ? core_tree_child(argument, 0) : nullptr;
-    return name && core_tree_is_leaf(name) ? parse_tree_leaf_text(name)
-                                           : (core_string_t){0};
+    parse_tree_t *name = argument && core_tree_num_children(argument) ? core_tree_child(argument, 0) : nullptr;
+    if (name && !core_tree_is_leaf(name)) {
+        core_buffer_t text = {0};
+        keyword_name_text(name, &text);
+        parse_tree_t *token = parse_tree_make_synthetic_token(PARSE_TOK_IDENTIFIER, core_buffer_string(&text));
+        core_buffer_release(&text);
+        if (!token || !core_tree_set_child(argument, 0, token)) return (core_string_t){0};
+        parse_token_copy_location(parse_node_token(token), parse_tree_find_first_terminal(name));
+        parse_tree_free(name);
+        name = token;
+    }
+    return name ? parse_tree_leaf_text(name) : (core_string_t){0};
 }
 
 void

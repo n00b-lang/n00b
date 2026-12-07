@@ -27,11 +27,11 @@ wrapper Around {
     }
 }
 func create(counter: Counter, pool: sys.pool.Handle) {
-    let value = new[Around[Observe[Item]]]() with wrappers((counter = counter), (counter = counter, pool = pool))
+    let value = new[Around[Observe[Item]]](outer.counter = counter, inner.counter = counter, inner.pool = pool)
     require value.read() == 0
 }
 func create_reverse(counter: Counter, pool: sys.pool.Handle) {
-    let value = new[Observe[Around[Item]]]() with wrappers((counter = counter, pool = pool), (counter = counter))
+    let value = new[Observe[Around[Item]]](outer.counter = counter, outer.pool = pool, inner.counter = counter)
     require value.read() == 0
 }
 func collect() {

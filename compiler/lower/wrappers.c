@@ -353,10 +353,74 @@ construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
 }
 
 
+typedef struct {
+    th_type *config_type;
+    const n00bb_wrap_declaration_t *wrapper;
+    core_list_t(n00bb_call_argument_t) arguments;
+} constructor_layer_t;
+core_list_decl(constructor_layer_t);
+
+static bool
+constructor_layer_accepts(const constructor_layer_t *layer, core_string_t name)
+{
+    th_type *config = layer->config_type ? th_resolve(layer->config_type) : nullptr;
+    return config && th_kind_of(config) == TH_RECORD && th_record_lookup(config, name) != nullptr;
+}
+
+static bool
+constructor_route(ir_lower_context_t *context, parse_visit_t *visit,
+                   core_list_t(constructor_layer_t) *layers, th_type *base,
+                   n00bb_call_plan_t *arguments, n00bb_written_call_t *inner)
+{
+    inner->positional = arguments->positional;
+    inner->keywords = core_list_new(n00bb_call_argument_t);
+    bool ok = true;
+    for (size_t k = 0; ok && k < arguments->keywords.len; k++) {
+        n00bb_call_argument_t argument = arguments->keywords.data[k];
+        core_string_t full = argument.name;
+        size_t dot = full.u8_bytes;
+        while (dot && full.data[dot - 1] != '.') dot--;
+        core_string_t prefix = dot ? core_string_slice(full, 0, dot - 1) : (core_string_t){0};
+        if (dot) argument.name = core_string_slice(full, dot, full.u8_bytes - dot);
+        size_t matches = 0, selected = layers->len;
+        if (!prefix.u8_bytes && n00bb_constructor_argument(tu_state(((n00bb_lower_context_t *)context->user)->unit), base, argument.name)) matches++;
+        bool path = core_string_eq(prefix, CORE_STRING_STATIC("outer"));
+        size_t depth = 0, at = 0;
+        while (at < prefix.u8_bytes && prefix.u8_bytes - at >= 5 && !memcmp(prefix.data + at, "inner", 5)) {
+            depth++;
+            at += 5;
+            if (at < prefix.u8_bytes && prefix.data[at] == '.') at++;
+            else break;
+        }
+        path |= at && at == prefix.u8_bytes;
+        for (size_t l = 0; l < layers->len; l++) {
+            constructor_layer_t *layer = &layers->data[l];
+            bool qualified = !prefix.u8_bytes || (path ? depth == l
+                : core_string_eq(prefix, layer->wrapper->symbol->name));
+            if (qualified && constructor_layer_accepts(layer, argument.name)) {
+                matches++;
+                selected = l;
+            }
+        }
+        if (path && depth == layers->len) { matches++; selected = layers->len; }
+        if (matches > 1 || (prefix.u8_bytes && !matches)) {
+            core_buffer_t message = {0};
+            core_buffer_printf(&message, matches > 1
+                ? "constructor argument `%.*s` is ambiguous; qualify it with a wrapper name or an outer/inner layer path"
+                : "unknown qualified constructor argument `%.*s`", (int)full.u8_bytes, full.data);
+            construction_error(context, visit, core_buffer_string(&message));
+            core_buffer_release(&message);
+            ok = false;
+        } else if (matches && selected < layers->len) core_list_push(layers->data[selected].arguments, argument);
+        else core_list_push(inner->keywords, argument);
+    }
+    return ok;
+}
+
 static ir_value_t *
 emit_config(ir_lower_context_t *context, parse_visit_t *visit,
             const n00bb_wrap_declaration_t *wrapper, th_type *type,
-            parse_tree_t *pack, ir_span_t span)
+            const core_list_t(n00bb_call_argument_t) *keywords, ir_span_t span)
 {
     n00bb_lower_context_t *lower = context->user;
     ir_func_t *function = wrapper_helper(context, wrapper, wrapper->config_helper, CORE_STRING_STATIC("config"));
@@ -367,9 +431,6 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         return nullptr;
     }
     signature = th_resolve(signature);
-    core_list_t(n00bb_tree_ptr_t) keywords = core_list_new(n00bb_tree_ptr_t);
-    collect_keyword_nodes(lower->grammar,
-        child_nt(lower->grammar, pack, CORE_STRING_STATIC("keyword-args")), &keywords);
     core_list_t(n00bb_ir_value_ptr_t) values = core_list_new(n00bb_ir_value_ptr_t);
     core_list_t(th_param) parameters = core_list_new(th_param);
     size_t count = th_func_nparams(signature);
@@ -380,8 +441,8 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
             CORE_STRING_STATIC("func-type-signature")), &formals, &rest);
     bool ok = (function->n_params == count || formals.len == count) && ((th_kind_of(th_resolve(type)) == TH_RECORD
         && th_record_len(th_resolve(type)) == count) || (!count && th_is_nil(th_resolve(type))));
-    for (size_t k = 0; ok && k < keywords.len; k++) {
-        core_string_t name = first_token_text(keywords.data[k]);
+    for (size_t k = 0; ok && k < keywords->len; k++) {
+        core_string_t name = keywords->data[k].name;
         bool known = false;
         for (size_t p = 0; p < count; p++)
             if (core_string_eq(name, (formals.len ? formals.data[p]->name : function->params[p]->name))) known = true;
@@ -395,9 +456,9 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         core_string_t name = (formals.len ? formals.data[p]->name : function->params[p]->name);
         parse_tree_t *expression = nullptr;
         size_t matches = 0;
-        for (size_t k = 0; k < keywords.len; k++)
-            if (core_string_eq(first_token_text(keywords.data[k]), name)) {
-                expression = child_nt(lower->grammar, keywords.data[k], CORE_STRING_STATIC("expression"));
+        for (size_t k = 0; k < keywords->len; k++)
+            if (core_string_eq(keywords->data[k].name, name)) {
+                expression = keywords->data[k].expression;
                 matches++;
             }
         matched += matches;
@@ -426,7 +487,7 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         core_list_push(parameters, concrete);
         core_list_push(values, value);
     }
-    if (ok && matched != keywords.len) {
+    if (ok && matched != keywords->len) {
         construction_error(context, visit, CORE_STRING_STATIC("unknown wrapper configuration argument"));
         ok = false;
     }
@@ -437,7 +498,6 @@ emit_config(ir_lower_context_t *context, parse_visit_t *visit,
         && ir_instr_operand_value(call, callee) && ir_instr_set_call_signature(call, concrete);
     for (size_t p = 0; ok && p < values.len; p++)
         ok = values.data[p] ? ir_instr_operand_value(call, values.data[p]) : ir_instr_operand_missing(call);
-    core_list_free(keywords);
     core_list_free(values);
     core_list_free(parameters);
     core_list_free(formals);
@@ -464,11 +524,26 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         (ir_annot_t){.key = N00BB_WRAP_CONSTRUCTED_TYPE_KEY, .kind = IR_ANNOT_TYPE, .t = result_type}))
         return lower_internal(context, span, "could not retain wrapper application identity");
     lower->wrapper_context = boundary->dest;
-    core_list_t(parse_tree_ptr_t) packs = core_list_new(parse_tree_ptr_t);
+    core_list_t(constructor_layer_t) layers = core_list_new(constructor_layer_t);
+    n00bb_call_plan_t arguments = {.grammar = lower->grammar,
+        .positional = core_list_new(n00bb_call_argument_t), .keywords = core_list_new(n00bb_call_argument_t)};
+    n00bb_call_plan_collect(&arguments, child_nt(lower->grammar, visit->node, CORE_STRING_STATIC("call-args")));
+    th_type *base = result_type;
+    for (;;) {
+        const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(state->link_analysis, base, nullptr));
+        if (!wrapper) break;
+        th_type *fields = wrapper->config ? th_fields_record(types, base) : nullptr;
+        th_type *config_type = fields ? th_record_lookup(fields, CORE_STRING_STATIC("__wrap_config")) : nullptr;
+        core_list_push(layers, ((constructor_layer_t){.config_type = config_type, .wrapper = wrapper,
+            .arguments = core_list_new(n00bb_call_argument_t)}));
+        const th_arg *inner = th_named_arg(th_resolve(base), 0);
+        if (!inner) break;
+        base = inner->type;
+    }
+    n00bb_written_call_t inner = {0};
+    bool routed = constructor_route(context, visit, &layers, base, &arguments, &inner);
     core_list_t(n00bb_ir_value_ptr_t) configs = core_list_new(n00bb_ir_value_ptr_t);
-    n00bb_collect_nodes(lower->grammar, child_nt(lower->grammar, visit->node,
-        CORE_STRING_STATIC("wrapper-configuration")), CORE_STRING_STATIC("wrapper-config-pack"), &packs);
-    bool ok = true;
+    bool ok = routed;
     th_type *current = result_type;
     for (size_t depth = 0; ok; depth++) {
         parse_sym_entry_t *symbol = n00bb_nominal_symbol(state->link_analysis, current, nullptr);
@@ -482,34 +557,27 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         const th_arg *argument = th_named_nargs(th_resolve(current)) == 1
             ? th_named_arg(th_resolve(current), 0) : nullptr;
         if (!argument || argument->kind != TH_ARG_TYPE) { ok = false; break; }
-        parse_tree_t *pack = depth < packs.len ? packs.data[depth] : nullptr;
+
         ir_value_t *config = nullptr;
         if (wrapper->config) {
-            th_type *reference = n00bb_reference_definition(types, current);
-            th_type *fields = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
-            th_type *config_type = nullptr;
-            for (size_t f = 0; fields && f < th_record_len(th_resolve(fields)); f++) {
-                const th_member *field = th_record_member(th_resolve(fields), f);
-                if (core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))) config_type = field->type;
-            }
-            config = config_type ? emit_config(context, visit, wrapper, config_type, pack, span) : nullptr;
+            config = layers.data[depth].config_type ? emit_config(context, visit, wrapper,
+                layers.data[depth].config_type, &layers.data[depth].arguments, span) : nullptr;
             ok = config != nullptr;
-        } else if (pack && child_nt(lower->grammar, pack, CORE_STRING_STATIC("keyword-args"))) {
-            construction_error(context, visit, CORE_STRING_STATIC("this wrapper has no configuration parameters"));
-            ok = false;
         }
         core_list_push(configs, config);
         current = argument->type;
     }
-    if (ok && packs.len && packs.len != configs.len) {
-        construction_error(context, visit, CORE_STRING_STATIC("with wrappers needs one configuration pack per wrapper layer"));
-        ok = false;
-    }
+    const n00bb_written_call_t *previous_arguments = lower->constructor_arguments;
+    lower->constructor_arguments = &inner;
     ir_lower_result_t result = ok
         ? construct_layer(context, visit, result_type, span, configs.data, 0)
         : (ir_lower_result_t){.status = IR_LOWER_FAILED};
     lower->wrapper_context = previous_context;
-    core_list_free(packs);
+    lower->constructor_arguments = previous_arguments;
+    for (size_t l = 0; l < layers.len; l++) core_list_free(layers.data[l].arguments);
+    core_list_free(layers);
+    core_list_free(inner.keywords);
+    n00bb_call_plan_free(&arguments);
     core_list_free(configs);
     return result;
 }

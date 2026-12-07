@@ -4,5 +4,5 @@ wrapper Unsafe {
     config(probe: guard_coordination.Probe)
     wrap func optional(self, mode) with guard_coordination.request(config.probe, mode) { return next() }
 }
-let value = new[Unsafe[guard_coordination.Item]]() with wrappers((probe = new[guard_coordination.Probe](51)))
+let value = new[Unsafe[guard_coordination.Item]](outer.probe = new[guard_coordination.Probe](51))
 _ = value.optional()

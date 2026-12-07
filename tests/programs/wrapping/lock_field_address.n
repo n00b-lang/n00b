@@ -1,0 +1,5 @@
+import sys.locks
+object Item { value: uint }
+let value = new[sys.locks.Lock[Item]]()
+let address = ref value.value
+_ = address

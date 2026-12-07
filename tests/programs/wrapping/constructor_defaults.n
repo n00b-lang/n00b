@@ -19,3 +19,16 @@ wrapper Inner {
 let x = new[Outer[Inner[Item]]]()
 require x.seen == 5
 require order == 123456
+
+var route: uint = 0
+object Routed { value: uint }
+func __init(self: Routed, start: uint) { route = route * 10 + start; self.value = start }
+wrapper RoutedTag {
+    config(start: uint)
+    init before inner { route = route * 10 + config.start }
+}
+let routed = new[RoutedTag[RoutedTag[Routed]]](outer.start = 5, inner.start = 6, inner.inner.start = 7)
+require route == 567 and routed.value == 7
+route = 0
+let qualified = new[RoutedTag[Routed]](RoutedTag.start = 8, inner.start = 9)
+require route == 89 and qualified.value == 9

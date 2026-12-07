@@ -63,7 +63,7 @@ require script.opens == 1 and script.reads == 3 and script.closes == 1
 require script.ticks == 1 and script.randoms == 1
 _ = sys.clock.now_ns()
 require script.ticks == 1
-let faulty = new[Scripted[sys.wrapping.Scope]]() with wrappers((fault = true))
+let faulty = new[Scripted[sys.wrapping.Scope]](outer.fault = true)
 var caught = false
 with faulty {
     try { _ = random_script()! } fail(error) { caught = error == sys.os.Errno.EIO }

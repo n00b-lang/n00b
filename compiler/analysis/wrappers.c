@@ -429,6 +429,8 @@ n00bb_validate_wrapped_constructors(n00bb_link_analysis_t *analysis)
                         N00BB_WRAP_SPECIALIZE_KEY, true) && ok;
                     continue;
                 }
+                if (operation && (ir_annot_bool(&function->annots, N00BB_WRAP_FIELD_OPERATION_KEY)
+                    || (callee && ir_annot_bool(&callee->annots, N00BB_WRAP_FIELD_OPERATION_KEY)))) continue;
                 ir_summary_t *summary = callee
                     ? ir_summary_for(analysis->summaries, callee) : nullptr;
                 if (!wrapper_lends_protected(analysis, call, callee, summary, parameter)) continue;

@@ -32,7 +32,7 @@ wrapper Capture {
 }
 when preproc_value("DEBUG_TEST_ENABLED") {
     let events = new[Events]()
-    let value = new[Capture[Item]]() with wrappers((events = events))
+    let value = new[Capture[Item]](outer.events = events)
     value.run()
     require events.calls == 1
 }
