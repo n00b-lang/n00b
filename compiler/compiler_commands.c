@@ -663,6 +663,30 @@ repl_read_line(FILE *in, core_string_t *line)
     return true;
 }
 
+static void
+repl_truncate(core_buffer_t *buf, size_t len)
+{
+    if (!buf->data) return;
+    buf->byte_len = len;
+    buf->data[len] = '\0';
+}
+
+static void
+repl_clear(core_buffer_t *buf)
+{
+    repl_truncate(buf, 0);
+}
+
+static bool
+repl_line_indented(core_string_t line)
+{
+    if (!line.u8_bytes || (line.data[0] != ' ' && line.data[0] != '\t'))
+        return false;
+    for (size_t i = 0; i < line.u8_bytes; i++)
+        if (line.data[i] != ' ' && line.data[i] != '\t') return true;
+    return false;
+}
+
 static bool
 repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
                    core_string_t text, uint32_t quiet_lines,
@@ -724,25 +748,39 @@ repl_command(const n00bb_invocation_t *invocation)
         return 2;
     }
 
+    parse_grammar_t *grammar = n00bb_grammar_open(d);
+    if (!grammar) {
+        parse_cmdr_result_free(build);
+        core_free(words);
+        core_free(program_path);
+        return n00bb_finish_command_diagnostics(d, 1);
+    }
+
     printf("starting repl\n");
     bool interactive = isatty(STDIN_FILENO);
     core_buffer_t session = {0};
+    core_buffer_t pending = {0};
     uint32_t lines = 0;
+    uint32_t pending_lines = 0;
     core_list_t(core_string_t) history = core_list_new(core_string_t);
     core_string_t line;
     int exit_status = 0;
     for (;;) {
         if (interactive) {
-            fputs("(n00b)> ", stdout);
+            fputs(pending_lines ? "   ...> " : "(n00b)> ", stdout);
             fflush(stdout);
         }
-        if (!repl_read_line(stdin, &line)) {
-            fputs("stdin read cancelled\n", stdout);
-            exit_status = 1;
-            break;
+        bool read = repl_read_line(stdin, &line);
+        if (!read && interactive && pending_lines) {
+            fputs("\n", stdout);
+            clearerr(stdin);
+            repl_clear(&pending);
+            pending_lines = 0;
+            continue;
         }
-        if (line.u8_bytes) core_list_push(history, core_string_dup(line));
-        if (core_string_starts_with(line, CORE_STRING_STATIC("/"))) {
+        if (read && line.u8_bytes) core_list_push(history, core_string_dup(line));
+        if (read && !pending_lines
+            && core_string_starts_with(line, CORE_STRING_STATIC("/"))) {
             if (core_string_eq(line, CORE_STRING_STATIC("/exit"))) {
                 fputs("exiting...\n", stdout);
                 core_free(line.data);
@@ -751,25 +789,44 @@ repl_command(const n00bb_invocation_t *invocation)
             core_free(line.data);
             continue;
         }
-        if (line.u8_bytes) {
+        bool submit = !read;
+        if (read && (pending_lines || line.u8_bytes)) {
+            if (pending_lines) core_buffer_puts(&pending, "\n");
+            core_buffer_append_string(&pending, line);
+            pending_lines++;
+            core_buffer_puts(&pending, "\n");
+            n00bb_source_status_t status = n00bb_source_status(grammar,
+                core_buffer_string(&pending));
+            pending.data[--pending.byte_len] = '\0';
+            submit = status == N00BB_SOURCE_COMPLETE
+                || (status == N00BB_SOURCE_INDENTED
+                    && !repl_line_indented(line));
+        }
+        if (read) core_free(line.data);
+        if (submit && pending_lines) {
             size_t kept = session.byte_len;
-            if (lines) core_buffer_puts(&session, "\n");
-            core_buffer_append_string(&session, line);
+            if (kept) core_buffer_puts(&session, "\n");
+            core_buffer_append_string(&session, core_buffer_string(&pending));
             if (repl_build_and_run(build, invocation->argv0,
                                    core_buffer_string(&session), lines,
                                    program_path, d))
-                lines++;
-            else {
-                session.byte_len = kept;
-                session.data[kept] = '\0';
-            }
+                lines += pending_lines;
+            else repl_truncate(&session, kept);
+            repl_clear(&pending);
+            pending_lines = 0;
         }
-        core_free(line.data);
         if (core_diagnostics_count(d)) {
             n00bb_finish_command_diagnostics(d, 1);
             d = core_diagnostics_new();
         }
+        if (!read) {
+            fputs("stdin read cancelled\n", stdout);
+            exit_status = 1;
+            break;
+        }
     }
+    core_buffer_release(&pending);
+    parse_grammar_free(grammar);
     core_buffer_release(&session);
     for (size_t i = 0; i < history.len; i++) core_free(history.data[i].data);
     core_list_free(history);
