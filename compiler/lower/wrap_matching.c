@@ -163,9 +163,8 @@ matching_explain(n00bb_link_analysis_t *analysis,
         parse_sym_entry_t *symbol = n00bb_nominal_symbol(analysis, application.type, nullptr);
         const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(symbol);
         for (size_t c = 0; wrapper && c < wrapper->clause_count; c++)
-            if (wrapper->clauses[c].required)
-                core_buffer_printf(text, "  required clause %zu: %s\n", c + 1,
-                    matching_has_clause(operations, application.type, c) ? "matched" : "no reachable match");
+            core_buffer_printf(text, "  clause %zu: %s\n", c + 1,
+                matching_has_clause(operations, application.type, c) ? "matched" : "no reachable match");
         size_t bindings = 0;
         core_list_t(wrapper_report_t) bodies = core_list_new(wrapper_report_t);
         for (size_t f = 0; f < operations->len; f++) {
@@ -403,17 +402,15 @@ n00bb_validate_wrapper_matches(n00bb_link_analysis_t *analysis,
             continue;
         }
         for (size_t c = 0; complete && wrapper && c < wrapper->clause_count; c++) {
-            if (!wrapper->clauses[c].required) continue;
             if (matching_has_clause(&operations, application.type, c)) continue;
             core_buffer_t message = {0};
             core_string_t type = n00bb_print_type(ir_ctx_types(analysis->ir_context), application.type);
-            core_buffer_printf(&message, "required wrapper clause %zu has no reachable matching operation for %.*s",
+            core_buffer_printf(&message, "wrapper clause %zu has no reachable matching operation for %.*s",
                 c + 1, (int)type.u8_bytes, type.data);
-            n00bb_report(core_translation_unit_diagnostics(application.unit), application.unit,
-                N00B_DIAG_WRAPPER_DECLARATION, n00bb_span_location(application.span), N00B_TEXT_WRAPPER_DETAIL,
+            n00bb_report(diagnostics, application.unit,
+                N00B_DIAG_WRAPPER_NO_MATCH, n00bb_span_location(application.span), N00B_TEXT_WRAPPER_DETAIL,
                 N00BB_ARGS(ARG_TEXT(core_buffer_string(&message))));
             core_buffer_release(&message);
-            ok = false;
         }
     }
     core_dict_free(&operation_set);

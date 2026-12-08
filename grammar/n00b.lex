@@ -42,7 +42,7 @@
                    "elseif", "effect", "handled_by", "mark",
                    "cleared_by", "rejected_by", "carries",
                    "rejects", "scope", "open", "has", "is", "default",
-                   "wrapper", "wrap", "required", "requires", "field",
+                   "wrapper", "wrap", "requires", "field",
                    "config", "init", "before", "after", "inner",
                    "finalize", "on")
 @lex-ident-profile("n00b-identifiers",

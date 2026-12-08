@@ -10,7 +10,7 @@ wrapper Counted {
     requires field number: int
     calls: uint
     wrap func __init(self, ** start: uint = 0, ***) { self.calls = start; next()! }
-    wrap required func read as c {
+    wrap func read as c {
         require c.symbol.module == "wrap_provider" and c.symbol.name == "read"
         calls += 1
         next()!

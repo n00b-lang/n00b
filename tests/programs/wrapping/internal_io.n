@@ -24,30 +24,30 @@ wrapper Scripted {
     closes: uint
     ticks: uint
     randoms: uint
-    wrap required call sys.fs.open_read(path) {
+    wrap call sys.fs.open_read(path) {
         require path == "scripted-input"
         opens += 1
         return cast[i32] 123
     }
-    wrap required call sys.fs.size(fd) {
+    wrap call sys.fs.size(fd) {
         require fd == 123
         return cast[uint] 3
     }
-    wrap required call sys.fs.read_into(fd, modify buffer: Array[u8], at: uint, count: uint) {
+    wrap call sys.fs.read_into(fd, modify buffer: Array[u8], at: uint, count: uint) {
         require fd == 123 and at == reads and count == 3 - at
         reads += 1
         buffer[at] = cast[u8](0x60 + reads)
         return cast[uint] 1
     }
-    wrap required call sys.fs.close(fd) {
+    wrap call sys.fs.close(fd) {
         require fd == 123
         closes += 1
     }
-    wrap required call sys.clock.now_ns {
+    wrap call sys.clock.now_ns {
         ticks += 1
         return cast[u64] 99
     }
-    wrap required call sys.random.fill(modify buffer: Array[u8]) {
+    wrap call sys.random.fill(modify buffer: Array[u8]) {
         randoms += 1
         if fault { fail injected_failure }
         var at: uint = 0

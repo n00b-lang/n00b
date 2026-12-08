@@ -15,7 +15,7 @@ func sink(path: string) -> string fail: sys.validation.Validation_Error { return
 mark Untrusted { from: source; cleared_by: check_regex(path), check_bnf(path); rejected_by: sink(path) }
 wrapper Checked {
     checks: uint
-    wrap required call sink(path) where marked_sink(path, Untrusted) {
+    wrap call sink(path) where marked_sink(path, Untrusted) {
         checks += 1
         check_regex(path)!
         check_bnf(path)!

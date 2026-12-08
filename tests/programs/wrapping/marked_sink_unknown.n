@@ -2,6 +2,6 @@ object Item {}
 func sink(path: string) -> string fail: string { return path }
 mark Untrusted { rejected_by: sink(path) }
 func run(self: Item) -> string fail: string { return sink("clean")! }
-wrapper Checked { wrap required call sink(path) where marked_sink(path, Missing) { next()! } }
+wrapper Checked { wrap call sink(path) where marked_sink(path, Missing) { next()! } }
 let item = new[Checked[Item]]()
 try { _ = item.run()! } fail(error: string) { require false }

@@ -12,11 +12,11 @@ func run(self: Item, reader: Read, value: uint) -> uint {
 }
 wrapper Implementation {
     calls: uint
-    wrap required call source(value) { calls += 1; value += 10; next()! }
+    wrap call source(value) { calls += 1; value += 10; next()! }
 }
 wrapper Execution {
     calls: uint
-    wrap required call source(value) scope execution { calls += 1; value += 10; next()! }
+    wrap call source(value) scope execution { calls += 1; value += 10; next()! }
 }
 let caller = callback[Read](ref handler)
 record Box { reader: Read }

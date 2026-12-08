@@ -234,3 +234,7 @@ N00B_DIAG(TYPE_REQUIREMENT, "N00B-T0049", ERROR,
     "a value's type is not of the kind an operation requires",
     "Some operations accept only certain kinds of types, such as integers\n"
     "for bitwise operators. Convert the value to an accepted type.")
+N00B_DIAG(WRAPPER_NO_MATCH, "N00B-N0027", WARNING,
+    "a wrapper clause has no reachable matching operation",
+    "No reachable operation matches this clause for the concrete wrapped type.\n"
+    "Check its target, parameter pattern, predicate and scope.")

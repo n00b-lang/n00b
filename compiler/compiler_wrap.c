@@ -326,7 +326,6 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
             .predicate = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-predicate")),
             .guard = child_nt(grammar, child_nt(grammar, node, CORE_STRING_STATIC("wrapper-guard")), CORE_STRING_STATIC("expression")),
             .body = child_nt(grammar, node, CORE_STRING_STATIC("body")),
-            .required = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-required")) != nullptr,
             .ordinal = (uint32_t)wrapper->clause_count,
         };
         parse_tree_t *attachment = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-attachment"));

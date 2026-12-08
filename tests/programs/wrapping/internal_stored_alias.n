@@ -7,6 +7,6 @@ func run(self: Item) -> uint {
     let owned = callback[Read](ref handler)
     return owned.call(2) + self.reader.call(2)
 }
-wrapper Implementation { wrap required call source(value) { value += 10; next()! } }
+wrapper Implementation { wrap call source(value) { value += 10; next()! } }
 let item = new[Implementation[Item]](callback[Read](ref handler))
 require item.run() == 16

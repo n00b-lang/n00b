@@ -924,8 +924,7 @@
 <wrapper-init> ::= %"init" <wrapper-init-phase> %"inner" <body>
 <wrapper-init-phase> ::= %"before" | %"after"
 <wrapper-finalize> ::= %"finalize" <body>
-<wrapper-clause> ::= %"wrap" <wrapper-required>? <wrapper-attachment> <wrapper-target>? <wrapper-target-signature>? <wrapper-participant>? <wrapper-predicate>? <wrapper-scope>? <wrapper-descriptor>? <wrapper-guard>? <body>
-<wrapper-required> ::= %"required"
+<wrapper-clause> ::= %"wrap" <wrapper-attachment> <wrapper-target>? <wrapper-target-signature>? <wrapper-participant>? <wrapper-predicate>? <wrapper-scope>? <wrapper-descriptor>? <wrapper-guard>? <body>
 <wrapper-attachment> ::= %"func" | %"call"
 <wrapper-target> ::= <dotted-name>
 <wrapper-target-signature> ::= %"(" <wrapper-pos-bindings>? %","? %")" <function-result>?

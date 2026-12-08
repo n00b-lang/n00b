@@ -1,6 +1,6 @@
 object Item {}
 var saved: Item? = nil
 wrapper Invalid {
-    wrap required call storage.release { saved = new[Item](); next()! }
+    wrap call storage.release { saved = new[Item](); next()! }
 }
 let value = new[Invalid[Item]]()

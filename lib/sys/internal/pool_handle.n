@@ -71,7 +71,7 @@ wrapper Pool {
         next()!
     }
 
-    wrap required call storage.allocate(..., ** pool: Handle, ...) as c {
-        return pool.allocate(c.request)
+    wrap call storage.allocate(request, ..., ** pool: Handle, ...) {
+        return pool.allocate(request)
     }
 }

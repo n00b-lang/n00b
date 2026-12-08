@@ -1,6 +1,6 @@
 import sys.storage
 object Item {}
 wrapper Invalid {
-    wrap required call storage.release as c { sys.storage.release(c.allocation); next()! }
+    wrap call storage.release(consume allocation, ***) { sys.storage.release(allocation); next()! }
 }
 let value = new[Invalid[Item]]()
