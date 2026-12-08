@@ -7,10 +7,10 @@ wrapper Policy {
     private tag: uint
     wrap func __init(self, ..., ** tag: uint, ...) {
         self.tag = tag
-        next()
+        next()!
     }
 
-    wrap required call source { observed = observed * 10 + tag; return next() + tag }
+    wrap required call source { observed = observed * 10 + tag; next()!; result += tag }
 }
 let inner = new[Policy[sys.wrapping.Scope]](outer.tag = cast[uint] 2)
 func run(self: Item) -> uint {

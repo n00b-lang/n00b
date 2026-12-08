@@ -4865,6 +4865,9 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
         if (!ok && !failure->message.byte_len)
             core_buffer_puts(&failure->message,
                 "a generic call could not be specialized");
+        for (size_t i = 0; ok && i < callers.len; i++)
+            core_dict_put(&visited, callers.data[i],
+                (void *)(uintptr_t)(ir_func_shape(callers.data[i]) | 1));
         if (ok && analysis->has_wrappers)
             ok = n00bb_weave_function_wrappers(analysis)
                 && n00bb_validate_wrapper_matches(analysis, &analysis->units,
@@ -4876,19 +4879,15 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
                 "reachable functions could not be rebuilt after specializing");
         ok = reached;
         seed_count = 0;
-        for (size_t i = 0; i < callers.len; i++)
-            core_dict_put(&visited, callers.data[i], callers.data[i]);
         callers.len = 0;
-        for (size_t i = 0; ok && i < analysis->emitted_functions.len; i++) {
-            ir_func_t *function = analysis->emitted_functions.data[i];
-            if (!core_dict_contains(&visited, function))
+        core_list_t(n00bb_ir_func_ptr_t) available = n00bb_program_functions(analysis);
+        for (size_t i = 0; ok && i < available.len; i++) {
+            ir_func_t *function = available.data[i];
+            if ((uintptr_t)core_dict_get(&visited, function, nullptr)
+                    != (ir_func_shape(function) | 1))
                 core_list_push(callers, function);
         }
-        for (size_t i = 0; ok && i < analysis->cached_functions.len; i++) {
-            ir_func_t *function = analysis->cached_functions.data[i];
-            if (!core_dict_contains(&visited, function))
-                core_list_push(callers, function);
-        }
+        core_list_free(available);
     }
     for (size_t i = 0; ok && i < analysis->specializations.len; i++) {
         ir_func_t *function = analysis->specializations.data[i].instance;

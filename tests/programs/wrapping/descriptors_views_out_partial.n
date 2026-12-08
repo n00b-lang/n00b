@@ -1,7 +1,7 @@
 object Item { value: uint }
 func fill(self: Item, out target: uint, modify amount: uint) { target = 5; amount += 1 }
 func patch(args) { if args[2] > 0 { args[1] = 7 }; args[2] += 2 }
-wrapper Count { wrap func fill as c { patch(c.args); return next() } }
+wrapper Count { wrap func fill as c { patch(c.args); next()! } }
 wrapper Replace { wrap func fill as c { patch(c.args) } }
 func run() {
  let x = new[Count[Item]]()

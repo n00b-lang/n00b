@@ -1730,6 +1730,9 @@ n00bb_lower_operator_annotation(ir_lower_context_t *context,
         ? core_tree_child(visit->node, 0) : nullptr;
     ir_value_t *outcome = operand_node
         ? ir_lower_node_value(context, operand_node) : nullptr;
+    parse_node_facts_t *forward = operand_node ? parse_tree_call_facts(operand_node) : nullptr;
+    if (forward && forward->call_function && parse_sym_binding(forward->call_function, N00BB_WRAP_NEXT_KEY))
+        return outcome && ir_lower_set_node_value(context, visit->node, outcome);
     ir_value_t *value = nullptr;
     if (!n00bb_unwrap_call_outcome(context, visit, outcome, span, &value,
                                    false))

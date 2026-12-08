@@ -11,13 +11,13 @@ wrapper Bad {
     wrap func __init(self, ..., ** ...) {
         gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
         sys.locks.rw_lock_init(ref gate)
-        next()
+        next()!
     }
     private gate: sys.locks.Rw_Lock
 
     wrap func get(self, ..., ** ...) {
         with impure(ref gate) {
-            return next()
+            next()!
         }
     }
 }

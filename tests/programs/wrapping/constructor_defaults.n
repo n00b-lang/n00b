@@ -12,7 +12,7 @@ wrapper Outer {
         self.value = 5
         self.inner_seen = start
         seen = step(5)
-        next()
+        next()!
         require order == 123456 and self.inner_seen == 4
     }
 
@@ -23,7 +23,7 @@ wrapper Inner {
     wrap func __init(self, ..., ** start: uint = step(4), ...) {
         require order == 12345 and self.inner_seen == 3
         self.inner_seen = start
-        next()
+        next()!
     }
 }
 let x = new[Outer[Inner[Item]]]()
@@ -36,7 +36,7 @@ func __init(self: Routed, start: uint) { route = route * 10 + start; self.value 
 wrapper RoutedTag {
     wrap func __init(self, ..., ** start: uint, ...) {
         route = route * 10 + start
-        next()
+        next()!
     }
 }
 let routed = new[RoutedTag[RoutedTag[Routed]]](outer.start = 5, inner.start = 6, inner.inner.start = 7)
@@ -50,7 +50,7 @@ wrapper Configured {
     config: uint
     wrap func __init(self: Configured['Inner], ..., ** config: uint = 4, ...) {
         self.config = config
-        next()
+        next()!
         self.config += 1
     }
 }
@@ -69,7 +69,7 @@ wrapper Initialized {
     wrap func __init(self, ..., ** stamp: uint = 3, ...) {
         constructor_entries += 1
         self.stamp = stamp
-        next()
+        next()!
     }
 }
 let recursive = new[sys.pool.Pool[Initialized[Recursive]]](1, stamp = 3)

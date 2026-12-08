@@ -2,7 +2,7 @@ object Item { value: uint }
 func add(self: Item, amount: uint) -> uint { self.value += amount; return self.value }
 wrapper Count {
     calls: uint
-    wrap required func add as c { calls += 1; return next(c.args[0], c.args[2] + 1) }
+    wrap required func add as c { calls += 1; c.args[1] = c.args[2] + 1; next()! }
 }
 let x = new[Count[Item]]()
 require x.add(2) == 3

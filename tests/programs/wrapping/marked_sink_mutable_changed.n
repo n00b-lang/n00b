@@ -9,7 +9,7 @@ wrapper Checked {
     wrap required call sink(path) where marked_sink(path, Untrusted) {
         validate(path)!
         path.value = "bad"
-        return next(path)!
+        next()!
     }
 }
 let scope = new[Checked[sys.wrapping.Scope]]()

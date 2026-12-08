@@ -7,18 +7,18 @@ wrapper Upgrade {
     wrap func __init(self, ..., ** ...) {
         gate = (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = false)
         sys.locks.rw_lock_init(ref gate)
-        next()
+        next()!
     }
     private gate: sys.locks.Rw_Lock
 
     wrap func run(self, ..., ** ...) {
         with sys.locks.read_lock(ref gate) {
-            with sys.guards.guard_set([sys.locks.write_lock(ref gate)])! { return next()! }
+            with sys.guards.guard_set([sys.locks.write_lock(ref gate)])! { next()! }
         }
     }
     wrap func write(self, ..., ** ...) {
         with sys.locks.write_lock(ref gate) {
-            return next()
+            next()!
         }
     }
 }

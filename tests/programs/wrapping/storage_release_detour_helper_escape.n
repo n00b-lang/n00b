@@ -7,7 +7,7 @@ func retain_and_release(consume allocation: sys.storage.Allocation['T], cache: C
 }
 wrapper Invalid {
     wrap func __init(self, ..., ** cache: Cache[Item], ...) {
-        next()
+        next()!
     }
 
     wrap required call storage.release(consume allocation: sys.storage.Allocation[Item], ** cache: Cache[Item], ...) as c {

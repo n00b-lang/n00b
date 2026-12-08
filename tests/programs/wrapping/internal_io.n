@@ -16,7 +16,7 @@ wrapper Scripted {
     private fault: bool
     wrap func __init(self, ..., ** fault: bool = false, ...) {
         self.fault = fault
-        next()
+        next()!
     }
 
     opens: uint

@@ -13,7 +13,7 @@ wrapper Tag {
         require order == 1
         layer.seen = 2
         order = order * 10 + seen
-        next()
+        next()!
     }
 }
 

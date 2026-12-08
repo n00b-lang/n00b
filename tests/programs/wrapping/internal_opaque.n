@@ -4,6 +4,6 @@ func source(value: uint) -> uint { return value + 1 }
 func handler(value: uint) -> uint { return source(value) }
 func make(action: Ref[(uint) -> uint]) -> Read { return callback[Read](action) }
 func run(self: Item, reader: Read) -> uint { return reader.call(2) }
-wrapper Execution { wrap required call source scope execution { return next() } }
+wrapper Execution { wrap required call source scope execution { next()! } }
 let item = new[Execution[Item]]()
 require item.run(make(ref handler)) == 3

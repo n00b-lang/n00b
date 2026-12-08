@@ -9,25 +9,25 @@ func __init(self: Item) { self.data = new[Array[uint]](3) }
 func read(self: Item) -> uint { return self.value }
 wrapper Observe {
     wrap func __init(self, ..., ** counter: Counter, pool: sys.pool.Handle, ...) {
-        next()
+        next()!
     }
 
     wrap required call storage.allocate(..., ** pool: sys.pool.Handle, ...) as c { return pool.allocate(c.request) }
     wrap required call storage.release(..., ** counter: Counter, ...) {
         counter.released += 1
         if counter.depth != 0 { counter.inside += 1 } else { counter.outside += 1 }
-        next()
+        next()!
     }
 }
 wrapper Around {
     wrap func __init(self, ..., ** counter: Counter, ...) {
-        next()
+        next()!
     }
 
     wrap required call storage.release(..., ** counter: Counter, ...) {
         counter.depth += 1
         counter.layers += 1
-        next()
+        next()!
         counter.depth -= 1
         counter.layers += 1
     }

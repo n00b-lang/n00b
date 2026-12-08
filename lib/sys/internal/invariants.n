@@ -34,21 +34,21 @@ private func check_success(valid: bool) {
 wrapper Invariant where 'Inner: Data_Invariant {
     wrap func __init(self, ***) {
         state = (owner = 0, depth = 0)
-        next()
+        next()!
     }
     private state: State
 
     wrap func(self, ***) where may_write(self) {
         with boundary(ref state) {
             check_entry(self.invariant())
-            let result = next()
+            next()!
             check_success(self.invariant())
             return result
         }
     }
     wrap func(self, ***) where may_read(self) and !may_write(self) {
         check_entry(self.invariant())
-        let result = next()
+        next()!
         check_success(self.invariant())
         return result
     }

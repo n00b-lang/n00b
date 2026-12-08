@@ -41,19 +41,19 @@ wrapper Watch {
     private probe: Probe
     wrap func __init(self, ..., ** probe: Probe, ...) {
         self.probe = probe
-        next()
+        next()!
     }
 
     wrap func(self, ..., ** ...) where may_write(self) {
         with request(probe, 2) {
             require probe.held == 2
-            return next()
+            next()!
         }
     }
     wrap func(self, ..., ** ...) where may_read(self) and !may_write(self) {
         with request(probe, 1) {
             require probe.held >= 1
-            return next()
+            next()!
         }
     }
 }
@@ -61,7 +61,7 @@ wrapper Replace {
     private probe: Probe
     wrap func __init(self, ..., ** probe: Probe, ...) {
         self.probe = probe
-        next()
+        next()!
     }
 
     wrap func replaced(self, ..., ** ...) {
@@ -71,7 +71,7 @@ wrapper Replace {
         }
     }
 }
-wrapper Forward { wrap func get { return next() } }
+wrapper Forward { wrap func get { next()! } }
 let a = new[Probe](1)
 let b = new[Probe](2)
 let left = new[Watch[Item]](outer.probe = a)
