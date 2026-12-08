@@ -22,6 +22,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include "linenoise.h"
+#endif
 
 static int
 n00bb_env_command(core_string_t argv0);
@@ -687,6 +690,32 @@ repl_line_indented(core_string_t line)
     return false;
 }
 
+typedef enum {
+    REPL_READ_LINE,
+    REPL_READ_END,
+    REPL_READ_INTERRUPT,
+} repl_read_t;
+
+static repl_read_t
+repl_edit_line(const char *prompt, core_string_t *line)
+{
+#ifndef _WIN32
+    errno = 0;
+    char *text = linenoise(prompt);
+    if (!text) return errno == EAGAIN ? REPL_READ_INTERRUPT : REPL_READ_END;
+    if (*text) linenoiseHistoryAdd(text);
+    *line = core_string_from_cstr(text);
+    linenoiseFree(text);
+    return REPL_READ_LINE;
+#else
+    fputs(prompt, stdout);
+    fflush(stdout);
+    if (repl_read_line(stdin, line)) return REPL_READ_LINE;
+    fputs("\n", stdout);
+    return REPL_READ_END;
+#endif
+}
+
 static bool
 repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
                    core_string_t text, uint32_t quiet_lines,
@@ -762,23 +791,20 @@ repl_command(const n00bb_invocation_t *invocation)
     core_buffer_t pending = {0};
     uint32_t lines = 0;
     uint32_t pending_lines = 0;
-    core_list_t(core_string_t) history = core_list_new(core_string_t);
     core_string_t line;
     int exit_status = 0;
     for (;;) {
-        if (interactive) {
-            fputs(pending_lines ? "   ...> " : "(n00b)> ", stdout);
-            fflush(stdout);
-        }
-        bool read = repl_read_line(stdin, &line);
-        if (!read && interactive && pending_lines) {
-            fputs("\n", stdout);
+        repl_read_t got = !interactive
+            ? repl_read_line(stdin, &line) ? REPL_READ_LINE : REPL_READ_END
+            : repl_edit_line(pending_lines ? "   ...> " : "(n00b)> ", &line);
+        if (got == REPL_READ_INTERRUPT
+            || (got == REPL_READ_END && interactive && pending_lines)) {
             clearerr(stdin);
             repl_clear(&pending);
             pending_lines = 0;
             continue;
         }
-        if (read && line.u8_bytes) core_list_push(history, core_string_dup(line));
+        bool read = got == REPL_READ_LINE;
         if (read && !pending_lines
             && core_string_starts_with(line, CORE_STRING_STATIC("/"))) {
             if (core_string_eq(line, CORE_STRING_STATIC("/exit"))) {
@@ -828,8 +854,6 @@ repl_command(const n00bb_invocation_t *invocation)
     core_buffer_release(&pending);
     parse_grammar_free(grammar);
     core_buffer_release(&session);
-    for (size_t i = 0; i < history.len; i++) core_free(history.data[i].data);
-    core_list_free(history);
     parse_cmdr_result_free(build);
     core_free(words);
     core_free(program_path);

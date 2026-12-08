@@ -179,6 +179,36 @@ case "$(uname -s)" in
     *) HOST_WINDOWS="" ;;
 esac
 
+linenoise_verified() {
+    (cd "$1" && shasum -a 256 -c --status "$SOURCE/compiler/deps/LINENOISE_SHA256") 2>/dev/null
+}
+
+download_linenoise() {
+    local staging="$LINENOISE_DIR.download" file
+    rm -rf "$staging" && mkdir -p "$staging" || return 1
+    say "downloading linenoise $LINENOISE_REVISION into $LINENOISE_DIR"
+    for file in linenoise.c linenoise.h; do
+        curl -fsSL "https://raw.githubusercontent.com/antirez/linenoise/$LINENOISE_REVISION/$file" \
+            -o "$staging/$file" || { rm -rf "$staging"; return 1; }
+    done
+    linenoise_verified "$staging" || {
+        say "the downloaded linenoise does not match compiler/deps/LINENOISE_SHA256"
+        rm -rf "$staging"
+        return 1
+    }
+    rm -rf "$LINENOISE_DIR" && mv "$staging" "$LINENOISE_DIR"
+}
+
+LINENOISE_DIR=""
+if [ -z "$HOST_WINDOWS" ]; then
+    LINENOISE_REVISION="$(tr -d '[:space:]' < "$SOURCE/compiler/deps/LINENOISE_REVISION")"
+    LINENOISE_DIR="$HOME/.cache/n00b/linenoise/$LINENOISE_REVISION"
+    linenoise_verified "$LINENOISE_DIR" || download_linenoise ||
+        die "could not download linenoise $LINENOISE_REVISION, which the REPL uses for line editing" \
+            "check your network connection and run make again, or copy linenoise.c and" \
+            "linenoise.h from that revision into $LINENOISE_DIR"
+fi
+
 LLVM_COMPONENTS="core bitwriter bitreader linker passes x86 aarch64"
 
 static_archive() {
@@ -220,6 +250,7 @@ fi
 if [ -z "$STATIC_PROBLEM" ]; then
     if [ "$(uname -s)" = Darwin ]; then
         CXX_RUNTIME="-lc++ -Wl,-dead_strip"
+        [ -n "$SDK" ] && CXX_RUNTIME="$SDK/usr/lib/libc++.tbd -Wl,-dead_strip"
     elif [ -n "$HOST_WINDOWS" ]; then
         CXX_RUNTIME="-lc++ -Wl,--gc-sections"
     else
@@ -263,6 +294,7 @@ N00B_RUST := $RUST
 CARGO := $CARGO
 SDKROOT := $SDK
 SOURCE_ROOT := $SOURCE
+LINENOISE_DIR := $LINENOISE_DIR
 EOF
 mv "$OUT.tmp" "$OUT"
 say "using LLVM $("$LLVM" --version) from $PREFIX_DIR, linked $LLVM_LINKAGE"
