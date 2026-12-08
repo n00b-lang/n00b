@@ -1153,6 +1153,18 @@ n00bb_store_try_error(ir_lower_context_t *context,
     return true;
 }
 
+static bool
+try_forwards(parse_tree_t *node)
+{
+    if (!node || core_tree_is_leaf(node)) return false;
+    parse_node_facts_t *facts = parse_tree_call_facts(node);
+    if (facts && facts->call_written && facts->call_function
+        && parse_sym_binding(facts->call_function, N00BB_WRAP_NEXT_KEY)) return true;
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (try_forwards(core_tree_child(node, i))) return true;
+    return false;
+}
+
 bool
 n00bb_lower_try_scope(ir_lower_context_t *context, parse_visit_t *visit,
                       bool entering, void *state)
@@ -1278,7 +1290,7 @@ n00bb_lower_try_scope(ir_lower_context_t *context, parse_visit_t *visit,
                 return false;
             frame->join_reachable = true;
         }
-        if (!frame->error_reachable) {
+        if (!frame->error_reachable && !try_forwards(frame->body)) {
             lower_report(context, N00B_DIAG_TRY_CANNOT_FAIL,
                 lower_span_for_first_token(context, frame->node),
                 N00B_TEXT_NOTHING_IN_THIS_TRY_CAN,
@@ -1306,6 +1318,11 @@ n00bb_lower_try_scope(ir_lower_context_t *context, parse_visit_t *visit,
         n00bb_try_frame_t *frame = &lower->tries.data[lower->tries.len - 1];
         if (frame->error_clause != visit->node || !frame->active)
             return true;
+        if (entering && !frame->error_reachable) {
+            context->block = frame->join;
+            context->reachable = frame->join_reachable;
+            return ir_lower_prune_node(context, visit->node);
+        }
         if (entering && context->reachable) {
             parse_sym_entry_t *symbol = frame->error_symbol;
             if (!symbol) return true;
