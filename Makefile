@@ -5,7 +5,7 @@ CONFIG := $(BUILD)/config.mk
 
 .DEFAULT_GOAL := all
 
-$(CONFIG): tools/configure.sh
+$(CONFIG): tools/configure.sh compiler/deps/LINENOISE_REVISION compiler/deps/LINENOISE_SHA256
 	@mkdir -p $(BUILD)
 	@printf '*\n' > $(BUILD)/.gitignore
 	@tools/configure.sh $@

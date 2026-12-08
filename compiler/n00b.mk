@@ -21,6 +21,8 @@ N00B_OBJ := $(BUILD)/obj
 RUNTIME_OBJ := $(BUILD)/runtime
 RUNTIME_LTO_OBJ := $(BUILD)/runtime-lto
 N00B_OBJS := $(N00B_SRCS:%.c=$(N00B_OBJ)/%.o)
+LINENOISE_OBJ := $(if $(LINENOISE_DIR),$(N00B_OBJ)/linenoise/linenoise.o)
+N00B_OBJS += $(LINENOISE_OBJ)
 RUNTIME_OBJS := $(PROGRAM_RUNTIME_SRCS:%.c=$(RUNTIME_OBJ)/%.o)
 RUNTIME_LTO_OBJS := $(PROGRAM_RUNTIME_SRCS:%.c=$(RUNTIME_LTO_OBJ)/%.o)
 VERSION_HEADER := $(BUILD)/n00bb_version.h
@@ -30,7 +32,7 @@ IDENTITY_SOURCE := $(BUILD)/n00bb_identity.c
 IDENTITY_OBJECT := $(N00B_OBJ)/n00bb_identity.o
 
 N00B_INC := -I$(SRC) -I$(SRC)/compiler -I$(SRC)/abi -I$(SRC)/runtime -I$(BUILD) \
-    $(LANTERN_INC)
+    $(if $(LINENOISE_DIR),-isystem $(LINENOISE_DIR)) $(LANTERN_INC)
 N00B_DEFINES := \
     -DN00BB_SOURCE_ROOT="\"$(NATIVE_SRC)\"" \
     -DN00BB_BUILD_ROOT="\"$(NATIVE_BUILD)\"" \
@@ -79,6 +81,10 @@ $(eval $(call record_flags,n00b,$(CC) $(N00B_CFLAGS)))
 $(eval $(call record_flags,runtime,$(CC) $(RUNTIME_CFLAGS)))
 
 $(N00B_OBJ)/%.o: %.c $(call flags_file,n00b) | $(VERSION_HEADER)
+	@mkdir -p $(dir $@)
+	$(CC) $(N00B_CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(LINENOISE_OBJ): $(LINENOISE_DIR)/linenoise.c $(call flags_file,n00b)
 	@mkdir -p $(dir $@)
 	$(CC) $(N00B_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
