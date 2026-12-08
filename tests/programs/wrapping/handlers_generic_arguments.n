@@ -17,8 +17,8 @@ wrapper Outer { seen: uint; wrap func where may_write(self) { seen += 1; next()!
 wrapper ByType {
  numbers: uint
  strings: uint
- wrap func echo(self: 'Inner, value: uint) -> uint { numbers += 1; next()!; result += 1 }
- wrap func echo(self: 'Inner, value: string) -> string as c { strings += 1; next()!; result += "!" }
+ wrap func echo(self: ByType, value: uint) -> uint { numbers += 1; next()!; result += 1 }
+ wrap func echo(self: ByType, value: string) -> string as c { strings += 1; next()!; result += "!" }
 }
 func forward(value: 'T) -> 'T {
  let x = new[Outer[Count[Item]]]()

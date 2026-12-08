@@ -208,9 +208,21 @@ wrapper_copied_value(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
 }
 
 static bool
-wrapper_immutable_child(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
+wrapper_copied_child(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
                           const ir_func_t *callee, const ir_spath_t *source)
 {
+    th_type *parameter = wrapper_call_type(analysis, call, callee,
+        th_func_param(th_resolve(callee->type), source->param)->type);
+    if ((source->flags & IR_SPATH_ROOT)
+        || n00bb_wrapper_arguments_signature(parameter)) return false;
+    for (uint32_t d = 1; d <= source->depth; d++) {
+        if (core_string_eq(source->steps[d - 1], CORE_STRING_STATIC("__value"))
+            || core_string_eq(source->steps[d - 1], CORE_STRING_STATIC("__wrap_inner"))) continue;
+        th_type *type = wrapper_call_type(analysis, call, callee,
+            ir_summary_path_type(callee, source, d));
+        if (type && (th_kind_of(th_resolve(type)) == TH_INDIRECTION
+            || n00bb_object_type(ir_ctx_types(analysis->ir_context), type))) return true;
+    }
     return source->depth > 1 && !(source->flags & IR_SPATH_ROOT)
         && wrapper_copied_value(analysis, call, callee, source->param,
         ir_summary_path_type(callee, source, source->depth));
@@ -262,9 +274,11 @@ wrapper_preserves_place(const ir_summary_t *summary, ir_sflow_table_t table,
                           uint32_t flow, const ir_spath_t *source)
 {
     const ir_spath_t *to = ir_summary_flow_to(summary, table, flow);
+    ir_spath_t target = *to;
+    target.flags &= ~IR_SPATH_DEEP;
     if (table != IR_SFLOW_STORES || !source->depth
-        || ((source->flags | to->flags) & (IR_SPATH_DEEP | IR_SPATH_ROOT))
-        || ir_spath_compare(source, to)) return false;
+        || (source->flags & (IR_SPATH_DEEP | IR_SPATH_ROOT))
+        || (to->flags & IR_SPATH_ROOT) || ir_spath_compare(source, &target)) return false;
     for (uint32_t d = 0; d < source->depth; d++)
         if (core_string_eq(source->steps[d], CORE_STRING_STATIC("[]"))) return false;
     return wrapper_stable_prefixes(summary, source);
@@ -328,25 +342,6 @@ wrapper_retains_owned_heap(const ir_summary_t *summary, ir_sflow_table_t table,
 }
 
 static bool
-wrapper_config_source(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
-                       const ir_func_t *callee, const ir_spath_t *source)
-{
-    const th_param *parameter = th_func_param(th_resolve(callee->type), source->param);
-    th_type *type = parameter ? wrapper_call_type(analysis, call, callee, parameter->type) : nullptr;
-    uint32_t d = 0;
-    if (d < source->depth && core_string_eq(source->steps[d], CORE_STRING_STATIC("__value"))) d++;
-    while (type && d < source->depth) {
-        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr))) return false;
-        if (core_string_eq(source->steps[d], CORE_STRING_STATIC("__wrap_config"))) return true;
-        if (!core_string_eq(source->steps[d++], CORE_STRING_STATIC("__wrap_inner"))) return false;
-        const th_arg *inner = th_named_arg(th_resolve(type), 0);
-        type = inner ? inner->type : nullptr;
-        if (d < source->depth && core_string_eq(source->steps[d], CORE_STRING_STATIC("__value"))) d++;
-    }
-    return false;
-}
-
-static bool
 wrapper_lends_protected(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
                           const ir_func_t *callee, const ir_summary_t *summary, uint32_t parameter)
 {
@@ -359,14 +354,13 @@ wrapper_lends_protected(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
     for (size_t t = 0; t < sizeof(tables) / sizeof(*tables); t++)
         for (uint32_t s = 0; s < ir_summary_flow_source_count(summary, tables[t]); s++) {
             const ir_spath_t *source = ir_summary_flow_source(summary, tables[t], s);
-            if (source->root != IR_SPLACE_PARAM || source->param != parameter
-                || wrapper_config_source(analysis, call, callee, source)) continue;
+            if (source->root != IR_SPLACE_PARAM || source->param != parameter) continue;
             for (uint32_t f = 0; f < ir_summary_flow_count(summary, tables[t]); f++)
                 if (ir_summary_flow_has(summary, tables[t], f, s, IR_SFLOW_ALIAS)
                     && !(tables[t] == IR_SFLOW_RESULTS && copied_result)
                     && !wrapper_preserves_place(summary, tables[t], f, source)
                     && !wrapper_retains_owned_heap(summary, tables[t], f, source)
-                    && !wrapper_immutable_child(analysis, call, callee, source)
+                    && !wrapper_copied_child(analysis, call, callee, source)
                     && !wrapper_owned_child(analysis, call, callee, source)) return true;
         }
     return false;

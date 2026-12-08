@@ -266,7 +266,6 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
     for (size_t i = 0; i < th_record_len(fields); i++) {
         const th_member *field = th_record_member(fields, i);
         if (core_string_eq(field->name, CORE_STRING_STATIC("__wrap_inner"))
-            || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))
             || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_life"))) continue;
         bool constructor = false;
         for (size_t c = 0; c < wrapper->clause_count; c++) constructor |= n00bb_wrap_constructor(&wrapper->clauses[c]);
@@ -274,7 +273,6 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
             return construction_error(context, visit,
                 CORE_STRING_STATIC("a nonzero wrapper field needs a constructor"));
     }
-    ir_value_t *config = configs ? configs[depth] : nullptr;
     bool storage = false;
     for (size_t c = 0; c < wrapper->clause_count; c++)
         storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
@@ -287,11 +285,6 @@ construct_layer_body(ir_lower_context_t *context, parse_visit_t *visit,
             th_name(types, CORE_STRING_STATIC("uint")), span);
         if (!domain || !place || !n00bb_emit_store(context, place, domain, true, span))
             return lower_internal(context, span, "could not retain allocation domain");
-    }
-    if (config) {
-        ir_value_t *storage = wrapper_storage(context, object, CORE_STRING_STATIC("__wrap_config"), config->type, span);
-        if (!storage || !n00bb_emit_store(context, storage, config, true, span))
-            return lower_internal(context, span, "could not retain wrapper configuration");
     }
     ir_value_t *place = wrapper_storage(context, object, CORE_STRING_STATIC("__wrap_inner"), inner_type, span);
     ir_value_t *view = place ? n00bb_emit_indirect_read(context, place, inner_type, span) : nullptr;
@@ -494,8 +487,7 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
     for (;;) {
         const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(state->link_analysis, base, nullptr));
         if (!wrapper) break;
-        th_type *fields = wrapper->config ? th_fields_record(types, base) : nullptr;
-        th_type *config_type = fields ? th_record_lookup(fields, CORE_STRING_STATIC("__wrap_config")) : nullptr;
+        th_type *config_type = wrapper->config ? n00bb_wrapper_input_type(state->link_analysis, base) : nullptr;
         core_list_push(layers, ((constructor_layer_t){.config_type = config_type, .wrapper = wrapper,
             .arguments = core_list_new(n00bb_call_argument_t)}));
         const th_arg *inner = th_named_arg(th_resolve(base), 0);
@@ -529,6 +521,9 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         core_list_push(configs, config);
         current = argument->type;
     }
+    ir_value_t *object = ok ? n00bb_object_allocate(context, result_type, nullptr, span) : nullptr;
+    ok = ok && object;
+    ir_value_t *layer_object = object;
     ir_value_t *previous_storage = lower->storage_context;
     core_list_t(n00bb_ir_value_ptr_t) policies = core_list_new(n00bb_ir_value_ptr_t);
     current = result_type;
@@ -536,16 +531,19 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         const n00bb_wrap_declaration_t *wrapper = layers.data[depth].wrapper;
         bool storage = false;
         for (size_t c = 0; c < wrapper->clause_count; c++) storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
-        ir_value_t *policy = storage ? n00bb_storage_context(context, current, configs.data[depth], span) : nullptr;
+        ir_value_t *policy = storage ? n00bb_storage_context(context, current, configs.data[depth], layer_object, span) : nullptr;
         if (storage) lower->storage_context = policy;
         ok = !storage || policy != nullptr;
         core_list_push(policies, policy);
         current = th_named_arg(th_resolve(current), 0)->type;
+        ir_value_t *place = ok ? wrapper_storage(context, layer_object, CORE_STRING_STATIC("__wrap_inner"), current, span) : nullptr;
+        layer_object = place ? n00bb_emit_indirect_read(context, place, current, span) : nullptr;
+        ok = ok && layer_object;
     }
     const n00bb_written_call_t *previous_arguments = lower->constructor_arguments;
     lower->constructor_arguments = &inner;
     ir_lower_result_t result = ok
-        ? construct_layer(context, visit, result_type, span, configs.data, policies.data, 0, nullptr)
+        ? construct_layer(context, visit, result_type, span, configs.data, policies.data, 0, object)
         : (ir_lower_result_t){.status = IR_LOWER_FAILED};
     lower->wrapper_context = previous_context;
     lower->storage_context = previous_storage;

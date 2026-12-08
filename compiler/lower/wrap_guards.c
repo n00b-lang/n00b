@@ -213,15 +213,13 @@ guard_request(ir_lower_context_t *context, ir_func_t *helper, ir_value_t *object
         ir_value_t *value = nullptr;
         th_type *type = th_func_param(signature, p)->type;
         if (field) value = n00bb_field_storage(context, object, field->s, type, context->function->span);
-        else if (ir_annot_get(&formal->annots, CORE_STRING_STATIC("n00bb.handler-config"))) {
-            ir_value_t *storage = n00bb_field_storage(context, object, CORE_STRING_STATIC("__wrap_config"), type, context->function->span);
-            value = storage ? n00bb_emit_indirect_read(context, storage, type, context->function->span) : nullptr;
-        } else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CONTEXT_KEY)) value = object;
+        else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CONTEXT_KEY)) value = object;
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_SELF_KEY))
             value = arguments->data[participant];
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CAPTURE_KEY))
             value = arguments->data[ir_annot_get(&formal->annots, N00BB_WRAP_CALL_CAPTURE_KEY)->i.mag];
-        else if (argument && argument->i.mag < arguments->len) value = arguments->data[argument->i.mag];
+        else if (argument && argument->i.mag < arguments->len)
+            value = argument->i.mag == participant ? object : arguments->data[argument->i.mag];
         else {
             ir_instr_t *unused = ir_lower_emit_instruction(context, IR_OP_UNDEF, context->function->span);
             if (unused && ir_lower_set_temp_dest(context, unused, CORE_STRING_STATIC("__guard_unused_"), type)) value = unused->dest;

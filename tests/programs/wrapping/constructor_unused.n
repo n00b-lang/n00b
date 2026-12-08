@@ -1,0 +1,9 @@
+object Item {}
+wrapper Unused {
+    value: uint
+    wrap func __init(self: Unused, ** value: uint = 7, ***) {
+        self.value = 1
+        next()!
+    }
+}
+_ = new[Unused[Item]]()

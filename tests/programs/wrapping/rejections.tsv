@@ -49,6 +49,7 @@ storage_release_detour_skipped	a release token must be disposed through its capt
 storage_release_detour_alloc	must never have effect `allocates`
 storage_release_detour_fail	declares no failure type
 storage_preallocation_self	allocation handlers have no self or wrapper fields
+constructor_unused	unused wrapper constructor parameter `value`
 storage_initialize_read	a constructor receiver may be read only after forwarding initialization
 storage_initialize_skipped	an initialization handler must forward exactly once on every return
 marked_sink_function	requires an ordinary call-site predicate

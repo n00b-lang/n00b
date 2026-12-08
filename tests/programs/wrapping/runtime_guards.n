@@ -8,7 +8,9 @@ func different_request(request: sys.storage.Request['T]) -> sys.storage.Block['T
     let witness: Ref['T]? = nil
     return sys.storage.allocate(sys.storage.object_request(witness))
 }
-object Item {}
+object Payload {}
+object Item { data: Payload }
+func __init(self: Item) { self.data = new[Payload]() }
 wrapper Wrong_Request {
     wrap call storage.allocate(request, ***) { return different_request(request) }
 }

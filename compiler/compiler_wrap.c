@@ -42,20 +42,6 @@ n00bb_wrap_declaration(const parse_sym_entry_t *symbol)
     return symbol ? parse_sym_binding(symbol, declaration_key) : nullptr;
 }
 
-bool
-n00bb_wrap_generated_field(const parse_sym_entry_t *symbol)
-{
-    if (!symbol || !symbol->is_field) return false;
-    for (parse_tree_t *parent = symbol->decl_node; parent; parent = parse_tree_parent(parent)) {
-        const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(parse_tree_sym(parent));
-        if (!wrapper || !wrapper->config_field) continue;
-        for (parse_tree_t *field = symbol->decl_node; field && field != wrapper->declaration;
-             field = parse_tree_parent(field))
-            if (field == wrapper->config_field) return true;
-    }
-    return false;
-}
-
 static void
 storage_target_words(parse_tree_t *node, core_string_t *words, size_t *count)
 {
@@ -91,6 +77,7 @@ n00bb_wrap_storage_target(parse_grammar_t *grammar, parse_tree_t *node)
     core_string_t words[3] = {0};
     size_t count = 0;
     storage_target_words(node, words, &count);
+    if (count == 1 && core_string_eq(words[0], CORE_STRING_STATIC("__allocate"))) return N00BB_STORAGE_ALLOCATE;
     if (!count || !core_string_eq(words[0], CORE_STRING_STATIC("storage")))
         return N00BB_STORAGE_NONE;
     if (count != 2) return N00BB_STORAGE_INVALID;
@@ -243,6 +230,13 @@ n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause)
         && core_string_eq(first_token_text(clause->target), CORE_STRING_STATIC("__init"));
 }
 
+bool
+n00bb_wrap_allocate_hook(const n00bb_wrap_clause_t *clause)
+{
+    return clause && clause->attachment == N00BB_WRAP_FUNCTION
+        && core_string_eq(first_token_text(clause->target), CORE_STRING_STATIC("__allocate"));
+}
+
 static void append_type_syntax(core_buffer_t *, parse_tree_t *);
 
 static bool
@@ -282,7 +276,7 @@ constructor_inputs(parse_grammar_t *grammar, core_translation_unit_t *unit,
 static bool
 validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
                     const n00bb_wrap_declaration_t *wrapper, parse_tree_t *signature,
-                    parse_tree_t *node, core_string_t descriptor, bool inputs)
+                    parse_tree_t *node, core_string_t descriptor, bool inputs, bool generic)
 {
     if (!node || core_tree_is_leaf(node)) return true;
     bool formal = formal_node(grammar, node);
@@ -304,12 +298,12 @@ validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
                     CORE_STRING_STATIC("wrapper-key-bindings")), name))))
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("a target binding shadows wrapper state or a reserved handler binding"));
-        return validate_type_variables(grammar, unit, node);
+        return generic || validate_type_variables(grammar, unit, node);
     }
     bool ok = true;
     for (size_t i = 0; i < core_tree_num_children(node); i++)
         if (!validate_bindings(grammar, unit, wrapper, signature,
-                               core_tree_child(node, i), descriptor, inputs)) ok = false;
+                               core_tree_child(node, i), descriptor, inputs, generic)) ok = false;
     return ok;
 }
 
@@ -339,7 +333,7 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
             return n00bb_wrap_error(unit, clause.target, false,
                 CORE_STRING_STATIC("storage targets are allocate, initialize, finalize, and release"));
         if ((clause.storage == N00BB_STORAGE_ALLOCATE || clause.storage == N00BB_STORAGE_RELEASE)
-            && clause.attachment != N00BB_WRAP_CALL)
+            && clause.attachment != N00BB_WRAP_CALL && !n00bb_wrap_allocate_hook(&clause))
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("storage allocation and release are call targets"));
         parse_tree_t *participant = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-participant"));
@@ -361,11 +355,11 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
             return n00bb_wrap_error(unit, scope, false,
                 CORE_STRING_STATIC("wrapper scope must be body, implementation, or execution"));
         if (clause.signature
-            && (!validate_type_variables(grammar, unit, clause.signature)
+            && ((!n00bb_wrap_allocate_hook(&clause) && !validate_type_variables(grammar, unit, clause.signature))
                 || !validate_bindings(grammar, unit, wrapper,
                     clause.signature, constructor ? child_nt(grammar, clause.signature,
                         CORE_STRING_STATIC("wrapper-pos-bindings")) : clause.signature, clause.descriptor,
-                    clause.storage == N00BB_STORAGE_ALLOCATE || clause.storage == N00BB_STORAGE_RELEASE))) return false;
+                    false, n00bb_wrap_allocate_hook(&clause)))) return false;
         if (constructor && !constructor_inputs(grammar, unit, wrapper, &clause)) return false;
         if (descriptor && field_named(grammar, wrapper->declaration, clause.descriptor))
             return n00bb_wrap_error(unit, descriptor, false,
@@ -421,7 +415,6 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
     return ok;
 }
 
-static bool inject_config_field(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper);
 
 bool
 n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
@@ -443,7 +436,7 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
     bool constraints = validate_type_variables(grammar, unit, wrapper->constraints);
     bool items = collect_item(grammar, unit, wrapper,
         child_nt(grammar, node, CORE_STRING_STATIC("wrapper-body")));
-    return constraints && items && inject_config_field(unit, wrapper);
+    return constraints && items;
 }
 
 static parse_tree_t *
@@ -582,7 +575,6 @@ n00bb_wrap_validate_inner(core_translation_unit_t *unit, parse_tree_t *site,
          field; field = field->next_in_scope) {
         if (!field->is_field || symbol_is_private(field)
             || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_inner"))
-            || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))
             || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_life"))
             || !public_field(unit, inner, field->name)) continue;
         core_buffer_t message = {0};
@@ -727,34 +719,6 @@ append_config_type(parse_grammar_t *grammar, core_buffer_t *buffer, parse_tree_t
 }
 
 static bool
-inject_config_field(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper)
-{
-    if (!wrapper->config) return true;
-    n00bb_tu_state_t *state = tu_state(unit);
-    core_buffer_t source = {0};
-    core_buffer_printf(&source, "wrapper Placeholder { private holder: ");
-    append_config_type(state->grammar, &source, wrapper->config);
-    core_buffer_printf(&source, " }\n");
-    parse_tree_t *root = n00bb_wrap_parse_tree(state->grammar, core_buffer_string(&source));
-    core_buffer_release(&source);
-    parse_tree_t *field = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("type-decl-one"));
-    parse_tree_t *copy = field ? parse_tree_clone(field) : nullptr;
-    parse_tree_free(root);
-    if (!copy) return false;
-    parse_tree_t *identifier = parse_tree_make_synthetic_token(PARSE_TOK_IDENTIFIER,
-        CORE_STRING_STATIC("__wrap_config"));
-    parse_tree_t *old_name = core_tree_child(copy, 1);
-    if (!identifier || !core_tree_set_child(copy, 1, identifier)) {
-        parse_tree_free(copy); return false;
-    }
-    parse_tree_free(old_name);
-    parse_tree_t *body = child_nt(state->grammar, wrapper->declaration, CORE_STRING_STATIC("wrapper-body"));
-    if (body && core_tree_add_child(body, copy)) { wrapper->config_field = copy; return true; }
-    parse_tree_free(copy);
-    return false;
-}
-
-static bool
 prepare_config(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper)
 {
     if (!wrapper->config || wrapper->config_helper) return true;
@@ -809,6 +773,48 @@ prepare_config(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper)
 }
 
 static bool
+wrapper_input_members(core_translation_unit_t *unit, const n00bb_wrap_declaration_t *wrapper,
+                      parse_tree_t *node, core_list_t(th_member) *members)
+{
+    if (!node || core_tree_is_leaf(node)) return true;
+    parse_grammar_t *grammar = tu_state(unit)->grammar;
+    if (formal_node(grammar, node)) {
+        parse_tree_t *syntax = child_nt(grammar, node, CORE_STRING_STATIC("type-spec"));
+        if (!syntax || !n00bb_semantic_type_template(unit, syntax, wrapper->declaration)) return false;
+        core_list_push(*members, ((th_member){.name = n00bb_parameter_name(node), .type = parse_tree_type(syntax)}));
+        return true;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (!wrapper_input_members(unit, wrapper, core_tree_child(node, i), members)) return false;
+    return true;
+}
+
+th_type *
+n00bb_wrapper_input_type(n00bb_link_analysis_t *analysis, th_type *wrapped)
+{
+    const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(
+        n00bb_nominal_symbol(analysis, wrapped, nullptr));
+    th_ctx *types = ir_ctx_types(analysis->ir_context);
+    if (!wrapper || !wrapper->config) return th_nil(types);
+    core_translation_unit_t *unit = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
+    core_list_t(th_member) members = core_list_new(th_member);
+    bool ok = unit && wrapper_input_members(unit, wrapper, wrapper->config, &members);
+    th_type *result = ok ? th_record(types, members.data, members.len) : nullptr;
+    core_list_t(n00bb_typevar_binding_t) variables = core_list_new(n00bb_typevar_binding_t);
+    signature_typevars_for_symbol(wrapper->symbol, &variables);
+    for (size_t i = 0; result && i < variables.len; i++)
+        if (core_string_eq(variables.data[i].name, CORE_STRING_STATIC("Inner"))) {
+            const th_type *from = variables.data[i].type;
+            th_type *to = th_named_arg(th_resolve(wrapped), 0)->type;
+            result = th_type_clone_replacing(types, result, &from, &to, 1);
+            break;
+        }
+    core_list_free(variables);
+    core_list_free(members);
+    return result;
+}
+
+static bool
 prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
              parse_tree_t *hook, parse_tree_t **saved)
 {
@@ -821,8 +827,7 @@ prepare_hook(core_translation_unit_t *unit, n00bb_wrap_declaration_t *wrapper,
     size_t count = 0;
     for (parse_sym_entry_t *field = wrapper->symbol->member_scope->first_in_scope;
          field; field = field->next_in_scope) {
-        if (!field->is_field || core_string_eq(field->name, CORE_STRING_STATIC("__wrap_config"))
-            || !n00bb_wrap_mentions(hook, field->name)) continue;
+        if (!field->is_field || !n00bb_wrap_mentions(hook, field->name)) continue;
         if (count++) core_buffer_printf(&source, ", ");
         core_buffer_printf(&source, "modify %.*s: ", (int)field->name.u8_bytes, field->name.data);
         append_type_syntax(&source, child_nt(state->grammar,

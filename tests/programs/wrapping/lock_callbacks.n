@@ -31,3 +31,13 @@ wrapper Count {
 }
 let counted = new[sys.locks.Lock[Count[Item]]]()
 require counted.get() == 0
+
+object Child { value: uint }
+object Parent { child: Child }
+func __init(self: Parent, child: Child) { self.child = child }
+func get_child(self: Parent) -> Child { return self.child }
+let original = new[Child]()
+let parent = new[sys.locks.Lock[Parent]](original)
+let copied = parent.get_child()
+copied.value = 9
+require original.value == 9
