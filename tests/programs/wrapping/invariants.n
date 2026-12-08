@@ -23,12 +23,12 @@ wrapper Protection_Window {
     private probe: Protection_Probe
     wrap func __init(self, ..., ** probe: Protection_Probe, ...) {
         self.probe = probe
-        next()
+        next()!
     }
 
     wrap func where may_read(self) or may_write(self) {
         probe.active = true
-        let result = next()
+        next()!
         probe.active = false
         return result
     }

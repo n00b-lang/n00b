@@ -25,7 +25,7 @@ func run(self: Item) {
 }
 wrapper Capture {
     private events: Events
-    wrap func __init(self, ..., ** events: Events, ...) { self.events = events; next() }
+    wrap func __init(self, ..., ** events: Events, ...) { self.events = events; next()! }
     wrap required call where performs(debug) as c {
         events.calls += 1
         require c.args[0] == "my_debug" and c.args[1] == "intercepted"

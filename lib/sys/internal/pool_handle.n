@@ -68,7 +68,7 @@ func allocate(self: Handle, request: internal.storage_types.Request['T]) -> inte
 
 wrapper Pool {
     wrap func __init(self, ** pool: Handle = new[Handle](), ***) {
-        next()
+        next()!
     }
 
     wrap required call storage.allocate(..., ** pool: Handle, ...) as c {

@@ -859,6 +859,17 @@ lower_wrapper_next(ir_lower_context_t *context, parse_visit_t *visit,
     n00bb_lower_context_t *lower = context->user;
     th_type *signature = th_resolve(symbol->type);
     ir_value_t *callee = ir_lower_bound_value(context, symbol);
+    bool fallible = th_func_error(signature) && !th_is_nil(th_resolve(th_func_error(signature)));
+    parse_node_facts_t *facts = parse_tree_call_facts(visit->node);
+    if (fallible && (!facts || !facts->call_propagated)) {
+        lower_report(context, N00B_DIAG_FAILURE_NOT_PROPAGATED, span,
+            N00B_TEXT_CAN_FAIL_WITH_SO_THIS,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("next")),
+                ARG_TEXT(n00bb_print_type(ir_module_types(context->module), th_func_error(signature)))));
+        lower_help(context, N00B_TEXT_WRITE_TO_PASS_THE_FAILURE,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("next"))));
+        return (ir_lower_result_t){IR_LOWER_FAILED, nullptr};
+    }
     parse_tree_t *args = call_arguments_node(visit->grammar, visit->node);
     core_list_t(n00bb_tree_ptr_t) nodes = core_list_new(n00bb_tree_ptr_t);
     collect_positional_nodes(visit->grammar,
@@ -893,7 +904,14 @@ lower_wrapper_next(ir_lower_context_t *context, parse_visit_t *visit,
     core_list_free(nodes);
     core_list_free(values);
     core_list_free(references);
-    return ok ? (ir_lower_result_t){IR_LOWER_VALUE, call->dest}
+    ir_value_t *value = ok ? call->dest : nullptr;
+    if (ok && fallible) ok = n00bb_unwrap_call_outcome(context, visit, value, span, &value, false);
+    parse_sym_entry_t *result = parse_sym_binding(lower->function_symbol, N00BB_RESULT_KEY);
+    ok = ok && result && ir_lower_assign_symbol(context, result, value, false, span).status != IR_LOWER_FAILED;
+    ir_instr_t *nil = ok ? ir_lower_emit_instruction(context, IR_OP_NIL, span) : nullptr;
+    ok = nil && ir_lower_set_temp_dest(context, nil, CORE_STRING_STATIC("__wrap_next_nil_"),
+        th_nil(ir_module_types(context->module)));
+    return ok ? (ir_lower_result_t){IR_LOWER_VALUE, nil->dest}
         : (ir_lower_result_t){IR_LOWER_FAILED, nullptr};
 }
 

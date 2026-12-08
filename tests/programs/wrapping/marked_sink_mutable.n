@@ -11,7 +11,7 @@ wrapper Checked {
     wrap required call sink(path) where marked_sink(path, Untrusted) {
         checks += 1
         validate(path)!
-        return next()
+        next()!
     }
 }
 let scope = new[Checked[sys.wrapping.Scope]]()
@@ -45,7 +45,7 @@ wrapper Packets {
     wrap required call packet_sink(path) where marked_sink(path, Packet_Mark) {
         checks += 1
         packet_validate(path)!
-        return next()
+        next()!
     }
 }
 let packets = new[Packets[sys.wrapping.Scope]]()
@@ -80,7 +80,7 @@ wrapper Lists {
     wrap required call list_sink(path) where marked_sink(path, List_Mark) {
         checks += 1
         list_validate(path)!
-        return next()
+        next()!
     }
 }
 let lists = new[Lists[sys.wrapping.Scope]]()
@@ -110,7 +110,7 @@ wrapper Rechecked {
         validate(path)!
         path.value = "good"
         validate(path)!
-        return next()
+        next()!
     }
 }
 let rechecked = new[Rechecked[sys.wrapping.Scope]]()

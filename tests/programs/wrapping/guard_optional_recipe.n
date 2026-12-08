@@ -4,12 +4,12 @@ wrapper Unsafe {
     private probe: guard_coordination.Probe
     wrap func __init(self, ..., ** probe: guard_coordination.Probe, ...) {
         self.probe = probe
-        next()
+        next()!
     }
 
     wrap func optional(self, mode) {
         with guard_coordination.request(probe, mode) {
-            return next()
+            next()!
         }
     }
 }

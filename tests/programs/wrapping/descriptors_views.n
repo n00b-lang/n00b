@@ -17,7 +17,7 @@ wrapper Count {
         args[1] = 91
         require value == 91 and c.args[1] == 91
         calls += inspect(args)
-        next()
+        next()!
     }
     wrap required func echo as c { return argument_text(c.args) }
 }
@@ -36,7 +36,7 @@ func put(target: Item, key: string, value: string, suffix: string = "!") -> stri
 wrapper Prefix {
     wrap required func put(self, _, ** value: string, ***) {
         value = "prefix:" + value
-        next()
+        next()!
         result = result + ":after"
     }
 }
@@ -61,13 +61,13 @@ wrapper ReceiverCounter {
     wrap func redirected_get(self, ***) {
         with proxy_context() {
             result = 0
-            with proxy_context(), proxy_context() { calls += 1; next() }
+            with proxy_context(), proxy_context() { calls += 1; next()! }
         }
     }
 }
 let receiver_replacement = new[ReceiverCounter[RedirectedItem]](8)
 wrapper RedirectReceiver {
-    wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next() }
+    wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next()! }
 }
 let receiver_original = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](7)
 require receiver_original.redirected_get() == 8
@@ -84,7 +84,7 @@ func boundary_helper(self: BoundaryItem) -> uint { return self.boundary_get() }
 wrapper BoundaryInner {
     stamp: uint
     inner_calls: uint
-    wrap func boundary_get { inner_calls += 1; _ = boundary_event(1); next() }
+    wrap func boundary_get { inner_calls += 1; _ = boundary_event(1); next()! }
 }
 wrapper BoundaryMiddle {}
 object BoundaryLocal { boundary_value: uint }
@@ -99,9 +99,9 @@ wrapper BoundaryOuter {
         require self.boundary_get() == 7 and boundary_helper(self) == 7
         require boundary_other.boundary_get() == 7
         _ = boundary_event(10)
-        next()
+        next()!
     }
-    wrap required call boundary_event(boundary_value) { return next(boundary_value + 100) }
+    wrap required call boundary_event(boundary_value) { boundary_value += 100; next()! }
 }
 let boundary_value = new[BoundaryOuter[BoundaryMiddle[BoundaryInner[BoundaryItem]]]](7)
 require boundary_value.boundary_get() == 7

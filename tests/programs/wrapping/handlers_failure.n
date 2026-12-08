@@ -1,8 +1,31 @@
 object Item { count: uint }
-func get(self: Item) -> uint fail: string { fail "expected" }
-wrapper Count { calls: uint; wrap func get { calls += 1; next(); calls = 100 } }
+func get(self: Item, good: bool = false) -> uint fail: string {
+    if good { return 7 }
+    fail "expected"
+}
+wrapper Count { calls: uint; wrap func get(self, ***) { calls += 1; next()!; calls = 100 } }
 let x = new[Count[Item]]()
 var failed = false
-try { x.get()! } fail(error) { require error == "expected"; failed = true }
+try { x.get()! } fail(error: string) { require error == "expected"; failed = true }
+require failed and x.calls == 1
+try { require x.get(good = true)! == 7 and x.calls == 100 } fail(error: string) { panic(error) }
+wrapper Recovery {
+    wrap func get(self, ***) {
+        result = 13
+        try { next()! } fail(error: string) {
+            require error == "expected" and result == 13
+            result = 42
+        }
+    }
+}
+let recovered = new[Recovery[Item]]()
+try { require recovered.get()! == 42 and recovered.get(good = true)! == 7 } fail(error: string) { panic(error) }
+wrapper Rethrow {
+    wrap func get(self, ***) {
+        try { next()! } fail(error: string) { fail error }
+    }
+}
+let rethrown = new[Rethrow[Item]]()
+failed = false
+try { rethrown.get()! } fail(error: string) { require error == "expected"; failed = true }
 require failed
-require x.calls == 1

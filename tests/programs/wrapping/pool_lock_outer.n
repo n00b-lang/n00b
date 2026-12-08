@@ -2,7 +2,7 @@ import sys.pool
 import sys.locks
 wrapper Log {
     calls: uint
-    wrap func where may_read(self) or may_write(self) { calls += 1; return next() }
+    wrap func where may_read(self) or may_write(self) { calls += 1; next()! }
 }
 let first_pool = new[sys.pool.Handle]()
 let second_pool = new[sys.pool.Handle]()

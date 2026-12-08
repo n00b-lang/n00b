@@ -152,7 +152,7 @@ func read(self: Wrapped_Default_Item['T]) -> 'T {
     return self.value
 }
 
-wrapper Forward_Defaults { wrap required func read { return next() } }
+wrapper Forward_Defaults { wrap required func read { next()! } }
 func make_wrapped_default(value: 'T) -> Forward_Defaults[Wrapped_Default_Item['T]] {
     return new[Forward_Defaults[Wrapped_Default_Item['T]]](value)
 }

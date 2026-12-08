@@ -2,7 +2,7 @@ import sys.locks
 object Item { value: uint; text: string }
 wrapper Outer {
     count: uint
-    wrap func where may_read(self) or may_write(self) { count += 1; return next() }
+    wrap func where may_read(self) or may_write(self) { count += 1; next()! }
 }
 let value = new[Outer[sys.locks.Lock[Item]]]()
 value.value = 3

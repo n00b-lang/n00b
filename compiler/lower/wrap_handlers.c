@@ -66,13 +66,13 @@ handler_identifier(parse_tree_t *node)
 }
 
 static parse_tree_t *
-handler_call_syntax(parse_grammar_t *grammar, size_t count, bool failure,
+handler_call_syntax(parse_grammar_t *grammar, size_t count,
                      const parse_token_info_t *location)
 {
     core_buffer_t text = {0};
     core_buffer_printf(&text, "func pending() { return wrapDefault(");
     for (size_t i = 0; i < count; i++) core_buffer_printf(&text, "%sarg%zu", i ? ", " : "", i);
-    core_buffer_printf(&text, ")%s }", failure ? "!" : "");
+    core_buffer_puts(&text, ") }");
     parse_tree_t *root = n00bb_wrap_parse_tree(grammar, core_buffer_string(&text));
     core_buffer_release(&text);
     parse_tree_t *returned = n00bb_find_node(grammar, root, CORE_STRING_STATIC("return-stmt"));
@@ -102,36 +102,6 @@ handler_replace_names(parse_tree_t *node, size_t count, const handler_parameter_
     return true;
 }
 
-static parse_tree_t *
-handler_next_result(parse_grammar_t *grammar, parse_tree_t *statement)
-{
-    parse_tree_t *expression = child_nt(grammar, statement, CORE_STRING_STATIC("expression"));
-    parse_tree_t *call = expression;
-    while (call && !core_tree_is_leaf(call) && core_tree_num_children(call) == 1) call = core_tree_child(call, 0);
-    if (call && core_tree_num_children(call) == 2 && parse_tree_leaf_is(core_tree_child(call, 1), CORE_STRING_STATIC("!"))) {
-        call = core_tree_child(call, 0);
-        while (!core_tree_is_leaf(call) && core_tree_num_children(call) == 1) call = core_tree_child(call, 0);
-    }
-    if (!call || !nt_is(grammar, call, CORE_STRING_STATIC("postfix-expr"))
-        || !core_string_eq(handler_identifier(core_tree_child(call, 0)), CORE_STRING_STATIC("next"))) return nullptr;
-    parse_tree_t *root = n00bb_wrap_parse_tree(grammar,
-        CORE_STRING_STATIC("func pending() { result = placeholder }"));
-    parse_tree_t *assignment = n00bb_find_node(grammar, root, CORE_STRING_STATIC("assign-stmt"));
-    parse_tree_t *copy = assignment ? parse_tree_clone(assignment) : nullptr;
-    parse_tree_free(root);
-    parse_tree_t *old = child_nt(grammar, copy, CORE_STRING_STATIC("expression"));
-    for (size_t i = 0; old && i < core_tree_num_children(copy); i++)
-        if (core_tree_child(copy, i) == old) {
-            parse_tree_t *value = parse_tree_clone(expression);
-            if (!value || !core_tree_set_child(copy, i, value)) { parse_tree_free(copy); return nullptr; }
-            parse_tree_free(old);
-            handler_copy_location(copy, parse_tree_find_first_terminal(statement));
-            return copy;
-        }
-    parse_tree_free(copy);
-    return nullptr;
-}
-
 static bool
 handler_rebinds(parse_grammar_t *grammar, parse_tree_t *node, core_string_t name)
 {
@@ -145,34 +115,28 @@ handler_rebinds(parse_grammar_t *grammar, parse_tree_t *node, core_string_t name
 }
 
 static bool
-handler_expand_next(parse_grammar_t *grammar, parse_tree_t *node, size_t count, bool failure, bool result, const handler_parameter_t *parameters)
+handler_expand_next(core_translation_unit_t *definition, parse_tree_t *node, size_t count, const handler_parameter_t *parameters)
 {
     if (!node || core_tree_is_leaf(node)) return true;
+    parse_grammar_t *grammar = tu_state(definition)->grammar;
     for (size_t i = 0; i < core_tree_num_children(node); i++) {
         parse_tree_t *child = core_tree_child(node, i);
-        if (result && (nt_is(grammar, child, CORE_STRING_STATIC("expression-stmt"))
-                || (nt_is(grammar, node, CORE_STRING_STATIC("body-stmts"))
-                    && nt_is(grammar, child, CORE_STRING_STATIC("value-stmt"))))) {
-            parse_tree_t *replacement = handler_next_result(grammar, child);
-            if (replacement) {
-                if (!core_tree_set_child(node, i, replacement)) return false;
-                parse_tree_free(child);
-                child = replacement;
-            }
-        }
+        if (nt_is(grammar, child, CORE_STRING_STATIC("postfix-expr"))
+            && core_tree_num_children(child) > 3
+            && core_string_eq(handler_identifier(core_tree_child(child, 0)), CORE_STRING_STATIC("next")))
+            return n00bb_wrap_error(definition, child, false,
+                CORE_STRING_STATIC("next() takes no arguments; update the argument proxies before forwarding"));
         if (nt_is(grammar, child, CORE_STRING_STATIC("postfix-expr"))
             && core_tree_num_children(child) == 3
             && parse_tree_leaf_is(core_tree_child(child, 1), CORE_STRING_STATIC("("))
             && parse_tree_leaf_is(core_tree_child(child, 2), CORE_STRING_STATIC(")"))
             && core_string_eq(handler_identifier(core_tree_child(child, 0)), CORE_STRING_STATIC("next"))) {
-            bool propagated = core_tree_num_children(node) == 2
-                && parse_tree_leaf_is(core_tree_child(node, 1), CORE_STRING_STATIC("!"));
-            parse_tree_t *replacement = handler_call_syntax(grammar, count, failure && !propagated,
+            parse_tree_t *replacement = handler_call_syntax(grammar, count,
                 parse_tree_find_first_terminal(child));
             if (!replacement || !handler_replace_names(replacement, count, parameters)
                 || !core_tree_set_child(node, i, replacement)) return false;
             parse_tree_free(child);
-        } else if (!handler_expand_next(grammar, child, count, failure, result, parameters)) return false;
+        } else if (!handler_expand_next(definition, child, count, parameters)) return false;
     }
     return true;
 }
@@ -1331,9 +1295,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
                 break;
             }
     } else {
-        ok = ok && handler_expand_next(analysis->grammar, copy, th_func_nparams(signature),
-            th_func_error(signature) && !th_is_nil(th_resolve(th_func_error(signature))),
-            !th_is_nil(th_resolve(th_func_ret(signature))), parameters.data + argument_start);
+        ok = ok && handler_expand_next(definition, copy, th_func_nparams(signature), parameters.data + argument_start);
         for (size_t i = 0; ok && i < core_tree_num_children(function); i++)
             if (core_tree_child(function, i) == body) {
                 ok = core_tree_set_child(function, i, copy);

@@ -19,7 +19,7 @@ wrapper Checked {
         checks += 1
         check_regex(path)!
         check_bnf(path)!
-        return next()
+        next()!
     }
 }
 let checked = new[Checked[sys.wrapping.Scope]]()

@@ -10,7 +10,7 @@ object Arithmetic {}
 func twice(self: Arithmetic, value: 'T) -> 'T { return value + value }
 wrapper AllocationLog {
  allocations: uint
- wrap required func twice where may_effect(allocates) { allocations += 1; return next() }
+ wrap required func twice where may_effect(allocates) { allocations += 1; next()! }
 }
 let allocation_watch = new[AllocationLog[Arithmetic]]()
 require allocation_watch.twice(cast[uint] 7) == 14
