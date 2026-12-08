@@ -8,7 +8,7 @@ func sink(path: Text) -> string fail: string { return path.value }
 mark Untrusted { from: source; cleared_by: validate(path); rejected_by: sink(path) }
 wrapper Checked {
     checks: uint
-    wrap required call sink(path) where marked_sink(path, Untrusted) {
+    wrap call sink(path) where marked_sink(path, Untrusted) {
         checks += 1
         validate(path)!
         next()!
@@ -42,7 +42,7 @@ func packet_sink(view path: Packet) -> string fail: string { return path.value }
 mark Packet_Mark { from: packet_source; cleared_by: packet_validate(path); rejected_by: packet_sink(path) }
 wrapper Packets {
     checks: uint
-    wrap required call packet_sink(path) where marked_sink(path, Packet_Mark) {
+    wrap call packet_sink(path) where marked_sink(path, Packet_Mark) {
         checks += 1
         packet_validate(path)!
         next()!
@@ -77,7 +77,7 @@ func change_list(path: List[string]) { path[0] = "bad" }
 mark List_Mark { from: list_source; cleared_by: list_validate(path); rejected_by: list_sink(path) }
 wrapper Lists {
     checks: uint
-    wrap required call list_sink(path) where marked_sink(path, List_Mark) {
+    wrap call list_sink(path) where marked_sink(path, List_Mark) {
         checks += 1
         list_validate(path)!
         next()!
@@ -99,14 +99,14 @@ with lists {
 require lists.checks == 2
 
 wrapper Replaced {
-    wrap required call sink(path) where marked_sink(path, Untrusted) { return "detoured" }
+    wrap call sink(path) where marked_sink(path, Untrusted) { return "detoured" }
 }
 let replaced = new[Replaced[sys.wrapping.Scope]]()
 with replaced {
     try { require sink(source("bad"))! == "detoured" } fail(error: string) { require false }
 }
 wrapper Rechecked {
-    wrap required call sink(path) where marked_sink(path, Untrusted) {
+    wrap call sink(path) where marked_sink(path, Untrusted) {
         validate(path)!
         path.value = "good"
         validate(path)!

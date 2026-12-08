@@ -49,12 +49,10 @@ storage_release_detour_skipped	a release token must be disposed through its capt
 storage_release_detour_alloc	must never have effect `allocates`
 storage_release_detour_fail	declares no failure type
 storage_preallocation_self	allocation handlers have no self or wrapper fields
-storage_required_missing	required wrapper clause 1 has no reachable matching operation
 storage_initialize_read	a constructor receiver may be read only after forwarding initialization
 storage_initialize_skipped	an initialization handler must forward exactly once on every return
 marked_sink_function	requires an ordinary call-site predicate
 marked_sink_unknown	is not a mark
-marked_sink_clean	no reachable matching operation
 marked_sink_mutable_changed	may carry `Untrusted`
 invariant_impure	impure
 invariant_callback_alias	may expose an unwrapped alias

@@ -10,7 +10,7 @@ func different_request(request: sys.storage.Request['T]) -> sys.storage.Block['T
 }
 object Item {}
 wrapper Wrong_Request {
-    wrap call storage.allocate as c { return different_request(c.request) }
+    wrap call storage.allocate(request, ***) { return different_request(request) }
 }
 func wrong_request() { _ = new[Wrong_Request[Item]]() }
 func repeated_block() {
@@ -61,7 +61,7 @@ func order_failure() {
 func get(self: Item) -> uint { return 1 }
 var held: Reentry[Item]? = nil
 func reenter() { let value = held; if value != nil { _ = value.get() } }
-wrapper Reentry { finalize { reenter() }; wrap required func get { return cast[uint] 2 } }
+wrapper Reentry { finalize { reenter() }; wrap func get { return cast[uint] 2 } }
 let reentry_value = new[Reentry[Item]]()
 
 import sys.abi

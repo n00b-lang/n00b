@@ -1,5 +1,5 @@
 object Item {}
 wrapper Invalid {
-    wrap required call storage.release { fail "no" }
+    wrap call storage.release { fail "no" }
 }
 let value = new[Invalid[Item]]()

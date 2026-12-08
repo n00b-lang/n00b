@@ -10,7 +10,7 @@ wrapper Policy {
         next()!
     }
 
-    wrap required call source { observed = observed * 10 + tag; next()!; result += tag }
+    wrap call source { observed = observed * 10 + tag; next()!; result += tag }
 }
 let inner = new[Policy[sys.wrapping.Scope]](outer.tag = cast[uint] 2)
 func run(self: Item) -> uint {

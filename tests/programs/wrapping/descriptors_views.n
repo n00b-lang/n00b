@@ -8,7 +8,7 @@ func initial(args) -> uint { return args[0].value }
 func argument_text(args) -> string { return args[1] }
 wrapper Count {
     calls: uint
-    wrap required func(receiver, value) where may_write(self) as c {
+    wrap func(receiver, value) where may_write(self) as c {
         value = 90
         require c.args[1] == 90
         let args = c.args
@@ -19,7 +19,7 @@ wrapper Count {
         calls += inspect(args)
         next()!
     }
-    wrap required func echo as c { return argument_text(c.args) }
+    wrap func echo as c { return argument_text(c.args) }
 }
 func run() {
     let x = new[Count[Item]]()
@@ -34,7 +34,7 @@ func put(target: Item, key: string, value: string, suffix: string = "!") -> stri
     return key + ":" + value + suffix
 }
 wrapper Prefix {
-    wrap required func put(self, _, ** value: string, ***) {
+    wrap func put(self, _, ** value: string, ***) {
         value = "prefix:" + value
         next()!
         result = result + ":after"
@@ -101,7 +101,7 @@ wrapper BoundaryOuter {
         _ = boundary_event(10)
         next()!
     }
-    wrap required call boundary_event(boundary_value) { boundary_value += 100; next()! }
+    wrap call boundary_event(boundary_value) { boundary_value += 100; next()! }
 }
 let boundary_value = new[BoundaryOuter[BoundaryMiddle[BoundaryInner[BoundaryItem]]]](7)
 require boundary_value.boundary_get() == 7

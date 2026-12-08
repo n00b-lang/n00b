@@ -1,7 +1,7 @@
 import sys.storage
 object Item {}
 wrapper Needed {
-    wrap required call storage.allocate(request: sys.storage.Request[Array[uint]]) {
+    wrap call storage.allocate(request: sys.storage.Request[Array[uint]]) {
         next()!
     }
 }

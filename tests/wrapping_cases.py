@@ -37,6 +37,11 @@ if requested:
     raise SystemExit(0)
 
 invoke([build("runtime")], "runtime-run")
+warnings = (temporary / "runtime.log").read_text()
+for name in ["storage_unmatched", "marked_sink_clean"]:
+    if not any(name + ".n:" in line and "warning N00B-N0027:" in line
+               for line in warnings.splitlines()):
+        raise SystemExit("missing unmatched-clause warning: " + name)
 guards = build("runtime_guards")
 for name, message in {
     "request": "description.ticket == request.ticket",
@@ -69,4 +74,4 @@ for start, batch in enumerate(batches):
         if not all(message in lines for message in cases[name]):
             sys.stderr.write(output)
             raise SystemExit("missing rejection: " + name)
-print(f"wrappers: 22 runtime examples, 9 runtime guards in 2 builds, {len(cases)} rejection cases")
+print(f"wrappers: 24 runtime examples, 9 runtime guards in 2 builds, {len(cases)} rejection cases")

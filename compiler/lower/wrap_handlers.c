@@ -595,18 +595,6 @@ handler_expand_descriptor(parse_grammar_t *grammar, core_translation_unit_t *def
             && parse_tree_leaf_is(core_tree_child(child, 1), CORE_STRING_STATIC("."))
             && handler_descriptor_reference(core_tree_child(child, 0), clause->descriptor, descriptor)) {
             core_string_t property = parse_tree_leaf_text(core_tree_child(child, 2));
-            if ((clause->storage == N00BB_STORAGE_ALLOCATE && core_string_eq(property, CORE_STRING_STATIC("request")))
-                || (clause->storage == N00BB_STORAGE_RELEASE && core_string_eq(property, CORE_STRING_STATIC("allocation")))) {
-                if (nt_is(grammar, child, CORE_STRING_STATIC("place")))
-                    return n00bb_wrap_error(definition, child, false,
-                        CORE_STRING_STATIC("an allocation request cannot be rebound"));
-                parse_tree_t *replacement = handler_argument_syntax(grammar, 0, false,
-                    parse_tree_find_first_terminal(child));
-                if (!replacement || !handler_bind_argument_reference(replacement, parameters[0])
-                    || !core_tree_set_child(node, i, replacement)) return false;
-                core_list_push(tu_state(definition)->restored_wrapper_templates, child);
-                continue;
-            }
             parse_tree_t *replacement = handler_descriptor_metadata(grammar, definition, property,
                 target, descriptor->type, parse_tree_find_first_terminal(child));
             if (!replacement) return n00bb_wrap_error(definition, child, false,
@@ -1700,7 +1688,7 @@ handler_evidence_tokens(core_buffer_t *text, parse_tree_t *node)
 static void
 handler_evidence_clause(core_buffer_t *text, const n00bb_wrap_clause_t *clause, const char *reason)
 {
-    core_buffer_printf(text, "    clause %u%s: %s", clause->ordinal + 1, clause->required ? " required" : "", reason);
+    core_buffer_printf(text, "    clause %u: %s", clause->ordinal + 1, reason);
     if (clause->predicate) {
         core_buffer_printf(text, "; ");
         handler_evidence_tokens(text, clause->predicate);

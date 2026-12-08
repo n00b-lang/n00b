@@ -20,7 +20,7 @@ shared.recurse(3)
 require shared.get() == 12
 var observed: uint = 0
 wrapper Observe {
-    wrap required func get where may_effect(blocks) { observed += 1; next()! }
+    wrap func get where may_effect(blocks) { observed += 1; next()! }
 }
 let observed_value = new[Observe[sys.locks.Lock[Item]]]()
 require observed_value.get() == 0

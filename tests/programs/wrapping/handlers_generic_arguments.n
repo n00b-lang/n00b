@@ -7,18 +7,18 @@ func fill(self: Item, out target: 'T, value: 'T) { target = value }
 func take(self: Item, consume value: 'T) -> 'T { return value }
 wrapper Count {
  calls: uint
- wrap required func echo { calls += 1; next()! }
+ wrap func echo { calls += 1; next()! }
  wrap func choose { calls += 1; next()! }
  wrap func fill { calls += 1; next()! }
  wrap func take { calls += 1; next()! }
  wrap func configured { calls += 1; next()! }
 }
-wrapper Outer { seen: uint; wrap required func where may_write(self) { seen += 1; next()! } }
+wrapper Outer { seen: uint; wrap func where may_write(self) { seen += 1; next()! } }
 wrapper ByType {
  numbers: uint
  strings: uint
- wrap required func echo(self: 'Inner, value: uint) -> uint { numbers += 1; next()!; result += 1 }
- wrap required func echo(self: 'Inner, value: string) -> string as c { strings += 1; next()!; result += "!" }
+ wrap func echo(self: 'Inner, value: uint) -> uint { numbers += 1; next()!; result += 1 }
+ wrap func echo(self: 'Inner, value: string) -> string as c { strings += 1; next()!; result += "!" }
 }
 func forward(value: 'T) -> 'T {
  let x = new[Outer[Count[Item]]]()
@@ -59,7 +59,7 @@ require viewed(stable, "readonly") == "readonly"
 func trigger(self: Item, value: 'T) -> 'T { return value }
 wrapper Spawn {
  calls: uint
- wrap required func trigger(self, value) {
+ wrap func trigger(self, value) {
   let child = new[Count[Item]]()
   let answer = child.echo(value)
   require child.calls == 1
@@ -67,7 +67,7 @@ wrapper Spawn {
   return answer
  }
 }
-wrapper AllocationObserver { allocations: uint; wrap required func trigger where may_effect(allocates) { allocations += 1; next()! } }
+wrapper AllocationObserver { allocations: uint; wrap func trigger where may_effect(allocates) { allocations += 1; next()! } }
 func introduced(value: 'T) -> 'T {
  let wrapped = new[AllocationObserver[Spawn[Item]]]()
  let answer = wrapped.trigger(value)

@@ -37,7 +37,6 @@ typedef struct {
     n00bb_wrap_attachment_t attachment;
     n00bb_storage_target_t storage;
     uint32_t ordinal;
-    bool required;
 } n00bb_wrap_clause_t;
 
 bool n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause);
@@ -118,7 +117,7 @@ bool n00bb_semantic_trait_ahead(core_translation_unit_t *unit, parse_sym_entry_t
 bool n00bb_wrap_prepare_constraints(core_translation_unit_t *unit, parse_tree_t *node);
 core_string_t *n00bb_trait_name_parts(parse_tree_t *node, size_t *count);
 
-#define N00BB_WRAP_METADATA_VERSION 9
+#define N00BB_WRAP_METADATA_VERSION 10
 
 #define N00BB_WRAP_DEFAULTS_KEY CORE_STRING_STATIC("n00bb.wrapper-defaults")
 #define N00BB_WRAP_DEFAULT_SELF_KEY CORE_STRING_STATIC("n00bb.wrapper-default-self")
