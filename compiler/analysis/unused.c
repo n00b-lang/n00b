@@ -328,7 +328,7 @@ record_item(recorder_t *recorder, unit_facts_t *facts,
             unused_kind_t kind)
 {
     n00bb_link_analysis_t *analysis = recorder->analysis;
-    if (n00bb_injected_member(symbol) || n00bb_wrap_generated_field(symbol)) return;
+    if (n00bb_injected_member(symbol)) return;
     n00bb_tu_state_t *state = tu_state(unit);
     core_string_t module = unit->module.identifier;
     uint8_t flags = symbol_is_private(symbol) ? UNUSED_PRIVATE : 0;

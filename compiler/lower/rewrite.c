@@ -582,11 +582,27 @@ declared_field_shape(n00bb_rewrite_t *rewrite, th_type *type,
 }
 
 static ir_value_t *
+n00bb_bound_field_receiver(n00bb_rewrite_t *rewrite, ir_value_t *base,
+                            core_string_t name, ir_span_t span)
+{
+    th_ctx *types = ir_module_types(rewrite->context.module);
+    n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
+    th_type *owner = base->type;
+    while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, owner, nullptr))) {
+        th_type *fields = th_fields_record(types, owner);
+        if (fields && th_record_lookup(th_resolve(fields), name)) break;
+        owner = th_named_arg(th_resolve(owner), 0)->type;
+    }
+    return n00bb_wrapper_receiver(&rewrite->context, base, owner, span);
+}
+
+static ir_value_t *
 n00bb_rewrite_object_field(n00bb_rewrite_t *rewrite, ir_instr_t *in, th_type *member)
 {
     ir_lower_context_t *context = &rewrite->context;
-    ir_value_t *base = n00bb_reference_view(context,
-        ir_operand_value(&in->operands[0]), in->span);
+    ir_value_t *receiver = n00bb_bound_field_receiver(rewrite,
+        ir_operand_value(&in->operands[0]), in->operands[1].name, in->span);
+    ir_value_t *base = receiver ? n00bb_reference_view(context, receiver, in->span) : nullptr;
     ir_instr_t *address = base
         ? ir_lower_emit_instruction(context, IR_OP_FIELD, in->span) : nullptr;
     bool addressed = address && ir_lower_set_temp_dest(context, address,
@@ -701,6 +717,8 @@ n00bb_rewrite_object_field_address(n00bb_rewrite_t *rewrite, ir_instr_t *in)
     th_type *object = th_resolve(th_ind_referent(th_resolve(base->type)));
     ir_value_t *reference = n00bb_emit_indirect_read(context, base, object,
                                                      in->span);
+    if (reference) reference = n00bb_bound_field_receiver(rewrite,
+        reference, in->operands[1].name, in->span);
     ir_value_t *view = reference
         ? n00bb_reference_view(context, reference, in->span) : nullptr;
     if (!view || !n00bb_rewrite_splice(rewrite, in)) return false;

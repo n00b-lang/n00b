@@ -411,7 +411,6 @@ diagnose_reserved_declarations(core_translation_unit_t *unit,
                 continue;
             }
             if (!symbol->decl_node || symbol->owner_unit != unit
-                || n00bb_wrap_generated_field(symbol)
                 || !n00bb_reserved_name(symbol->name)
                 || !spells_name(symbol->decl_node, symbol->name)) continue;
             bool member = n00bb_builtin_member(symbol->name);

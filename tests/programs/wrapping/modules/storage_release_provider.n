@@ -8,23 +8,29 @@ object Item { value: uint; private data: Array[uint] }
 func __init(self: Item) { self.data = new[Array[uint]](3) }
 func read(self: Item) -> uint { return self.value }
 wrapper Observe {
-    wrap func __init(self, ..., ** counter: Counter, pool: sys.pool.Handle, ...) {
+    private counter: Counter
+    private pool: sys.pool.Handle
+    wrap func __init(self: Observe, ..., ** counter: Counter, pool: sys.pool.Handle, ...) {
+        self.counter = counter
+        self.pool = pool
         next()!
     }
 
-    wrap call storage.allocate(request, ..., ** pool: sys.pool.Handle, ...) { return pool.allocate(request) }
-    wrap call storage.release(..., ** counter: Counter, ...) {
+    wrap func __allocate(self: Observe, request: sys.storage.Request['T]) -> sys.storage.Block['T] { return self.pool.allocate(request) }
+    wrap call storage.release {
         counter.released += 1
         if counter.depth != 0 { counter.inside += 1 } else { counter.outside += 1 }
         next()!
     }
 }
 wrapper Around {
-    wrap func __init(self, ..., ** counter: Counter, ...) {
+    private counter: Counter
+    wrap func __init(self: Around, ..., ** counter: Counter, ...) {
+        self.counter = counter
         next()!
     }
 
-    wrap call storage.release(..., ** counter: Counter, ...) {
+    wrap call storage.release {
         counter.depth += 1
         counter.layers += 1
         next()!
@@ -53,15 +59,15 @@ let pool = new[sys.pool.Handle]()
 create(counter, pool)
 require !pool.reset()
 collect()
-require counter.released == 2 and counter.layers == 4 and counter.depth == 0
-require counter.inside == 2 and counter.outside == 0
+require counter.released == 1 and counter.layers == 2 and counter.depth == 0
+require counter.inside == 1 and counter.outside == 0
 require pool.reset()
 let reverse_counter = new[Counter]()
 let reverse_pool = new[sys.pool.Handle]()
 create_reverse(reverse_counter, reverse_pool)
 require !reverse_pool.reset()
 collect()
-require reverse_counter.released == 2
-require reverse_counter.layers == 4
-require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 2
+require reverse_counter.released == 1
+require reverse_counter.layers == 2
+require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 1
 require reverse_pool.reset()

@@ -87,37 +87,38 @@ storage_bind_value(ir_lower_context_t *context, ir_value_t *value, th_type *bind
 
 static ir_value_t *
 storage_pack(ir_lower_context_t *context, th_type *wrapped, ir_value_t *config,
-             ir_value_t *outer, ir_value_t *domain, ir_span_t span)
+             ir_value_t *outer, ir_value_t *domain, ir_value_t *receiver, ir_span_t span)
 {
     th_ctx *types = ir_module_types(context->module);
     if (!outer) outer = storage_nil(context, th_nil(types), span);
     if (!config) config = storage_nil(context, th_nil(types), span);
     th_type *outer_binding = n00bb_storage_binding(outer);
     th_member members[] = {
-        {.name = CORE_STRING_STATIC("config"), .type = config ? config->type : nullptr},
+        {.name = CORE_STRING_STATIC("inputs"), .type = config ? config->type : nullptr},
+        {.name = CORE_STRING_STATIC("receiver"), .type = receiver ? receiver->type : nullptr},
         {.name = CORE_STRING_STATIC("domain"), .type = domain ? domain->type : nullptr},
         {.name = CORE_STRING_STATIC("outer"), .type = outer ? outer->type : nullptr},
     };
-    th_member plan[] = {members[0], members[1],
+    th_member plan[] = {members[0], members[1], members[2],
         {.name = CORE_STRING_STATIC("outer"), .type = outer_binding ? outer_binding : outer ? outer->type : nullptr},
         {.name = CORE_STRING_STATIC("wrapper"), .type = th_option(types, th_ind(types, 0, wrapped))}};
-    th_type *binding = config && domain && outer ? th_record(types, plan, 4) : nullptr;
-    th_type *type = binding ? th_record(types, members, 3) : nullptr;
-    ir_value_t *values[] = {config, domain, outer};
+    th_type *binding = config && receiver && domain && outer ? th_record(types, plan, 5) : nullptr;
+    th_type *type = binding ? th_record(types, members, 4) : nullptr;
+    ir_value_t *values[] = {config, receiver, domain, outer};
     ir_instr_t *aggregate = type ? ir_lower_emit_instruction(context, IR_OP_AGGREGATE, span) : nullptr;
     bool ok = aggregate && ir_lower_set_temp_dest(context, aggregate, CORE_STRING_STATIC("__wrap_storage_context_"), type);
     for (size_t i = 0; ok && i < th_record_len(type); i++) {
         const th_member *field = th_record_member(type, i);
         size_t p = 0;
-        while (p < 3 && !core_string_eq(field->name, members[p].name)) p++;
-        ok = p < 3 && ir_instr_operand_value(aggregate, values[p]);
+        while (p < 4 && !core_string_eq(field->name, members[p].name)) p++;
+        ok = p < 4 && ir_instr_operand_value(aggregate, values[p]);
     }
     return ok && storage_bind_value(context, aggregate->dest, binding) ? aggregate->dest : nullptr;
 }
 
 ir_value_t *
 n00bb_storage_context(ir_lower_context_t *context, th_type *wrapped,
-                       ir_value_t *config, ir_span_t span)
+                       ir_value_t *config, ir_value_t *object, ir_span_t span)
 {
     n00bb_lower_context_t *lower = context->user;
     n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
@@ -130,7 +131,7 @@ n00bb_storage_context(ir_lower_context_t *context, th_type *wrapped,
     th_type *signature = th_func_with_error(types, th_name(types, CORE_STRING_STATIC("uint")), nil,
         nullptr, 0, nullptr, nullptr, 0);
     ir_value_t *domain = storage_call(context, factory, signature, nullptr, 0, span);
-    return storage_pack(context, wrapped, config, outer, domain, span);
+    return storage_pack(context, wrapped, config, outer, domain, object, span);
 }
 
 core_translation_unit_t *
@@ -441,6 +442,55 @@ storage_finalizer_bridge(n00bb_link_analysis_t *analysis, ir_module_t *module,
 }
 
 static ir_value_t *
+storage_release_context(n00bb_link_analysis_t *analysis, ir_lower_context_t *body,
+                        ir_value_t *policy, ir_span_t span)
+{
+    th_type *binding = n00bb_storage_binding(policy);
+    const n00bb_wrap_declaration_t *wrapper = n00bb_storage_wrapper(analysis, binding);
+    if (!wrapper) return policy;
+    th_type *witness = th_record_lookup(th_resolve(binding), CORE_STRING_STATIC("wrapper"));
+    th_type *wrapped = th_ind_referent(th_option_item(witness));
+    th_ctx *types = ir_module_types(body->module);
+    th_type *fields = th_fields_record(types, wrapped);
+    ir_value_t *receiver = n00bb_storage_extract(body, policy, CORE_STRING_STATIC("receiver"), span);
+    core_list_t(th_member) members = core_list_new(th_member);
+    core_list_t(n00bb_ir_value_ptr_t) values = core_list_new(n00bb_ir_value_ptr_t);
+    bool ok = fields && receiver;
+    for (size_t f = 0; ok && f < th_record_len(th_resolve(fields)); f++) {
+        const th_member *field = th_record_member(th_resolve(fields), f);
+        if (core_string_starts_with(field->name, CORE_STRING_STATIC("__wrap_"))) continue;
+        bool used = false;
+        for (size_t c = 0; c < wrapper->clause_count; c++)
+            if (wrapper->clauses[c].storage == N00BB_STORAGE_RELEASE
+                || wrapper->clauses[c].storage == N00BB_STORAGE_FINALIZE)
+                used |= n00bb_wrap_mentions(wrapper->clauses[c].body, field->name)
+                    || n00bb_wrap_mentions(wrapper->clauses[c].guard, field->name);
+        if (!used) continue;
+        ir_value_t *place = n00bb_field_storage(body, receiver, field->name, field->type, span);
+        ir_value_t *value = place ? n00bb_emit_indirect_read(body, place, field->type, span) : nullptr;
+        ok = value != nullptr;
+        core_list_push(members, ((th_member){.name = field->name, .type = field->type}));
+        core_list_push(values, value);
+    }
+    th_type *record = ok ? th_record(types, members.data, members.len) : nullptr;
+    ir_instr_t *capture = record ? ir_lower_emit_instruction(body, IR_OP_AGGREGATE, span) : nullptr;
+    ok = capture && ir_lower_set_temp_dest(body, capture, CORE_STRING_STATIC("__wrap_release_fields_"), record);
+    for (size_t i = 0; ok && i < th_record_len(record); i++)
+        for (size_t f = 0; ok && f < members.len; f++)
+            if (core_string_eq(th_record_member(record, i)->name, members.data[f].name))
+                ok = ir_instr_operand_value(capture, values.data[f]);
+    ir_value_t *outer = ok ? n00bb_storage_extract(body, policy, CORE_STRING_STATIC("outer"), span) : nullptr;
+    if (outer) storage_bind_value(body, outer, th_record_lookup(th_resolve(binding), CORE_STRING_STATIC("outer")));
+    outer = outer ? storage_release_context(analysis, body, outer, span) : nullptr;
+    ir_value_t *domain = ok ? n00bb_storage_extract(body, policy, CORE_STRING_STATIC("domain"), span) : nullptr;
+    ir_value_t *result = outer && domain
+        ? storage_pack(body, wrapped, nullptr, outer, domain, capture->dest, span) : nullptr;
+    core_list_free(members);
+    core_list_free(values);
+    return result;
+}
+
+static ir_value_t *
 storage_capture_release(n00bb_link_analysis_t *analysis, ir_lower_context_t *insertion,
                         ir_module_t *module, th_type *payload, ir_value_t *request,
                         ir_value_t *block, ir_value_t *policy, bool capture_finalizer, ir_span_t span)
@@ -452,6 +502,9 @@ storage_capture_release(n00bb_link_analysis_t *analysis, ir_lower_context_t *ins
         && n00bb_object_type(types, payload)
         && n00bb_type_finalizer(unit_for_ir_module(analysis, module), payload, &finalizer_method);
     if (!finalizing && !storage_has_target(analysis, binding, N00BB_STORAGE_RELEASE)) return block;
+    policy = storage_release_context(analysis, insertion, policy, span);
+    if (!policy) return nullptr;
+    binding = n00bb_storage_binding(policy);
     th_type *nil = th_nil(types);
     th_type *number = th_name(types, CORE_STRING_STATIC("uint"));
     th_type *byte_ref = th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte")));
@@ -781,15 +834,10 @@ n00bb_storage_retained_at(n00bb_link_analysis_t *analysis, ir_lower_context_t *b
         bool storage = false;
         for (size_t c = 0; c < wrapper->clause_count; c++) storage |= wrapper->clauses[c].storage != N00BB_STORAGE_NONE;
         if (storage) {
-            th_type *reference = n00bb_reference_definition(types, type);
-            th_type *fields = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
-            th_type *config_type = fields ? th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_config")) : nullptr;
-            ir_value_t *place = config_type ? n00bb_field_storage(body, value, CORE_STRING_STATIC("__wrap_config"), config_type, span) : nullptr;
-            ir_value_t *config = place ? n00bb_emit_indirect_read(body, place, config_type, span) : nullptr;
             th_type *number = th_name(types, CORE_STRING_STATIC("uint"));
-            place = n00bb_field_storage(body, value, CORE_STRING_STATIC("__wrap_domain"), number, span);
+            ir_value_t *place = n00bb_field_storage(body, value, CORE_STRING_STATIC("__wrap_domain"), number, span);
             ir_value_t *domain = place ? n00bb_emit_indirect_read(body, place, number, span) : nullptr;
-            policy = domain && (!config_type || config) ? storage_pack(body, type, config, policy, domain, span) : nullptr;
+            policy = domain ? storage_pack(body, type, nullptr, policy, domain, value, span) : nullptr;
             ok = policy != nullptr;
         }
         const th_arg *inner = th_named_arg(type, 0);

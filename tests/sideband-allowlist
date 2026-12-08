@@ -739,7 +739,7 @@ key	n00bb.consume.part	consume instruction identifies the transferred aggregate 
 key	n00bb.element-write-back	lowered element operation records required write-back
 key	n00bb.finalizer-tracked	allocation records that its frame finalizer is already tracked
 key	n00bb.handler-argument	handler parameter identifies its typed intercepted argument
-key	n00bb.handler-config	handler parameter identifies its typed configuration input
+key	n00bb.constructor-input	handler parameter identifies a temporary constructor input
 key	n00bb.handler-field	handler binding identifies its declared wrapper field
 key	n00bb.handler-next	handler symbol identifies its typed forwarding continuation
 key	n00bb.handler-woven	handler function records completed weaving

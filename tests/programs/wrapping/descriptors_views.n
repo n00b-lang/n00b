@@ -65,7 +65,7 @@ wrapper ReceiverCounter {
         }
     }
 }
-let receiver_replacement = new[ReceiverCounter[RedirectedItem]](8)
+let receiver_replacement = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](8)
 wrapper RedirectReceiver {
     wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next()! }
 }

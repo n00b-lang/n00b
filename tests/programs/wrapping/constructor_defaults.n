@@ -48,7 +48,7 @@ require route == 89 and qualified.value == 9
 object Empty {}
 wrapper Configured {
     config: uint
-    wrap func __init(self: Configured['Inner], ..., ** config: uint = 4, ...) {
+    wrap func __init(self: Configured, ..., ** config: uint = 4, ...) {
         self.config = config
         next()!
         self.config += 1
@@ -75,3 +75,20 @@ wrapper Initialized {
 let recursive = new[sys.pool.Pool[Initialized[Recursive]]](1, stamp = 3)
 require recursive.stamp == 3 and constructor_entries == 1
 require recursive.depth == 1
+
+object Resource { value: uint }
+func use_resource(consume held: Resource) -> uint { return held.value }
+wrapper Consumed {
+    value: uint
+    wrap func __init(self: Consumed, ** consume held: Resource, ***) {
+        self.value = use_resource(held)
+        next()!
+    }
+}
+func consumed_input() {
+    let resource = new[Resource]()
+    resource.value = 9
+    let consumed = new[Consumed[Empty]](held = resource)
+    require consumed.value == 9
+}
+consumed_input()
