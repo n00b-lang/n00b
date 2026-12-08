@@ -15,7 +15,11 @@ wrapper Bad {
     }
     private gate: sys.locks.Rw_Lock
 
-    wrap func get with impure(ref gate) { return next() }
+    wrap func get(self, ..., ** ...) {
+        with impure(ref gate) {
+            return next()
+        }
+    }
 }
 let value = new[Bad[Item]]()
 _ = value.get()

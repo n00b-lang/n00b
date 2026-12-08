@@ -4220,6 +4220,14 @@ static bool report_with_manager(th_ctx *types, core_translation_unit_t *unit,
                                         ? source.text
                                         : CORE_STRING_STATIC("the manager");
 
+    if (ir_annot_get(&at->block->owner->annots, N00BB_WRAP_HANDLER_TYPE_KEY)
+        && th_env_implements(types, th_resolve(receiver), CORE_STRING_STATIC("sys.internal.guard_protocol.Resource_Request"))) {
+        n00bb_report(diagnostics, unit, N00B_DIAG_WRAPPER_DECLARATION,
+            n00bb_span_location(at->span), N00B_TEXT_WRAPPER_DETAIL,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a coordinated resource request must be the sole manager in a with block covering the entire wrapper body"))));
+        return true;
+    }
+
     n00bb_report(diagnostics, unit, N00B_DIAG_NOT_A_CONTEXT,
                  source.text.u8_bytes ? source.at
                                       : n00bb_span_location(at->span),

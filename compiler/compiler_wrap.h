@@ -41,6 +41,7 @@ typedef struct {
 } n00bb_wrap_clause_t;
 
 bool n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause);
+parse_tree_t *n00bb_wrap_body_with(parse_grammar_t *, parse_tree_t *);
 
 typedef struct {
     core_string_t source;
@@ -150,7 +151,7 @@ th_type *n00bb_wrapper_arguments_type(th_ctx *types, th_type *signature);
 th_type *n00bb_wrapper_arguments_signature(th_type *type);
 struct ir_func_t;
 bool n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
-    const struct ir_func_t *target, th_type *signature, parse_tree_t **aliases, bool *matches);
+    const struct ir_func_t *target, th_type *signature, uint32_t participant, parse_tree_t **aliases, bool *matches);
 struct ir_instr_t;
 bool n00bb_wrap_argument_specialization(struct ir_func_t *function, const struct ir_instr_t *call);
 

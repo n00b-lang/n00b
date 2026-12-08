@@ -8,7 +8,7 @@ func initial(args) -> uint { return args[0].value }
 func argument_text(args) -> string { return args[1] }
 wrapper Count {
     calls: uint
-    wrap required func add(self, value) as c {
+    wrap required func(receiver, value) where may_write(self) as c {
         value = 90
         require c.args[1] == 90
         let args = c.args
@@ -34,7 +34,7 @@ func put(target: Item, key: string, value: string, suffix: string = "!") -> stri
     return key + ":" + value + suffix
 }
 wrapper Prefix {
-    wrap required func put(self, _, ..., ** value: string, ...) {
+    wrap required func put(self, _, ** value: string, ***) {
         value = "prefix:" + value
         next()
         result = result + ":after"
@@ -51,7 +51,20 @@ require layered.put("key", "value") == "key:prefix:prefix:value!:after:after"
 object RedirectedItem { value: uint }
 func __init(self: RedirectedItem, value: uint) { self.value = value }
 func redirected_get(self: RedirectedItem) -> uint { return self.value }
-wrapper ReceiverCounter { calls: uint; wrap func redirected_get { calls += 1; next() } }
+var proxy_context_events: uint = 0
+record Proxy_Context { marker: uint }
+func proxy_context() -> Proxy_Context { return (marker = 1) }
+func __enter(self: Proxy_Context) { proxy_context_events += self.marker }
+func __exit(self: Proxy_Context, value: nil, failure: 'E? = nil) { proxy_context_events += self.marker }
+wrapper ReceiverCounter {
+    calls: uint
+    wrap func redirected_get(self, ***) {
+        with proxy_context() {
+            result = 0
+            with proxy_context(), proxy_context() { calls += 1; next() }
+        }
+    }
+}
 let receiver_replacement = new[ReceiverCounter[RedirectedItem]](8)
 wrapper RedirectReceiver {
     wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next() }
@@ -60,6 +73,7 @@ let receiver_original = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](7
 require receiver_original.redirected_get() == 8
 require receiver_original.value == 7
 require receiver_original.calls == 0 and receiver_replacement.calls == 1
+require proxy_context_events == 6
 
 var boundary_events: uint = 0
 object BoundaryItem { boundary_value: uint }

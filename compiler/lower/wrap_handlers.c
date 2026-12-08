@@ -150,7 +150,9 @@ handler_expand_next(parse_grammar_t *grammar, parse_tree_t *node, size_t count, 
     if (!node || core_tree_is_leaf(node)) return true;
     for (size_t i = 0; i < core_tree_num_children(node); i++) {
         parse_tree_t *child = core_tree_child(node, i);
-        if (result && nt_is(grammar, child, CORE_STRING_STATIC("expression-stmt"))) {
+        if (result && (nt_is(grammar, child, CORE_STRING_STATIC("expression-stmt"))
+                || (nt_is(grammar, node, CORE_STRING_STATIC("body-stmts"))
+                    && nt_is(grammar, child, CORE_STRING_STATIC("value-stmt"))))) {
             parse_tree_t *replacement = handler_next_result(grammar, child);
             if (replacement) {
                 if (!core_tree_set_child(node, i, replacement)) return false;
@@ -1040,7 +1042,7 @@ handler_filter_type(core_translation_unit_t *definition,
 
 bool
 n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
-                     const ir_func_t *target, th_type *signature, parse_tree_t **aliases, bool *matches)
+                     const ir_func_t *target, th_type *signature, uint32_t participant, parse_tree_t **aliases, bool *matches)
 {
     size_t count = th_func_nparams(th_resolve(signature));
     bool *covered = core_alloc_array(bool, count);
@@ -1056,9 +1058,12 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
         n00bb_collect_nodes(grammar, group, CORE_STRING_STATIC("wrapper-binding"), &bindings);
         for (size_t b = 0; b < bindings.len; b++) {
             parse_tree_t *binding = bindings.data[b];
-            if (core_string_eq(first_token_text(binding), CORE_STRING_STATIC("..."))) {
-                if (open[section] || b + 1 != bindings.len) *matches = false;
+            bool all = core_string_eq(first_token_text(binding), CORE_STRING_STATIC("***"));
+            if (all || core_string_eq(first_token_text(binding), CORE_STRING_STATIC("..."))) {
+                if (open[section] || b + 1 != bindings.len || (all && !section
+                        && child_nt(grammar, clause->signature, CORE_STRING_STATIC("wrapper-key-bindings")))) *matches = false;
                 open[section] = true;
+                if (all) open[0] = open[1] = true;
                 continue;
             }
             parse_tree_t *alias = child_nt(grammar, binding, CORE_STRING_STATIC("pos-param"));
@@ -1066,6 +1071,8 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
             core_string_t name = alias ? n00bb_parameter_name(alias) : first_token_text(binding);
             if (section && n00bb_wrap_constructor(clause)) continue;
             int64_t p = section ? n00bb_parameter_named(target, name) : (int64_t)positional++;
+            if (!section && participant < count)
+                p = p == 0 ? participant : (uint64_t)p <= participant ? p - 1 : p;
             if (section && p < 0 && (clause->storage == N00BB_STORAGE_ALLOCATE || clause->storage == N00BB_STORAGE_RELEASE)) continue;
             if ((!alias && !core_string_eq(name, CORE_STRING_STATIC("_"))) || p < 0 || (uint64_t)p >= count || covered[p]) { *matches = false; continue; }
             covered[p] = true;
@@ -1099,7 +1106,7 @@ handler_signature_matches(n00bb_link_analysis_t *analysis, core_translation_unit
     signature = th_resolve(signature);
     size_t count = th_func_nparams(signature);
     parse_tree_t **aliases = core_alloc_array(parse_tree_t *, count);
-    bool ok = (!count || aliases) && n00bb_wrap_bindings(analysis->grammar, clause, target, signature, aliases, matches);
+    bool ok = (!count || aliases) && n00bb_wrap_bindings(analysis->grammar, clause, target, signature, participant, aliases, matches);
     th_type *inner = inner_override ? inner_override : th_func_param(signature, participant)->type;
     for (size_t p = 0; ok && *matches && p < count; p++) {
         parse_tree_t *alias = aliases[p];
@@ -1178,7 +1185,8 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         if (definition) n00bb_wrap_error(definition, clause->node, true, CORE_STRING_STATIC("generic interception targets are not implemented yet"));
         return nullptr;
     }
-    if (request && n00bb_wrap_mentions(clause->guard, CORE_STRING_STATIC("next"))) {
+    bool body_request = request && nt_is(analysis->grammar, parse_tree_parent(clause->guard), CORE_STRING_STATIC("context-manager"));
+    if (request && !body_request && n00bb_wrap_mentions(clause->guard, CORE_STRING_STATIC("next"))) {
         n00bb_wrap_error(definition, clause->guard, false,
             CORE_STRING_STATIC("a resource request cannot depend on next or handler execution"));
         return nullptr;
@@ -1205,7 +1213,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     core_list_t(parse_tree_ptr_t) aliases = core_list_new(parse_tree_ptr_t);
     for (size_t p = 0; p < th_func_nparams(signature); p++) core_list_push(aliases, nullptr);
     bool matches = false;
-    if (!n00bb_wrap_bindings(analysis->grammar, clause, target, signature, aliases.data, &matches) || !matches) {
+    if (!n00bb_wrap_bindings(analysis->grammar, clause, target, signature, participant, aliases.data, &matches) || !matches) {
         core_list_free(aliases);
         return n00bb_wrap_error(definition, clause->node, false,
             CORE_STRING_STATIC("handler parameter pattern does not match the selected operation")), nullptr;
@@ -1255,7 +1263,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
             : aliases.data[p] ? n00bb_parameter_name(aliases.data[p]) : store_semantic_string(state, core_buffer_string(&arg));
         core_buffer_release(&arg);
         const th_param *parameter = th_func_param(signature, p);
-        if (request && (parameter->mode == TH_OUT || parameter->mode == TH_INOUT)
+        if (request && !body_request && (parameter->mode == TH_OUT || parameter->mode == TH_INOUT)
             && n00bb_wrap_mentions(clause->guard, alias)) {
             core_list_free(parameters);
             core_list_free(aliases);
@@ -1264,10 +1272,11 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
                 CORE_STRING_STATIC("an automatic resource request cannot read an out or modify argument; use an explicit acquisition set"));
             return nullptr;
         }
-        th_type *type = constructor && p == 0 ? wrapped->t : request && th_mode_by_reference(parameter->mode)
+        th_type *type = constructor && p == 0 ? wrapped->t : request && !body_request && th_mode_by_reference(parameter->mode)
             ? th_ind(types, 0, parameter->type) : parameter->type;
         core_list_push(parameters, ((handler_parameter_t){.name = alias, .type = type,
-            .mode = request ? TH_VIEW : parameter->mode, .argument = (int32_t)p}));
+            .mode = request && !body_request ? TH_VIEW : body_request && parameter->mode == TH_OUT
+                ? TH_INOUT : parameter->mode, .argument = (int32_t)p}));
     }
     if (call_clause) {
         if (!storage)
@@ -1381,7 +1390,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         child_nt(analysis->grammar, result, CORE_STRING_STATIC("return-type")), CORE_STRING_STATIC("union-tspec")), request ? th_var(types) : th_func_ret(signature))
         && handler_prime_type(state, child_nt(analysis->grammar,
             child_nt(analysis->grammar, result, CORE_STRING_STATIC("error-type")), CORE_STRING_STATIC("one-tspec")),
-            request ? th_nil(types) : th_func_error(signature) ? th_func_error(signature) : th_nil(types))
+            body_request ? th_var(types) : request ? th_nil(types) : th_func_error(signature) ? th_func_error(signature) : th_nil(types))
         && n00bb_wrap_bind_inner(definition, parse_tree_sym(function), call_clause ? inner_argument->type : th_func_param(signature, participant)->type)
         && n00bb_semantic_generated_body(definition, top)
         && handler_expand_descriptor(analysis->grammar, definition, clause, copy, target->n_params,
@@ -1455,6 +1464,44 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     n00bb_typing_free(&typing);
     ok = ok && n00bb_specialize_wrapper_helpers(analysis, helper);
     return ok ? helper : nullptr;
+}
+
+static ir_func_t *
+handler_with_resources(n00bb_link_analysis_t *analysis, ir_func_t *operation,
+                        const n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause,
+                        ir_func_t *continuation)
+{
+    n00bb_wrap_clause_t selected = *clause;
+    ir_func_t *recipe = nullptr;
+    parse_tree_t *scope = clause->guard ? nullptr : n00bb_wrap_body_with(analysis->grammar, clause->body);
+    core_list_t(parse_tree_ptr_t) managers = core_list_new(parse_tree_ptr_t);
+    for (size_t c = 0; scope && c < core_tree_num_children(scope); c++) {
+        parse_tree_t *child = core_tree_child(scope, c);
+        if (nt_is(analysis->grammar, child, CORE_STRING_STATIC("context-manager"))) core_list_push(managers, child);
+        else if (parse_tree_is_group(child))
+            n00bb_collect_nodes(analysis->grammar, child, CORE_STRING_STATIC("context-manager"), &managers);
+    }
+    if (managers.len == 1 && core_tree_num_children(managers.data[0]) == 1) {
+        selected.guard = child_nt(analysis->grammar, managers.data[0], CORE_STRING_STATIC("expression"));
+        selected.body = child_nt(analysis->grammar, scope, CORE_STRING_STATIC("body"));
+        recipe = compile_handler(analysis, operation, wrapper, &selected, true, nullptr);
+        if (!recipe) { core_list_free(managers); return nullptr; }
+        if (!th_env_implements(ir_ctx_types(analysis->ir_context), th_resolve(th_func_ret(recipe->type)),
+                CORE_STRING_STATIC("sys.internal.guard_protocol.Resource_Request"))) {
+            selected = *clause;
+            recipe = nullptr;
+        }
+    }
+    core_list_free(managers);
+    core_translation_unit_t *definition = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
+    if (selected.guard) {
+        if (!recipe) recipe = compile_handler(analysis, operation, wrapper, &selected, true, nullptr);
+        if (!recipe || !n00bb_validate_resource_recipe(analysis, definition, &selected, recipe, operation)
+            || !ir_annot_set(analysis->ir_context, &operation->annots,
+                (ir_annot_t){.key = N00BB_WRAP_RESOURCE_KEY, .kind = IR_ANNOT_VALUE,
+                    .v = ir_func_address(recipe->owner, recipe)})) return nullptr;
+    }
+    return compile_handler(analysis, operation, wrapper, &selected, false, continuation);
 }
 
 ir_func_t *
@@ -1832,17 +1879,10 @@ weave_function_wrappers(n00bb_link_analysis_t *analysis, bool *expanded, ir_summ
                 (ir_annot_t){.key = N00BB_WRAP_INNER_EFFECTS_KEY, .kind = IR_ANNOT_INT, .i = {.mag = inner_effects}});
         core_buffer_release(&evidence);
         if (ok && selected) {
-            ir_func_t *helper = compile_handler(analysis, operation, wrapper, selected, false, nullptr);
+            ir_func_t *helper = handler_with_resources(analysis, operation, wrapper, selected, nullptr);
             ok = helper && emit_handler(analysis, operation, helper)
                 && ir_annot_set(analysis->ir_context, &operation->annots,
                     (ir_annot_t){.key = N00BB_WRAP_SELECTED_CLAUSE_KEY, .kind = IR_ANNOT_INT, .i = {.mag = selected->ordinal}});
-            if (ok && selected->guard) {
-                ir_func_t *recipe = compile_handler(analysis, operation, wrapper, selected, true, nullptr);
-                ok = recipe && n00bb_validate_resource_recipe(analysis, definition, selected, recipe, operation)
-                    && ir_annot_set(analysis->ir_context, &operation->annots,
-                        (ir_annot_t){.key = N00BB_WRAP_RESOURCE_KEY, .kind = IR_ANNOT_VALUE,
-                            .v = ir_func_address(recipe->owner, recipe)});
-            }
             if (ok) ok = n00bb_weave_internal_calls(analysis, operation, wrapper, summaries)
                 && n00bb_coordinate_wrapper_resources(analysis, operation)
                 && (analysis->defer_program_analysis
@@ -1968,17 +2008,9 @@ n00bb_emit_call_interceptor(n00bb_link_analysis_t *analysis, ir_func_t *operatio
     const n00bb_wrap_declaration_t *wrapper, const n00bb_wrap_clause_t *clause,
     ir_func_t *continuation)
 {
-    ir_func_t *helper = compile_handler(analysis, operation, wrapper, clause, false, continuation);
+    ir_func_t *helper = handler_with_resources(analysis, operation, wrapper, clause, continuation);
     if (!helper || (clause->storage != N00BB_STORAGE_INITIALIZE
         && !handler_continuation(analysis, helper, continuation))) return false;
-    core_translation_unit_t *unit = unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol);
-    if (clause->guard) {
-        ir_func_t *recipe = compile_handler(analysis, operation, wrapper, clause, true, nullptr);
-        if (!recipe || !n00bb_validate_resource_recipe(analysis, unit, clause, recipe, operation)
-            || !ir_annot_set(analysis->ir_context, &operation->annots,
-                (ir_annot_t){.key = N00BB_WRAP_RESOURCE_KEY, .kind = IR_ANNOT_VALUE,
-                    .v = ir_func_address(recipe->owner, recipe)})) return false;
-    }
     return emit_handler(analysis, operation, helper)
         && n00bb_coordinate_wrapper_resources(analysis, operation)
         && ir_annot_set(analysis->ir_context, &operation->annots,
