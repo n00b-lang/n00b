@@ -1,8 +1,9 @@
+import sys.locks
 object Item { count: uint }
 func fill(self: Item, out target: uint, modify amount: uint) { target = 7; amount += 1; self.count += 1 }
 wrapper Tag {}
 func run() {
-    let x = new[Tag[Item]]()
+    let x = new[sys.locks.Lock[Tag[Item]]]()
     var target: uint
     var amount: uint = 4
     x.fill(target, amount)

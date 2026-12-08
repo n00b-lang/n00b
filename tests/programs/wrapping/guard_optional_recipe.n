@@ -7,7 +7,11 @@ wrapper Unsafe {
         next()
     }
 
-    wrap func optional(self, mode) with guard_coordination.request(probe, mode) { return next() }
+    wrap func optional(self, mode) {
+        with guard_coordination.request(probe, mode) {
+            return next()
+        }
+    }
 }
 let value = new[Unsafe[guard_coordination.Item]](outer.probe = new[guard_coordination.Probe](51))
 _ = value.optional()

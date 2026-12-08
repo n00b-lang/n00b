@@ -18,6 +18,9 @@ n00bb_validate_resource_recipe(n00bb_link_analysis_t *analysis,
                                const n00bb_wrap_clause_t *clause,
                                ir_func_t *helper, ir_func_t *operation)
 {
+    if (n00bb_wrap_mentions(clause->guard, CORE_STRING_STATIC("next")))
+        return n00bb_wrap_error(unit, clause->guard, false,
+            CORE_STRING_STATIC("a resource request cannot depend on next or handler execution"));
     ir_summaries_t *summaries = ir_summaries_recompute(&helper, 1,
         &analysis->summary_hooks, nullptr);
     ir_summary_t *summary = summaries ? ir_summary_for(summaries, helper) : nullptr;
@@ -48,7 +51,7 @@ n00bb_validate_resource_recipe(n00bb_link_analysis_t *analysis,
     if (!th_env_implements(ir_ctx_types(analysis->ir_context), request,
             CORE_STRING_STATIC("sys.internal.guard_protocol.Resource_Request")))
         return n00bb_wrap_error(unit, clause->guard, false,
-            CORE_STRING_STATIC("a clause-level with expression must produce a Resource_Request"));
+            CORE_STRING_STATIC("a coordinated with expression must produce a Resource_Request"));
     return true;
 }
 

@@ -438,7 +438,7 @@ n00bb_wrap_type_has_resources(n00bb_link_analysis_t *analysis, th_type *type)
         const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr));
         if (!wrapper) return false;
         for (size_t c = 0; c < wrapper->clause_count; c++)
-            if (wrapper->clauses[c].guard) return true;
+            if (wrapper->clauses[c].guard || n00bb_wrap_body_with(analysis->grammar, wrapper->clauses[c].body)) return true;
         const th_arg *argument = th_named_nargs(type) == 1 ? th_named_arg(type, 0) : nullptr;
         type = argument && argument->kind == TH_ARG_TYPE ? argument->type : nullptr;
     }

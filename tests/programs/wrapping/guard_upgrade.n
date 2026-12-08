@@ -11,10 +11,16 @@ wrapper Upgrade {
     }
     private gate: sys.locks.Rw_Lock
 
-    wrap func run with sys.locks.read_lock(ref gate) {
-        with sys.guards.guard_set([sys.locks.write_lock(ref gate)])! { return next()! }
+    wrap func run(self, ..., ** ...) {
+        with sys.locks.read_lock(ref gate) {
+            with sys.guards.guard_set([sys.locks.write_lock(ref gate)])! { return next()! }
+        }
     }
-    wrap func write with sys.locks.write_lock(ref gate) { return next() }
+    wrap func write(self, ..., ** ...) {
+        with sys.locks.write_lock(ref gate) {
+            return next()
+        }
+    }
 }
 let value = new[Upgrade[Item]]()
 var rejected = false

@@ -44,13 +44,17 @@ wrapper Watch {
         next()
     }
 
-    wrap func where may_write(self) with request(probe, 2) {
-        require probe.held == 2
-        return next()
+    wrap func(self, ..., ** ...) where may_write(self) {
+        with request(probe, 2) {
+            require probe.held == 2
+            return next()
+        }
     }
-    wrap func where may_read(self) and !may_write(self) with request(probe, 1) {
-        require probe.held >= 1
-        return next()
+    wrap func(self, ..., ** ...) where may_read(self) and !may_write(self) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            return next()
+        }
     }
 }
 wrapper Replace {
@@ -60,9 +64,11 @@ wrapper Replace {
         next()
     }
 
-    wrap func replaced with request(probe, 1) {
-        require probe.held >= 1
-        return cast[uint] 99
+    wrap func replaced(self, ..., ** ...) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            return cast[uint] 99
+        }
     }
 }
 wrapper Forward { wrap func get { return next() } }

@@ -117,6 +117,24 @@ n00bb_wrap_uses_storage(parse_grammar_t *grammar, parse_tree_t *node)
     return false;
 }
 
+parse_tree_t *
+n00bb_wrap_body_with(parse_grammar_t *grammar, parse_tree_t *body)
+{
+    parse_tree_t *node = child_nt(grammar, body, CORE_STRING_STATIC("body-stmts"));
+    while (node && !nt_is(grammar, node, CORE_STRING_STATIC("with-stmt"))) {
+        parse_tree_t *only = nullptr;
+        for (size_t c = 0; c < core_tree_num_children(node); c++) {
+            parse_tree_t *child = core_tree_child(node, c);
+            if (nt_is(grammar, child, CORE_STRING_STATIC("eos"))
+                || (parse_tree_is_group(child) && !core_tree_num_children(child))) continue;
+            if (only || core_tree_is_leaf(child)) return nullptr;
+            only = child;
+        }
+        node = only;
+    }
+    return node;
+}
+
 static bool
 reserved(core_string_t name)
 {
@@ -314,8 +332,7 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
         parse_tree_t *attachment = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-attachment"));
         clause.attachment = core_string_eq(first_token_text(attachment),
             CORE_STRING_STATIC("call")) ? N00BB_WRAP_CALL : N00BB_WRAP_FUNCTION;
-        clause.signature = clause.target ? child_nt(grammar, clause.target,
-            CORE_STRING_STATIC("wrapper-target-signature")) : nullptr;
+        clause.signature = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-target-signature"));
         clause.storage = n00bb_wrap_storage_target(grammar, clause.target);
         bool constructor = n00bb_wrap_constructor(&clause);
         if (constructor) clause.storage = N00BB_STORAGE_INITIALIZE;

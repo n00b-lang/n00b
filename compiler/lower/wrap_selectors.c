@@ -40,7 +40,7 @@ selector_parameter(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
     parse_tree_t **aliases = core_alloc_array(parse_tree_t *, target->n_params);
     bool matches = false;
     int64_t result = -1;
-    if ((!target->n_params || aliases) && n00bb_wrap_bindings(grammar, clause, target, target->type, aliases, &matches) && matches)
+    if ((!target->n_params || aliases) && n00bb_wrap_bindings(grammar, clause, target, target->type, participant, aliases, &matches) && matches)
         for (uint32_t p = 0; p < target->n_params; p++)
             if (aliases[p] && core_string_eq(n00bb_parameter_name(aliases[p]), name)) result = p;
     core_free(aliases);
