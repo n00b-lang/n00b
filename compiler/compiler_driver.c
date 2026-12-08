@@ -3934,6 +3934,68 @@ n00bb_format_parses(parse_grammar_t *grammar, core_string_t text)
     return ok;
 }
 
+static bool
+only_layout_from(parse_grammar_t *grammar, parse_token_stream_t *tokens,
+                 int32_t at)
+{
+    int32_t newline = parse_terminal_id(grammar, CORE_STRING_STATIC("NEWLINE"));
+    int32_t dedent = parse_terminal_id(grammar, CORE_STRING_STATIC("DEDENT"));
+    int32_t count = scan_stream_token_count(tokens);
+    for (int32_t i = at; i < count; i++) {
+        parse_token_info_t *token = scan_stream_get(tokens, i);
+        if (!token || parse_token_ignore_if_no_match(token)) continue;
+        int32_t tid = parse_token_tid(token);
+        if (tid != newline && tid != dedent && tid != PARSE_TOK_EOF)
+            return false;
+    }
+    return true;
+}
+
+static bool
+has_indent_block(parse_grammar_t *grammar, parse_token_stream_t *tokens)
+{
+    int32_t indent = parse_terminal_id(grammar, CORE_STRING_STATIC("INDENT"));
+    int32_t count = scan_stream_token_count(tokens);
+    for (int32_t i = 0; i < count; i++) {
+        parse_token_info_t *token = scan_stream_get(tokens, i);
+        if (token && parse_token_tid(token) == indent) return true;
+    }
+    return false;
+}
+
+n00bb_source_status_t
+n00bb_source_status(parse_grammar_t *grammar, core_string_t text)
+{
+    parse_token_stream_t *tokens = scan_tokenize_owned(grammar, text);
+    if (!tokens) return N00BB_SOURCE_COMPLETE;
+    while (scan_stream_next(tokens)) {}
+    n00bb_source_status_t status = N00BB_SOURCE_COMPLETE;
+    scan_diagnostic_t diagnostic = {0};
+    if (scan_diagnostic(tokens->scanner, &diagnostic)
+        && diagnostic.status != SCAN_STATUS_COMPLETE) {
+        if (diagnostic.status == SCAN_STATUS_INCOMPLETE)
+            status = N00BB_SOURCE_INCOMPLETE;
+    }
+    else if (discard_ignored_layout(grammar, tokens)) {
+        scan_stream_rewind(tokens, scan_stream_token_count(tokens));
+        parse_nt_id_t start = parse_nonterm_id(parse_find_nonterm(
+            grammar, CORE_STRING_STATIC("module")));
+        parse_pwz_parser_t *parser = parse_pwz_new_for_start(grammar, start);
+        parse_pwz_set_disambiguator(parser,
+            n00bb_type_bracket_disambiguator, nullptr);
+        if (!parse_pwz_parse(parser, tokens)) {
+            int32_t at = parse_pwz_error_pos(parser);
+            if (at >= 0 && only_layout_from(grammar, tokens, at))
+                status = N00BB_SOURCE_INCOMPLETE;
+        }
+        else if (has_indent_block(grammar, tokens))
+            status = N00BB_SOURCE_INDENTED;
+        parse_pwz_free(parser);
+    }
+    scan_token_stream_free(tokens);
+    return status;
+}
+
 typedef struct {
     size_t at;
     size_t end;
@@ -5098,6 +5160,47 @@ profile_step(n00bb_compile_t *c, const char *phase)
     c->profile_tick = now;
 }
 
+static bool
+load_n00b_grammar(parse_grammar_t *grammar, core_diagnostics_t *d)
+{
+    parse_grammar_set_error_recovery(grammar, false);
+    core_string_t grammar_path = core_string_dup(n00bb_toolchain()->grammar);
+    bool ok = grammar_path.data && parse_bnf_load_file(
+        grammar_path, CORE_STRING_STATIC("module"), grammar);
+    if (!ok) {
+        core_string_t error = parse_bnf_error();
+        n00bb_report(d, nullptr, N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
+            (core_diag_location_t){}, N00B_TEXT_CANNOT_LOAD_THE_N00B_GRAMMAR,
+            N00BB_ARGS(ARG_TEXT(grammar_path)));
+        if (error.u8_bytes)
+            n00bb_report_note(d, N00B_TEXT_TEXT, N00BB_ARGS(ARG_TEXT(error)));
+    }
+    else {
+        parse_grammar_finalize(grammar);
+        ok = scan_grammar_lex_compiled(grammar);
+        if (!ok) {
+            core_string_t error = scan_lex_compile_error();
+            n00bb_report(d, nullptr, N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
+                (core_diag_location_t){}, N00B_TEXT_CANNOT_BUILD_THE_LEXER_FOR,
+                N00BB_ARGS(ARG_TEXT(grammar_path)));
+            if (error.u8_bytes)
+                n00bb_report_note(d, N00B_TEXT_TEXT,
+                    N00BB_ARGS(ARG_TEXT(error)));
+        }
+    }
+    core_free(grammar_path.data);
+    return ok;
+}
+
+parse_grammar_t *
+n00bb_grammar_open(core_diagnostics_t *d)
+{
+    parse_grammar_t *grammar = parse_grammar_new();
+    if (load_n00b_grammar(grammar, d)) return grammar;
+    parse_grammar_free(grammar);
+    return nullptr;
+}
+
 n00bb_compile_t *
 n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
                    const n00bb_compile_source_t *source)
@@ -5344,38 +5447,8 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
     }
     if (!c->locate_only) {
         c->grammar = parse_grammar_new();
-        parse_grammar_set_error_recovery(c->grammar, false);
-        core_string_t grammar_path = core_string_dup(
-            n00bb_toolchain()->grammar);
-        if (!grammar_path.data || !parse_bnf_load_file(
-                grammar_path, CORE_STRING_STATIC("module"), c->grammar)) {
-            core_string_t error = parse_bnf_error();
-            n00bb_report(c->cli_diagnostics, nullptr,
-                N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
-                (core_diag_location_t){},
-                N00B_TEXT_CANNOT_LOAD_THE_N00B_GRAMMAR,
-                N00BB_ARGS(ARG_TEXT(grammar_path)));
-            if (error.u8_bytes)
-                n00bb_report_note(c->cli_diagnostics, N00B_TEXT_TEXT,
-                    N00BB_ARGS(ARG_TEXT(error)));
+        if (!load_n00b_grammar(c->grammar, c->cli_diagnostics))
             c->scheduled = false;
-        }
-        else {
-            parse_grammar_finalize(c->grammar);
-            if (!scan_grammar_lex_compiled(c->grammar)) {
-                core_string_t error = scan_lex_compile_error();
-                n00bb_report(c->cli_diagnostics, nullptr,
-                    N00B_DIAG_TOOLCHAIN_GRAMMAR_UNAVAILABLE,
-                    (core_diag_location_t){},
-                    N00B_TEXT_CANNOT_BUILD_THE_LEXER_FOR,
-                    N00BB_ARGS(ARG_TEXT(grammar_path)));
-                if (error.u8_bytes)
-                    n00bb_report_note(c->cli_diagnostics, N00B_TEXT_TEXT,
-                        N00BB_ARGS(ARG_TEXT(error)));
-                c->scheduled = false;
-            }
-        }
-        core_free(grammar_path.data);
     }
     c->profile_compile = n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE);
     c->profile_tick = c->profile_compile ? n00bb_profile_seconds() : 0;
