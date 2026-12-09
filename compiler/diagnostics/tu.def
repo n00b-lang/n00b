@@ -414,3 +414,13 @@ N00B_DIAG(RECORD_ALIGNMENT_TOO_SMALL, "N00B-T0598", ERROR,
     "`align(N)` can raise a record's alignment, as C's `_Alignas` does, but\n"
     "not lower it below what its fields need. Use a larger `N`, or remove\n"
     "`align(...)`.")
+N00B_DIAG(WRAP_CLAUSE_WITHOUT_TARGET, "N00B-T0605", ERROR,
+    "a wrap clause has no target and no `where` predicate",
+    "A wrap clause selects the operations it wraps either by naming a\n"
+    "function or by giving a `where` effect predicate. One of the two is\n"
+    "required:\n"
+    "    wrap func(self: Lock, ...) where may_write(self) { ... }")
+N00B_DIAG(WRAP_SCOPE_ON_FUNCTION, "N00B-T0606", ERROR,
+    "a wrap func clause has a `scope`",
+    "`scope` chooses which calls a call-site wrap intercepts, so it is only\n"
+    "meaningful on `wrap call`, not `wrap func`.")

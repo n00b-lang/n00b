@@ -1,5 +1,6 @@
 #include "compiler_tu.h"
 #include "compiler_link.h"
+#include "compiler_wrap.h"
 #include "flagset_value.h"
 
 #define NT_IS(g, n, lit) nt_is((g), (n), CORE_STRING_STATIC(lit))
@@ -668,6 +669,13 @@ semantic_annotation_node(void *context, core_translation_unit_t *unit,
 
     if (!entering && NT_IS(grammar, node, "func-def"))
         record_function_signature(grammar, unit, node, state);
+
+    if (!entering && NT_IS(grammar, node, "wrapper-decl")
+        && !n00bb_wrap_collect(grammar, unit, node)) {
+        n00bb_tu_internal_error_unless_reported(unit, node,
+            "checking declarations", "could not collect the wrapper clauses");
+        return;
+    }
 
     if (!entering) {
         if (!cache_ordered_literal_children(grammar, state, node)) {
