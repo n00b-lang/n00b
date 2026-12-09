@@ -1,5 +1,4 @@
 import sys.validation
-import sys.wrapping
 record Test_Regex { expected: string }
 func full_match(view self: Test_Regex, value: string) -> bool { return value == self.expected }
 record Test_Grammar { expected: string }
@@ -22,8 +21,8 @@ wrapper Checked {
         next()!
     }
 }
-let checked = new[Checked[sys.wrapping.Scope]]()
-with checked {
+object Input {}
+func exercise(self: Input) {
     try {
         require sink(source("valid"))! == "valid"
         _ = sink(source("invalid"))!
@@ -32,6 +31,8 @@ with checked {
         require error == sys.validation.Validation_Error.invalid
     }
 }
+let checked = new[Checked[Input]]()
+checked.exercise()
 require checked.checks == 2
 try {
     sys.validation.validate(grammar, "invalid")!

@@ -454,8 +454,8 @@ func trace_array(marker: Ref[internal.gc.core.Marker]?,
     let descriptor: Ref[internal.abi.Array_Descriptor_Header]? = value.__value.descriptor
     if data != nil and descriptor != nil {
         visit_managed_pointer(marker, mutator, data)
-        visit_managed_pointer(marker, mutator,
-                              unsafe_cast[Ref[byte]] descriptor)
+        visit_managed_pointer(marker, mutator, unsafe_cast[Ref[byte]] descriptor)
+        if (descriptor.__value.flags & internal.gc.core.array_external_storage) != 0 { return }
         let resolved: internal.gc.core.Array_Backing? =
             internal.gc.core.resolve_array_backing(type_index, descriptor)
         require resolved != nil
@@ -960,5 +960,24 @@ func drain_to_termination(marker: Ref[internal.gc.core.Marker]) {
                 timeout_ns = internal.gc.core.wait_slice_ns, unlock = false)
         }
         internal.locks.condition_unlock(ref heap.__value.mark_progress)
+    }
+}
+
+func trace_storage(marker: Ref[internal.gc.core.Marker], root: Ref[internal.gc.core.Storage_Root]) {
+    trace_root(marker, root.__value.metadata, root.__value.metadata_index)
+    if !root.__value.backing {
+        trace_root(marker, root.__value.address, root.__value.type_index)
+        return
+    }
+    let resolved = internal.gc.core.resolve_array_backing(root.__value.type_index,
+        internal.gc.core.array_descriptor_at(root.__value.address))
+    require resolved != nil
+    let backing: internal.gc.core.Array_Backing = resolved
+    if backing.element.__value.tracing_index == 0 { return }
+    var index: uint = 0
+    while index < backing.shape.__value.total_count {
+        trace_value(marker, nil, nil, __gc_byte_offset(root.__value.address,
+            backing.data_offset + index * backing.stride), backing.element_index, 0)
+        index += 1
     }
 }

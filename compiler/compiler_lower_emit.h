@@ -121,7 +121,6 @@ ir_value_t *n00bb_object_from_fields(ir_lower_context_t *context,
                                      ir_value_t *fields,
                                      th_type *object_type, ir_span_t span);
 bool n00bb_finalize_frame_objects(ir_lower_context_t *context);
-bool n00bb_note_scoped_call(ir_lower_context_t *context, ir_instr_t *instruction);
 bool n00bb_localize_wrapper_defaults(n00bb_link_analysis_t *analysis, ir_module_t *only);
 bool n00bb_stage_wrapper_defaults(n00bb_link_analysis_t *analysis);
 bool n00bb_stage_wrapper_function_defaults(n00bb_link_analysis_t *analysis, ir_func_t *function);

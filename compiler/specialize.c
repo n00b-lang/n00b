@@ -1392,9 +1392,10 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                 ir_instr_t *call = block->instrs[i];
                 if ((call->op == IR_OP_ALLOC_USING || call->op == IR_OP_ARRAY_NEW_USING
                         || call->op == IR_OP_ARRAY_COPY_USING) && call->n_operands >= 4) {
-                    ir_operand_t *slot = &call->operands[call->n_operands - 2];
-                    ir_value_t *request = ir_operand_value(&call->operands[call->n_operands - 1]);
-                    ir_value_t *block_value = ir_operand_value(&call->operands[call->n_operands - 3]);
+                    uint32_t tail = call->n_operands - (call->op != IR_OP_ALLOC_USING);
+                    ir_operand_t *slot = &call->operands[tail - 2];
+                    ir_value_t *request = ir_operand_value(&call->operands[tail - 1]);
+                    ir_value_t *block_value = ir_operand_value(&call->operands[tail - 3]);
                     th_param parameters[] = {{.mode = TH_IN, .type = request ? request->type : nullptr},
                         {.mode = TH_CONSUME, .type = block_value ? block_value->type : nullptr}};
                     th_type *signature = request && block_value ? th_func_with_error(caller_types,

@@ -196,6 +196,43 @@ n00bb_wrapper_body(n00bb_link_analysis_t *analysis, core_translation_unit_t *uni
         .diagnostics = attach_ir_diags(analysis->ir_context, nullptr, unit, nullptr), .reachable = true};
 }
 
+ir_func_t *
+n00bb_storage_finalizer(ir_lower_context_t *context, th_type *type,
+                        th_type **signature, ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    th_env_method_t method = {0};
+    ir_module_t *owner = nullptr;
+    if (n00bb_type_finalizer(lower->unit, type, &method)) {
+        *signature = method.signature;
+        return n00bb_record_field_method(context, &method, &owner);
+    }
+    core_translation_unit_t *unit = n00bb_wrapper_root_unit(analysis);
+    ir_module_t *module = unit ? unit_module(tu_state(unit)) : nullptr;
+    if (!module) return nullptr;
+    th_ctx *types = ir_module_types(module);
+    th_param parameter = {.mode = TH_CONSUME, .type = th_ind(types, 0, type)};
+    *signature = storage_signature(types, th_nil(types), &parameter, 1);
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$storage_default_finalize_%016llx",
+        (unsigned long long)th_hash(types, *signature));
+    ir_func_t *function = ir_func_find(module, core_buffer_string(&name));
+    if (!function) {
+        function = storage_function(analysis, module,
+            core_buffer_string(&name), *signature, type, span);
+        n00bb_lower_context_t *helper = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
+        ir_lower_context_t body = function && helper
+            ? n00bb_wrapper_body(analysis, unit, function, helper)
+            : (ir_lower_context_t){0};
+        ir_value_t *nil = body.block ? storage_nil(&body, th_nil(types), span) : nullptr;
+        if (!nil || !storage_finish(analysis, function, &body, nil)) function = nullptr;
+        core_free(helper);
+    }
+    core_buffer_release(&name);
+    return function;
+}
+
 static ir_func_t *
 storage_operation(n00bb_link_analysis_t *analysis, ir_module_t *module,
                   th_type *context_type, th_type *binding, th_type *public_signature,
@@ -396,7 +433,7 @@ storage_callback(ir_lower_context_t *body, ir_func_t *bridge, th_type *handler_t
 static ir_func_t *
 storage_finalizer_bridge(n00bb_link_analysis_t *analysis, ir_module_t *module,
                           th_type *payload, th_type *policy, th_type *binding, th_type *wrapped,
-                          th_type *native_signature, const th_env_method_t *method, ir_span_t span)
+                          th_type *native_signature, ir_span_t span)
 {
     core_translation_unit_t *unit = unit_for_ir_module(analysis, module);
     n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
@@ -418,8 +455,8 @@ storage_finalizer_bridge(n00bb_link_analysis_t *analysis, ir_module_t *module,
         storage_nil(&body, policy_witness, span), bridge->params[2]};
     ir_value_t *context = storage_call(&body, n00bb_storage_runtime(analysis, CORE_STRING_STATIC("compiler_finalizer_policy")),
         storage_signature(types, policy, policy_parameters, 3), policy_arguments, 3, span);
-    ir_module_t *owner = nullptr;
-    ir_func_t *target = n00bb_record_field_method(&body, method, &owner);
+    th_type *target_signature = nullptr;
+    ir_func_t *target = n00bb_storage_finalizer(&body, payload, &target_signature, span);
     target = target ? n00bb_cached_body(target) : nullptr;
     th_param receiver = {.mode = TH_CONSUME, .type = payload_ref};
     th_type *signature = storage_signature(types, th_nil(types), &receiver, 1);
@@ -496,11 +533,9 @@ storage_capture_release(n00bb_link_analysis_t *analysis, ir_lower_context_t *ins
                         ir_value_t *block, ir_value_t *policy, bool capture_finalizer, ir_span_t span)
 {
     th_ctx *types = ir_module_types(module);
-    th_env_method_t finalizer_method = {0};
     th_type *binding = n00bb_storage_binding(policy);
     bool finalizing = capture_finalizer && storage_has_target(analysis, binding, N00BB_STORAGE_FINALIZE)
-        && n00bb_object_type(types, payload)
-        && n00bb_type_finalizer(unit_for_ir_module(analysis, module), payload, &finalizer_method);
+        && n00bb_object_type(types, payload);
     if (!finalizing && !storage_has_target(analysis, binding, N00BB_STORAGE_RELEASE)) return block;
     policy = storage_release_context(analysis, insertion, policy, span);
     if (!policy) return nullptr;
@@ -563,7 +598,7 @@ storage_capture_release(n00bb_link_analysis_t *analysis, ir_lower_context_t *ins
     ir_value_t *finalizer = nullptr;
     if (finalizing) {
         ir_func_t *finalizer_bridge = storage_finalizer_bridge(analysis, module, payload,
-            policy->type, binding, wrapped, native_signature, &finalizer_method, span);
+            policy->type, binding, wrapped, native_signature, span);
         ir_value_t *handler = finalizer_bridge ? storage_callback(insertion, finalizer_bridge,
             handler_type, native_signature, call_span) : nullptr;
         ir_instr_t *some = handler ? ir_lower_emit_instruction(insertion, IR_OP_OPTION_SOME, call_span) : nullptr;
@@ -727,8 +762,14 @@ storage_bind(n00bb_link_analysis_t *analysis, ir_instr_t *allocation)
         request = storage_call(&insertion, n00bb_storage_runtime(analysis, CORE_STRING_STATIC("compiler_request")),
             storage_signature(types, request_type, request_parameters, 4), request_arguments, 4, call_span);
     }
+    ir_func_t *descriptor_factory = array ? n00bb_storage_runtime(analysis,
+        CORE_STRING_STATIC("compiler_array_descriptor")) : nullptr;
+    th_type *descriptor_type = descriptor_factory ? th_func_ret(th_resolve(descriptor_factory->type)) : nullptr;
+    ir_value_t *descriptor = array && request ? storage_call(&insertion, descriptor_factory,
+        storage_signature(types, descriptor_type, &request_parameter, 1), &request, 1, call_span) : nullptr;
     ir_value_t *arguments[] = {request, policy};
-    ir_value_t *block = request ? storage_call(&insertion, continuation, continuation->type, arguments, 2, allocation->span) : nullptr;
+    ir_value_t *block = request && (!array || descriptor)
+        ? storage_call(&insertion, continuation, continuation->type, arguments, 2, allocation->span) : nullptr;
     if (block) block = storage_capture_release(analysis, &insertion, module, payload, request, block, policy, capture_finalizer, span);
     uint32_t position = 0;
     while (position < allocation->block->n_instrs && allocation->block->instrs[position] != allocation) position++;
@@ -745,6 +786,7 @@ storage_bind(n00bb_link_analysis_t *analysis, ir_instr_t *allocation)
                 (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE, .v = policy})
             && ir_instr_operand_value(allocation, ir_func_address(commit->owner, commit))
             && ir_instr_operand_value(allocation, request)
+            && (!array || ir_instr_operand_value(allocation, descriptor))
             && ir_annot_set_bool(analysis->ir_context, &allocation->annots, N00BB_WRAP_STORAGE_BOUND_KEY, true);
         ir_instr_uses_changed(allocation);
     }

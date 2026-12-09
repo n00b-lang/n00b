@@ -1,4 +1,0 @@
-import internal.wrapping
-package sys.wrapping {
-    export internal.wrapping
-}

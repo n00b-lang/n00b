@@ -4364,7 +4364,7 @@ fill_new_slots(lower_state_t *state, LLVMValueRef data, LLVMValueRef count,
 static LLVMValueRef
 provided_array_storage(lower_state_t *state, ir_instr_t *instruction, uint32_t first)
 {
-    if (instruction->n_operands != first + 3) return nullptr;
+    if (instruction->n_operands != first + 4) return nullptr;
     ir_value_t *adapter = ir_operand_value(&instruction->operands[first + 1]);
     ir_func_t *target = adapter && adapter->kind == IR_VAL_FUNC
         ? n00bb_cached_body(adapter->owner) : nullptr;
@@ -4390,7 +4390,7 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         || !storage_shape.classification_known
         || !storage_shape.flat_prefix_rank
         || storage_shape.flat_prefix_rank > rank
-        || instruction->n_operands != storage_shape.flat_prefix_rank + (supplied ? 3 : 0)
+        || instruction->n_operands != storage_shape.flat_prefix_rank + (supplied ? 4 : 0)
         || !ir_instr_array_init(instruction, &initialization)
         || initialization != IR_ARRAY_INIT_LANGUAGE_ZERO) return nullptr;
     for (uint32_t i = 0; i < instruction->n_operands; i++)
@@ -4538,8 +4538,10 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         return nullptr;
     LLVMValueRef array = LLVMBuildInsertValue(state->builder,
         LLVMGetUndef(result_type), data, 0, "array.new.with.data");
-    return LLVMBuildInsertValue(state->builder, array, storage, 1,
-                                "array.new.with.descriptor");
+    LLVMValueRef retained_descriptor = supplied ? lowered_value(state,
+        ir_operand_value(&instruction->operands[storage_shape.flat_prefix_rank + 3])) : storage;
+    return retained_descriptor ? LLVMBuildInsertValue(state->builder, array, retained_descriptor, 1,
+                                "array.new.with.descriptor") : nullptr;
 }
 
 static LLVMValueRef
@@ -4589,6 +4591,21 @@ array_flat_item_stride(lower_state_t *state, th_type *type,
             "array.flat.item.stride");
     }
     return stride;
+}
+
+static LLVMValueRef
+array_bit_origin(lower_state_t *state, LLVMValueRef descriptor)
+{
+    LLVMContextRef context = LLVMGetModuleContext(state->module);
+    LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
+    LLVMValueRef flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, array_descriptor_type(context), descriptor, 3, "array.flags.slot"), "array.flags");
+    emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
+        LLVMBuildAnd(state->builder, flags,
+            LLVMConstInt(i32, ~(N00B_ABI_ARRAY_ORIGIN_BIT_MASK | N00B_ABI_ARRAY_EXTERNAL_STORAGE), false), "array.invalid.flags"),
+        LLVMConstNull(i32), "array.flags.invalid"), "a packed array descriptor has invalid flags");
+    return LLVMBuildAnd(state->builder, flags,
+        LLVMConstInt(i32, N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false), "array.bit.origin");
 }
 
 static LLVMValueRef
@@ -4645,16 +4662,7 @@ rectangular_suffix_address(lower_state_t *state, LLVMValueRef data,
     LLVMValueRef origin = LLVMConstNull(i32);
     LLVMValueRef offset;
     if (packed_width) {
-        LLVMValueRef flags_slot = LLVMBuildStructGEP2(state->builder, header,
-            descriptor, 3, "array.parent.flags.slot");
-        origin = LLVMBuildLoad2(state->builder, i32, flags_slot,
-            "array.parent.bit.origin");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, origin,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.parent.invalid.flags"), LLVMConstNull(i32),
-            "array.parent.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        origin = array_bit_origin(state, descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_offset = LLVMBuildAdd(state->builder,
             LLVMBuildMul(state->builder,
@@ -4727,11 +4735,11 @@ rectangular_suffix_address(lower_state_t *state, LLVMValueRef data,
     LLVMValueRef suffix_flat = LLVMBuildSub(state->builder, flat_rank,
         LLVMConstInt(i32, 1, false), "array.suffix.flat.rank");
     LLVMBuildStore(state->builder, suffix_flat, slot);
-    if (packed_width) {
-        slot = LLVMBuildStructGEP2(state->builder, header, suffix, 3,
-            "array.suffix.flags.slot");
-        LLVMBuildStore(state->builder, origin, slot);
-    }
+    LLVMValueRef parent_flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, header, descriptor, 3, "array.parent.storage.flags"), "array.parent.storage.kind");
+    slot = LLVMBuildStructGEP2(state->builder, header, suffix, 3, "array.suffix.flags.slot");
+    LLVMBuildStore(state->builder, LLVMBuildOr(state->builder, origin,
+        LLVMBuildAnd(state->builder, parent_flags, LLVMConstInt(i32, N00B_ABI_ARRAY_EXTERNAL_STORAGE, false), "array.suffix.storage.kind"), "array.suffix.flags"), slot);
     LLVMValueRef suffix_extents = LLVMBuildStructGEP2(state->builder,
         header, suffix, 5, "array.suffix.extents");
     for (uint32_t i = 1; i < rank; i++) {
@@ -4862,16 +4870,7 @@ copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type,
         stride, "array.copy.regular.bytes");
     LLVMValueRef data_bytes = regular_bytes;
     if (packed_width) {
-        LLVMValueRef flags_address = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, descriptor, 3, "array.copy.flags.address");
-        LLVMValueRef flags = LLVMBuildLoad2(state->builder, i32,
-            flags_address, "array.copy.flags");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.copy.invalid.flags"), LLVMConstNull(i32),
-            "array.copy.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        LLVMValueRef flags = array_bit_origin(state, descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_extent = LLVMBuildAdd(state->builder,
             LLVMBuildMul(state->builder,
@@ -4920,14 +4919,30 @@ copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type,
     if (!storage) return nullptr;
     LLVMBuildMemCpy(state->builder, storage, 8, descriptor, 8,
                     descriptor_bytes);
+    LLVMValueRef copied_flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, descriptor_type, descriptor, 3, "array.copy.source.flags"), "array.copy.source.bits");
+    copied_flags = LLVMBuildAnd(state->builder, copied_flags,
+        LLVMConstInt(i32, N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false), "array.copy.retained.flags");
+    if (allocation) {
+        LLVMValueRef retained = lowered_value(state, ir_operand_value(&allocation->operands[4]));
+        LLVMValueRef storage_flags = retained ? LLVMBuildLoad2(state->builder, i32,
+            LLVMBuildStructGEP2(state->builder, descriptor_type, retained, 3, "array.copy.storage.flags"), "array.copy.storage.kind") : nullptr;
+        if (!storage_flags) return nullptr;
+        copied_flags = LLVMBuildOr(state->builder, copied_flags,
+            LLVMBuildAnd(state->builder, storage_flags, LLVMConstInt(i32, N00B_ABI_ARRAY_EXTERNAL_STORAGE, false), "array.copy.external.kind"), "array.copy.external.flags");
+    }
+    LLVMBuildStore(state->builder, copied_flags,
+        LLVMBuildStructGEP2(state->builder, descriptor_type, storage, 3, "array.copy.flags.slot"));
     LLVMValueRef data = LLVMBuildGEP2(state->builder,
         LLVMInt8TypeInContext(context), storage, &data_offset, 1,
         "array.copy.data");
     LLVMBuildMemCpy(state->builder, data, 1, source_data, 1, data_bytes);
     LLVMValueRef copied = LLVMBuildInsertValue(state->builder, value, data,
         0, "array.copy.with.data");
-    return LLVMBuildInsertValue(state->builder, copied, storage, 1,
-                                "array.copy.with.descriptor");
+    LLVMValueRef retained_descriptor = allocation ? lowered_value(state,
+        ir_operand_value(&allocation->operands[4])) : storage;
+    return retained_descriptor ? LLVMBuildInsertValue(state->builder, copied, retained_descriptor, 1,
+                                "array.copy.with.descriptor") : nullptr;
 }
 
 static bool
@@ -5023,22 +5038,8 @@ copy_rectangular_row(lower_state_t *state, LLVMValueRef address,
         .operands = row_counts, .operand_count = 2,
     });
     if (packed_width) {
-        LLVMValueRef target_flags_slot = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, target_descriptor, 3, "array.row.target.flags.slot");
-        LLVMValueRef source_flags_slot = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, source_descriptor, 3, "array.row.source.flags.slot");
-        LLVMValueRef target_origin = LLVMBuildLoad2(state->builder, i32,
-            target_flags_slot, "array.row.target.origin");
-        LLVMValueRef source_origin = LLVMBuildLoad2(state->builder, i32,
-            source_flags_slot, "array.row.source.origin");
-        LLVMValueRef flags = LLVMBuildOr(state->builder,
-            target_origin, source_origin, "array.row.flags");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.row.invalid.flags"), LLVMConstNull(i32),
-            "array.row.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        LLVMValueRef target_origin = array_bit_origin(state, target_descriptor);
+        LLVMValueRef source_origin = array_bit_origin(state, source_descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_count = LLVMBuildMul(state->builder,
             LLVMBuildZExt(state->builder, count, i128,
@@ -9246,20 +9247,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             LLVMBasicBlockRef blocks[] = {flat_exit, ragged};
             LLVMAddIncoming(result, addresses, blocks, 2);
         } else if (packed_width) {
-            LLVMTypeRef descriptor_type = array_descriptor_type(context);
-            LLVMValueRef flags_address = LLVMBuildStructGEP2(state->builder,
-                descriptor_type, descriptor, 3, "array.flags.address");
-            LLVMValueRef flags = LLVMBuildLoad2(state->builder,
-                LLVMInt32TypeInContext(context), flags_address,
-                "array.flags");
-            LLVMValueRef invalid_flags = LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(LLVMTypeOf(flags),
-                    ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.invalid.flags");
-            emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-                invalid_flags, LLVMConstNull(LLVMTypeOf(flags)),
-                "array.flags.invalid"),
-                "a packed array descriptor has invalid flags");
+            LLVMValueRef flags = array_bit_origin(state, descriptor);
             LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
             LLVMValueRef bit_position = LLVMBuildAdd(state->builder,
                 LLVMBuildMul(state->builder,
@@ -10677,7 +10665,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         return result ? save_result(state, instruction, result)
                       : unsupported(state, instruction);
     case IR_OP_ARRAY_COPY_USING:
-        if (count != 4 || !instruction->dest) break;
+        if (count != 5 || !instruction->dest) break;
         result = copy_present_sequence(state, lowered_value(state, ir_operand_value(&operands[0])),
             instruction->dest->type, instruction);
         return result ? save_result(state, instruction, result) : unsupported(state, instruction);

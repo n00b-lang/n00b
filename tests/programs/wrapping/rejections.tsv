@@ -55,6 +55,7 @@ storage_initialize_skipped	an initialization handler must forward exactly once o
 marked_sink_function	requires an ordinary call-site predicate
 marked_sink_unknown	is not a mark
 marked_sink_mutable_changed	may carry `Untrusted`
+marked_sink_mutable_changed	may carry `Bare_Untrusted`
 invariant_impure	impure
 invariant_callback_alias	may expose an unwrapped alias
 internal_opaque	opaque callback coverage cannot be proved

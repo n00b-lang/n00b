@@ -4846,7 +4846,8 @@ n00bb_specialize_wrapper_helpers(n00bb_link_analysis_t *analysis, ir_func_t *roo
             ir_instr_t *call = root->blocks[b]->instrs[i];
             if ((call->op == IR_OP_ALLOC_USING || call->op == IR_OP_ARRAY_NEW_USING
                     || call->op == IR_OP_ARRAY_COPY_USING) && call->n_operands >= 4) {
-                ir_value_t *reference = ir_operand_value(&call->operands[call->n_operands - 2]);
+                uint32_t tail = call->n_operands - (call->op != IR_OP_ALLOC_USING);
+                ir_value_t *reference = ir_operand_value(&call->operands[tail - 2]);
                 ir_func_t *target = reference && reference->kind == IR_VAL_FUNC ? reference->owner : nullptr;
                 if (target && !th_is_closed(ir_module_types(target->owner), target->type)) needed = true;
             }

@@ -2985,31 +2985,11 @@ check_marks(n00bb_link_analysis_t *analysis)
     if (check.marks.rejects.len || analysis->mark_questions.len) {
         core_dict_t seen;
         core_dict_init(&seen, nullptr, nullptr);
-        for (size_t f = 0; f < analysis->emitted_functions.len; f++) {
-            ir_func_t *body = n00bb_cached_body(
-                analysis->emitted_functions.data[f]);
+        for (size_t f = 0; f < analysis->reachable_functions.len; f++) {
+            ir_func_t *body = n00bb_cached_body(analysis->reachable_functions.data[f]);
             if (body && body->n_blocks && core_dict_add(&seen, body, body))
                 core_list_push(check.marks.functions, body);
         }
-        for (size_t u = 0; u < analysis->units.len; u++) {
-            n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
-            if (!state || !state->ir_module || state->interface_module)
-                continue;
-            for (size_t f = 0; f < ir_func_count(state->ir_module); f++) {
-                ir_func_t *body = n00bb_cached_body(
-                    ir_func_at(state->ir_module, f));
-                if (body && body->n_blocks && core_dict_add(&seen, body, body))
-                    core_list_push(check.marks.functions, body);
-            }
-        }
-        core_list_t(n00bb_ir_func_ptr_t) wrappers = core_list_new(n00bb_ir_func_ptr_t);
-        n00bb_wrapper_bodies(analysis, &wrappers);
-        for (size_t f = 0; f < wrappers.len; f++) {
-            ir_func_t *body = n00bb_cached_body(wrappers.data[f]);
-            if (body && body->n_blocks && core_dict_add(&seen, body, body))
-                core_list_push(check.marks.functions, body);
-        }
-        core_list_free(wrappers);
         core_dict_free(&seen);
         n00bb_check_marks(&check.marks);
     }

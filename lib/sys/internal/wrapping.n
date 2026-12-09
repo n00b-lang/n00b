@@ -1,5 +1,0 @@
-trait Detour_Scope { func detour_scope(view self: 'T) -> nil }
-object Scope {}
-func detour_scope(view self: Scope) {}
-func __enter(self: Scope) {}
-func __exit(self: Scope, value: nil, failure: 'E? = nil) {}

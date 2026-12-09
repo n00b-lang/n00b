@@ -1635,11 +1635,6 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     }
     if (n00bb_open_type(context, call_result_type))
         n00bb_rewrite_later(context, instruction);
-    if (!n00bb_note_scoped_call(context, instruction)) {
-        core_list_free(values);
-        core_list_free(references);
-        return lower_internal(context, span, "could not retain the call's wrapping scope");
-    }
     if (!n00bb_set_reference_access(lower->ir_context, instruction->dest,
                                     call_result_type)) {
         core_list_free(values);

@@ -55,6 +55,7 @@ func allocate_managed(self: Handle, type_index: u32, byte_size: u64,
 func reset(self: Handle) -> bool {
     let page: Ref[byte]? = self.page
     require page != nil
+    internal.storage_types.compiler_reset_pool(page)
     let cleared: bool = internal.pool.reset_domain(page)
     _ = __volatile_load(ref self)
     return cleared
