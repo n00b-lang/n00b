@@ -62,9 +62,9 @@ with_call(ir_lower_context_t *context, ir_local_t *manager,
     }
     context->block = error_block;
     ir_value_t *raised = n00bb_emit_outcome_payload(context, call,
-        CORE_STRING_STATIC("error"), error, span);
+        CORE_STRING_STATIC("error"), error, test_span);
     if (!raised
-        || !n00bb_propagate_failure(context, source, raised, span,
+        || !n00bb_propagate_failure(context, source, raised, test_span,
                                     before_order, phrase))
         return false;
     context->block = ok_block;

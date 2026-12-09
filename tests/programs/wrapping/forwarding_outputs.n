@@ -2,6 +2,19 @@ import sys.locks
 object Item { count: uint }
 func fill(self: Item, out target: uint, modify amount: uint) { target = 7; amount += 1; self.count += 1 }
 wrapper Tag {}
+record Context { marker: uint }
+func context(value: uint) -> Context { return (marker = value) }
+func __enter(self: Context) { require self.marker == 4 }
+func __exit(self: Context, value: nil, failure: 'E? = nil) {}
+func managed_fill(self: Item, out target: uint, modify amount: uint) {
+    with context(amount) { target = 0; self.fill(target, amount) }
+}
+func forward_fill(self: Item, out target: uint, modify amount: uint) { self.managed_fill(target, amount) }
+wrapper Observed {
+    wrap func fill(self: Observed, out target: uint, modify amount: uint) {
+        with context(amount) { target = 0; next()! }
+    }
+}
 func run() {
     let x = new[sys.locks.Lock[Tag[Item]]]()
     var target: uint
@@ -9,5 +22,15 @@ func run() {
     x.fill(target, amount)
     require target == 7
     require amount == 5
+    let ordinary = new[Item]()
+    var ordinary_target: uint
+    var ordinary_amount: uint = 4
+    ordinary.forward_fill(ordinary_target, ordinary_amount)
+    require ordinary_target == 7 and ordinary_amount == 5 and ordinary.count == 1
+    let observed = new[Observed[Item]]()
+    var observed_target: uint
+    var observed_amount: uint = 4
+    observed.fill(observed_target, observed_amount)
+    require observed_target == 7 and observed_amount == 5 and observed.count == 1
 }
 run()
