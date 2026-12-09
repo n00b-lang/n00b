@@ -1138,10 +1138,7 @@ n00bb_cli_preflight(n00bb_invocation_t *invocation, bool *handled)
     register_link_problem_codes();
     parse_cmdr_t *cli = invocation->cli;
     int at = invocation->command_at;
-    if (invocation->argc <= 1) {
-        print_summary(cli, stderr);
-        return 2;
-    }
+    if (invocation->argc <= 1) return repl_command(invocation);
     if (n00bb_invocation_flag(invocation, CORE_STRING_STATIC("--help-all"), (core_string_t){})) {
         parse_cmdr_print_all(cli, stdout);
         print_footer(stdout);
