@@ -176,21 +176,25 @@ typedef struct {
     ir_local_t *handle;
     ir_local_t *owned;
     th_env_method_t method;
+    bool supplied;
 } n00bb_frame_object_t;
 
 core_list_decl(n00bb_frame_object_t);
 
 static ir_instr_t *
 finalizable_object(core_translation_unit_t *unit, ir_instr_t *in,
-                   th_env_method_t *method)
+                   th_env_method_t *method, bool supplied)
 {
+    if (supplied && (in->op == IR_OP_ARRAY_NEW_USING || in->op == IR_OP_ARRAY_COPY_USING)
+        && in->dest && ir_annot_bool(&in->annots, CORE_STRING_STATIC("ir.allocation_local"))
+        && !ir_annot_bool(&in->annots, CORE_STRING_STATIC("n00bb.finalizer-tracked"))) return in;
     ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST && in->dest
         && in->n_operands ? ir_operand_value(&in->operands[0]) : nullptr;
     ir_instr_t *allocation = fields && fields->kind == IR_VAL_INSTR
         ? fields->def : nullptr;
     th_ctx *types = tu_state(unit)->types;
     th_type *object = in->dest ? th_resolve(in->dest->type) : nullptr;
-    if (!allocation || (allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING)
+    if (!allocation || (supplied ? allocation->op != IR_OP_ALLOC_USING : allocation->op != IR_OP_ALLOC)
         || ir_annot_bool(&allocation->annots, N00BB_WRAP_INNER_ALLOCATION_KEY)
         || ir_annot_bool(&allocation->annots, CORE_STRING_STATIC("n00bb.finalizer-tracked"))
         || !ir_instr_is_fresh(allocation) || !object
@@ -198,11 +202,10 @@ finalizable_object(core_translation_unit_t *unit, ir_instr_t *in,
         return nullptr;
     ir_annot_t *placed = ir_annot_get(&allocation->annots, CORE_STRING_STATIC("ir.allocation_local"));
     if (placed && placed->kind == IR_ANNOT_BOOL && !placed->b) return nullptr;
-    n00bb_link_analysis_t *analysis = tu_state(unit)->link_analysis;
-    if (!placed && allocation->op == IR_OP_ALLOC_USING && analysis && analysis->escapes
-        && ir_address_escapes(analysis->escapes, allocation->block->owner, allocation->dest))
+    if (supplied && (!placed || placed->kind != IR_ANNOT_BOOL || !placed->b))
         return nullptr;
-    return n00bb_type_finalizer(unit, object, method) ? allocation : nullptr;
+    bool finalizer = n00bb_type_finalizer(unit, object, method);
+    return finalizer || supplied ? allocation : nullptr;
 }
 
 static ir_block_t *
@@ -265,6 +268,56 @@ track_frame_object(ir_lower_context_t *context, n00bb_frame_object_t *object,
            });
 }
 
+static ir_value_t *
+frame_storage_call(ir_lower_context_t *context, core_string_t name,
+                    ir_value_t *payload, th_type *result, ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    ir_func_t *function = n00bb_storage_runtime(analysis, name);
+    th_ctx *types = ir_module_types(context->module);
+    th_param parameter = {.mode = TH_IN, .type = payload->type};
+    th_type *signature = th_func_with_error(types, result, th_nil(types),
+        &parameter, 1, nullptr, nullptr, 0);
+    ir_instr_t *call = function ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    return call && ir_lower_set_temp_dest(context, call, CORE_STRING_STATIC("__wrap_cleanup_"), result)
+        && ir_instr_operand_value(call, ir_func_address(function->owner, function))
+        && ir_instr_operand_value(call, payload)
+        && ir_instr_set_call_signature(call, signature) ? call->dest : nullptr;
+}
+
+static bool
+finalize_frame_object(ir_lower_context_t *context, const n00bb_frame_object_t *object,
+                       ir_span_t span)
+{
+    if (!object->supplied)
+        return n00bb_emit_local_finalizer(context, object->handle, &object->method, span);
+    n00bb_lower_context_t *lower = context->user;
+    th_ctx *types = ir_module_types(context->module);
+    if (th_kind_of(th_resolve(object->handle->type)) == TH_SEQUENCE)
+        return frame_storage_call(context, CORE_STRING_STATIC("compiler_release_array_scope"),
+            n00bb_storage_address(context, object->handle, span), th_nil(types), span) != nullptr;
+    th_type *byte_ref = th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte")));
+    ir_instr_t *cast = ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, span);
+    bool ok = cast && ir_lower_set_temp_dest(context, cast, CORE_STRING_STATIC("__wrap_payload_"), byte_ref)
+        && ir_instr_operand_value(cast, ir_local_value(context->function, object->handle));
+    ir_value_t *handled = ok ? frame_storage_call(context, CORE_STRING_STATIC("compiler_finalize_scope"),
+        cast->dest, th_name(types, CORE_STRING_STATIC("bool")), span) : nullptr;
+    if (!handled) return false;
+    if (object->method.signature) {
+        ir_block_t *fallback = n00bb_branch_block(context, lower, "storage_finalize");
+        ir_block_t *release = n00bb_branch_block(context, lower, "storage_release");
+        if (!fallback || !release || !n00bb_emit_branch(context, handled, release, fallback, span))
+            return false;
+        context->block = fallback;
+        if (!n00bb_emit_local_finalizer(context, object->handle, &object->method, span)
+            || !n00bb_emit_jump(context, release, span)) return false;
+        context->block = release;
+    }
+    return frame_storage_call(context, CORE_STRING_STATIC("compiler_release_scope"),
+        cast->dest, th_nil(types), span) != nullptr;
+}
+
 static bool
 finalize_before_exit(ir_lower_context_t *context, ir_instr_t *exit,
                      const core_list_t(n00bb_frame_object_t) *objects)
@@ -285,17 +338,21 @@ finalize_before_exit(ir_lower_context_t *context, ir_instr_t *exit,
                    finalize, next, span))
             return false;
         context->block = finalize;
-        if (!n00bb_emit_local_finalizer(context, object->handle,
-                                        &object->method, span)
-            || !n00bb_emit_jump(context, next, span))
-            return false;
+        if (!finalize_frame_object(context, object, span)) return false;
+        if (!object->supplied) {
+            ir_instr_t *call = context->block->instrs[context->block->n_instrs - 1];
+            if (!ir_annot_set(lower->ir_context, &call->annots, (ir_annot_t){
+                    .key = CORE_STRING_STATIC("n00bb.finalizer-tracked"), .kind = IR_ANNOT_VALUE,
+                    .v = ir_operand_value(&object->cast->operands[0])})) return false;
+        }
+        if (!n00bb_emit_jump(context, next, span)) return false;
         context->block = next;
     }
     return n00bb_emit_jump(context, tail, span);
 }
 
-bool
-n00bb_finalize_frame_objects(ir_lower_context_t *context)
+static bool
+finalize_frame_objects(ir_lower_context_t *context, bool supplied)
 {
     n00bb_lower_context_t *lower = context ? context->user : nullptr;
     ir_func_t *function = context ? context->function : nullptr;
@@ -310,9 +367,9 @@ n00bb_finalize_frame_objects(ir_lower_context_t *context)
     for (uint32_t b = 0; b < function->n_blocks; b++)
         for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
             ir_instr_t *in = function->blocks[b]->instrs[i];
-            n00bb_frame_object_t object = {.cast = in};
+            n00bb_frame_object_t object = {.cast = in, .supplied = supplied};
             ir_instr_t *allocation = finalizable_object(lower->unit, in,
-                                                        &object.method);
+                                                        &object.method, supplied);
             if (allocation) {
                 core_list_push(objects, object);
                 core_list_push(allocations, allocation);
@@ -340,4 +397,57 @@ n00bb_finalize_frame_objects(ir_lower_context_t *context)
     core_list_free(allocations);
     core_list_free(objects);
     return ok;
+}
+
+bool
+n00bb_finalize_frame_objects(ir_lower_context_t *context)
+{
+    return finalize_frame_objects(context, false);
+}
+
+bool
+n00bb_finalize_storage_scopes(ir_lower_context_t *context)
+{
+    n00bb_lower_context_t *lower = context->user;
+    ir_func_t *function = context->function;
+    th_ctx *types = ir_module_types(context->module);
+    core_list_t(n00bb_ir_instr_ptr_t) calls = core_list_new(n00bb_ir_instr_ptr_t);
+    for (uint32_t b = 0; b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *call = function->blocks[b]->instrs[i];
+            ir_annot_t *tracked = ir_annot_get(&call->annots, CORE_STRING_STATIC("n00bb.finalizer-tracked"));
+            ir_instr_t *allocation = tracked && tracked->kind == IR_ANNOT_VALUE && tracked->v
+                ? tracked->v->def : nullptr;
+            if (call->op == IR_OP_CALL && allocation && allocation->op == IR_OP_ALLOC_USING
+                && ir_annot_bool(&allocation->annots, CORE_STRING_STATIC("ir.allocation_local")))
+                core_list_push(calls, call);
+        }
+    bool ok = true;
+    for (size_t c = 0; ok && c < calls.len; c++) {
+        ir_instr_t *call = calls.data[c];
+        ir_span_t span = call->span;
+        ir_block_t *head = call->block;
+        ir_block_t *tail = split_named(context, head, call->index + 1);
+        ir_block_t *fallback = n00bb_branch_block(context, lower, "storage_finalize");
+        ir_block_t *release = n00bb_branch_block(context, lower, "storage_release");
+        ok = tail && fallback && release && ir_instr_move(call, fallback, 0)
+            && ir_annot_set_bool(lower->ir_context, &call->annots,
+                CORE_STRING_STATIC("n00bb.finalizer-tracked"), false);
+        context->block = head;
+        ir_value_t *address = ok ? ir_operand_value(&call->operands[1]) : nullptr;
+        th_type *object_type = address ? th_ind_referent(th_resolve(address->type)) : nullptr;
+        ir_value_t *object = object_type ? n00bb_emit_indirect_read(context, address, object_type, span) : nullptr;
+        ir_value_t *payload = object ? n00bb_emit_temp(context, IR_OP_NOMINAL_CAST,
+            th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte"))), object, span) : nullptr;
+        ir_value_t *handled = payload ? frame_storage_call(context, CORE_STRING_STATIC("compiler_finalize_scope"),
+            payload, th_name(types, CORE_STRING_STATIC("bool")), span) : nullptr;
+        ok = handled && n00bb_emit_branch(context, handled, release, fallback, span);
+        context->block = fallback;
+        ok = ok && n00bb_emit_jump(context, release, span);
+        context->block = release;
+        ok = ok && frame_storage_call(context, CORE_STRING_STATIC("compiler_release_scope"),
+            payload, th_nil(types), span) && n00bb_emit_jump(context, tail, span);
+    }
+    core_list_free(calls);
+    return ok && finalize_frame_objects(context, true);
 }

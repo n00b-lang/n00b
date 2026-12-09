@@ -114,8 +114,6 @@ n00bb_rewrite_later(ir_lower_context_t *context, ir_instr_t *in)
     n00bb_lower_context_t *lower = context ? context->user : nullptr;
     if (in && lower && lower->unit && !lower->solved) {
         core_list_push(tu_state(lower->unit)->rewrite_sites, in);
-        if (!n00bb_note_scoped_call(context, in))
-            lower_internal(context, in->span, "could not retain a lexical wrapping context");
     }
 }
 

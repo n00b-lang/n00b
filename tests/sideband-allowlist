@@ -702,8 +702,6 @@ macro	N00BB_WRAP_CALL_ORIGIN_KEY	wrapping context lowering owns typed call ident
 key	n00bb.wrapper-call-origin	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
 macro	N00BB_WRAP_CALLS_WOVEN_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
 key	n00bb.wrapper-calls-woven	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
-macro	N00BB_WRAP_SCOPES_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
-key	n00bb.wrapper-scopes	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
 macro	N00BB_WRAP_CALL_SIGNATURE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
 key	n00bb.wrapper-call-signature	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
 macro	N00BB_WRAP_CALL_CAPTURE_KEY	wrapping context lowering owns typed call identity, provenance, or lexical context metadata
@@ -737,7 +735,7 @@ key	n00bb.consume.module-storage	consume instruction identifies module storage f
 key	n00bb.consume.name	consume instruction retains the source binding name for diagnostics
 key	n00bb.consume.part	consume instruction identifies the transferred aggregate part
 key	n00bb.element-write-back	lowered element operation records required write-back
-key	n00bb.finalizer-tracked	allocation records that its frame finalizer is already tracked
+key	n00bb.finalizer-tracked	allocation records tracked cleanup; generated finalizer calls retain their allocation
 key	n00bb.handler-argument	handler parameter identifies its typed intercepted argument
 key	n00bb.constructor-input	handler parameter identifies a temporary constructor input
 key	n00bb.handler-field	handler binding identifies its declared wrapper field

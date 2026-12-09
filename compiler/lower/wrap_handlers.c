@@ -1127,7 +1127,8 @@ handler_signature_matches(n00bb_link_analysis_t *analysis, core_translation_unit
         if (!types[r]) continue;
         th_type *filter = handler_filter_type(definition, wrapper, types[r], inner);
         ok = filter != nullptr;
-        if (ok) *matches = actual[r] && th_match(filter, actual[r]);
+        if (ok) *matches = th_match(filter, actual[r] ? actual[r]
+            : th_nil(ir_ctx_types(analysis->ir_context)));
     }
     core_free(aliases);
     return ok;
@@ -1917,7 +1918,7 @@ weave_function_wrapper_stages(n00bb_link_analysis_t *analysis, ir_summaries_t **
         if (!n00bb_weave_storage(analysis)
             || !n00bb_generate_wrapper_adapters(analysis)
             || !weave_function_wrappers(analysis, &expanded, previous)) return false;
-        if (!expanded) return n00bb_weave_scoped_calls(analysis, *previous);
+        if (!expanded) return true;
         if (pass >= 63) {
             for (size_t u = 0; u < analysis->units.len; u++) {
                 core_translation_unit_t *unit = analysis->units.data[u];

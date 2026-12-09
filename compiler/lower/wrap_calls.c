@@ -32,7 +32,6 @@ typedef struct {
     th_type *inner;
     ir_summaries_t *summaries;
     bool execution_only;
-    bool explicit_scope;
     bool storage;
     bool ordinary_calls;
     bool bootstrap;
@@ -332,32 +331,6 @@ call_origin(n00bb_link_analysis_t *analysis, ir_func_t *function)
 }
 
 static bool
-call_overridden(call_context_t *state, ir_instr_t *call)
-{
-    if (state->explicit_scope) return false;
-    ir_annot_t *scope = ir_annot_get(&call->annots, N00BB_WRAP_SCOPES_KEY);
-    th_type *contexts = scope && scope->kind == IR_ANNOT_TYPE ? scope->t
-        : scope && scope->kind == IR_ANNOT_VALUE && scope->v ? scope->v->type : nullptr;
-    contexts = contexts ? th_resolve(contexts) : nullptr;
-    if (!contexts || th_kind_of(contexts) != TH_RECORD) return false;
-    for (size_t c = 0; c < th_record_len(contexts); c++) {
-        th_type *layer = th_record_member(contexts, c)->type;
-        bool same = false;
-        for (size_t depth = 0; layer && depth < 64; depth++) {
-            const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(
-                n00bb_nominal_symbol(state->analysis, layer, nullptr));
-            if (!wrapper) break;
-            same |= wrapper->symbol == state->wrapper->symbol;
-            const th_arg *inner = th_named_arg(th_resolve(layer), 0);
-            layer = inner ? inner->type : nullptr;
-        }
-        if (same && layer && th_env_implements(ir_ctx_types(state->analysis->ir_context), layer,
-                CORE_STRING_STATIC("sys.internal.wrapping.Detour_Scope"))) return true;
-    }
-    return false;
-}
-
-static bool
 call_clause_available(call_context_t *state, const n00bb_wrap_clause_t *clause)
 {
     return clause->attachment == N00BB_WRAP_CALL
@@ -379,7 +352,7 @@ static bool
 call_handler_excluded(call_context_t *state, ir_func_t *function)
 {
     ir_annot_t *handler = ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY);
-    if (!handler || state->explicit_scope) return false;
+    if (!handler) return false;
     th_type *type = state->wrapped;
     bool parent = false;
     while (type && n00bb_wrap_declaration(n00bb_nominal_symbol(state->analysis, type, nullptr))) {
@@ -472,7 +445,6 @@ call_reachable(call_context_t *state, ir_func_t *function, bool *answer)
         for (uint32_t b = 0; ok && !*answer && b < current->n_blocks; b++)
             for (uint32_t i = 0; ok && !*answer && i < current->blocks[b]->n_instrs; i++) {
                 ir_instr_t *call = current->blocks[b]->instrs[i];
-                if (call_overridden(state, call)) continue;
                 if (call->op == IR_OP_CALLBACK_INVOKE && helpers && !handler) {
                     core_list_t(call_callback_t) targets = core_list_new(call_callback_t);
                     ir_value_t *value = call->n_operands ? ir_operand_value(&call->operands[0]) : nullptr;
@@ -573,7 +545,6 @@ call_rewrite(call_context_t *state, ir_func_t *function, ir_value_t *context, ir
             ir_instr_t *call = function->blocks[b]->instrs[i];
             if (only && call != only) continue;
             if (n00bb_storage_protocol_instruction(call)) continue;
-            if (call_overridden(state, call)) continue;
             if (call->op == IR_OP_CALLBACK_INVOKE) {
                 if (state->ordinary_calls && (!handler || only) && !call_rewrite_callback(state, function, call, context)) return false;
                 continue;
@@ -652,8 +623,7 @@ call_rewrite(call_context_t *state, ir_func_t *function, ir_value_t *context, ir
             call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
                 .value = ir_func_address(replacement->owner, replacement)};
             if (!ir_instr_operand_value(call, context) || !ir_instr_set_call_signature(call, replacement->type)) return false;
-            if (!selected && state->storage && !state->ordinary_calls && !state->execution_only
-                && !state->explicit_scope) {
+            if (!selected && state->storage && !state->ordinary_calls && !state->execution_only) {
                 ir_func_t *requirement = n00bb_wrap_shadow_requirement(state->analysis, replacement);
                 ir_annot_t *trait = requirement ? ir_annot_get(&requirement->annots, N00BB_WRAP_SHADOW_TRAIT_KEY) : nullptr;
                 core_string_t name = {0};
@@ -688,7 +658,7 @@ call_copy(call_context_t *state, ir_func_t *source, th_type *signature, ir_instr
     ir_func_t **callees = core_alloc_array(ir_func_t *, nparams ? nparams : 1);
     if (!provenance || !callees) { core_free(provenance); core_free(callees); return nullptr; }
     bool shareable = state->storage && !state->ordinary_calls
-        && !state->execution_only && !state->explicit_scope;
+        && !state->execution_only;
     for (size_t p = 0; p < nparams; p++) {
         ir_value_t *value = site ? call_source(site, p + 1) : nullptr;
         ir_class_t kind = value ? ir_machine_of(state->operation->owner, value->type).class : IR_CLASS_VOID;
@@ -1072,180 +1042,5 @@ n00bb_weave_storage_constructor(n00bb_link_analysis_t *analysis, ir_instr_t *cal
     }
     core_list_free(state.copies);
     core_list_free(state.reach);
-    return ok;
-}
-
-bool
-n00bb_note_scoped_call(ir_lower_context_t *context, ir_instr_t *instruction)
-{
-    n00bb_lower_context_t *lower = context->user;
-    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
-    if (!analysis->has_wrappers || !lower->withs.len
-        || (instruction->op != IR_OP_CALL && instruction->op != IR_OP_DISPATCH
-            && instruction->op != IR_OP_CALLBACK_INVOKE && instruction->op != IR_OP_TRAIT_METHOD)
-        || ir_annot_get(&instruction->annots, N00BB_WRAP_SCOPES_KEY)) return true;
-    core_list_t(th_member) members = core_list_new(th_member);
-    core_list_t(n00bb_ir_value_ptr_t) contexts = core_list_new(n00bb_ir_value_ptr_t);
-    for (size_t w = 0; w < lower->withs.len; w++) {
-        n00bb_with_frame_t *frame = &lower->withs.data[w];
-        ir_span_t body = lower_span_for_tree(context, frame->body);
-        if (instruction->span.start_byte < body.start_byte || instruction->span.start_byte >= body.end_byte) continue;
-        for (size_t i = 0; i < frame->items.len; i++) {
-            ir_value_t *value = frame->items.data[i].wrapper_context;
-            if (!value) continue;
-            th_type *type = th_resolve(value->type);
-            if (th_kind_of(type) != TH_VAR
-                && !n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr))) continue;
-            core_buffer_t name = {0};
-            core_buffer_printf(&name, "context_%020zu", members.len);
-            core_list_push(members, ((th_member){.name = ir_strdup(lower->ir_context, core_buffer_string(&name)), .type = value->type}));
-            core_list_push(contexts, value);
-            core_buffer_release(&name);
-        }
-    }
-    bool ok = true;
-    if (members.len) {
-        th_type *type = th_record(ir_module_types(context->module), members.data, members.len);
-        ir_instr_t *pack = type ? ir_instr_insert(instruction->block, IR_OP_AGGREGATE, instruction->index) : nullptr;
-        ok = pack && ir_lower_set_temp_dest(context, pack, CORE_STRING_STATIC("__wrap_scopes_"), type);
-        if (pack) pack->span = instruction->span;
-        for (size_t m = 0; ok && m < th_record_len(type); m++) {
-            const th_member *field = th_record_member(type, m);
-            for (size_t i = 0; ok && i < members.len; i++)
-                if (core_string_eq(field->name, members.data[i].name)) ok = ir_instr_operand_value(pack, contexts.data[i]);
-        }
-        ok = ok && ir_annot_set(lower->ir_context, &instruction->annots,
-            (ir_annot_t){.key = N00BB_WRAP_SCOPES_KEY, .kind = IR_ANNOT_VALUE, .v = pack->dest})
-            && ir_annot_set_bool(lower->ir_context, &context->function->annots, N00BB_WRAP_SCOPES_KEY, true);
-    }
-    core_list_free(members);
-    core_list_free(contexts);
-    return ok;
-}
-
-static bool
-call_scope_layers(n00bb_link_analysis_t *analysis, ir_func_t *function,
-                  ir_instr_t *site, ir_value_t *value,
-                  core_list_t(n00bb_ir_value_ptr_t) *layers)
-{
-    core_translation_unit_t *unit = n00bb_unit_for_function(analysis, function);
-    n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
-    ir_block_t *scratch = ir_block_add(function, CORE_STRING_STATIC("detour_contexts"));
-    ir_lower_context_t builder = {.module = function->owner, .function = function,
-        .block = scratch, .user = lower, .reachable = true};
-    ir_span_t span = site->span;
-    span.implied = true;
-    bool ok = scratch != nullptr;
-    for (size_t depth = 0; ok && value && depth < 64; depth++) {
-        th_type *type = th_resolve(value->type);
-        if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, type, nullptr))) break;
-        core_list_push(*layers, value);
-        const th_arg *inner = th_named_arg(type, 0);
-        if (!inner || !n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, inner->type, nullptr))) break;
-        ir_value_t *place = n00bb_field_storage(&builder, value, CORE_STRING_STATIC("__wrap_inner"), inner->type, span);
-        value = place ? n00bb_emit_indirect_read(&builder, place, inner->type, span) : nullptr;
-        ok = value != nullptr;
-    }
-    while (ok && scratch->n_instrs) ok = ir_instr_move(scratch->instrs[0], site->block, site->index);
-    ok = ok && ir_block_erase(scratch);
-    core_free(lower);
-    return ok;
-}
-
-bool
-n00bb_weave_scoped_calls(n00bb_link_analysis_t *analysis, ir_summaries_t *previous)
-{
-    core_list_t(n00bb_ir_func_ptr_t) functions = core_list_new(n00bb_ir_func_ptr_t);
-    n00bb_unit_bodies(analysis, &functions);
-    bool ok = true;
-    ir_summaries_t *summaries = nullptr;
-    for (size_t f = 0; ok && f < functions.len; f++) {
-        ir_func_t *function = functions.data[f];
-        if (!ir_annot_bool(&function->annots, N00BB_WRAP_SCOPES_KEY)) continue;
-        for (uint32_t b = 0; ok && b < function->n_blocks; b++)
-            for (uint32_t i = 0; ok && i < function->blocks[b]->n_instrs; i++) {
-                ir_instr_t *call = function->blocks[b]->instrs[i];
-                ir_annot_t *scopes = ir_annot_get(&call->annots, N00BB_WRAP_SCOPES_KEY);
-                if (!scopes || scopes->kind != IR_ANNOT_VALUE || !scopes->v
-                    || (call->op != IR_OP_CALL && call->op != IR_OP_CALLBACK_INVOKE)) continue;
-                ir_value_t *pack = scopes->v;
-                ir_instr_t *aggregate = pack->def;
-                if (!aggregate || aggregate->op != IR_OP_AGGREGATE) { ok = false; break; }
-                ir_annots_t retained = {0};
-                for (uint32_t a = 0; ok && a < ir_annot_count(&call->annots); a++) {
-                    ir_annot_t *annotation = ir_annot_at(&call->annots, a);
-                    if (!core_string_eq(annotation->key, N00BB_WRAP_SCOPES_KEY))
-                        ok = ir_annot_set(analysis->ir_context, &retained, *annotation);
-                }
-                call->annots = retained;
-                ok = ok && ir_annot_set(analysis->ir_context, &call->annots,
-                    (ir_annot_t){.key = N00BB_WRAP_SCOPES_KEY, .kind = IR_ANNOT_TYPE, .t = pack->type});
-                core_dict_t seen;
-                core_dict_init(&seen, nullptr, nullptr);
-                for (uint32_t p = aggregate->n_operands; ok && p > 0; p--) {
-                    ir_value_t *value = ir_operand_value(&aggregate->operands[p - 1]);
-                    th_type *base = value ? th_resolve(value->type) : nullptr;
-                    const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr));
-                    const th_arg *inner = wrapper ? th_named_arg(base, 0) : nullptr;
-                    th_type *carrier = inner ? inner->type : nullptr;
-                    while (carrier && n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, carrier, nullptr))) {
-                        const th_arg *next = th_named_arg(th_resolve(carrier), 0);
-                        carrier = next ? next->type : nullptr;
-                    }
-                    if (!wrapper || !carrier || !th_env_implements(ir_ctx_types(analysis->ir_context), carrier,
-                            CORE_STRING_STATIC("sys.internal.wrapping.Detour_Scope"))) continue;
-                    core_list_t(n00bb_ir_value_ptr_t) layers = core_list_new(n00bb_ir_value_ptr_t);
-                    ok = call_scope_layers(analysis, function, call, value, &layers);
-                    for (size_t l = layers.len; ok && l > 0; l--) {
-                        value = layers.data[l - 1];
-                        base = th_resolve(value->type);
-                        wrapper = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr));
-                        inner = th_named_arg(base, 0);
-                        if (core_dict_contains(&seen, wrapper->symbol)) continue;
-                        bool marks = uses_marked_sinks(wrapper);
-                        if (!summaries || (marks && !ir_summary_of(summaries, function))) {
-                            ir_summaries_t *next = n00bb_wrapper_stage_summaries(analysis,
-                                summaries ? summaries : previous, marks ? function : nullptr);
-                            ir_summaries_free(summaries);
-                            summaries = next;
-                        }
-                        call_context_t state = {.analysis = analysis, .operation = function, .root = call_origin(analysis, function),
-                            .wrapper = wrapper, .wrapped = base, .inner = inner->type, .summaries = summaries, .explicit_scope = true, .ordinary_calls = true,
-                            .copies = core_list_new(call_copy_t), .reach = core_list_new(call_reach_t)};
-                        bool profile = n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE);
-                        double started = profile ? n00bb_profile_seconds() : 0;
-                        if (profile) fprintf(stderr, "PROFILE scoped-copy-begin %.*s %.*s:%u\n",
-                            (int)wrapper->symbol->name.u8_bytes, wrapper->symbol->name.data,
-                            (int)function->name.u8_bytes, function->name.data, call->span.start_line);
-                        ok = summaries && prepare_marked_sinks(analysis, wrapper, summaries)
-                            && call_rewrite(&state, function, value, call);
-                        if (profile) fprintf(stderr, "PROFILE scoped-copy-end %.3f copies=%zu %.*s %.*s\n",
-                            n00bb_profile_seconds() - started, state.copies.len,
-                            (int)wrapper->symbol->name.u8_bytes, wrapper->symbol->name.data,
-                            (int)function->name.u8_bytes, function->name.data);
-                        for (size_t c = 0; c < state.copies.len; c++) {
-                            core_free(state.copies.data[c].provenance);
-                            core_free(state.copies.data[c].callees);
-                        }
-                        core_list_free(state.copies);
-                        core_list_free(state.reach);
-                    }
-                    for (size_t l = 0; l < layers.len; l++) {
-                        const n00bb_wrap_declaration_t *layer = n00bb_wrap_declaration(
-                            n00bb_nominal_symbol(analysis, layers.data[l]->type, nullptr));
-                        if (layer) core_dict_add(&seen, layer->symbol, layer->symbol);
-                    }
-                    core_list_free(layers);
-                }
-                core_dict_free(&seen);
-                if (ok && !ir_value_has_uses(function, pack)) {
-                    bool before = aggregate->block == call->block && aggregate->index < i;
-                    ok = ir_instr_erase(aggregate);
-                    if (before) i--;
-                }
-            }
-    }
-    ir_summaries_free(summaries);
-    core_list_free(functions);
     return ok;
 }

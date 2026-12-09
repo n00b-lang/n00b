@@ -280,8 +280,8 @@ retire_scope_finalizer(ir_ctx_t *context, ir_value_t *binding)
             .kind = IR_ANNOT_BOOL});
 }
 
-static bool
-retire_scope_finalizers(ir_ctx_t *context, ir_func_t *function)
+bool
+n00bb_retire_scope_finalizers(ir_ctx_t *context, ir_func_t *function)
 {
     bool ok = true;
     for (uint32_t p = 0; ok && p < function->n_params; p++)
@@ -587,12 +587,13 @@ annotate_allocations(ir_ctx_t *context, ir_summaries_t *summaries,
             }
             bool required = false;
             uint64_t array = frame_array(module, allocation);
-            if ((allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING && !array) || !allocation->dest
-                || (!array
+            bool supplied_array = allocation->op == IR_OP_ARRAY_NEW_USING || allocation->op == IR_OP_ARRAY_COPY_USING;
+            if ((allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING && !array && !supplied_array) || !allocation->dest
+                || (!array && !supplied_array
                     && (ir_instr_storage_class(allocation, &required).data
                         || required))) continue;
             bool local = !block_in_cycle(block)
-                && (array ? array <= budget
+                && (array || supplied_array ? (supplied_array || array <= budget)
                             && array_stays(function,
                                    indexed_uses(function, &uses, &indexed),
                                    allocation->dest)
@@ -837,7 +838,7 @@ n00bb_place_storage(ir_ctx_t *context, ir_summaries_t *summaries,
         core_free(moved);
         if (!ok) return false;
         if (!annotate_allocations(context, summaries, module, function)
-            || !retire_scope_finalizers(context, function))
+            || !n00bb_retire_scope_finalizers(context, function))
             return false;
     }
     return true;

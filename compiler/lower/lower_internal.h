@@ -2160,6 +2160,8 @@ core_translation_unit_t *n00bb_wrapper_root_unit(n00bb_link_analysis_t *);
 ir_func_t *n00bb_wrap_shadow_requirement(n00bb_link_analysis_t *, ir_func_t *);
 ir_value_t *n00bb_storage_method_context(n00bb_link_analysis_t *, ir_func_t *, ir_value_t *);
 ir_value_t *n00bb_storage_retained_at(n00bb_link_analysis_t *, ir_lower_context_t *, ir_value_t *, ir_span_t);
+ir_func_t *n00bb_storage_finalizer(ir_lower_context_t *, th_type *, th_type **, ir_span_t);
+bool n00bb_finalize_storage_scopes(ir_lower_context_t *);
 bool n00bb_storage_finalize_call(ir_lower_context_t *, ir_instr_t *, ir_value_t *);
 ir_value_t *n00bb_storage_context(ir_lower_context_t *, th_type *, ir_value_t *, ir_value_t *, ir_span_t);
 ir_func_t *n00bb_storage_runtime(n00bb_link_analysis_t *, core_string_t);

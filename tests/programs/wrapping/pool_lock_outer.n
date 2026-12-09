@@ -6,17 +6,20 @@ wrapper Log {
 }
 let first_pool = new[sys.pool.Handle]()
 let second_pool = new[sys.pool.Handle]()
-let first = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = first_pool)
-let second = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = second_pool)
-var index: uint = 0
-while index < 100 {
-    _ = first.put(index, "first")
-    index += 1
+func exercise(first_pool: sys.pool.Handle, second_pool: sys.pool.Handle) {
+    let first = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = first_pool)
+    let second = new[Log[sys.locks.Lock[sys.pool.Pool[Dict[uint, string]]]]](pool = second_pool)
+    var index: uint = 0
+    while index < 100 {
+        _ = first.put(index, "first")
+        index += 1
+    }
+    _ = second.put(7, "second")
+    let found = first.get(7)
+    require found != nil and found == "first"
+    let other = second.get(7)
+    require other != nil and other == "second"
+    require first.calls == 101 and second.calls == 2
 }
-_ = second.put(7, "second")
-let found = first.get(7)
-require found != nil and found == "first"
-let other = second.get(7)
-require other != nil and other == "second"
-require first.calls == 101 and second.calls == 2
-require !first_pool.reset() and !second_pool.reset()
+exercise(first_pool, second_pool)
+require first_pool.reset() and second_pool.reset()

@@ -45,3 +45,20 @@ wrapper Other_Failure {
     }
 }
 require new[Other_Failure[Item]]().read() == 17
+
+wrapper Failure_Filter {
+    infallible: uint
+    fallible: uint
+    wrap func(self: Failure_Filter, ***) -> uint fail: nil where may_read(self) {
+        infallible += 1
+        next()
+    }
+    wrap func(self: Failure_Filter, ***) -> uint fail: string where may_read(self) {
+        fallible += 1
+        next()!
+    }
+}
+let filtered = new[Failure_Filter[Item]]()
+require filtered.read() == 0
+try { require filtered.get(good = true)! == 7 } fail(error) { panic(error) }
+require filtered.infallible == 1 and filtered.fallible == 1

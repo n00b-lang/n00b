@@ -220,10 +220,6 @@ bool n00bb_emit_call_interceptor(struct n00bb_link_analysis_t *analysis,
     struct ir_func_t *operation, const n00bb_wrap_declaration_t *wrapper,
     const n00bb_wrap_clause_t *clause, struct ir_func_t *continuation);
 
-#define N00BB_WRAP_SCOPES_KEY CORE_STRING_STATIC("n00bb.wrapper-scopes")
-bool n00bb_weave_scoped_calls(struct n00bb_link_analysis_t *analysis,
-    struct ir_summaries_t *previous);
-
 #define N00BB_WRAP_CALL_SIGNATURE_KEY CORE_STRING_STATIC("n00bb.wrapper-call-signature")
 #define N00BB_WRAP_CALL_CAPTURE_KEY CORE_STRING_STATIC("n00bb.wrapper-call-capture")
 #define N00BB_WRAP_CALL_PROVENANCE_KEY CORE_STRING_STATIC("n00bb.wrapper-call-provenance")

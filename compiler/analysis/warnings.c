@@ -1938,6 +1938,24 @@ check_field_array_lengths(n00bb_link_analysis_t *analysis)
     return ok;
 }
 
+static bool
+finalize_placed_storage(n00bb_link_analysis_t *analysis, ir_module_t *module)
+{
+    for (size_t f = 0; f < ir_func_count(module); f++) {
+        ir_func_t *function = ir_func_at(module, f);
+        if (!function || !function->n_blocks) continue;
+        core_translation_unit_t *unit = n00bb_unit_for_function(analysis, function);
+        if (!unit) continue;
+        n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
+        ir_lower_context_t body = {.module = module, .function = function, .user = lower, .reachable = true};
+        bool ok = lower && n00bb_finalize_storage_scopes(&body)
+            && n00bb_retire_scope_finalizers(analysis->ir_context, function);
+        core_free(lower);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool
 place_unit_allocations(n00bb_link_analysis_t *analysis, bool retained_only)
 {
@@ -1952,13 +1970,15 @@ place_unit_allocations(n00bb_link_analysis_t *analysis, bool retained_only)
                 ? interface_body_module(analysis, analysis->units.data[u]->module.identifier)
                 : nullptr;
         if (module && core_dict_add(&placed, module, module))
-            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only);
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only)
+                && (!analysis->has_wrappers || finalize_placed_storage(analysis, module));
     }
     for (size_t s = 0; ok && retained_only && analysis->has_wrappers
             && s < analysis->specializations.len; s++) {
         ir_module_t *module = analysis->specializations.data[s].instance->owner;
         if (core_dict_add(&placed, module, module))
-            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only);
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only)
+                && (!analysis->has_wrappers || finalize_placed_storage(analysis, module));
     }
     core_dict_free(&placed);
     return ok;

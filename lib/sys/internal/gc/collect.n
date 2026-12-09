@@ -24,11 +24,13 @@ func stop_world(heap: Ref[internal.gc.core.Heap]) {
     internal.gc.mark.wake_workers(heap)
     internal.locks.mutex_lock(ref heap.__value.fin)
     internal.gc.registry.write_lock(heap)
+    internal.gc.roots.storage_write_lock()
     internal.gc.mark.pool_lock(heap)
     __atomic_store(ref heap.__value.stw, true)
     heap.__value.pause_start = __unobserved(internal.clock.now_ns())
     internal.gc.world.stop(heap)
     internal.gc.mark.pool_unlock(heap)
+    internal.gc.roots.storage_write_unlock()
     internal.gc.registry.write_unlock(heap)
 }
 
@@ -312,6 +314,13 @@ func mark_global_roots(marker: Ref[internal.gc.core.Marker]) {
 
 func mark_roots(marker: Ref[internal.gc.core.Marker]) {
     mark_global_roots(marker)
+    internal.gc.roots.storage_read_lock()
+    var storage_root = internal.gc.roots.first_storage()
+    while storage_root != nil {
+        internal.gc.mark.trace_storage(marker, storage_root)
+        storage_root = storage_root.__value.next
+    }
+    internal.gc.roots.storage_read_unlock()
     var list: uint = 0
     while list < 2 {
         var storage: Ref[internal.gc.core.Los_Obj]? = marker.__value.heap.__value.los

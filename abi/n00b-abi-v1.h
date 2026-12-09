@@ -58,7 +58,7 @@ typedef struct {
     uint32_t reserved_zero;
 } n00b_abi_array_descriptor_header_v1;
 
-enum { N00B_ABI_ARRAY_ORIGIN_BIT_MASK = 7u };
+enum { N00B_ABI_ARRAY_ORIGIN_BIT_MASK = 7u, N00B_ABI_ARRAY_EXTERNAL_STORAGE = 1u << 8 };
 
 typedef struct {
     uint64_t total_count;

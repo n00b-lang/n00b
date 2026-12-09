@@ -57,17 +57,195 @@ func collect() {
 let counter = new[Counter]()
 let pool = new[sys.pool.Handle]()
 create(counter, pool)
-require !pool.reset()
 collect()
+require counter.released == 0
+require pool.reset()
 require counter.released == 1 and counter.layers == 2 and counter.depth == 0
 require counter.inside == 1 and counter.outside == 0
-require pool.reset()
 let reverse_counter = new[Counter]()
 let reverse_pool = new[sys.pool.Handle]()
 create_reverse(reverse_counter, reverse_pool)
-require !reverse_pool.reset()
 collect()
+require reverse_counter.released == 0
+require reverse_pool.reset()
 require reverse_counter.released == 1
 require reverse_counter.layers == 2
 require reverse_counter.depth == 0 and reverse_counter.inside == 0 and reverse_counter.outside == 1
-require reverse_pool.reset()
+
+object Empty { value: uint }
+wrapper Lifecycle {
+    private counter: Counter
+    private pool: sys.pool.Handle
+    wrap func __init(self: Lifecycle, ** counter: Counter, pool: sys.pool.Handle, ***) {
+        self.counter = counter
+        self.pool = pool
+        counter.layers += 1
+        next()!
+    }
+    wrap func __allocate(self: Lifecycle, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+        return self.pool.allocate(request)
+    }
+    wrap call storage.finalize {
+        counter.released += 1
+        next()!
+    }
+}
+func default_lifecycle(counter: Counter, pool: sys.pool.Handle) {
+    let value = new[Lifecycle[Empty]](counter = counter, pool = pool)
+    require counter.layers == 1 and counter.released == 0
+    require value.value == 0
+}
+let defaults = new[Counter]()
+default_lifecycle(defaults, new[sys.pool.Handle]())
+require defaults.layers == 1 and defaults.released == 1
+collect()
+require defaults.released == 1
+
+object Maker {}
+func make(self: Maker) -> Empty {
+    let value = new[Empty]()
+    value.value = 17
+    return value
+}
+func pooled_default(owner: Lifecycle[Maker]) {
+    let value = owner.make()
+    require value.value == 17
+    let payload = (unsafe_cast[Ref[Ref[byte]]] (ref value)).__value
+    require sys.gc.alloc.object_header_at(__abi_ref_address(payload)) == nil
+}
+let pooled_counter = new[Counter]()
+let finalizing_pool = new[sys.pool.Handle]()
+let maker = new[Lifecycle[Maker]](counter = pooled_counter, pool = finalizing_pool)
+pooled_default(maker)
+collect()
+require pooled_counter.layers == 1 and pooled_counter.released == 0
+require finalizing_pool.reset()
+require pooled_counter.released == 1
+collect()
+require pooled_counter.released == 1
+
+object Local_Child { value: uint }
+object Local_Owner {}
+func local_child(self: Local_Owner) {
+    let child = new[Local_Child]()
+    require child.value == 0
+}
+wrapper Local_Storage {
+    private counter: Counter
+    private pool: sys.pool.Handle
+    wrap func __init(self: Local_Storage, ** counter: Counter, pool: sys.pool.Handle, ***) {
+        self.counter = counter
+        self.pool = pool
+        next()!
+    }
+    wrap func __allocate(self: Local_Storage, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+        return self.pool.allocate(request)
+    }
+    wrap call storage.finalize {
+        counter.layers += 1
+        next()!
+    }
+    wrap call storage.release {
+        counter.released += 1
+        next()!
+    }
+}
+let local_counter = new[Counter]()
+let local_pool = new[sys.pool.Handle]()
+let local_owner = new[Local_Storage[Local_Owner]](counter = local_counter, pool = local_pool)
+local_owner.local_child()
+require local_counter.layers == 1
+require local_counter.released == 1
+collect()
+require local_counter.layers == 1
+require local_counter.released == 1
+require local_pool.reset()
+require local_counter.layers == 1
+require local_counter.released == 1
+
+object Final_Child { counter: Counter }
+func __init(self: Final_Child, counter: Counter) { self.counter = counter }
+func __finalize(consume self: Ref[Final_Child]) { self.__value.counter.depth += 1 }
+func final_child(self: Local_Owner, counter: Counter, fail_now: bool) fail: string {
+    let child = new[Final_Child](counter)
+    require child.counter == counter
+    if fail_now { fail "expected" }
+}
+try { local_owner.final_child(local_counter, false)! } fail(error: string) { require false }
+require local_counter.layers == 2 and local_counter.released == 2 and local_counter.depth == 1
+try {
+    local_owner.final_child(local_counter, true)!
+    require false
+} fail(error: string) { require error == "expected" }
+require local_counter.layers == 3 and local_counter.released == 3 and local_counter.depth == 2
+collect()
+require local_pool.reset()
+require local_counter.layers == 3 and local_counter.released == 3 and local_counter.depth == 2
+let plain_counter = new[Counter]()
+let plain_pool = new[sys.pool.Handle]()
+let plain_owner = new[Observe[Local_Owner]](counter = plain_counter, pool = plain_pool)
+try { plain_owner.final_child(plain_counter, false)! } fail(error: string) { require false }
+require plain_counter.released == 1 and plain_counter.depth == 1
+collect()
+require plain_pool.reset()
+require plain_counter.released == 1 and plain_counter.depth == 1
+
+func local_array(self: Local_Owner) {
+    let values = new[Array[uint]](2)
+    values[0] = 19
+    require values[0] == 19
+    let flags = new[Array[bool]](3)
+    flags[2] = true
+    require !flags[0] and flags[2]
+}
+plain_owner.local_array()
+require plain_counter.released >= 2 and plain_counter.depth == 1
+collect()
+require plain_pool.reset()
+require plain_counter.released == 3 and plain_counter.depth == 1
+
+func copied_array(value: Array[uint]) -> Array[uint] { return value }
+func make_array(self: Local_Owner) -> Array[uint] {
+    let values = new[Array[uint]](2)
+    values[0] = 23
+    return values
+}
+let external_array = plain_owner.make_array()
+var managed_array = copied_array(external_array)
+managed_array[0] = 29
+require external_array[0] == 23 and managed_array[0] == 29
+require plain_pool.reset()
+collect()
+require managed_array[0] == 29
+
+wrapper Forward_Storage {
+    private counter: Counter
+    wrap func __init(self: Forward_Storage, ** counter: Counter, ***) {
+        self.counter = counter
+        next()!
+    }
+    wrap func __allocate(self: Forward_Storage, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+        next()!
+    }
+    wrap call storage.finalize {
+        counter.layers += 1
+        next()!
+    }
+}
+let forwarded_counter = new[Counter]()
+let forwarded_owner = new[Forward_Storage[Local_Owner]](counter = forwarded_counter)
+try { forwarded_owner.final_child(forwarded_counter, false)! } fail(error: string) { require false }
+require forwarded_counter.layers == 1 and forwarded_counter.depth == 1
+collect()
+require forwarded_counter.layers == 1 and forwarded_counter.depth == 1
+wrapper Forward_Only {
+    wrap func __allocate(self: Forward_Only, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+        next()!
+    }
+}
+let forward_only_counter = new[Counter]()
+let forward_only_owner = new[Forward_Only[Local_Owner]]()
+try { forward_only_owner.final_child(forward_only_counter, false)! } fail(error: string) { require false }
+require forward_only_counter.depth == 1
+collect()
+require forward_only_counter.depth == 1

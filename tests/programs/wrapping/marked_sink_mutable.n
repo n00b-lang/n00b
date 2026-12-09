@@ -1,4 +1,4 @@
-import sys.wrapping
+object Input {}
 object Text { value: string }
 func __init(self: Text, value: string) { self.value = value }
 func source(value: string) -> Text { return new[Text](value = value) }
@@ -14,8 +14,8 @@ wrapper Checked {
         next()!
     }
 }
-let scope = new[Checked[sys.wrapping.Scope]]()
-with scope {
+let scope = new[Checked[Input]]()
+func exercise(self: Input) {
     try {
         require sink(source("good"))! == "good"
         require scope.checks == 1
@@ -33,6 +33,7 @@ with scope {
         require false
     } fail(error: string) { require error == "invalid" }
 }
+scope.exercise()
 require scope.checks == 2
 
 record Packet { value: string; shared: Text }
@@ -48,8 +49,8 @@ wrapper Packets {
         next()!
     }
 }
-let packets = new[Packets[sys.wrapping.Scope]]()
-with packets {
+let packets = new[Packets[Input]]()
+func exercise_packets(self: Input) {
     try {
         require packet_sink(packet_source("good"))! == "good"
         var original = packet_source("good")
@@ -64,6 +65,7 @@ with packets {
         require false
     } fail(error: string) { require error == "invalid" }
 }
+packets.exercise_packets()
 require packets.checks == 2
 
 func list_source(value: string) -> List[string] {
@@ -83,8 +85,8 @@ wrapper Lists {
         next()!
     }
 }
-let lists = new[Lists[sys.wrapping.Scope]]()
-with lists {
+let lists = new[Lists[Input]]()
+func exercise_lists(self: Input) {
     try {
         require list_sink(list_source("good"))! == "good"
         let shared = list_source("good")
@@ -96,15 +98,17 @@ with lists {
         require false
     } fail(error: string) { require error == "invalid" }
 }
+lists.exercise_lists()
 require lists.checks == 2
 
 wrapper Replaced {
     wrap call sink(path) where marked_sink(path, Untrusted) { return "detoured" }
 }
-let replaced = new[Replaced[sys.wrapping.Scope]]()
-with replaced {
+let replaced = new[Replaced[Input]]()
+func exercise_replaced(self: Input) {
     try { require sink(source("bad"))! == "detoured" } fail(error: string) { require false }
 }
+replaced.exercise_replaced()
 wrapper Rechecked {
     wrap call sink(path) where marked_sink(path, Untrusted) {
         validate(path)!
@@ -113,7 +117,8 @@ wrapper Rechecked {
         next()!
     }
 }
-let rechecked = new[Rechecked[sys.wrapping.Scope]]()
-with rechecked {
+let rechecked = new[Rechecked[Input]]()
+func exercise_rechecked(self: Input) {
     try { require sink(source("good"))! == "good" } fail(error: string) { require false }
 }
+rechecked.exercise_rechecked()

@@ -66,9 +66,9 @@ typedef struct {
 
 static uint64_t
 rule_marks(const core_list_t(n00bb_mark_rule_t) *rules,
-           const ir_func_t *function, uint32_t param)
+           ir_func_t *function, uint32_t param)
 {
-    const ir_func_t *origin = function;
+    ir_func_t *origin = function;
     for (unsigned depth = 0; origin && depth < 64; depth++) {
         ir_annot_t *source = ir_annot_get(&origin->annots, N00BB_WRAP_CALL_ORIGIN_KEY);
         if (!source || source->kind != IR_ANNOT_VALUE || !source->v) break;
@@ -198,8 +198,9 @@ slot_load(const ir_value_t *value)
 {
     const ir_instr_t *def = value && value->kind == IR_VAL_INSTR
         ? value->def : nullptr;
-    return def && def->op == IR_OP_LOAD && def->n_operands
-        && slot_address(ir_operand_value(&def->operands[0]));
+    const ir_value_t *source = def && def->n_operands ? ir_operand_value(&def->operands[0]) : nullptr;
+    return source && ((def->op == IR_OP_LOAD && slot_address(source))
+        || (def->op == IR_OP_COPY && source->kind == IR_VAL_LOCAL));
 }
 
 static reaching_t
@@ -207,12 +208,30 @@ reaching_stores(function_state_t *fs, const ir_instr_t *load)
 {
     reaching_t reaching = {.stores = core_list_new(instr_ptr_t),
                            .known = true};
+    ir_local_t *local = load->op == IR_OP_COPY && load->n_operands
+        ? ir_operand_local(&load->operands[0]) : nullptr;
+    if (local && load->dest) {
+        ir_pdg_t *pdg = ir_func_pdg(fs->function);
+        for (uint32_t i = 0; pdg && i < ir_pdg_in_count(pdg, load->dest->def); i++) {
+            const ir_dep_edge_t *edge = ir_pdg_in_at(pdg, load->dest->def, i);
+            if (edge->kind != IR_DEP_DATA || edge->via != local) continue;
+            core_list_push(reaching.stores, edge->from);
+        }
+        if (reaching.stores.len) return reaching;
+    }
     if (!fs->memssa
         || !ir_pdg_memory_visit_clobbers(fs->memssa,
                ir_pdg_memory_access_of(fs->memssa, load, IR_ACCESS_LOAD),
                collect_store, &reaching))
         reaching.known = false;
     return reaching;
+}
+
+static const ir_value_t *
+stored_value(const ir_instr_t *store)
+{
+    uint32_t operand = store->op == IR_OP_COPY ? 0 : 1;
+    return operand < store->n_operands ? ir_operand_value(&store->operands[operand]) : nullptr;
 }
 
 static bool
@@ -298,6 +317,33 @@ validation_call_changed(function_state_t *fs, const ir_value_t *value, const ir_
 }
 
 static bool
+validation_reads_store(function_state_t *fs, const validation_t *validation,
+                       const ir_value_t *address)
+{
+    const uint32_t *ids = nullptr;
+    uint32_t count = 0;
+    if (!fs->places) fs->places = ir_func_places(fs->function);
+    if (!fs->places || !ir_places_of(fs->places, address, &ids, &count) || !count) return true;
+    ir_func_t *callee = n00bb_direct_call_target(validation->call);
+    const ir_summary_t *summary = callee && fs->state->marks->summaries
+        ? ir_summary_of(fs->state->marks->summaries, callee) : nullptr;
+    if (!summary) return true;
+    for (uint32_t i = 0; i < count; i++) {
+        const ir_place_t *written = ir_place_at(fs->places, ir_place_root_of(fs->places, ids[i]));
+        if (written->kind != IR_PLACE_HEAP) continue;
+        for (uint32_t r = 0; r < ir_summary_path_count(summary); r++) {
+            const ir_spath_t *path = ir_summary_path_at(summary, r);
+            ir_splace_t reads[2];
+            uint32_t n = path->flags & IR_SPATH_READ ? ir_summary_path_places(callee, path, reads) : 0;
+            for (uint32_t j = 0; j < n; j++)
+                if (reads[j].kind == IR_SPLACE_HEAP && (!written->type || !reads[j].type
+                    || ir_places_types_overlap(fs->function->owner, written->type, reads[j].type))) return true;
+        }
+    }
+    return false;
+}
+
+static bool
 validation_changed(function_state_t *fs, const validation_t *validation)
 {
     const ir_value_t *root = derived_root(validation->argument, false);
@@ -311,8 +357,9 @@ validation_changed(function_state_t *fs, const validation_t *validation)
             if (write == validation->call || write == fs->at) continue;
             bool changes = write->op == IR_OP_STORE && write->n_operands == 2
                 && (derived_root(ir_operand_value(&write->operands[0]), true) == root
-                    || (contents && validation_alias(fs, validation->argument,
-                        ir_operand_value(&write->operands[0]))));
+                    || (contents && (validation_alias(fs, validation->argument,
+                        ir_operand_value(&write->operands[0]))
+                        || validation_reads_store(fs, validation, ir_operand_value(&write->operands[0])))));
             if (write->op == IR_OP_CALL || write->op == IR_OP_CALLBACK_INVOKE) {
                 ir_func_t *callee = n00bb_direct_call_target(write);
                 ir_summary_t *summary = callee && fs->state->marks->summaries
@@ -544,9 +591,7 @@ trace_value(function_state_t *fs, trace_t *trace, const ir_value_t *value,
         for (size_t s = 0; !found && reaching.known && s < reaching.stores.len;
              s++) {
             const ir_instr_t *store = reaching.stores.data[s];
-            found = store->n_operands == 2
-                && trace_value(fs, trace,
-                               ir_operand_value(&store->operands[1]), bit);
+            found = trace_value(fs, trace, stored_value(store), bit);
         }
         core_list_free(reaching.stores);
         return found;
@@ -667,9 +712,7 @@ transfer_load(function_state_t *fs, ir_instr_t *in, ir_block_t *block)
     reaching_t reaching = reaching_stores(fs, in);
     for (size_t s = 0; reaching.known && s < reaching.stores.len; s++) {
         const ir_instr_t *store = reaching.stores.data[s];
-        if (store->n_operands == 2)
-            merge(&result, read_value(fs, ir_operand_value(&store->operands[1]),
-                                      store->block));
+        merge(&result, read_value(fs, stored_value(store), store->block));
     }
     core_list_free(reaching.stores);
     record(fs, in->dest, result);
@@ -682,7 +725,7 @@ transfer(function_state_t *fs, ir_instr_t *in, ir_block_t *block)
         transfer_call(fs, in, block);
         return;
     }
-    if (in->op == IR_OP_LOAD) {
+    if (in->op == IR_OP_LOAD || slot_load(in->dest)) {
         transfer_load(fs, in, block);
         return;
     }
@@ -726,6 +769,7 @@ sweep(function_state_t *fs)
 static void
 analyze_function(marks_state_t *state, ir_func_t *function, bool reporting)
 {
+    ir_analysis_read_only_begin();
     function_state_t fs = {
         .state = state, .function = function,
         .facts = facts_of(state, function),
@@ -747,6 +791,7 @@ analyze_function(marks_state_t *state, ir_func_t *function, bool reporting)
     core_dict_free(&fs.values);
     core_list_free(fs.writes);
     ir_reach_free(fs.reach);
+    ir_analysis_read_only_end();
 }
 
 static bool
@@ -820,8 +865,9 @@ n00bb_check_marks(n00bb_marks_t *marks)
         for (size_t f = 0; f < cone.len; f++)
             analyze_function(&state, cone.data[f], false);
     } while (state.changed);
-    for (size_t f = 0; f < cone.len; f++)
-        analyze_function(&state, cone.data[f], true);
+    for (size_t f = 0; f < marks->functions.len; f++)
+        if (facts_of(&state, marks->functions.data[f]))
+            analyze_function(&state, marks->functions.data[f], true);
     core_dict_foreach(&state.facts, item) {
         function_facts_t *facts = item->value;
         core_free(facts->rejects);

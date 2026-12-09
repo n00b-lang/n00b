@@ -200,17 +200,20 @@ n00bb_generate_wrapper_finalizer(n00bb_link_analysis_t *analysis, ir_func_t *fun
     ir_value_t *inner = inner_place ? n00bb_emit_indirect_read(&context, inner_place, argument->type, span) : nullptr;
     ok = ok && inner && emit_hook(&context, wrapper, object, inner, th_resolve(fields), span);
     th_env_method_t method = {0};
-    if (ok && n00bb_type_finalizer(unit, argument->type, &method)) {
-        ir_module_t *owner = nullptr;
-        ir_func_t *target = n00bb_record_field_method(&context, &method, &owner);
-        ir_value_t *callee = target && owner ? ir_func_address(owner, target) : nullptr;
+    bool intercepted = false;
+    for (size_t c = 0; c < wrapper->clause_count; c++)
+        intercepted |= wrapper->clauses[c].storage == N00BB_STORAGE_FINALIZE;
+    if (ok && (intercepted || n00bb_type_finalizer(unit, argument->type, &method))) {
+        th_type *signature = nullptr;
+        ir_func_t *target = n00bb_storage_finalizer(&context, argument->type, &signature, span);
+        ir_value_t *callee = target ? ir_func_address(target->owner, target) : nullptr;
         ir_value_t *consumed = callee ? n00bb_emit_consume_value(&context, inner_place, nullptr, span) : nullptr;
         ir_instr_t *call = consumed ? ir_lower_emit_instruction(&context, IR_OP_CALL, span) : nullptr;
         ok = call && ir_lower_set_temp_dest(&context, call, CORE_STRING_STATIC("__wrap_finalized_"),
                 th_name(types, CORE_STRING_STATIC("nil")))
             && ir_instr_operand_value(call, callee)
             && ir_instr_operand_value(call, consumed)
-            && ir_instr_set_call_signature(call, method.signature)
+            && ir_instr_set_call_signature(call, signature)
             && n00bb_storage_finalize_call(&context, call, object);
     }
     ok = ok && set_life(&context, object, 3, span)
