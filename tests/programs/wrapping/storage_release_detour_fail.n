@@ -1,0 +1,6 @@
+object Item { data: Array[uint] }
+func __init(self: Item) { self.data = new[Array[uint]](1) }
+wrapper Invalid {
+    wrap call storage.release { fail "no" }
+}
+let value = new[Invalid[Item]]()

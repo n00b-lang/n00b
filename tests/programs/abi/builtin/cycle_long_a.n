@@ -1,2 +1,0 @@
-import cycle_long_b
-func a() -> int { return 1 }

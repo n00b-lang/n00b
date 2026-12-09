@@ -1,0 +1,36 @@
+wrapper Invalid {
+    wrap func __init(self, ..., ** ...) { next()! }
+    wrap func __init(self, ..., ** ...) { next()! }
+    finalize {}
+    finalize {}
+    private next: uint
+    private missing_type
+    private extra: 'Other
+    wrap func get scope body { next()! }
+    wrap call io.write on self { next()! }
+    wrap func { next()! }
+    wrap func get as self { next()! }
+    wrap func get(next) { next()! }
+    wrap func get(self = 1) { next()! }
+}
+wrapper Bad_Scope {
+    wrap call io.write scope anything { next()! }
+}
+
+wrapper Missing_Config_Type { wrap func __init(self, ..., ** +start = 0, ...) { next()! } }
+wrapper Duplicate_Config { wrap func __init(self, ..., ** +start: uint, +start: uint, ...) { next()! } }
+wrapper Borrowed_Config { wrap func __init(self, ..., ** +view service: 'Inner, ...) { next()! } }
+wrapper Private_Storage { private __wrap_inner: uint }
+
+wrapper Duplicate_Binding { wrap func get(self, self) { next()! } }
+wrapper Shadow_Descriptor { private state: uint; wrap func get as state { next()! } }
+wrapper Shadow_Field { private state: uint; wrap func get(state) { next()! } }
+wrapper Old_Config { config() }
+wrapper Old_Init { init before inner {} }
+
+wrapper Wrong_Constraint where 'Other: Has_Length {}
+
+wrapper Unknown_Constraint where 'Inner: DoesNotExist {}
+
+wrapper Added_Operation { wrap func run(self: Added_Operation, +value: uint, ***) { next()! } }
+wrapper Added_After_Proxy { wrap func __init(self: Added_After_Proxy, value: uint, +extra: uint, ***) { next()! } }

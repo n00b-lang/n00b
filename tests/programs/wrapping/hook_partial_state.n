@@ -1,0 +1,6 @@
+object Item { value: uint }
+wrapper Partial {
+    private state: Item
+    wrap func __init(self, ..., ** ...) { next()! }
+}
+let x = new[Partial[Item]]()

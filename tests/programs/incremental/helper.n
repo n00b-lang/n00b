@@ -1,5 +1,0 @@
-import leaf
-
-func helper_value() -> int {
-    return leaf.leaf_value() + 1
-}

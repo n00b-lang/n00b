@@ -1,0 +1,6 @@
+object Item { data: Array[uint] }
+func __init(self: Item) { self.data = new[Array[uint]](1) }
+wrapper Bad {
+    wrap call storage.allocate { _ = self; next()! }
+}
+_ = new[Bad[Item]]()

@@ -1,6 +1,7 @@
 #include "compiler_tu.h"
 #include "compiler_link.h"
 #include "flagset_value.h"
+#include "compiler_wrap.h"
 
 #define NT_IS(g, n, lit) nt_is((g), (n), CORE_STRING_STATIC(lit))
 #define CHILD_NT(g, n, lit) child_nt((g), (n), CORE_STRING_STATIC(lit))
@@ -930,6 +931,23 @@ semantic_walk_prepare(parse_visit_t *visit)
         core_list_push(walk->frames, ((semantic_walk_frame_t){0}));
     semantic_walk_frame_t *frame = &walk->frames.data[visit->depth];
     *frame = (semantic_walk_frame_t){0};
+    if ((NT_IS(context->grammar, visit->node, "postfix-expr")
+         || NT_IS(context->grammar, visit->node, "place"))
+        && core_tree_num_children(visit->node) == 3
+        && parse_tree_leaf_is(core_tree_child(visit->node, 1), CORE_STRING_STATIC("."))
+        && (parse_tree_leaf_is(core_tree_child(visit->node, 2), CORE_STRING_STATIC("__wrap_inner"))
+            || parse_tree_leaf_is(core_tree_child(visit->node, 2), CORE_STRING_STATIC("__wrap_config"))
+            || parse_tree_leaf_is(core_tree_child(visit->node, 2), CORE_STRING_STATIC("__wrap_life")))) {
+        n00bb_wrap_error(unit, visit->node, false,
+            parse_tree_leaf_is(core_tree_child(visit->node, 2), CORE_STRING_STATIC("__wrap_inner"))
+                ? CORE_STRING_STATIC("wrapper inner storage is accessible only to the compiler")
+                : parse_tree_leaf_is(core_tree_child(visit->node, 2), CORE_STRING_STATIC("__wrap_config"))
+                    ? CORE_STRING_STATIC("wrapper configuration storage is accessible only to the compiler")
+                    : CORE_STRING_STATIC("wrapper lifecycle storage is accessible only to the compiler"));
+        return semantic_walk_status(walk, visit->node);
+    }
+    if (n00bb_wrap_template(context->grammar, visit->node))
+        return PARSE_VISIT_PRUNE;
     bool typed_ahead = false;
     if (walk->skip_typed_ahead)
         core_dict_get(&state->declarations_typed_ahead, visit->node,
@@ -953,14 +971,25 @@ semantic_walk_prepare(parse_visit_t *visit)
     return semantic_walk_status(walk, visit->node);
 }
 
-static parse_visit_outcome_t
-semantic_walk_after_enter(parse_visit_t *visit)
+static semantic_walk_context_t *
+semantic_walk_annotation(parse_visit_t *visit, semantic_step_t step)
 {
     semantic_walk_context_t *walk = visit->user;
     semantic_walk_frame_t *frame = &walk->frames.data[visit->depth];
     semantic_annotation_node(walk->context, walk->unit, visit->node,
-                             visit->parent, SEMANTIC_AFTER_ENTER, nullptr,
+                             visit->parent, step, nullptr,
                              &frame->annotation_cache);
+    return walk;
+}
+
+static parse_visit_outcome_t
+semantic_walk_after_enter(parse_visit_t *visit)
+{
+    semantic_walk_context_t *walk = semantic_walk_annotation(visit, SEMANTIC_AFTER_ENTER);
+    if (NT_IS(walk->context->grammar, visit->node, "wrapper-decl")
+        && !n00bb_wrap_collect(walk->context->grammar, walk->unit, visit->node))
+        n00bb_tu_internal_error_unless_reported(walk->unit, visit->node,
+            "checking wrapper declarations", "could not retain wrapper templates");
     return semantic_walk_status(walk, visit->node);
 }
 
@@ -979,22 +1008,20 @@ semantic_walk_before_exit(parse_visit_t *visit)
 static parse_visit_outcome_t
 semantic_walk_after_reference_exit(parse_visit_t *visit)
 {
-    semantic_walk_context_t *walk = visit->user;
-    semantic_walk_frame_t *frame = &walk->frames.data[visit->depth];
-    semantic_annotation_node(walk->context, walk->unit, visit->node,
-                             visit->parent, SEMANTIC_AFTER_REFERENCE_EXIT,
-                             nullptr, &frame->annotation_cache);
+    semantic_walk_context_t *walk = semantic_walk_annotation(visit, SEMANTIC_AFTER_REFERENCE_EXIT);
     return semantic_walk_status(walk, visit->node);
 }
 
 static parse_visit_outcome_t
 semantic_walk_after_exit(parse_visit_t *visit)
 {
-    semantic_walk_context_t *walk = visit->user;
-    semantic_walk_frame_t *frame = &walk->frames.data[visit->depth];
-    semantic_annotation_node(walk->context, walk->unit, visit->node,
-                             visit->parent, SEMANTIC_AFTER_EXIT, nullptr,
-                             &frame->annotation_cache);
+    semantic_walk_context_t *walk = semantic_walk_annotation(visit, SEMANTIC_AFTER_EXIT);
+    if (NT_IS(walk->context->grammar, visit->node, "wrapper-decl")
+        && (!n00bb_wrap_resolve_constraints(walk->context->grammar,
+                                             walk->unit, visit->node)
+            || !n00bb_wrap_bind_fields(walk->unit, visit->node)))
+        n00bb_tu_internal_error_unless_reported(walk->unit, visit->node,
+            "checking wrapper declarations", "could not bind wrapper constraints");
     n00bb_tu_state_t *exiting_state = tu_state(walk->unit);
     if (exiting_state && exiting_state->flagset_scope == visit->node)
         exiting_state->flagset_scope = nullptr;
@@ -1079,6 +1106,22 @@ run_semantic_walk(parse_grammar_t *grammar, th_ctx *types,
         && !core_diagnostics_failed(core_translation_unit_diagnostics(unit));
     parse_tree_walk_free(walk);
     core_list_free(walk_context.frames);
+    return ok;
+}
+
+bool
+n00bb_semantic_type_template(core_translation_unit_t *unit, parse_tree_t *node,
+                              parse_tree_t *owner)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    parse_symtab_t *symtab = state->annotations->symtab;
+    parse_scope_t *previous = parse_symtab_current_scope(symtab, CORE_STRING_STATIC(""));
+    parse_scope_t *scope = parse_symtab_scope_for_node(symtab, owner);
+    if (!scope && parse_tree_sym(owner)) scope = parse_tree_sym(owner)->member_scope;
+    if (!scope) return false;
+    parse_symtab_enter_scope_all(symtab, scope);
+    bool ok = run_semantic_walk(state->grammar, state->types, unit, node, owner, 0, 0, false);
+    parse_symtab_enter_scope_all(symtab, previous);
     return ok;
 }
 
@@ -1194,6 +1237,48 @@ declare_unit(parse_grammar_t *grammar, th_ctx *types,
         core_translation_unit_diagnostics(unit));
 }
 
+bool
+n00bb_semantic_generated_declaration(core_translation_unit_t *unit, parse_tree_t *node, bool body)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    parse_symtab_t *symtab = state->annotations->symtab;
+    parse_scope_t *previous = parse_symtab_current_scope(symtab, CORE_STRING_STATIC(""));
+    parse_symtab_enter_scope_all(symtab, module_scope(state));
+    parse_annot_result_set_node_callback(state->annotations, declared_symbol_node, nullptr);
+    parse_tree_walk_t *walk = parse_tree_walk_new(state->grammar, nullptr);
+    if (walk) {
+        parse_annot_register_declarations(walk, state->annotations);
+        if (!body) parse_walk_on_stage(walk, PARSE_WALK_PREPARE, declaration_walk_prepare, nullptr);
+        parse_tree_walk_run(walk, node);
+    }
+    bool ok = walk && !parse_tree_walk_failed(walk);
+    parse_tree_walk_free(walk);
+    parse_symtab_enter_scope_all(symtab, previous);
+    parse_annot_result_set_node_callback(state->annotations, initial_symbol_node, state->annotations);
+    return ok;
+}
+
+bool
+n00bb_semantic_generated_body(core_translation_unit_t *unit, parse_tree_t *node)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    parse_symtab_t *symtab = state->annotations->symtab;
+    parse_scope_t *previous = parse_symtab_current_scope(symtab, CORE_STRING_STATIC(""));
+    parse_symtab_enter_scope_all(symtab, module_scope(state));
+    size_t first_reference = state->link_use_sites.len;
+    bool ok = run_semantic_walk(state->grammar, state->types, unit, node, nullptr, 0, 0, true);
+    parse_symtab_enter_scope_all(symtab, previous);
+    for (parse_scope_t *scope = symtab->all_scopes; ok && scope; scope = scope->all_next)
+        for (parse_sym_entry_t *symbol = scope->first_in_scope; symbol; symbol = symbol->next_in_scope)
+            if (!symbol->type && symbol->kind != PARSE_SYM_MODULE) {
+                symbol->type = th_var(state->types);
+                parse_sym_mark_type_inferred(symbol);
+            }
+    return ok && (!state->link_analysis
+        || resolve_unit_type_member_references(state->link,
+            state->link_analysis, unit, first_reference));
+}
+
 static th_type *
 nominal_declaration_type(parse_grammar_t *grammar, th_ctx *types,
                          parse_tree_t *declaration, core_string_t qualified)
@@ -1216,10 +1301,20 @@ declare_nominal_types(parse_grammar_t *grammar, th_ctx *types,
                       core_translation_unit_t *unit)
 {
     n00bb_tu_state_t *state = tu_state(unit);
+    state->grammar = grammar;
+    if (!th_ctx_set_scope(types, unit->module.identifier, n00bb_package_id(unit))) return;
     for (parse_scope_t *scope = state->annotations->symtab->all_scopes;
          scope; scope = scope->all_next)
         for (parse_sym_entry_t *symbol = scope->first_in_scope; symbol;
              symbol = symbol->next_in_scope) {
+            if (symbol->kind == PARSE_SYM_TYPEDEF && symbol->decl_node
+                && !symbol->binding_origin && !n00bb_injected_member(symbol)
+                && NT_IS(grammar, symbol->decl_node, "wrapper-decl")
+                && !n00bb_declare_wrapper_parameter(unit, symbol)) {
+                n00bb_tu_internal_error(unit, symbol->decl_node, "declaring wrappers",
+                    "could not establish the implicit inner parameter");
+                continue;
+            }
             if (symbol->type || symbol->kind != PARSE_SYM_TYPEDEF
                 || !symbol->decl_node || n00bb_injected_member(symbol))
                 continue;
@@ -1289,6 +1384,8 @@ type_declaration_ahead(parse_grammar_t *grammar, th_ctx *types,
                        parse_tree_t *declaration)
 {
     n00bb_tu_state_t *state = tu_state(unit);
+    state->grammar = grammar;
+    state->types = types;
     bool typed = false;
     core_dict_get(&state->declarations_typed_ahead, declaration, &typed);
     if (typed) return true;
@@ -1305,10 +1402,29 @@ type_declaration_ahead(parse_grammar_t *grammar, th_ctx *types,
         depth++;
     parse_scope_t *scope = parse_tree_scope(declaration);
     if (scope && scope->node == declaration) scope = scope->parent;
+    if (NT_IS(grammar, declaration, "wrapper-decl")
+        && !n00bb_wrap_prepare_constraints(unit, declaration)) return false;
     if (scope)
         parse_symtab_enter_scope_all(state->annotations->symtab, scope);
     return run_semantic_walk(grammar, types, unit, declaration, parent, depth,
                              child_index, false);
+}
+
+bool
+n00bb_semantic_trait_ahead(core_translation_unit_t *unit, parse_sym_entry_t *symbol)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    if (!symbol || !symbol->decl_node || state->interface_module || state->semantic_annotation_complete) return true;
+    core_string_t active = CORE_STRING_STATIC("n00bb.wrapper-trait-active");
+    if (parse_sym_binding(symbol, active))
+        return n00bb_wrap_error(unit, symbol->decl_node, true,
+            CORE_STRING_STATIC("recursive wrapper and trait signature dependencies are not implemented yet"));
+    parse_scope_t *previous = parse_symtab_current_scope(state->annotations->symtab, CORE_STRING_STATIC(""));
+    if (!parse_sym_set_binding(symbol, active, (void *)1)) return false;
+    bool ok = type_declaration_ahead(state->grammar, state->types, unit, symbol->decl_node);
+    parse_sym_set_binding(symbol, active, nullptr);
+    parse_symtab_enter_scope_all(state->annotations->symtab, previous);
+    return ok;
 }
 
 static bool
@@ -1533,6 +1649,8 @@ annotate_component(parse_grammar_t *grammar, th_ctx *types,
     }
     for (size_t i = 0; i < members->len; i++)
         refresh_literal_members(members->data[i]);
+    for (size_t i = 0; i < members->len; i++)
+        if (!n00bb_wrap_prepare_hooks(members->data[i])) return false;
     if (members->len > 1 && !prepopulate_component_package_interfaces(
             members->data, members->len)) return false;
     if (members->len > 1) order_component_bodies(members);

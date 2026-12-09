@@ -38,6 +38,10 @@ bool build_reachable_functions(
     n00bb_link_analysis_t *analysis,
     core_list_t(core_translation_unit_ptr_t) *initializer_order,
     core_diagnostics_t *diagnostics);
+bool n00bb_validate_wrapper_matches(
+    n00bb_link_analysis_t *analysis,
+    core_list_t(core_translation_unit_ptr_t) *units,
+    core_diagnostics_t *diagnostics, bool complete);
 void warn_dead_type_arms(n00bb_link_analysis_t *analysis);
 bool n00bb_const_initializer(const ir_func_t *function);
 bool n00bb_static_declaration(parse_grammar_t *grammar,
@@ -62,5 +66,6 @@ bool n00bb_analyze_program(parse_grammar_t *grammar, core_link_unit_t *link,
                            bool dump_control_flow, bool dump_pdg,
                            bool dump_summaries);
 bool n00bb_recompute_summaries(n00bb_link_analysis_t *analysis);
+bool validate_specialized_frozen_writes(n00bb_link_analysis_t *analysis);
 bool check_trait_implementations(n00bb_link_analysis_t *analysis);
 bool check_callback_bounds(n00bb_link_analysis_t *analysis);

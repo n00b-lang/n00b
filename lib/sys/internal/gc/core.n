@@ -16,6 +16,7 @@ const cache_max:         uint = 8
 const los_classes:       uint = 256
 const obj_large:         uint = 1 << 0
 const obj_array_backing: uint = 1 << 1
+const array_external_storage: u32 = 1 << 8
 const obj_final:         uint = 1 << 3
 const empty_word:               uint = 0
 const mark_clearing:            u32  = 0x80000000
@@ -36,6 +37,32 @@ var request_limit:              uint = 0xffffffffffffffff
 
 func resolve_request_limit() {
     request_limit = internal.os.memory.physical_memory()
+}
+
+callback Storage_Release {
+    call(mapping: Ref[byte], mapped_bytes: uint, context: Ref[byte]?) -> nil fail: nil
+    handler(mapping: Ref[byte], mapped_bytes: uint, context: Ref[byte]?) -> nil fail: nil
+}
+
+record Storage_Block {
+    mapping: Ref[byte]
+    mapped_bytes: uint
+    capacity: uint
+    storage_pool: Ref[byte]?
+    zeroed: bool
+    release: internal.abi.Callback_Value?
+    release_context: Ref[byte]?
+}
+
+record Storage_Root layout(c) {
+    next: Ref[Storage_Root]?
+    previous: Ref[Storage_Root]?
+    registered: bool
+    address: Ref[byte]
+    type_index: u32
+    backing: bool
+    metadata: Ref[byte]
+    metadata_index: u32
 }
 
 record Array_Backing {
@@ -97,6 +124,12 @@ record Los_Obj layout(c) {
     marked:       Atomic[u32]
     mapping:      Ref[byte]
     mapped_bytes: uint
+    storage_pool: Ref[byte]?
+    storage_capacity: uint
+    storage_release: internal.abi.Callback_Value
+    release_context: Ref[byte]?
+    storage_finalizer: internal.abi.Callback_Value
+    release_reserved: uint
     hdr:          Object_Header
 }
 
@@ -198,6 +231,13 @@ record Packet_Chunk layout(c) {
     bytes: uint
 }
 
+record Trace_Walk layout(c) {
+    visited: internal.gc.hash.Index_Tab
+    stack: Ref[byte]?
+    count: uint
+    capacity: uint
+}
+
 record Marker layout(c) {
     heap:        Ref[Heap]
     input:       Ref[Packet]?
@@ -210,6 +250,7 @@ record Marker layout(c) {
     stack_words: uint
     frame_slots: uint
     hits:        uint
+    walk:        Ref[Trace_Walk]?
 }
 
 record Heap layout(c) {

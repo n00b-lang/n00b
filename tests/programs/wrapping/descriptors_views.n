@@ -1,0 +1,115 @@
+object Item { value: uint }
+var evaluations: uint = 0
+func amount() -> uint { evaluations += 1; return 3 }
+func add(self: Item, value: uint = amount()) -> uint { self.value += value; return self.value }
+func echo(self: Item, word: string) -> string { return word }
+func inspect(args) -> uint { return args[1] }
+func initial(args) -> uint { return args[0].calls }
+func argument_text(args) -> string { return args[1] }
+wrapper Count {
+    calls: uint
+    wrap func(receiver, value) where may_write(self) as c {
+        value = 90
+        require c.args[1] == 90
+        let args = c.args
+        require inspect(args) == 90
+        require initial(args) == 0
+        require (cast[Item] receiver).value == 0
+        let layer = receiver
+        require layer.calls == 0
+        args[1] = 91
+        require value == 91 and c.args[1] == 91
+        calls += inspect(args)
+        next()!
+    }
+    wrap func echo as c { return argument_text(c.args) }
+}
+func run() {
+    let x = new[Count[Item]]()
+    require x.add() == 91
+    require x.calls == 91
+    require evaluations == 1
+    require x.echo("typed") == "typed"
+}
+run()
+
+func put(target: Item, key: string, value: string, suffix: string = "!") -> string {
+    return key + ":" + value + suffix
+}
+wrapper Prefix {
+    wrap func put(self, _, ** value: string, ***) {
+        value = "prefix:" + value
+        next()!
+        result = result + ":after"
+    }
+}
+let prefixed = new[Prefix[Item]]()
+let original = "hello"
+require prefixed.put("key", original, suffix = "?") == "key:prefix:hello?:after"
+require original == "hello"
+
+let layered = new[Prefix[Prefix[Item]]]()
+require layered.put("key", "value") == "key:prefix:prefix:value!:after:after"
+
+object RedirectedItem { value: uint }
+func __init(self: RedirectedItem, value: uint) { self.value = value }
+func redirected_get(self: RedirectedItem) -> uint { return self.value }
+var proxy_context_events: uint = 0
+record Proxy_Context { marker: uint }
+func proxy_context() -> Proxy_Context { return (marker = 1) }
+func __enter(self: Proxy_Context) { proxy_context_events += self.marker }
+func __exit(self: Proxy_Context, value: nil, failure: 'E? = nil) { proxy_context_events += self.marker }
+wrapper ReceiverCounter {
+    calls: uint
+    wrap func redirected_get(self, ***) {
+        with proxy_context() {
+            result = 0
+            with proxy_context(), proxy_context() { calls += 1; next()! }
+        }
+    }
+}
+let receiver_replacement = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](8)
+wrapper RedirectReceiver {
+    wrap func redirected_get(receiver, ..., ** ...) { receiver = cast[RedirectReceiver] receiver_replacement; next()! }
+}
+let receiver_original = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](7)
+require receiver_original.redirected_get() == 8
+require receiver_original.value == 7
+require receiver_original.calls == 0 and receiver_replacement.calls == 1
+require proxy_context_events == 6
+
+var boundary_events: uint = 0
+object BoundaryItem { boundary_value: uint }
+func __init(self: BoundaryItem, boundary_value: uint) { self.boundary_value = boundary_value }
+func boundary_event(boundary_value: uint) -> uint { boundary_events += boundary_value; return boundary_value }
+func boundary_get(self: BoundaryItem) -> uint { return self.boundary_value }
+func boundary_helper(self: BoundaryItem) -> uint { return self.boundary_get() }
+wrapper BoundaryInner {
+    stamp: uint
+    inner_calls: uint
+    wrap func boundary_get { inner_calls += 1; _ = boundary_event(1); next()! }
+}
+wrapper BoundaryMiddle {}
+object BoundaryLocal { boundary_value: uint }
+let boundary_other = new[BoundaryInner[BoundaryItem]](7)
+wrapper BoundaryOuter {
+    outer_calls: uint
+    wrap func boundary_get(receiver, ..., ** ...) {
+        let inner = cast[BoundaryInner[BoundaryItem]] self
+        inner.stamp += 1
+        require inner.stamp == 1
+        if true { let self = new[BoundaryLocal](); self.boundary_value = 3; require self.boundary_value == 3 }
+        outer_calls += 1
+        let base = cast[BoundaryItem] receiver
+        require base.boundary_get() == 7 and boundary_helper(base) == 7
+        require boundary_other.boundary_get() == 7
+        _ = boundary_event(10)
+        next()!
+    }
+    wrap call boundary_event(boundary_value) { boundary_value += 100; next()! }
+}
+let boundary_value = new[BoundaryOuter[BoundaryMiddle[BoundaryInner[BoundaryItem]]]](7)
+require boundary_value.boundary_get() == 7
+require boundary_value.stamp == 1
+require boundary_value.outer_calls == 1 and boundary_value.inner_calls == 1 and boundary_other.inner_calls == 1
+require boundary_events == 112

@@ -1,0 +1,129 @@
+import sys.guards
+
+object Probe { id: uint; held: uint; acquired: uint; released: uint; deny: bool; report: bool }
+func __init(self: Probe, id: uint) { self.id = id }
+record Request { probe: Probe; mode: uint }
+func request(probe: Probe, mode: uint) -> Request { return (probe = probe, mode = mode) }
+func guard_domain(self: Request) -> uint { return 1 }
+func guard_key(self: Request) -> uint { return self.probe.id }
+func guard_mode(self: Request) -> uint { return self.mode }
+func guard_merge(self: Request, left: uint, right: uint) -> uint {
+    if left > right { return left }
+    return right
+}
+func guard_acquire(self: Request, mode: uint) -> bool {
+    require self.probe.held == 0
+    if self.probe.deny { return false }
+    self.probe.acquired += 1
+    self.probe.held = mode
+    return true
+}
+func guard_release(self: Request, mode: uint) {
+    require self.probe.held == mode
+    self.probe.released += 1
+    self.probe.held = 0
+    if self.probe.report {
+        require self.probe.acquired == self.probe.released
+        _ = __fd_write(2, "automatic rollback verified\n")
+    }
+}
+object Item { value: uint }
+func put(self: Item, value: uint) { self.value = value }
+func get(self: Item) -> uint { return self.value }
+func noop(self: Item) -> uint { return 1 }
+func transfer(left: Item, right: Item) { left.value = right.value }
+func broken(self: Item, fail_now: bool) -> uint fail: string {
+    if fail_now { fail "body" }
+    return self.value
+}
+func replaced(self: Item) -> uint { return self.value }
+wrapper Watch {
+    private probe: Probe
+    wrap func __init(self, ..., ** +probe: Probe, ...) {
+        self.probe = probe
+        next()!
+    }
+
+    wrap func(self, ..., ** ...) where may_write(self) {
+        with request(probe, 2) {
+            require probe.held == 2
+            next()!
+        }
+    }
+    wrap func(self, ..., ** ...) where may_read(self) and !may_write(self) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            next()!
+        }
+    }
+}
+wrapper Inner_Watch {
+    private probe: Probe
+    wrap func __init(self, ..., ** +inner_probe: Probe, ...) {
+        self.probe = inner_probe
+        next()!
+    }
+
+    wrap func(self, ..., ** ...) where may_write(self) {
+        with request(probe, 2) {
+            require probe.held == 2
+            next()!
+        }
+    }
+    wrap func(self, ..., ** ...) where may_read(self) and !may_write(self) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            next()!
+        }
+    }
+}
+wrapper Replace {
+    private probe: Probe
+    wrap func __init(self, ..., ** +probe: Probe, ...) {
+        self.probe = probe
+        next()!
+    }
+
+    wrap func replaced(self, ..., ** ...) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            return cast[uint] 99
+        }
+    }
+}
+wrapper Forward { wrap func get { next()! } }
+let a = new[Probe](1)
+let b = new[Probe](2)
+let left = new[Watch[Item]](probe = a)
+let right = new[Watch[Item]](probe = b)
+left.put(7)
+require a.acquired == 1 and a.released == 1 and a.held == 0
+require left.noop() == 1
+require a.acquired == 1
+transfer(right, left)
+require a.acquired == 2 and b.acquired == 1
+require a.released == 2 and b.released == 1
+transfer(left, right)
+require a.acquired == 3 and b.acquired == 2
+transfer(left, left)
+require a.acquired == 4 and a.released == 4 and a.held == 0
+var caught = false
+try { left.broken(true)! } fail(error) { require error == "body"; caught = true }
+require caught and a.acquired == 5 and a.released == 5 and a.held == 0
+let replacement = new[Replace[Item]](probe = a)
+require replacement.replaced() == 99
+require a.acquired == 6 and a.released == 6 and a.held == 0
+let nested = new[Watch[Inner_Watch[Item]]](probe = b, inner_probe = a)
+require nested.get() == 0
+require a.acquired == 7 and a.released == 7
+require b.acquired == 3 and b.released == 3
+let forwarded = new[Forward[Watch[Item]]](probe = a)
+require forwarded.get() == 0
+require a.acquired == 8 and a.released == 8
+let other_nested = new[Watch[Inner_Watch[Item]]](probe = a, inner_probe = b)
+transfer(nested, other_nested)
+transfer(other_nested, nested)
+transfer(left, nested)
+transfer(nested, left)
+require a.acquired == 12 and a.released == 12 and a.held == 0
+require b.acquired == 7 and b.released == 7 and b.held == 0

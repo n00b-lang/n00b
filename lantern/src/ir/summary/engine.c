@@ -539,6 +539,9 @@ escaped_build(pt_t *pt)
     pt->escaped_built = true;
     const ir_func_t *f     = pt->f;
     pt_set_t         work  = (pt_set_t){0};
+    for (size_t s = 0; s < pt->sites.len; s++)
+        if (pt->sites.data[s].retained)
+            escape_contents(pt, (uint32_t)s, nullptr, 0, &work);
     for (size_t p = 0; p < pt->published.len; p++)
         set_add(pt, &work, pt->published.data[p]);
     for (uint32_t b = 0; b < f->n_blocks; b++)
@@ -637,6 +640,10 @@ static void
 name_heaps(pt_t *pt, ir_summary_t *summary)
 {
     summary->heaps.len = 0;
+    for (size_t s = 0; s < pt->sites.len; s++)
+        if (pt->sites.data[s].retained)
+            note_heap(summary, &(ir_spath_t){.root = IR_SPLACE_HEAP,
+                .param = pt->sites.data[s].origin});
     for (size_t i = 0; i < summary->paths.len; i++)
         note_heap(summary, &summary->paths.data[i]);
     note_flow_heaps(summary, &summary->flows[IR_SFLOW_RESULTS]);
@@ -676,7 +683,9 @@ name_heaps(pt_t *pt, ir_summary_t *summary)
         const pt_site_t *site = &pt->sites.data[s];
         ir_sheap_t      *heap = (ir_sheap_t *)ir_summary_heap_for(summary,
                                                                  site->origin);
-        if (!heap || heap->type || !site->type) continue;
+        if (!heap) continue;
+        heap->retained |= site->retained;
+        if (heap->type || !site->type) continue;
         heap->type     = site->type;
         heap->elements = site->elements;
     }
@@ -726,6 +735,9 @@ summarize_paths(ir_summaries_t *summaries, ir_summary_t *summary,
     pt.places = ir_func_places(f);
     pt_record(&pt, summary);
     summarize_results(&pt, summary);
+    for (size_t s = 0; s < pt.sites.len; s++)
+        if (pt.sites.data[s].retained)
+            core_list_push(pt.described, (uint32_t)s);
     describe_heap(&pt, summary, &pt.described);
     name_heaps(&pt, summary);
     if (pt.unknown_at) explain_unknown(summary, &pt.unknown);

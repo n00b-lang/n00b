@@ -19,6 +19,7 @@
 #include "compiler_link.h"
 #include "compiler_lower.h"
 #include "compiler_phases.h"
+#include "compiler_wrap.h"
 #include "compiler_abi_driver.h"
 #include "builtin_abi.h"
 #include "compiler_cache.h"
@@ -291,8 +292,23 @@ n00bb_binding_rows(const n00bb_abi_object_view_t *view, uint32_t kind,
     return calloc(*records ? *records : 1, size);
 }
 
+static ir_func_t *
+linked_wrapper_callback(n00bb_link_analysis_t *analysis, core_string_t module, core_string_t name)
+{
+    core_translation_unit_t *unit = n00bb_unit_named(analysis, module);
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    ir_module_t *modules[] = {state ? state->ir_module : nullptr, interface_body_module(analysis, module)};
+    for (size_t m = 0; m < 2; m++) {
+        ir_func_t *function = modules[m] ? ir_func_find(modules[m], name) : nullptr;
+        function = function ? n00bb_cached_body(function) : nullptr;
+        if (function && function->n_blocks && ir_annot_bool(&function->annots, N00BB_WRAP_CALLBACK_KEY)) return function;
+    }
+    return nullptr;
+}
+
 static bool
 n00bb_linked_function_indices(const n00bb_abi_object_view_t *view,
+                              n00bb_link_analysis_t *analysis,
                               core_translation_unit_t *const *units,
                               size_t unit_count,
                               const core_list_t(n00bb_specialization_t)
@@ -327,6 +343,7 @@ n00bb_linked_function_indices(const n00bb_abi_object_view_t *view,
         if (!function->symbol_index) {
             ir_func_t *instance = linked_instance(specializations,
                 view_text(module_name), view_text(function_name));
+            if (!instance) instance = linked_wrapper_callback(analysis, view_text(module_name), view_text(function_name));
             if (instance) bindings[count++] = (n00bb_llvm_function_binding_t){
                 .function = instance, .index = i,
             };
@@ -666,6 +683,7 @@ typedef struct {
 typedef struct {
     ir_module_t *module;
     const n00bb_abi_artifact_t *artifact;
+    const n00bb_abi_artifact_t *index_artifact;
     char **object_path;
     core_buffer_t *bitcode;
     const uint8_t *cached;
@@ -697,7 +715,8 @@ begin_module_object(const module_emission_t *emission, module_object_t *item,
                     const module_entry_t *entry)
 {
     n00bb_link_analysis_t *analysis = emission->analysis;
-    const n00bb_abi_artifact_t *artifact = item->artifact;
+    const n00bb_abi_artifact_t *artifact = item->artifact
+        ? item->artifact : item->index_artifact;
     double started = monotonic_seconds();
     n00bb_llvm_backend_t *backend = n00bb_llvm_backend_prepare(item->module,
         emission->debug_enabled, emission->native_cpu,
@@ -1670,11 +1689,17 @@ run_comptime(core_link_unit_t *link, program_link_t *program,
     core_translation_unit_t *root = core_link_unit_root(link, 0);
     core_list_t(core_translation_unit_ptr_t) targets =
         core_list_new(core_translation_unit_ptr_t);
-    for (size_t i = 0; i < count; i++)
-        if (!tu_state(order[i])->interface_module
-            && n00bb_comptime_needed(order[i]))
-            core_list_push(targets, order[i]);
+    core_buffer_t frozen = {0};
+    for (size_t i = 0; i < count; i++) {
+        if (!n00bb_comptime_needed(order[i])) continue;
+        if (tu_state(order[i])->interface_module)
+            core_buffer_printf(&frozen, "%s%llx", frozen.byte_len ? "," : "",
+                (unsigned long long)n00bb_comptime_module_key(
+                    ir_module_name(tu_state(order[i])->ir_module)));
+        else core_list_push(targets, order[i]);
+    }
     if (!targets.len) {
+        core_buffer_release(&frozen);
         core_list_free(targets);
         return true;
     }
@@ -1714,13 +1739,6 @@ run_comptime(core_link_unit_t *link, program_link_t *program,
                                      diagnostics);
         comptime.objects = lto_objects;
     }
-    core_buffer_t frozen = {0};
-    for (size_t i = 0; i < count; i++)
-        if (tu_state(order[i])->interface_module
-            && n00bb_comptime_needed(order[i]))
-            core_buffer_printf(&frozen, "%s%llx", frozen.byte_len ? "," : "",
-                (unsigned long long)n00bb_comptime_module_key(
-                    ir_module_name(tu_state(order[i])->ir_module)));
     core_list_t(core_translation_unit_ptr_t) baked =
         core_list_new(core_translation_unit_ptr_t);
     for (size_t i = 0; ok && i < targets.len; i++) {
@@ -1932,16 +1950,12 @@ units_to_reemit(const n00bb_link_analysis_t *analysis,
         if (function->n_blocks && !core_dict_contains(&runtime, function))
             core_dict_put(&stale, function->owner, function->owner);
     }
-    bool generated = any_generated_unit(order, count);
     for (size_t i = 0; i < count; i++) {
         n00bb_tu_state_t *state = tu_state(order[i]);
         if (core_dict_contains(&listed, order[i])) continue;
-        bool root = state->link
-            && order[i] == core_link_unit_root(state->link, 0);
         if (n00bb_generated_source(core_source_file_path(&order[i]->source))
             || (!state->interface_module
-                && (core_dict_contains(&stale, state->ir_module)
-                    || (generated && root))))
+                && core_dict_contains(&stale, state->ir_module)))
             core_list_push(units, order[i]);
     }
     core_dict_free(&stale);
@@ -1956,7 +1970,7 @@ emit_runtime_objects(core_link_unit_t *link,
                      program_link_t *program,
                      core_translation_unit_t *const *order, size_t count,
                      const core_list_t(core_translation_unit_ptr_t) *baked,
-                     const module_entry_t *root_entry,
+                     ir_module_t *entry_module, const module_entry_t *root_entry,
                      core_diagnostics_t *diagnostics)
 {
     if (!use_cached_runtime_objects(emission, program, order, count))
@@ -1998,7 +2012,6 @@ emit_runtime_objects(core_link_unit_t *link,
                 emission->debug_enabled, emission->native_cpu,
                 &program->objects[modules + 3], diagnostics);
     }
-    core_translation_unit_t *root = core_link_unit_root(link, 0);
     for (size_t u = 0; ok && u < units->len; u++) {
         size_t slot = 0;
         while (slot < count && order[slot] != units->data[u]) slot++;
@@ -2039,8 +2052,7 @@ emit_runtime_objects(core_link_unit_t *link,
                 core_source_file_path(&order[slot]->source))
             ? &unkept : &runtime;
         (void)begin_module_object(use, &item,
-            core_translation_unit_diagnostics(order[slot]),
-            order[slot] == root ? root_entry : nullptr);
+            core_translation_unit_diagnostics(order[slot]), nullptr);
         finish_if_needed(&item);
         ok = complete_module_object(use, &item);
         release_module_object(&item);
@@ -2049,6 +2061,30 @@ emit_runtime_objects(core_link_unit_t *link,
             program->lto_modules[slot] = bitcode;
         }
         else if (ok) {
+            unlink(program->objects[slot]);
+            core_free(program->objects[slot]);
+            program->objects[slot] = path;
+        }
+    }
+    if (ok) {
+        char *path = nullptr;
+        core_buffer_t bitcode = {0};
+        core_link_artifact_view_t view = {0};
+        core_translation_unit_t *root = core_link_unit_root(link, 0);
+        module_object_t entry = {.module = entry_module, .object_path = &path,
+            .bitcode = emission->lto ? &bitcode : nullptr,
+            .index_artifact = core_link_unit_require_artifact(link,
+                root->module.identifier, CORE_STRING_STATIC("n00bb.abi.object"), 1, &view)
+                ? view.payload : nullptr};
+        (void)begin_module_object(&runtime, &entry, diagnostics, root_entry);
+        finish_if_needed(&entry);
+        ok = complete_module_object(&runtime, &entry);
+        release_module_object(&entry);
+        size_t slot = modules - 1;
+        if (ok && emission->lto) {
+            core_buffer_release(&program->lto_modules[slot]);
+            program->lto_modules[slot] = bitcode;
+        } else if (ok) {
             unlink(program->objects[slot]);
             core_free(program->objects[slot]);
             program->objects[slot] = path;
@@ -2085,7 +2121,9 @@ emit_runtime_objects(core_link_unit_t *link,
         }
     }
     if (runtime.native_frames) n00bb_native_frames_free(runtime.native_frames);
-    keep_runtime_objects(emission->kept, &runtime_kept);
+    keep_runtime_objects(emission->analysis->closed_world ? nullptr
+                                                           : emission->kept,
+                          &runtime_kept);
     core_list_free(runtime_functions);
     core_list_free(reemitted);
     if (!ok && !core_diagnostics_failed(diagnostics))
@@ -2167,7 +2205,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         return false;
     }
     size_t count = order.len;
-    size_t modules = count + analysis->specializations.len;
+    size_t modules = count + analysis->specializations.len + 1;
     bool lto = n00bb_setting_bool(N00BB_KEY_BUILD_LTO);
     core_string_t *names = calloc(count + 1, sizeof(*names));
     char **objects = calloc(modules + 4, sizeof(*objects));
@@ -2243,7 +2281,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             }
             if (ok) {
                 read_stage = "matching function indices";
-                ok = n00bb_linked_function_indices(&view, order.data,
+                ok = n00bb_linked_function_indices(&view, analysis, order.data,
                     count, &analysis->specializations, &function_indices,
                     &function_index_count);
             }
@@ -2356,10 +2394,14 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .boxed_mutable_addresses = boxed_mutable_addresses,
         .boxed_mutable_address_count = boxed_mutable_address_count,
     };
+    ir_module_t *root_module = tu_state(core_link_unit_root(link, 0))->ir_module;
+    ir_module_t *entry_module = ir_module_new(analysis->ir_context,
+        CORE_STRING_STATIC("$program_entry"), ir_module_profile(root_module),
+        ir_module_target(root_module));
+    ok = ok && entry_module;
+    const n00bb_abi_artifact_t *entry_artifact = nullptr;
     module_emitter_t emitter;
-    module_emitter_start(&emitter, &emission,
-                         count + analysis->specializations.len,
-                         native_workers);
+    module_emitter_start(&emitter, &emission, modules, native_workers);
     for (size_t i = 0; ok && emitter.ok && i < count; i++) {
         core_link_artifact_view_t artifact_view = {0};
         const n00bb_abi_artifact_t *artifact =
@@ -2367,6 +2409,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                 order.data[i]->module.identifier,
                 CORE_STRING_STATIC("n00bb.abi.object"), 1, &artifact_view)
             ? artifact_view.payload : nullptr;
+        if (order.data[i] == core_link_unit_root(link, 0)) entry_artifact = artifact;
         module_object_t *item = module_emitter_slot(&emitter);
         *item = (module_object_t){
             .module = tu_state(order.data[i])->ir_module,
@@ -2389,9 +2432,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             : nullptr;
         if (library) item->module = library;
         ok = begin_module_object(&emission, item,
-            core_translation_unit_diagnostics(order.data[i]),
-            order.data[i] == core_link_unit_root(link, 0)
-                ? &root_entry : nullptr);
+            core_translation_unit_diagnostics(order.data[i]), nullptr);
         module_emitter_publish(&emitter);
     }
     for (size_t i = 0; ok && emitter.ok
@@ -2421,6 +2462,14 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             ok = ok && begin_module_object(&emission, item, diagnostics,
                                            nullptr);
         }
+        module_emitter_publish(&emitter);
+    }
+    if (ok && emitter.ok) {
+        module_object_t *item = module_emitter_slot(&emitter);
+        *item = (module_object_t){.module = entry_module, .index_artifact = entry_artifact,
+            .object_path = &objects[modules - 1],
+            .bitcode = lto ? &lto_modules[modules - 1] : nullptr};
+        ok = begin_module_object(&emission, item, diagnostics, &root_entry);
         module_emitter_publish(&emitter);
     }
     bool emitted = module_emitter_finish(&emitter);
@@ -2499,8 +2548,8 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                  && !any_cached_runtime_object(analysis, order.data, count)
                  && !any_generated_unit(order.data, count))
                 || emit_runtime_objects(link, &emission,
-                    &program, order.data, count, &runtime_units, &root_entry,
-                    diagnostics));
+                    &program, order.data, count, &runtime_units, entry_module,
+                    &root_entry, diagnostics));
         core_list_free(runtime_units);
         if (ok && lto) {
             build_stage = "link-time optimization";

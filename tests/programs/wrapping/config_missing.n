@@ -1,0 +1,10 @@
+object Item { value: uint }
+wrapper Config {
+    wrap func __init(self, ..., ** +start: uint, ...) {
+        observed = start
+        next()!
+    }
+
+    observed: uint
+}
+var x = new[Config[Item]]()

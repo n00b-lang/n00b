@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 #include "sequence_transfer.h"
 
 static ir_value_t *
@@ -18,9 +19,9 @@ n00bb_lower_dispatch_call(ir_lower_context_t *context, parse_visit_t *visit,
                           parse_tree_t *receiver_node, parse_tree_t *arguments,
                           bool index_call, core_string_t method,
                           th_type *result_type, ir_span_t span);
-static ir_lower_result_t
+ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
-                         th_type *result_type, ir_span_t span);
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object);
 
 
 static ir_value_t *
@@ -268,6 +269,8 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
             && dispatch->operands[i].kind != IR_OPD_NAMED_ARG
             && ir_operand_value(&dispatch->operands[i]) != nullptr;
     n00bb_lower_context_t *annotating = context->user;
+    if (annotating->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY))
+        written.len = annotating->constructor_arguments->positional.len;
     if (ok && positional > written.len)
         ok = ir_annot_set(annotating->ir_context, &dispatch->annots,
             (ir_annot_t){.key = N00BB_DISPATCH_IMPLICIT_SELF_KEY,
@@ -276,16 +279,45 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
     for (size_t i = 0; ok && i < keywords.len; i++) {
         parse_tree_t *expression = child_nt(grammar, keywords.data[i],
             CORE_STRING_STATIC("expression"));
+        core_string_t keyword = call_keyword_name(keywords.data[i]);
+        if (annotating->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)) {
+            bool included = false;
+            for (size_t k = 0; k < annotating->constructor_arguments->keywords.len; k++) {
+                const n00bb_call_argument_t *argument = &annotating->constructor_arguments->keywords.data[k];
+                if (argument->expression == expression) { keyword = argument->name; included = true; }
+            }
+            if (!included) continue;
+        }
         ir_value_t *value = expression
             ? ir_lower_node_value(context, expression) : nullptr;
-        ok = value && ir_instr_operand_named(dispatch,
-            call_keyword_name(keywords.data[i]), value);
+        if (value && (ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
+            || ir_annot_bool(&dispatch->annots, N00BB_WRAP_CALL_CANDIDATE_KEY))) {
+            value = n00bb_emit_deferred_consume(context, grammar, annotating->unit, expression, value);
+            ok = value && ir_instr_move(value->def, dispatch->block, dispatch->index);
+        }
+        ok = ok && value && ir_instr_operand_named(dispatch,
+            keyword, value);
     }
     core_list_free(keywords);
     n00bb_lower_context_t *lower = context->user;
-    if (ok && call)
-        core_dict_put(&tu_state(lower->unit)->dispatch_calls, dispatch,
-                      n00bb_written_call_record(grammar, call, arguments));
+    if (ok && call) {
+        n00bb_written_call_t *written = n00bb_written_call_record(grammar, call, arguments);
+        if (written && lower->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)) {
+            written->positional.len = 0;
+            for (size_t p = 0; p < lower->constructor_arguments->positional.len; p++) {
+                n00bb_call_argument_t argument = lower->constructor_arguments->positional.data[p];
+                argument.expression = nullptr;
+                core_list_push(written->positional, argument);
+            }
+            written->keywords.len = 0;
+            for (size_t k = 0; k < lower->constructor_arguments->keywords.len; k++) {
+                n00bb_call_argument_t argument = lower->constructor_arguments->keywords.data[k];
+                argument.expression = nullptr;
+                core_list_push(written->keywords, argument);
+            }
+        }
+        core_dict_put(&tu_state(lower->unit)->dispatch_calls, dispatch, written);
+    }
     return ok;
 }
 
@@ -350,18 +382,20 @@ n00bb_lower_overloaded_call(ir_lower_context_t *context,
     bool ok = true;
     for (size_t i = 0; ok && i < nodes.len; i++) {
         values[i] = ir_lower_node_value(context, nodes.data[i]);
+        if (values[i]) values[i] = n00bb_emit_deferred_consume(context, grammar, lower->unit, nodes.data[i], values[i]);
         ok = values[i] != nullptr;
     }
     ir_value_t *value = ok && result_type
         ? n00bb_dispatch(context, name, values, nodes.len, result_type,
                             span)
         : nullptr;
+    if (value && !ir_annot_set_bool(lower->ir_context, &value->def->annots, N00BB_WRAP_CALL_CANDIDATE_KEY, true)) value = nullptr;
     if (value && !n00bb_dispatch_keywords(context, grammar, call_node,
                                           arguments, value->def))
         value = nullptr;
     if (value && lower->unit) {
         n00bb_overload_site_t *site = core_alloc(n00bb_overload_site_t);
-        site->candidates = candidates;
+        *site = (n00bb_overload_site_t){.candidates = candidates};
         candidates = (core_list_t(parse_sym_entry_ptr_t)){0};
         core_dict_put(&tu_state(lower->unit)->overload_sites, value->def,
                       site);
@@ -826,6 +860,71 @@ mark_unobserved_calls(ir_lower_context_t *context, ir_span_t within)
     return true;
 }
 
+static ir_lower_result_t
+lower_wrapper_next(ir_lower_context_t *context, parse_visit_t *visit,
+                   parse_sym_entry_t *symbol, ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context->user;
+    th_type *signature = th_resolve(symbol->type);
+    ir_value_t *callee = ir_lower_bound_value(context, symbol);
+    bool fallible = th_func_error(signature) && !th_is_nil(th_resolve(th_func_error(signature)));
+    parse_node_facts_t *facts = parse_tree_call_facts(visit->node);
+    if (fallible && (!facts || !facts->call_propagated)) {
+        lower_report(context, N00B_DIAG_FAILURE_NOT_PROPAGATED, span,
+            N00B_TEXT_CAN_FAIL_WITH_SO_THIS,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("next")),
+                ARG_TEXT(n00bb_print_type(ir_module_types(context->module), th_func_error(signature)))));
+        lower_help(context, N00B_TEXT_WRITE_TO_PASS_THE_FAILURE,
+            N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("next"))));
+        return (ir_lower_result_t){IR_LOWER_FAILED, nullptr};
+    }
+    parse_tree_t *args = call_arguments_node(visit->grammar, visit->node);
+    core_list_t(n00bb_tree_ptr_t) nodes = core_list_new(n00bb_tree_ptr_t);
+    collect_positional_nodes(visit->grammar,
+        child_nt(visit->grammar, args, CORE_STRING_STATIC("positional-args")), &nodes);
+    core_list_t(n00bb_ir_value_ptr_t) values = core_list_new(n00bb_ir_value_ptr_t);
+    core_list_t(n00bb_reference_argument_t) references = core_list_new(n00bb_reference_argument_t);
+    bool ok = callee && th_kind_of(signature) == TH_FUNCTION
+        && nodes.len == th_func_nparams(signature)
+        && !child_nt(visit->grammar, args, CORE_STRING_STATIC("keyword-args"));
+    if (!ok) n00bb_wrap_error(lower->unit, visit->node, false,
+        CORE_STRING_STATIC("next requires the complete selected operation argument list"));
+    for (size_t p = 0; ok && p < nodes.len; p++) {
+        const th_param *parameter = th_func_param(signature, p);
+        ir_value_t *value = nullptr;
+        if (th_mode_by_reference(parameter->mode))
+            value = n00bb_reference_argument(context, visit, nodes.data[p], parameter->mode,
+                symbol, (core_string_t){0}, nullptr, &references);
+        else {
+            value = ir_lower_node_value(context, nodes.data[p]);
+            if (value && parameter->mode == TH_CONSUME)
+                value = n00bb_emit_consume(context, visit->grammar, lower->unit, nodes.data[p], value);
+        }
+        if (value && n00bb_wrapper_layer_source(value->type))
+            value = n00bb_wrapper_receiver(context, value, parameter->type, span);
+        ok = value != nullptr;
+        core_list_push(values, value);
+    }
+    ir_instr_t *call = ok ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    ok = call && ir_lower_set_temp_dest(context, call, CORE_STRING_STATIC("__wrap_next_"),
+        ir_call_outcome_type(context->module, signature))
+        && ir_instr_operand_value(call, callee) && ir_instr_set_call_signature(call, signature);
+    for (size_t p = 0; ok && p < values.len; p++) ok = ir_instr_operand_value(call, values.data[p]);
+    ok = ok && n00bb_write_back_references(context, &references, span);
+    core_list_free(nodes);
+    core_list_free(values);
+    core_list_free(references);
+    ir_value_t *value = ok ? call->dest : nullptr;
+    if (ok && fallible) ok = n00bb_unwrap_call_outcome(context, visit, value, span, &value, false);
+    parse_sym_entry_t *result = parse_sym_binding(lower->function_symbol, N00BB_RESULT_KEY);
+    ok = ok && result && ir_lower_assign_symbol(context, result, value, false, span).status != IR_LOWER_FAILED;
+    ir_instr_t *nil = ok ? ir_lower_emit_instruction(context, IR_OP_NIL, span) : nullptr;
+    ok = nil && ir_lower_set_temp_dest(context, nil, CORE_STRING_STATIC("__wrap_next_nil_"),
+        th_nil(ir_module_types(context->module)));
+    return ok ? (ir_lower_result_t){IR_LOWER_VALUE, nil->dest}
+        : (ir_lower_result_t){IR_LOWER_FAILED, nullptr};
+}
+
 ir_lower_result_t
 n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                  ir_value_t *const *operands, size_t operand_count,
@@ -897,6 +996,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
              && core_string_eq(call_annotation_symbol->name, symbol->name)))
         return lower_internal(context, span,
             "call annotation target differs from the bound callee symbol");
+    if (symbol && parse_sym_binding(symbol, N00BB_WRAP_NEXT_KEY))
+        return lower_wrapper_next(context, visit, symbol, span);
     parse_sym_entry_t *bound = symbol;
     if (symbol) symbol = canonical_symbol(symbol);
     if (symbol && symbol->kind != PARSE_SYM_FUNCTION) symbol = nullptr;
@@ -1021,6 +1122,39 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     if (!no_function_body && !callee_value)
         return lower_internal(context, span,
                               "call target has no function declaration");
+    if (!no_function_body && caller_state && caller_state->link_analysis->has_wrappers
+        && !ir_annot_get(&callee_function->annots, N00BB_WRAP_HANDLER_TYPE_KEY)) {
+        parse_tree_t *arguments = call_arguments_node(visit->grammar, call_node);
+        bool liftable = false;
+        for (size_t w = 0; !liftable && w < lower->withs.len; w++)
+            for (size_t i = 0; !liftable && i < lower->withs.data[w].items.len; i++)
+                liftable = lower->withs.data[w].items.data[i].wrapper_context != nullptr;
+        if (arguments && !liftable) {
+            n00bb_call_plan_t plan = {0};
+            th_type *declared = th_resolve(n00bb_symbol_signature(symbol));
+            if (n00bb_plan_call(&plan, visit->grammar, symbol, declared, arguments, 0)) {
+                for (size_t p = 0; !liftable && p < plan.slot_count; p++) {
+                    parse_tree_t *argument = plan.slots[p].argument;
+                    th_type *actual = argument ? n00bb_node_type(context, argument) : nullptr;
+                    actual = actual ? th_resolve(actual) : nullptr;
+                    parse_sym_entry_t *argument_symbol = argument ? parse_tree_sym(argument) : nullptr;
+                    if (argument_symbol && argument_symbol->type && th_kind_of(th_resolve(argument_symbol->type)) != TH_VAR)
+                        actual = th_resolve(argument_symbol->type);
+                    liftable = actual && (n00bb_wrap_declaration(n00bb_nominal_symbol(
+                        caller_state->link_analysis, actual, nullptr))
+                        || (th_kind_of(actual) == TH_VAR && p < th_func_nparams(declared)
+                            && n00bb_object_type(ir_module_types(context->module), th_func_param(declared, p)->type)));
+                }
+            }
+            n00bb_call_plan_free(&plan);
+        }
+        if (arguments && liftable) {
+            core_list_t(parse_sym_entry_ptr_t) wrapped_candidates = core_list_new(parse_sym_entry_ptr_t);
+            core_list_push(wrapped_candidates, symbol);
+            return n00bb_lower_overloaded_call(context, visit->grammar, call_node, arguments,
+                symbol->name, result_type, span, wrapped_candidates);
+        }
+    }
     th_type *callable = n00bb_symbol_signature(symbol);
     if (callback_call && callee_value) {
         if (nominal_callback && nominal_callback->call)
@@ -1528,9 +1662,9 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
 }
 
 
-static ir_lower_result_t
+ir_lower_result_t
 n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
-                         th_type *result_type, ir_span_t span)
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object)
 {
     th_ctx *types = ir_module_types(context->module);
     parse_tree_t *args = child_nt(visit->grammar, visit->node,
@@ -1539,6 +1673,12 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
     collect_positional_nodes(visit->grammar,
         child_nt(visit->grammar, args, CORE_STRING_STATIC("positional-args")),
         &nodes);
+    n00bb_lower_context_t *lower = context->user;
+    if (wrapped && lower->constructor_arguments) {
+        nodes.len = 0;
+        for (size_t p = 0; p < lower->constructor_arguments->positional.len; p++)
+            core_list_push(nodes, lower->constructor_arguments->positional.data[p].expression);
+    }
     th_type *address_type = n00bb_indirect_type(types, result_type);
     ir_instr_t *allocation = address_type
         ? ir_lower_emit_instruction(context, IR_OP_ALLOC, span) : nullptr;
@@ -1546,6 +1686,9 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
         && ir_lower_set_temp_dest(context, allocation,
                CORE_STRING_STATIC("__n00bb_new_storage_"), address_type)
         && ir_instr_operand_type(allocation, result_type);
+    if (ok && object) ok = n00bb_emit_indirect_write(context, allocation->dest, object, span)
+        && ir_annot_set(ir_module_ctx(context->module), &allocation->annots,
+            (ir_annot_t){.key = N00BB_WRAPPED_CONSTRUCTOR_KEY, .kind = IR_ANNOT_VALUE, .v = object});
     ir_instr_t *init = ok
         ? ir_lower_emit_instruction(context, IR_OP_DISPATCH, span) : nullptr;
     ok = init
@@ -1556,10 +1699,29 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
         && ir_instr_operand_fresh(init, allocation->dest);
     for (size_t i = 0; ok && i < nodes.len; i++) {
         ir_value_t *value = ir_lower_node_value(context, nodes.data[i]);
-        ok = value && ir_instr_operand_value(init, value);
+        if (value && wrapped) value = n00bb_emit_deferred_consume(context, visit->grammar,
+            ((n00bb_lower_context_t *)context->user)->unit, nodes.data[i], value);
+        if (value && value->def && value->def->op == IR_OP_CONSUME
+            && ir_annot_get(&value->def->annots, N00BB_DEFERRED_CONSUME_KEY))
+            ok = ir_instr_move(value->def, init->block, init->index);
+        ok = ok && value && ir_instr_operand_value(init, value);
     }
-    ok = ok && n00bb_dispatch_keywords(context, visit->grammar, visit->node,
-                                       args, init);
+    if (ok && lower->storage_context)
+        ok = ir_annot_set(lower->ir_context, &allocation->annots,
+            (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,
+                         .v = lower->storage_context})
+            && ir_annot_set(lower->ir_context, &init->annots,
+                (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,
+                    .v = lower->storage_context});
+    if (ok && wrapped)
+        ok = ir_annot_set(lower->ir_context, &init->annots,
+            (ir_annot_t){.key = N00BB_WRAPPED_CONSTRUCTOR_KEY,
+                         .kind = IR_ANNOT_BOOL, .b = true});
+    if (ok && wrapped && lower->wrapper_context)
+        ok = ir_annot_set(lower->ir_context, &init->annots,
+            (ir_annot_t){.key = N00BB_WRAP_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,
+                         .v = lower->wrapper_context});
+    ok = ok && n00bb_dispatch_keywords(context, visit->grammar, visit->node, args, init);
     core_list_free(nodes);
     if (ok) n00bb_rewrite_later(context, init);
     ir_value_t *value = ok
@@ -1582,7 +1744,7 @@ n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
         ? link_use_site_for_node(caller_state, visit->node) : nullptr;
     parse_sym_entry_t *symbol = site ? site->symbol : nullptr;
     if (lower && !symbol)
-        return n00bb_lower_dispatch_new(context, visit, result_type, span);
+        return n00bb_lower_dispatch_new(context, visit, result_type, span, false, nullptr);
     if (!lower || !caller_state || !analysis || !symbol
         || symbol->kind != PARSE_SYM_FUNCTION)
         return lower_internal(context, span,

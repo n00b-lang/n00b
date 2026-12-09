@@ -1,0 +1,12 @@
+import sys.invariants
+object Pair { left: uint; right: uint }
+func invariant(view self: Pair) -> bool { return self.left == self.right }
+callback Observer { call(view pair: Pair) -> nil; handler(view pair: Pair) -> nil }
+func run(self: Pair, observer: Observer) {
+    self.left += 1
+    observer.call(self)
+    self.right += 1
+}
+func observe(view pair: Pair) { require pair.left == pair.right }
+let item = new[sys.invariants.Invariant[Pair]]()
+item.run(callback[Observer](ref observe))

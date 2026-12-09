@@ -616,6 +616,8 @@ core_string_t ir_instr_storage_class(const ir_instr_t *allocation,
                                    bool *required);
 bool ir_allocation_has_only_local_uses(const ir_func_t *function,
                                        const ir_instr_t *allocation);
+bool ir_allocation_has_only_local_uses_before_placement(const ir_func_t *function,
+                                                        const ir_instr_t *allocation);
 bool ir_instr_set_binding_initialization(ir_instr_t *instruction,
                                          bool initializes);
 bool ir_instr_is_binding_initialization(const ir_instr_t *instruction);

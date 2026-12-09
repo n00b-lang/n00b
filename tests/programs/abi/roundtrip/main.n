@@ -1,0 +1,21 @@
+import provider
+import peer
+import sys.abi
+let first = provider.point()
+let moved = peer.keep(provider.move(first))
+require first.x == 3 and first.y == 7
+require moved.x == 4 and moved.y == 9
+require provider.label == "a library string longer than inline storage"
+let mode: provider.Mode = provider.Mode.active
+require provider.echo(mode) == provider.Mode.active
+require provider.echo("generic") == "generic" and provider.echo(11) == 11
+let box: provider.Box[int] = (value = 13)
+require provider.echo(box).value == 13
+func double(value: int) -> int { return value * 2 }
+require provider.apply(callback[provider.Mapper](ref double), 7) == 14
+var value: int = 1
+provider.change(value, 9)
+require value == 9
+let layout = sys.abi.type_for(typeof(first))
+require layout != nil
+require sys.abi.size_bytes(layout) == 16 and sys.abi.alignment_bytes(layout) == 8

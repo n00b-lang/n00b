@@ -830,6 +830,13 @@ register_builtin_gc_symbols(parse_symtab_t *symtab, th_ctx *types,
     if (!add_builtin(symtab, types, nil_type, CORE_STRING_STATIC("comptime"),
             comptime_signature, CORE_STRING_STATIC("n00bb.comptime"),
             nullptr)) return false;
+    th_type *output_fd = th_name(types, CORE_STRING_STATIC("i32"));
+    th_type *debug_arguments[] = {output_fd, th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte"))),
+        th_name(types, CORE_STRING_STATIC("u64"))};
+    if (!register_builtin_native_function(symtab, types, nil_type,
+            CORE_STRING_STATIC("__debug_fd_write"), output_fd, debug_arguments, 3)) return false;
+    if (!register_builtin_native_function(symtab, types, nil_type,
+            CORE_STRING_STATIC("__comptime_output_suppressed"), boolean, &output_fd, 1)) return false;
     th_type *prefetch_item = th_var(types);
     th_type *prefetch_ref = prefetch_item
         ? th_ind(types, 0, prefetch_item) : nullptr;

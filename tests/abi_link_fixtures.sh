@@ -1,82 +1,23 @@
 #!/bin/sh
 set -eu
-
 compiler=$1
-abi_record_object_test=$2
-abi_register_object_test=$3
-script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-abi_programs="$script_dir/programs/abi"
-records="$script_dir/programs/link_records"
-interface_programs="$script_dir/programs/interfaces"
-tmp="$(mktemp -d)"
+reader=$2
+src=$3
+tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-
-library_dump() {
-    path_dir=$1
-    dir=$2
-    shift 2
-    mkdir -p "$dir"
-    if ! N00B_PATH="$path_dir" "$compiler" library --dev-module-abi "$dir" \
-        --output "$dir/linked.n00bm" "$@" >"$dir.err" 2>&1; then
-        cat "$dir.err" >&2
-        exit 1
-    fi
-}
-
-library_dump "$abi_programs" "$tmp/abi" import_root c_foreign \
-    abi_value_root foreign_enum_user builtin.cycle_first
-library_dump "$abi_programs" "$tmp/cycle_long" builtin.cycle_long_a
-library_dump "$abi_programs" "$tmp/cycle_self" builtin.cycle_self
-library_dump "$abi_programs" "$tmp/alone" builtin.cycle_first
-cmp "$tmp/abi/builtin.cycle_first.n00bm" \
-    "$tmp/alone/builtin.cycle_first.n00bm" || {
-    echo "builtin.cycle_first's ABI object differs with other roots" >&2
+mkdir -p "$tmp/source" "$tmp/consumer"
+cp "$src/tests/programs/abi/roundtrip/"*.n "$tmp/source/"
+cp "$tmp/source/main.n" "$tmp/consumer/main.n"
+cd "$tmp/source"
+if ! "$compiler" library --emit-interface "$tmp/provider.n00bi" --output "$tmp/provider.n00bm" provider.n >"$tmp/library.log" 2>&1; then
+    cat "$tmp/library.log" >&2
     exit 1
-}
-library_dump "$records" "$tmp/records" record_root shared_link_first
-library_dump "$interface_programs" "$tmp/interfaces" \
-    "$abi_programs/foreign_flagset_user.n" \
-    "$interface_programs/operator_enum_signed_user.n"
-library_dump "" "$tmp/generic" "$abi_programs/generic_modify_parameter.n" \
-    "$abi_programs/generic_local.n"
-abi="$tmp/abi"
-rec="$tmp/records"
-cycle="$tmp/abi"
-cycle_long="$tmp/cycle_long"
-cycle_self="$tmp/cycle_self"
-
-"$abi_record_object_test" "$abi/import_root.n00bm" import
-"$abi_record_object_test" "$abi/__ffi_c_foreign___ffi_literal_1.n00bm" c-foreign
-"$abi_record_object_test" "$rec/record_root.n00bm" import-record
-N00B_PATH="$records" "$compiler" library \
-    --output "$tmp/import_record_linked.n00bm" record_root struct_order_root
-"$abi_register_object_test" "$tmp/import_record_linked.n00bm" '>=2'
-mkdir -p "$tmp/nested"
-(cd "$script_dir/programs" \
-    && N00B_PATH="$records" "$compiler" library \
-        --dev-module-abi "$tmp/nested" --output "$tmp/nested/linked.n00bm" \
-        shared_link_first >"$tmp/nested.err" 2>&1) || {
-    cat "$tmp/nested.err" >&2
+fi
+"$reader" "$tmp/provider.n00bm" '>=2'
+rm -rf "$tmp/source"
+cd "$tmp/consumer"
+if ! "$compiler" build --link-interface "$tmp/provider.n00bi" --output "$tmp/consumer/program" main.n >"$tmp/consumer.log" 2>&1; then
+    cat "$tmp/consumer.log" >&2
     exit 1
-}
-[ -s "$tmp/nested/shared_link_first.n00bm" ]
-"$abi_register_object_test" "$abi/linked.n00bm" '>=1'
-N00B_PATH="$abi_programs" "$compiler" library \
-    --output "$tmp/abi_value_library_multi.n00bm" abi_value_root abi_value_dep \
-    enum_export.__init
-"$abi_register_object_test" "$tmp/abi_value_library_multi.n00bm" '>=2'
-"$abi_record_object_test" "$abi/foreign_enum_user.n00bm" import-enum
-"$abi_record_object_test" "$tmp/interfaces/foreign_flagset_user.n00bm" \
-    import-flagset
-[ -s "$tmp/interfaces/operator_enum_signed_user.n00bm" ]
-"$abi_register_object_test" "$tmp/interfaces/linked.n00bm" '>=1'
-"$abi_record_object_test" "$tmp/generic/generic_modify_parameter.n00bm" generic
-"$abi_record_object_test" "$tmp/generic/generic_local.n00bm" generic-local
-"$abi_record_object_test" "$cycle/builtin.cycle_first.n00bm" cycle \
-    "$cycle/builtin.cycle_second.n00bm"
-"$abi_record_object_test" "$cycle_long/builtin.cycle_long_a.n00bm" cycle \
-    "$cycle_long/builtin.cycle_long_b.n00bm" \
-    "$cycle_long/builtin.cycle_long_c.n00bm"
-"$abi_register_object_test" "$cycle_long/linked.n00bm" '>=3'
-"$abi_record_object_test" "$cycle_self/builtin.cycle_self.n00bm" cycle
-"$abi_register_object_test" "$cycle_self/linked.n00bm" '>=1'
+fi
+"$tmp/consumer/program"

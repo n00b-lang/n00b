@@ -264,8 +264,7 @@ bool ir_value_has_uses(const ir_func_t *function, const ir_value_t *value)
             continue;
         }
         list->data[kept++] = use;
-        used = used
-            || use.in->operands[use.operand].kind == IR_OPD_VALUE;
+        used = true;
     }
     if (list) {
         list->len = kept;

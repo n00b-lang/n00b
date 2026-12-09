@@ -30,6 +30,15 @@ typedef struct {
 } n00bb_llvm_stack_location_t;
 
 #define N00BB_LLVM_FRAME_CONSERVATIVE_ID (UINT64_MAX - 1)
+#define N00BB_LLVM_FRAME_STORAGE_TAG UINT64_C(0x4e00bb0100000000)
+
+static inline uint32_t
+n00bb_llvm_frame_storage_bytes(uint64_t id)
+{
+    return (id & UINT64_C(0xffffffff00000000)) == N00BB_LLVM_FRAME_STORAGE_TAG
+        ? (uint32_t)id : 0;
+}
+
 
 typedef struct {
     bool (*function)(void *context,

@@ -1226,6 +1226,24 @@ deferred_unary_trace(const abi_link_key_t *key)
 }
 
 static bool
+deferred_record_trace(const abi_link_key_t *key)
+{
+    const n00b_abi_type_v1 *type = key->row;
+    if (type->tracing_index || (type->kind != N00B_ABI_TYPE_RECORD
+            && type->kind != N00B_ABI_TYPE_TUPLE)
+        || !valid_index_range(key->view, type->fields_or_arms)) return false;
+    for (uint32_t i = 0; i < type->fields_or_arms.count; i++) {
+        const n00b_abi_field_v1 *field = indexed_range_row(key->view,
+            type->fields_or_arms, i, N00B_ABI_TABLE_FIELD);
+        const n00b_abi_type_v1 *child = field ? n00bb_abi_object_row(key->view,
+            N00B_ABI_TABLE_TYPE, field->inline_element_count
+                ? field->inline_element_type_index : field->child_type_index) : nullptr;
+        if (child && !child->tracing_index && type_is_import_reference(child)) return true;
+    }
+    return false;
+}
+
+static bool
 compatible_type_trace(const abi_link_key_t *first,
                       const abi_link_key_t *candidate)
 {
@@ -1233,6 +1251,7 @@ compatible_type_trace(const abi_link_key_t *first,
     if (!a_type->tracing_index || !b_type->tracing_index)
         return a_type->tracing_index == b_type->tracing_index
             || deferred_unary_trace(first) || deferred_unary_trace(candidate)
+            || deferred_record_trace(first) || deferred_record_trace(candidate)
             || !a_type->layout_index || !b_type->layout_index
             || (a_type->kind == N00B_ABI_TYPE_OPTION
                 && b_type->kind == N00B_ABI_TYPE_OPTION);
@@ -4476,7 +4495,9 @@ n00bb_abi_merge_rows(const n00bb_abi_selected_objects_t *selected,
                                     || next->components.count))
                             || ((old->kind == N00B_ABI_TYPE_OPTION
                                  || old->kind == N00B_ABI_TYPE_ATOMIC
-                                 || old->kind == N00B_ABI_TYPE_WRAPPER)
+                                 || old->kind == N00B_ABI_TYPE_WRAPPER
+                                 || old->kind == N00B_ABI_TYPE_RECORD
+                                 || old->kind == N00B_ABI_TYPE_TUPLE)
                                 && !old->tracing_index
                                 && next->tracing_index)
                             || (old->kind == N00B_ABI_TYPE_VARIABLE

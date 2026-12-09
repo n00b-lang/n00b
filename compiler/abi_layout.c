@@ -386,7 +386,8 @@ publish_direct_or_alias(ir_module_t *module, th_type *type,
             if (child_machine.class == IR_CLASS_BOOL
                 || child_machine.class == IR_CLASS_SINT
                 || child_machine.class == IR_CLASS_UINT
-                || child_machine.class == IR_CLASS_FLOAT) {
+                || child_machine.class == IR_CLASS_FLOAT
+                || th_kind_of(th_resolve(referent)) == TH_SEQUENCE) {
                 bool child_handled = false;
                 if (!publish_direct_or_alias(module, referent, target,
                         seen, &child_handled)) return false;
@@ -502,6 +503,15 @@ publish_direct_or_alias(ir_module_t *module, th_type *type,
     else return true;
     return publish_layout(module, type, target, semantic_bits, storage_bits,
                           alignment_bytes, reserve_unused);
+}
+
+bool
+n00bb_abi_wrapper_record(th_type *definition)
+{
+    th_type *payload = th_record_lookup(th_resolve(definition), CORE_STRING_STATIC("__wrap_inner"));
+    core_string_t name = {0};
+    return payload && th_named_info(th_resolve(payload), &name, nullptr, nullptr)
+        && core_string_eq(name, CORE_STRING_STATIC("__wrap_Payload"));
 }
 
 bool

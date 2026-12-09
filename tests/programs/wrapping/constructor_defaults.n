@@ -1,0 +1,119 @@
+var order: uint = 0
+func step(value: uint) -> uint { order = order * 10 + value; return value }
+object Item { value: uint }
+func __init(self: Item, first: uint = step(1), second: uint = first + step(2)) {
+    require order == 12345 and self.value == 5
+    self.value = second
+    order = order * 10 + 6
+}
+wrapper Outer {
+    wrap func __init(self, ..., ** +start: uint = step(3), ...) {
+        let base = cast[Item] self
+        let inner = cast[Inner[Item]] self
+        require order == 1234 and base.value == 0
+        base.value = 5
+        inner.inner_seen = start
+        seen = step(5)
+        next()!
+        require order == 123456 and inner.inner_seen == 4
+    }
+
+    seen: uint
+}
+wrapper Inner {
+    inner_seen: uint
+    wrap func __init(self, ..., ** +inner_start: uint = step(4), ...) {
+        require order == 12345 and self.inner_seen == 3
+        self.inner_seen = inner_start
+        next()!
+    }
+}
+let x = new[Outer[Inner[Item]]]()
+require x.seen == 5
+require order == 123456
+
+var route: uint = 0
+object Routed { value: uint }
+func __init(self: Routed, start: uint) { route = route * 10 + start; self.value = start }
+wrapper RoutedTag {
+    wrap func __init(self: RoutedTag, ** +tag_start: uint, ***) {
+        route = route * 10 + tag_start
+        next()!
+    }
+}
+wrapper RoutedOuter {
+    wrap func __init(self: RoutedOuter, +outer_start: uint, ***) {
+        route = route * 10 + outer_start
+        next()!
+    }
+}
+let routed = new[RoutedOuter[RoutedTag[Routed]]](5, tag_start = 6, start = 7)
+require route == 567 and routed.value == 7
+route = 0
+let named = new[RoutedTag[Routed]](tag_start = 8, start = 9)
+require route == 89 and named.value == 9
+
+object Empty {}
+wrapper Configured {
+    config: uint
+    wrap func __init(self: Configured, ..., ** +config: uint = 4, ...) {
+        self.config = config
+        next()!
+        self.config += 1
+    }
+}
+let configured = new[Configured[Empty]]()
+require configured.config == 5
+
+import sys.pool
+var constructor_entries: uint = 0
+object Recursive { depth: uint }
+func __init(self: Recursive, depth: uint) {
+    self.depth = depth
+    if depth > 0 { let nested = new[Recursive](depth - 1); require nested.depth == 0 }
+}
+wrapper Initialized {
+    stamp: uint
+    wrap func __init(self, ..., ** +stamp: uint = 3, ...) {
+        constructor_entries += 1
+        self.stamp = stamp
+        next()!
+    }
+}
+let recursive = new[sys.pool.Pool[Initialized[Recursive]]](1, stamp = 3)
+require recursive.stamp == 3 and constructor_entries == 1
+require recursive.depth == 1
+
+object Resource { value: uint }
+func use_resource(consume held: Resource) -> uint { return held.value }
+wrapper Consumed {
+    value: uint
+    wrap func __init(self: Consumed, ** +consume held: Resource, ***) {
+        self.value = use_resource(held)
+        next()!
+    }
+}
+func consumed_input() {
+    let resource = new[Resource]()
+    resource.value = 9
+    let consumed = new[Consumed[Empty]](held = resource)
+    require consumed.value == 9
+}
+consumed_input()
+
+object Forwarded { value: uint; label: string }
+func __init(self: Forwarded, value: uint, label: string = "base") {
+    self.value = value
+    self.label = label
+}
+wrapper Prefix {
+    amount: uint
+    wrap func __init(self: Prefix, +offset: uint, current: uint, ** label: string) {
+        self.amount = offset
+        current += offset
+        label = "wrapped"
+        next()!
+    }
+}
+let prefixed = new[Prefix[Forwarded]](3, 4, label = "input")
+require prefixed.amount == 3 and prefixed.value == 7 and prefixed.label == "wrapped"

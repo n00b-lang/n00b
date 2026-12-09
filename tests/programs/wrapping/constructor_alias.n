@@ -1,0 +1,5 @@
+object Item { value: uint }
+var published: Item? = nil
+func __init(self: Item) { published = self }
+wrapper Tag { tag: uint }
+x = new[Tag[Item]]()

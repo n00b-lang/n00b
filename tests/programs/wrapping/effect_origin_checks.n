@@ -1,0 +1,5 @@
+func origin() {}
+effect output { from: origin }
+func helper() { origin() }
+performs(helper, output)
+!performs(origin, output)

@@ -1,6 +1,7 @@
 import internal.abi
 import internal.gc.core
 import internal.gc.heap
+import internal.locks
 import internal.gc.hash
 import internal.memory
 
@@ -210,4 +211,36 @@ func remove_global(heap: Ref[internal.gc.core.Heap], slot: Ref[Ref[byte]?]) {
         heap.__value.nglobals = last
     }
     internal.gc.heap.unlock(heap)
+}
+
+private var storage_head: Ref[internal.gc.core.Storage_Root]? = nil
+private var storage_lock: internal.locks.Rw_Lock =
+    (state = 0, owner = 0, parked = 0, nonrecursive = false, collector = true)
+
+func storage_write_lock() { internal.locks.rw_write_lock(ref storage_lock) }
+func storage_write_unlock() { internal.locks.rw_unlock(ref storage_lock) }
+func storage_read_lock() { internal.locks.rw_read_lock(ref storage_lock) }
+func storage_read_unlock() { internal.locks.rw_unlock(ref storage_lock) }
+func first_storage() -> Ref[internal.gc.core.Storage_Root]? { return storage_head }
+
+func register_storage(root: Ref[internal.gc.core.Storage_Root]) {
+    storage_write_lock()
+    root.__value.registered = true
+    root.__value.previous = nil
+    root.__value.next = storage_head
+    if root.__value.next != nil { root.__value.next.__value.previous = root }
+    storage_head = root
+    storage_write_unlock()
+}
+
+func unregister_storage(root: Ref[internal.gc.core.Storage_Root]) {
+    storage_write_lock()
+    if root.__value.registered {
+        if root.__value.previous != nil {
+            root.__value.previous.__value.next = root.__value.next
+        } else { storage_head = root.__value.next }
+        if root.__value.next != nil { root.__value.next.__value.previous = root.__value.previous }
+        root.__value.registered = false
+    }
+    storage_write_unlock()
 }

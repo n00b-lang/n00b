@@ -1,0 +1,13 @@
+trait Regex_Matcher {
+    func full_match(view self: 'M, value: string) -> bool
+}
+
+record Regex_Validator { matcher: 'M }
+
+func regex_validator(view matcher: 'M) -> Regex_Validator['M] where 'M: Regex_Matcher {
+    return (matcher = matcher)
+}
+
+func accepts(view self: Regex_Validator['M], value: string) -> bool where 'M: Regex_Matcher {
+    return self.matcher.full_match(value)
+}

@@ -210,6 +210,11 @@ bool th_ctx_set_environment(th_ctx *context, const th_env *environment,
 const th_env *th_ctx_environment(const th_ctx *context);
 bool th_ctx_set_environment_scope(th_ctx *context, core_string_t module,
                                  core_string_t package);
+typedef bool (*th_trait_deriver_fn)(void *context, th_ctx *types,
+    th_type *receiver, core_string_t trait_name, th_type *methods);
+void th_ctx_set_trait_deriver(th_ctx *context, th_trait_deriver_fn derive,
+                              void *state);
+
 bool th_env_implements(th_ctx *context, th_type *receiver,
                        core_string_t trait_name);
 th_env_method_status_t th_env_method_resolve(th_ctx *context, th_type *receiver,

@@ -1,0 +1,13 @@
+object Item {}
+object Resource { value: uint }
+func sink(consume value: Resource) -> uint { return value.value }
+func take(self: Item, consume held: Resource) -> uint { return sink(held) }
+func transfer(consume args) -> uint { return sink(args[1]) }
+wrapper Tag { wrap func take as c { _ = transfer(c.args); next()! } }
+func run() {
+let x = new[Tag[Item]]()
+let held = new[Resource]()
+held.value = 5
+require x.take(held) == 5
+}
+run()

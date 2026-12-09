@@ -1,0 +1,4 @@
+object Item { value: uint }
+wrapper Tag { tag: uint }
+let bare = new[Item]()
+var x: Tag[Item] = (__wrap_inner = bare, tag = 0)

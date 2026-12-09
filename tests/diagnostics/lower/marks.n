@@ -219,3 +219,25 @@ func listed_vetted() -> int fail: int {
     let second: string = vet_two(source_two())!
     return sink_one(first) + sink_two(second)
 }
+
+_ = bad()
+_ = indirect()
+_ = tried()
+_ = listed()
+_ = boxed()
+_ = on_request(read_env("request"))
+let credentials = new[Credentials]("user", "password")
+_ = leak(credentials)
+_ = fine(credentials)
+let token = new[Token]("token")
+_ = token_caller(token)
+_ = listed_leaks()
+_ = constant()
+_ = carries_still()
+try {
+    _ = good()!
+    _ = reassigned()!
+    _ = normalized()!
+    _ = probe()!
+    _ = listed_vetted()!
+} fail(code) {}

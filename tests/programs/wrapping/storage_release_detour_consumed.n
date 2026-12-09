@@ -1,0 +1,7 @@
+import sys.storage
+object Item { data: Array[uint] }
+func __init(self: Item) { self.data = new[Array[uint]](1) }
+wrapper Invalid {
+    wrap call storage.release(consume allocation, ***) { sys.storage.release(allocation); next()! }
+}
+let value = new[Invalid[Item]]()

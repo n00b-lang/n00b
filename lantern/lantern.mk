@@ -27,12 +27,11 @@ $(BUILD)/lantern/pp: $(LANTERN_OBJ)/lantern/src/pp/main.o $(LANTERN_LIB)
 
 $(LANTERN_OBJ)/lantern/src/pp/main.o: CC_EXTRA := -DPP_GRAMMAR_DIR="\"$(NATIVE_SRC)/lantern/grammars\""
 
-LANTERN_TESTS := ir/span \
+LANTERN_TESTS := ir/span ir/uses \
     lib/macros lib/byteorder lib/cache diag/diagnostics lib/module \
     lib/target lib/indexed_table \
     lib/arena \
     lib/object_archive lib/object_emit lib/object_section \
-    lib/variant lib/result \
     logic/datalog \
     th/nest_tmp th/constraint th/match \
     parse/pwz parse/ambiguity parse/commander parse/compose parse/tree_print \

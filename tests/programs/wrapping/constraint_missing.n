@@ -1,0 +1,3 @@
+object Item { count: uint }
+wrapper Sized where 'Inner: Has_Length { }
+let x = new[Sized[Item]]()

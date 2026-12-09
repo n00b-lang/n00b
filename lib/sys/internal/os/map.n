@@ -15,7 +15,7 @@ when target_os() == "linux" {
     syscall munmap(address: *u8, length: usize) -> c_int
       number 11 when arch == x86_64
       number 215 when arch == aarch64
-      effects alloc
+      effects none
 
     binding {
         error * -> "internal.errno.Errno"
@@ -35,7 +35,7 @@ when target_os() == "linux" {
             fd: c_int, offset: i64) -> own ?void release munmap
       effects alloc
     fn munmap(address: *void, length: usize) -> c_int
-      effects alloc
+      effects none
 
     binding {
         raw "mmap"
@@ -56,7 +56,7 @@ when target_os() == "linux" {
                     protection: u32) -> own ?void release VirtualFree
       effects alloc
     fn VirtualFree(address: *void, size: usize, kind: u32) -> c_int
-      effects alloc
+      effects none
     fn VirtualQuery(address: in *void, info: out *u8, length: usize) -> usize
       effects none
 

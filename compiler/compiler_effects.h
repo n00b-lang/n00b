@@ -26,6 +26,7 @@ typedef enum {
     N00BB_QUERY_MAY_WRITE,
     N00BB_QUERY_MAY_LEND,
     N00BB_QUERY_MAY_CARRY,
+    N00BB_QUERY_PERFORMS,
 } n00bb_query_t;
 
 size_t n00bb_effect_name_count(void);

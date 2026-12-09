@@ -1,0 +1,82 @@
+callback Read {
+    call(value: uint) -> uint
+    handler(value: uint) -> uint
+}
+object Item {}
+func source(value: uint) -> uint { return value + 1 }
+func handler(value: uint) -> uint { return source(value) }
+func relay(reader: Read, value: uint) -> uint { return reader.call(value) }
+func run(self: Item, reader: Read, value: uint) -> uint {
+    let local = callback[Read](ref handler)
+    return relay(local, value) + relay(reader, value)
+}
+wrapper Implementation {
+    calls: uint
+    wrap call source(value) { calls += 1; value += 10; next()! }
+}
+wrapper Execution {
+    calls: uint
+    wrap call source(value) scope execution { calls += 1; value += 10; next()! }
+}
+let caller = callback[Read](ref handler)
+record Box { reader: Read }
+var supplied: Box
+supplied.reader = caller
+let implementation = new[Implementation[Item]]()
+require implementation.run(caller, 2) == 16
+require implementation.calls == 1
+let execution = new[Execution[Item]]()
+require execution.run(caller, 2) == 26
+require execution.calls == 2
+require caller.call(2) == 3
+record State { count: uint }
+callback Stateful {
+    call(value: uint) -> uint
+    handler(modify state: State, value: uint) -> uint
+    setup(handler: Ref[(modify state: State, value: uint) -> uint], state: Ref[State]) -> nil
+}
+func setup(handler: Ref[(modify state: State, value: uint) -> uint], state: Ref[State]) {}
+func state_handler(modify state: State, value: uint) -> uint {
+    state.count += 1
+    return source(value) + state.count
+}
+func make_stateful() -> Stateful {
+    var state: State
+    state.count = 0
+    return callback[Stateful](ref state_handler, ref state)
+}
+func stateful(self: Item, value: uint) -> uint {
+    var local = make_stateful()
+    let copied = local
+    return copied.call(value) + local.call(value)
+}
+require implementation.stateful(2) == 29
+require implementation.calls == 3
+func stored(self: Item, value: uint) -> uint {
+    var box: Box
+    box.reader = callback[Read](ref handler)
+    return relay(box.reader, value)
+}
+require implementation.stored(2) == 13
+require implementation.calls == 4
+func stored_caller(self: Item, box: Box, value: uint) -> uint { return relay(box.reader, value) }
+require implementation.stored_caller(supplied, 2) == 3
+require implementation.calls == 4
+require execution.stored_caller(supplied, 2) == 13
+require execution.calls == 3
+callback Failing {
+    call(value: uint) -> uint fail: string
+    handler(value: uint) -> uint fail: string
+}
+func failing_handler(value: uint) -> uint fail: string {
+    if value == 0 { fail "callback fault" }
+    return source(value)
+}
+func failing(self: Item, value: uint) -> uint fail: string {
+    let reader = callback[Failing](ref failing_handler)
+    return reader.call(value)!
+}
+try { require implementation.failing(2)! == 13 } fail(error) { require false }
+var caught = false
+try { _ = implementation.failing(0)! } fail(error) { caught = error == "callback fault" }
+require caught and implementation.calls == 5

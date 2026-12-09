@@ -1,2 +1,0 @@
-import import_dep
-func root() -> int { return 2 }

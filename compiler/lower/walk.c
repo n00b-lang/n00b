@@ -349,6 +349,25 @@ lower_bind_symbol(ir_lower_context_t *context, parse_sym_entry_t *symbol,
                     || symbol->kind == PARSE_SYM_PARAM)
         && !address && !local && !value)
         return false;
+    if (!local && value && value->kind == IR_VAL_PARAM && symbol->kind == PARSE_SYM_PARAM) {
+        core_buffer_t name = {0};
+        core_buffer_printf(&name, "__n00bb_ownership_%llu", (unsigned long long)context->next_value_id++);
+        ir_local_t *origin = ir_local_add(context->function, core_buffer_string(&name), value->type);
+        core_buffer_release(&name);
+        if (!origin) return false;
+        origin->synthetic = true;
+        origin->source_name = ir_strdup(ir_module_ctx(context->module), symbol->name);
+        if (!ir_annot_set(ir_module_ctx(context->module), &origin->annots,
+                (ir_annot_t){.key = N00BB_BINDING_MODE_KEY, .kind = IR_ANNOT_INT,
+                    .i = {.mag = symbol->has_mode ? symbol->mode : TH_IN}})
+            || !ir_annot_set(ir_module_ctx(context->module), &value->annots,
+                (ir_annot_t){.key = N00BB_SOURCE_LOCAL_KEY, .kind = IR_ANNOT_VALUE,
+                    .v = ir_local_value(context->function, origin)})) return false;
+    }
+    if (local && symbol->kind == PARSE_SYM_PARAM
+        && !ir_annot_set(ir_module_ctx(context->module), &local->annots,
+            (ir_annot_t){.key = N00BB_BINDING_MODE_KEY, .kind = IR_ANNOT_INT,
+                .i = {.mag = symbol->has_mode ? symbol->mode : TH_IN}})) return false;
     ir_lower_symbol_binding_t *binding =
         ir_alloc(ir_module_ctx(context->module), sizeof(*binding));
     *binding = (ir_lower_symbol_binding_t){
@@ -429,6 +448,9 @@ ir_lower_bind_local_storage(ir_lower_context_t *context,
                             ir_value_t *address)
 {
     return local && address
+        && ir_annot_set(ir_module_ctx(context->module), &address->annots,
+            (ir_annot_t){.key = N00BB_SOURCE_LOCAL_KEY, .kind = IR_ANNOT_VALUE,
+                .v = ir_local_value(context->function, local)})
         && lower_bind_symbol(context, symbol, nullptr, local, address, false);
 }
 
@@ -729,6 +751,8 @@ lower_builtin_action(ir_lower_context_t *context, const n00bb_emit_t *emit,
         }
         n00bb_node_facts_t *facts = visit ? n00bb_node_facts(visit->node)
                                           : nullptr;
+        if (facts && facts->wrapper_arguments)
+            return n00bb_lower_wrapper_arguments(context, facts, span);
         if (facts && facts->type_literal)
             return n00bb_emit_type_literal(context, facts->type_literal,
                                            span);

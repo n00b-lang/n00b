@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 #include "comptime.h"
 #include "static_branches.h"
 
@@ -117,7 +118,8 @@ report_view_candidates(parse_grammar_t *grammar,
     for (size_t s = 0; s < scopes.len; s++)
         for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
              symbol; symbol = symbol->next_in_scope) {
-            if (n00bb_injected_member(symbol)) continue;
+            if (n00bb_injected_member(symbol)
+                || parse_sym_binding(symbol, N00BB_WRAP_FUNCTION_BINDING_KEY)) continue;
             if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
                 || !function_symbol_at(grammar, symbol->decl_node)
                 || core_string_starts_with(symbol->name,
@@ -205,78 +207,14 @@ static bool analyze_lowered_program(
     bool dump_control_flow, bool dump_pdg, bool dump_summaries,
     double profile_start);
 
-bool
-n00bb_analyze_program(parse_grammar_t *grammar, core_link_unit_t *link,
-                      n00bb_link_analysis_t *analysis, bool dump_control_flow,
-                      bool dump_pdg, bool dump_summaries)
-{
-    core_list_t(core_translation_unit_ptr_t) units =
-        core_list_new(core_translation_unit_ptr_t);
-    for (size_t i = 0; link && i < core_link_unit_translation_unit_count(link);
-         i++)
-        core_list_push(units, core_link_unit_translation_unit(link, i));
-    return analyze_lowered_program(grammar, link, analysis, &units,
-                                   units.len != 0, dump_control_flow,
-                                   dump_pdg, dump_summaries,
-                                   n00bb_profile_seconds());
-}
+static bool lower_failed_statement(ir_lower_context_t *context, parse_visit_t *visit,
+                                    bool entering, void *data);
 
-static bool
-lower_failed_statement(ir_lower_context_t *context, parse_visit_t *visit,
-                       bool entering, void *data)
+ir_lowerer_t *
+n00bb_compiler_lowerer(ir_ctx_t *ir_context)
 {
-    (void)data;
-    n00bb_lower_context_t *lower = context->user;
-    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
-    for (size_t i = 0; entering && state && i < state->failed_statements.len;
-         i++)
-        if (state->failed_statements.data[i] == visit->node)
-            return ir_lower_prune_node(context, visit->node)
-                && (!context->function || lower_mark_failed(context));
-    return true;
-}
-
-bool
-lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
-                     n00bb_link_analysis_t *analysis,
-                     ir_ctx_t *ir_context,
-                     core_diagnostics_t *diagnostics,
-                     bool dump_ir,
-                     bool dump_control_flow, bool dump_pdg,
-                     bool dump_summaries, bool dump_layout)
-{
-    double profile_start = n00bb_profile_seconds();
-    if (analysis) analysis->ir_context = ir_context;
-    core_link_contribution_view_t semantic_analysis;
-    core_link_contribution_view_t bootstrap_analysis;
-    core_list_t(core_translation_unit_ptr_t) units =
-        core_list_new(core_translation_unit_ptr_t);
-    bool ok = link && core_link_unit_graph_is_finalized(link)
-        && analysis
-        && core_link_unit_require_contribution(link, (core_string_t){0},
-            CORE_STRING_STATIC("n00bb.semantic-ready"), 1,
-            &semantic_analysis)
-        && core_link_unit_require_contribution(link, (core_string_t){0},
-            CORE_STRING_STATIC("n00bb.bootstrap-pipeline-ran"), 1,
-            &bootstrap_analysis)
-        && core_link_unit_run_stage(link, N00BB_LINK_STAGE_IR_BINDINGS)
-        && core_link_unit_collect(link);
-    for (size_t i = 0; ok
-         && i < core_link_unit_translation_unit_count(link); i++)
-        core_list_push(units,
-            core_link_unit_translation_unit(link, i));
-    ok = ok && units.len;
-    for (size_t i = 0; ok && i < units.len; i++) {
-        n00bb_tu_state_t *state = tu_state(units.data[i]);
-        if (!state) ok = false;
-        else {
-            state->link = link;
-            state->link_analysis = analysis;
-        }
-    }
-    ok = ok && n00bb_classify_calls(grammar, units.data, units.len);
     ir_lowerer_t *lowerer = ir_lowerer_new(ir_context);
-    ok = ok && lowerer
+    bool ok = lowerer
         && ir_lowerer_register(lowerer, CORE_STRING_STATIC("binary"), n00bb_lower_binary,
                                nullptr)
         && ir_lowerer_register(lowerer, CORE_STRING_STATIC("nil_literal"),
@@ -409,6 +347,103 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     ok = ok && ir_lowerer_register_visit(lowerer, PARSE_ANNOT_OPERATOR,
                                          n00bb_lower_operator_annotation,
                                          nullptr);
+    if (ok) return lowerer;
+    return nullptr;
+}
+
+bool
+n00bb_lower_generated_body(n00bb_link_analysis_t *analysis,
+                           core_translation_unit_t *definition,
+                           parse_sym_entry_t *symbol, ir_func_t *function)
+{
+    if (!parse_sym_set_binding(symbol, N00BB_WRAP_FUNCTION_BINDING_KEY, function)) return false;
+    ir_lowerer_t *lowerer = n00bb_compiler_lowerer(analysis->ir_context);
+    bool ok = lowerer && lower_function_body(lowerer, analysis->grammar, definition, symbol,
+        analysis->ir_context, &analysis->units);
+    return ok;
+}
+
+
+bool
+n00bb_analyze_program(parse_grammar_t *grammar, core_link_unit_t *link,
+                      n00bb_link_analysis_t *analysis, bool dump_control_flow,
+                      bool dump_pdg, bool dump_summaries)
+{
+    core_list_t(core_translation_unit_ptr_t) units =
+        core_list_new(core_translation_unit_ptr_t);
+    for (size_t i = 0; link && i < core_link_unit_translation_unit_count(link);
+         i++)
+        core_list_push(units, core_link_unit_translation_unit(link, i));
+    bool placed = !analysis->has_wrappers
+        || (build_escape_facts(analysis) && place_unit_allocations(analysis, true));
+    return analyze_lowered_program(grammar, link, analysis, &units,
+                                   units.len != 0 && placed, dump_control_flow,
+                                   dump_pdg, dump_summaries,
+                                   n00bb_profile_seconds());
+}
+
+static bool
+lower_failed_statement(ir_lower_context_t *context, parse_visit_t *visit,
+                       bool entering, void *data)
+{
+    (void)data;
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+    for (size_t i = 0; entering && state && i < state->failed_statements.len;
+         i++)
+        if (state->failed_statements.data[i] == visit->node)
+            return ir_lower_prune_node(context, visit->node)
+                && (!context->function || lower_mark_failed(context));
+    return true;
+}
+
+bool
+lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
+                     n00bb_link_analysis_t *analysis,
+                     ir_ctx_t *ir_context,
+                     core_diagnostics_t *diagnostics,
+                     bool dump_ir,
+                     bool dump_control_flow, bool dump_pdg,
+                     bool dump_summaries, bool dump_layout)
+{
+    double profile_start = n00bb_profile_seconds();
+    if (analysis) analysis->ir_context = ir_context;
+    core_link_contribution_view_t semantic_analysis;
+    core_link_contribution_view_t bootstrap_analysis;
+    core_list_t(core_translation_unit_ptr_t) units =
+        core_list_new(core_translation_unit_ptr_t);
+    bool ok = link && core_link_unit_graph_is_finalized(link)
+        && analysis
+        && core_link_unit_require_contribution(link, (core_string_t){0},
+            CORE_STRING_STATIC("n00bb.semantic-ready"), 1,
+            &semantic_analysis)
+        && core_link_unit_require_contribution(link, (core_string_t){0},
+            CORE_STRING_STATIC("n00bb.bootstrap-pipeline-ran"), 1,
+            &bootstrap_analysis)
+        && core_link_unit_run_stage(link, N00BB_LINK_STAGE_IR_BINDINGS)
+        && core_link_unit_collect(link);
+    for (size_t i = 0; ok
+         && i < core_link_unit_translation_unit_count(link); i++)
+        core_list_push(units,
+            core_link_unit_translation_unit(link, i));
+    ok = ok && units.len;
+    for (size_t i = 0; ok && i < units.len; i++) {
+        n00bb_tu_state_t *state = tu_state(units.data[i]);
+        if (!state) ok = false;
+        else {
+            state->link = link;
+            state->link_analysis = analysis;
+        }
+    }
+    for (size_t u = 0; ok && u < units.len && !analysis->has_wrappers; u++) {
+        n00bb_tu_state_t *state = tu_state(units.data[u]);
+        for (parse_scope_t *scope = state->annotations->symtab->all_scopes; scope; scope = scope->all_next)
+            for (parse_sym_entry_t *symbol = scope->first_in_scope; symbol; symbol = symbol->next_in_scope)
+                if (symbol->kind == PARSE_SYM_TYPEDEF && n00bb_wrap_declaration(symbol)) analysis->has_wrappers = true;
+    }
+    ok = ok && n00bb_classify_calls(grammar, units.data, units.len);
+    ir_lowerer_t *lowerer = n00bb_compiler_lowerer(ir_context);
+    ok = ok && lowerer;
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
         fprintf(stderr, "PROFILE lower-register %.3f\n",
             n00bb_profile_seconds() - profile_start);
@@ -463,19 +498,22 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing))
         ok = explained_by_errors(&units);
     ok = ok && reintern_unit_types(&units)
-        && n00bb_generate_dispatch_adapters(analysis);
+        && n00bb_generate_dispatch_adapters(analysis)
+        && n00bb_generate_wrapper_adapters(analysis);
     if (ok && !n00bb_check_required_fields(analysis))
         ok = explained_by_errors(&units);
     if (ok && !n00bb_check_variant_arms(analysis))
         ok = explained_by_errors(&units);
     n00bb_typing_free(&typing);
+    ok = ok && n00bb_weave_function_wrappers(analysis);
     if (profile)
         fprintf(stderr, "PROFILE lower-infer %.3f lower-rewrite %.3f\n",
             rewrite_start - typing_start,
             n00bb_profile_seconds() - rewrite_start);
     ok = ok && publish_declared_aggregate_layouts(analysis)
         && publish_interned_variant_layouts(analysis)
-        && build_reachable_functions(analysis, &units, diagnostics);
+        && build_reachable_functions(analysis, &units, diagnostics)
+        && n00bb_validate_wrapper_matches(analysis, &units, diagnostics, false);
 
     bool members_bound = ok && bind_field_member_uses(analysis);
     ok = ok && members_bound;
@@ -542,13 +580,14 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
             n00bb_profile_seconds() - profile_start);
     if (ok) ok = validate_consumed_bindings(analysis)
         || explained_by_errors(&units);
+    if (ok) ok = n00bb_finish_ownership_provenance(analysis);
     exclude_failed_functions(analysis, &units, marks);
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
         fprintf(stderr, "PROFILE lower-consume %.3f\n",
             n00bb_profile_seconds() - profile_start);
     if (ok) ok = check_field_array_lengths(analysis)
         || explained_by_errors(&units);
-    if (ok) ok = place_unit_allocations(analysis)
+    if (ok) ok = place_unit_allocations(analysis, false)
         || explained_by_errors(&units);
     exclude_failed_functions(analysis, &units, marks);
     static const ir_pass_t *const lowering_passes[] = {
@@ -674,7 +713,8 @@ analyze_lowered_program(parse_grammar_t *grammar, core_link_unit_t *link,
     }
     if (ok) ok = build_function_summaries(analysis, &initializer_functions,
                                           &runtime_init.entry_functions)
-        && visit_effect_queries(analysis, nullptr);
+        && visit_effect_queries(analysis, nullptr)
+        && n00bb_validate_wrapped_constructors(analysis);
     if (ok) {
         bool marks = check_marks(analysis);
         bool checks = evaluate_effect_checks(analysis);

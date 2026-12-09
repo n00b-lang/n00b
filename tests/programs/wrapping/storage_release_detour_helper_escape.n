@@ -1,0 +1,21 @@
+import sys.storage
+object Item { data: Array[uint] }
+func __init(self: Item) { self.data = new[Array[uint]](1) }
+object Cache { saved: sys.storage.Allocation['T]? }
+func retain_and_release(consume allocation: sys.storage.Allocation['T], cache: Cache['T]) {
+    cache.saved = allocation
+    sys.storage.release(allocation)
+}
+wrapper Invalid {
+    private cache: Cache[Array[uint]]
+    wrap func __init(self: Invalid, ..., ** +cache: Cache[Array[uint]], ...) {
+        self.cache = cache
+        next()!
+    }
+
+    wrap call storage.release(consume allocation: sys.storage.Allocation[Array[uint]], ***) {
+        retain_and_release(allocation, cache)
+    }
+}
+let cache = new[Cache[Array[uint]]]()
+let value = new[Invalid[Item]](cache = cache)

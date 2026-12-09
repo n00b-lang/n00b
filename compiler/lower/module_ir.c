@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 #include "sequence_transfer.h"
 
 static bool
@@ -280,6 +281,8 @@ register_record_types(parse_grammar_t *grammar,
                                       representation)))
             && pin_bit_fields(destination, types->shape,
                               scope->first_in_scope, true);
+        if (valid && n00bb_wrap_declaration(parse_tree_sym(scope->node)))
+            valid = ir_layout_pin_member(destination, types->shape, CORE_STRING_STATIC("__wrap_inner"), 0, 0);
         if (!valid && n00bb_unit_failed(unit)) {
             parse_sym_entry_t *record_symbol = parse_tree_sym(scope->node);
             if (record_symbol)
@@ -1881,6 +1884,22 @@ bind_missing_external(ir_lower_context_t *context,
         state->link_analysis, symbol);
     ir_global_t *phase_global = global
         ? ir_global_find(context->module, global->name) : nullptr;
+    if (global && !phase_global) {
+        phase_global = ir_global_add(context->module, global->name, global->type);
+        if (!phase_global) return false;
+        phase_global->is_extern = true;
+        phase_global->mutability = global->mutability;
+        if (!ir_global_set_identity(lower->ir_context, phase_global, ir_global_identity(global))
+            || (global->shape && !ir_global_set_shape(phase_global, global->shape))) return false;
+        for (uint32_t a = 0; a < ir_annot_count(&global->annots); a++)
+            if (!ir_annot_set(lower->ir_context, &phase_global->annots,
+                    *ir_annot_at(&global->annots, a))) return false;
+        ir_value_t *source = ir_global_address(global->owner, global);
+        ir_value_t *address = ir_global_address(context->module, phase_global);
+        ir_indirect_access_t access = ir_value_indirect_access(source);
+        if (!source || !address || (access != IR_INDIRECT_ACCESS_UNSPECIFIED
+                && !ir_value_set_indirect_access(lower->ir_context, address, access))) return false;
+    }
     ir_value_t *value = phase_global
         ? ir_global_address(context->module, phase_global) : nullptr;
     return value && ir_lower_bind_value(context, symbol, value);

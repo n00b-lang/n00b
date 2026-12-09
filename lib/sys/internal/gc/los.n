@@ -1,13 +1,17 @@
 import internal.abi
 import internal.gc.core
+import internal.gc.mark
+import internal.gc.hash
 import internal.gc.registry
 import internal.memory
+import internal.pool
 
 const los_threshold: uint = 8 * 1024
 const los_cache_object:     uint = 64 * 1024 * 1024
 const los_cache_min:        uint = 8 * 1024 * 1024
 
-func mapping_bytes(payload_bytes: uint, alignment: uint) -> uint {
+func mapping_bytes(payload_bytes: uint, alignment: uint,
+                   pooled: bool = false) -> uint {
     if alignment == 0 or (alignment & (alignment - 1)) != 0 or
         payload_bytes > (~cast[uint](0) >> internal.gc.core.meta_flag_bits) {
         return 0
@@ -30,11 +34,131 @@ func mapping_bytes(payload_bytes: uint, alignment: uint) -> uint {
         map_alignment = granule
     }
     let payload_offset: uint = prefix + header_bytes
-    let pad:            uint = (map_alignment - payload_offset % map_alignment) % map_alignment
+    var pad: uint = (map_alignment - payload_offset % map_alignment) % map_alignment
+    if pooled {
+        pad = map_alignment - 1
+    }
     if pad > maximum - total {
         return 0
     }
     return total + pad
+}
+
+private func publish_locked(heap: Ref[internal.gc.core.Heap],
+                            mutator: Ref[internal.gc.core.Mutator],
+                            allocated: Ref[internal.gc.core.Los_Obj],
+                            object_bytes: uint,
+                            slot: Ref[Ref[byte]?]?) -> Ref[byte] {
+    allocated.__value.next = heap.__value.los
+    heap.__value.los = allocated
+    if (allocated.__value.hdr.meta & internal.gc.core.obj_final) != 0 {
+        allocated.__value.final_next = heap.__value.final_los
+        heap.__value.final_los = allocated
+    }
+    heap.__value.los_count += 1
+    heap.__value.los_bytes += allocated.__value.mapped_bytes
+    heap.__value.alloc_since_gc += allocated.__value.mapped_bytes
+    let payload: Ref[byte] = internal.gc.core.payload_of(ref allocated.__value.hdr)
+    if slot != nil {
+        let published: Ref[byte]? = payload
+        slot.__value = published
+        mutator.__value.last_alloc = nil
+    } else {
+        mutator.__value.last_alloc = payload
+    }
+    mutator.__value.objects_allocated += 1
+    mutator.__value.bytes_allocated += cast[u64](object_bytes)
+    return payload
+}
+
+func with_release(block: internal.gc.core.Storage_Block,
+                  release: internal.gc.core.Storage_Release,
+                  context: Ref[byte]? = nil) -> internal.gc.core.Storage_Block {
+    forbids_effect(release, allocates)
+    var captured = block
+    captured.release = (unsafe_cast[Ref[internal.abi.Callback_Value]] (ref release)).__value
+    captured.release_context = context
+    return captured
+}
+
+func release_unregistered(block: internal.gc.core.Storage_Block) {
+    if block.release != nil {
+        let bits: internal.abi.Callback_Value = block.release
+        let release = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref bits)).__value
+        release.call(block.mapping, block.mapped_bytes, block.release_context)
+    } else if block.storage_pool != nil {
+        internal.pool.release(block.mapping)
+    } else {
+        internal.memory.unmap(block.mapping, block.mapped_bytes)
+    }
+}
+
+func register_storage_locked(heap: Ref[internal.gc.core.Heap],
+                             mutator: Ref[internal.gc.core.Mutator],
+                             block: internal.gc.core.Storage_Block,
+                             type_index: u32, payload_bytes: uint,
+                             alignment: uint, finalizable: bool,
+                             backing: Ref[internal.gc.core.Array_Backing]? = nil,
+                             slot: Ref[Ref[byte]?]? = nil) -> Ref[byte]? {
+    if type_index == 0 or internal.abi.type_at(type_index) == nil or
+        payload_bytes > internal.gc.core.request_limit or
+        mapping_bytes(payload_bytes, alignment, pooled = true) == 0 or
+        block.capacity < block.mapped_bytes or
+        internal.gc.core.over_max(heap, block.mapped_bytes) {
+        return nil
+    }
+    let prefix: uint = internal.gc.core.los_header_offset()
+    let header_bytes: uint = internal.gc.core.object_header_bytes()
+    let granule: uint = internal.gc.core.granule_bytes
+    let object_bytes: uint = ((header_bytes + payload_bytes + granule - 1) / granule) * granule
+    let total: uint = prefix + object_bytes
+    var map_alignment: uint = alignment
+    if map_alignment < granule { map_alignment = granule }
+    let address: uint = __abi_ref_address(block.mapping)
+    if address > ~cast[uint](0) - prefix - header_bytes { return nil }
+    let payload_address: uint = address + prefix + header_bytes
+    let pad: uint = (map_alignment - payload_address % map_alignment) % map_alignment
+    if total > block.mapped_bytes or pad > block.mapped_bytes - total {
+        return nil
+    }
+    let fresh: Ref[internal.gc.core.Los_Obj] = unsafe_cast[Ref[internal.gc.core.Los_Obj]] __gc_byte_offset(block.mapping, pad)
+    if !block.zeroed { __gc_memset(fresh, 0, total) }
+    fresh.__value.storage_pool = block.storage_pool
+    fresh.__value.storage_capacity = block.capacity
+    var release_bits: internal.abi.Callback_Value = (handler_function_index = 0,
+        callback_type_index = 0, environment = nil)
+    if block.release != nil {
+        release_bits = block.release
+    }
+    fresh.__value.storage_release = release_bits
+    fresh.__value.storage_finalizer = (handler_function_index = 0, callback_type_index = 0, environment = nil)
+    fresh.__value.release_context = block.release_context
+    fresh.__value.mapping = block.mapping
+    fresh.__value.mapped_bytes = block.mapped_bytes
+    fresh.__value.bytes = total
+    fresh.__value.hdr.type_index = type_index
+    if backing != nil and !internal.gc.core.initialize_array_backing(
+        internal.gc.core.payload_of(ref fresh.__value.hdr), payload_bytes, backing) {
+        return nil
+    }
+    var flags: u32 = cast[u32](internal.gc.core.obj_large)
+    if finalizable { flags |= cast[u32](internal.gc.core.obj_final) }
+    if backing != nil { flags |= cast[u32](internal.gc.core.obj_array_backing) }
+    fresh.__value.hdr.meta = internal.gc.core.meta_make(payload_bytes, flags)
+    var epoch: u32 = heap.__value.epoch
+    if __atomic_load(ref heap.__value.marking) or mutator.__value.black {
+        epoch = heap.__value.mark_epoch
+    }
+    __atomic_store(ref fresh.__value.marked, epoch)
+    if !internal.gc.registry.los_register(heap, fresh) { return nil }
+    if __atomic_load(ref heap.__value.marking) and
+        (block.release_context != nil or release_bits.environment != nil) {
+        internal.gc.mark.barrier_flush_locked(mutator)
+        internal.gc.mark.visit_managed_pointer(nil, mutator, block.release_context)
+        internal.gc.mark.visit_managed_pointer(nil, mutator, release_bits.environment)
+        internal.gc.mark.barrier_flush_locked(mutator)
+    }
+    return publish_locked(heap, mutator, fresh, object_bytes, slot)
 }
 
 func size_class(bytes: uint) -> uint {
@@ -71,12 +195,28 @@ func cache_drain(heap: Ref[internal.gc.core.Heap]) {
             let obj: Ref[internal.gc.core.Los_Obj] = candidate
             slot.__value = obj.__value.next
             internal.gc.registry.los_unregister(heap, obj)
-            internal.memory.unmap(obj.__value.mapping, obj.__value.mapped_bytes)
+            release_storage(obj)
             candidate = slot.__value
         }
         index += 1
     }
     heap.__value.los_cache_bytes = 0
+}
+
+func release_storage(obj: Ref[internal.gc.core.Los_Obj]) {
+    let mapping: Ref[byte] = obj.__value.mapping
+    let bytes: uint = obj.__value.mapped_bytes
+    let pooled: bool = obj.__value.storage_pool != nil
+    let release = obj.__value.storage_release
+    let context = obj.__value.release_context
+    if release.handler_function_index != 0 {
+        let handler = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref release)).__value
+        handler.call(mapping, bytes, context)
+    } else if pooled {
+        internal.pool.release(mapping)
+    } else {
+        internal.memory.unmap(mapping, bytes)
+    }
 }
 
 func release(heap: Ref[internal.gc.core.Heap], obj: Ref[internal.gc.core.Los_Obj]) {
@@ -88,7 +228,8 @@ func release(heap: Ref[internal.gc.core.Heap], obj: Ref[internal.gc.core.Los_Obj
     if limit < los_cache_min {
         limit = los_cache_min
     }
-    if __abi_ref_address(obj.__value.mapping) == __abi_ref_address(obj) and
+    if obj.__value.storage_pool == nil and obj.__value.storage_release.handler_function_index == 0 and
+        __abi_ref_address(obj.__value.mapping) == __abi_ref_address(obj) and
         obj.__value.mapped_bytes == obj.__value.bytes and
         obj.__value.bytes > los_threshold and
         obj.__value.bytes <= los_cache_object and
@@ -116,7 +257,7 @@ func release(heap: Ref[internal.gc.core.Heap], obj: Ref[internal.gc.core.Los_Obj
         return
     }
     internal.gc.registry.los_unregister(heap, obj)
-    internal.memory.unmap(obj.__value.mapping, obj.__value.mapped_bytes)
+    release_storage(obj)
 }
 
 func allocate_locked(heap: Ref[internal.gc.core.Heap],
@@ -124,7 +265,8 @@ func allocate_locked(heap: Ref[internal.gc.core.Heap],
                             type_index: u32, payload_bytes: uint,
                             alignment: uint, finalizable: bool,
                             backing : Ref[internal.gc.core.Array_Backing]? = nil,
-                            slot : Ref[Ref[byte]?]? = nil) -> Ref[byte]? {
+                            slot : Ref[Ref[byte]?]? = nil,
+                            storage_pool: Ref[byte]? = nil) -> Ref[byte]? {
     if type_index == 0 {
         return nil
     }
@@ -132,7 +274,8 @@ func allocate_locked(heap: Ref[internal.gc.core.Heap],
     if row == nil {
         return nil
     }
-    let mapped_bytes: uint = mapping_bytes(payload_bytes, alignment)
+    let mapped_bytes: uint = mapping_bytes(payload_bytes, alignment,
+        pooled = storage_pool != nil)
     if mapped_bytes == 0 {
         return nil
     }
@@ -142,13 +285,13 @@ func allocate_locked(heap: Ref[internal.gc.core.Heap],
     let unrounded:    uint = header_bytes + payload_bytes
     let object_bytes: uint = ((unrounded + granule - 1) / granule) * granule
     let total:        uint = prefix + object_bytes
-    require object_bytes > los_threshold or alignment > granule
+    require storage_pool != nil or object_bytes > los_threshold or alignment > granule
 
     var map_alignment: uint = alignment
     if map_alignment < internal.gc.core.granule_bytes {
         map_alignment = internal.gc.core.granule_bytes
     }
-    let pad:   uint = mapped_bytes - total
+    let pad: uint = mapped_bytes - total
     var flags: u32  = cast[u32](internal.gc.core.obj_large)
     if finalizable {
         flags = flags | cast[u32](internal.gc.core.obj_final)
@@ -161,7 +304,7 @@ func allocate_locked(heap: Ref[internal.gc.core.Heap],
         epoch = heap.__value.mark_epoch
     }
     var obj: Ref[internal.gc.core.Los_Obj]? = nil
-    if alignment <= internal.gc.core.granule_bytes and pad == 0 {
+    if storage_pool == nil and alignment <= internal.gc.core.granule_bytes and pad == 0 {
         obj= cache_take(heap, total)
     }
     if obj!= nil {
@@ -177,62 +320,95 @@ func allocate_locked(heap: Ref[internal.gc.core.Heap],
         __atomic_store(ref reused.__value.marked, epoch)
         internal.gc.registry.region_set_type(heap, header, type_index)
     } elif !internal.gc.core.over_max(heap, mapped_bytes) {
-        let mapped: Ref[byte]? = internal.memory.map_zeroed(mapped_bytes,
-            map_alignment)
-        if mapped != nil {
-            let base:  Ref[byte]               = __gc_byte_offset(mapped, pad)
-            let fresh: Ref[internal.gc.core.Los_Obj] = unsafe_cast[Ref[internal.gc.core.Los_Obj]] base
-            fresh.__value.mapping = mapped
-            fresh.__value.mapped_bytes = mapped_bytes
-            fresh.__value.bytes = total
-            fresh.__value.hdr.type_index = type_index
-            if backing != nil {
-                require internal.gc.core.initialize_array_backing(
-                    internal.gc.core.payload_of(ref fresh.__value.hdr), payload_bytes,
-                    backing)
-            }
-            fresh.__value.hdr.meta = internal.gc.core.meta_make(payload_bytes,
-                flags)
-            __atomic_store(ref fresh.__value.marked, epoch)
-            if internal.gc.registry.los_register(heap, fresh) {
-                obj= fresh
-            } else {
-                internal.memory.unmap(mapped, mapped_bytes)
-            }
-        }
-    }
-    if obj!= nil {
-        let allocated: Ref[internal.gc.core.Los_Obj] = obj
-        allocated.__value.next = heap.__value.los
-        heap.__value.los = allocated
-        if finalizable {
-            allocated.__value.final_next = heap.__value.final_los
-            heap.__value.final_los = allocated
-        }
-        heap.__value.los_count += 1
-        heap.__value.los_bytes += allocated.__value.mapped_bytes
-        heap.__value.alloc_since_gc += allocated.__value.mapped_bytes
-        let payload: Ref[byte] = internal.gc.core.payload_of(ref allocated.__value.hdr)
-        if slot != nil {
-            let published: Ref[byte]? = payload
-            slot.__value = published
-            mutator.__value.last_alloc = nil
+        var mapped: Ref[byte]? = nil
+        if storage_pool != nil {
+            mapped = internal.pool.allocate_in(storage_pool, mapped_bytes)
         } else {
-            mutator.__value.last_alloc = payload
+            mapped = internal.memory.map_zeroed(mapped_bytes, map_alignment)
         }
-        mutator.__value.objects_allocated += 1
-        mutator.__value.bytes_allocated += cast[u64](object_bytes)
-        return payload
+        if mapped == nil { return nil }
+        var capacity: uint = mapped_bytes
+        if storage_pool != nil { capacity = internal.pool.capacity(mapped) }
+        let block: internal.gc.core.Storage_Block = (mapping = mapped,
+            mapped_bytes = mapped_bytes, capacity = capacity,
+            storage_pool = storage_pool, zeroed = true, release = nil, release_context = nil)
+        let registered: Ref[byte]? = register_storage_locked(heap, mutator,
+            block, type_index, payload_bytes, alignment, finalizable,
+            backing = backing, slot = slot)
+        if registered == nil { release_unregistered(block) }
+        return registered
     }
+    if obj!= nil { return publish_locked(heap, mutator, obj, object_bytes, slot) }
     return nil
 }
 
+func release_pending(heap: Ref[internal.gc.core.Heap]) {
+    var current: Ref[internal.gc.core.Los_Obj]? = heap.__value.release_los
+    while current != nil {
+        let allocation: Ref[internal.gc.core.Los_Obj] = current
+        heap.__value.release_los = allocation.__value.next
+        internal.gc.registry.los_unregister(heap, allocation)
+        release_storage(allocation)
+        current = heap.__value.release_los
+    }
+}
+
+func release_captured(heap: Ref[internal.gc.core.Heap]) {
+    while true {
+        var visited: internal.gc.hash.Index_Tab = (slots = nil, bits = 0, n = 0)
+        var walk: internal.gc.core.Trace_Walk = (visited = visited, stack = nil,
+            count = 0, capacity = 0)
+        var marker: internal.gc.core.Marker
+        internal.gc.mark.marker_init(marker, heap, false)
+        marker.walk = ref walk
+        var current: Ref[internal.gc.core.Los_Obj]? = heap.__value.los
+        var captured: uint = 0
+        while current != nil {
+            let allocation: Ref[internal.gc.core.Los_Obj] = current
+            if allocation.__value.storage_release.handler_function_index != 0 {
+                captured += 1
+                internal.gc.mark.visit_managed_pointer(ref marker, nil, allocation.__value.release_context)
+                internal.gc.mark.visit_managed_pointer(ref marker, nil, allocation.__value.storage_release.environment)
+            }
+            current = allocation.__value.next
+        }
+        if captured == 0 {
+            internal.gc.mark.walk_release(ref walk)
+            return
+        }
+        internal.gc.mark.drain_to_termination(ref marker)
+        var progress = false
+        var slot: Ref[Ref[internal.gc.core.Los_Obj]?] = ref heap.__value.los
+        while true {
+            let candidate: Ref[internal.gc.core.Los_Obj]? = slot.__value
+            if candidate == nil { break }
+            let allocation: Ref[internal.gc.core.Los_Obj] = candidate
+            let payload = internal.gc.core.payload_of(ref allocation.__value.hdr)
+            if allocation.__value.storage_release.handler_function_index != 0 and
+                internal.gc.hash.index_tab_lookup(ref walk.visited, __abi_ref_address(payload)) == 0 {
+                slot.__value = allocation.__value.next
+                heap.__value.los_count -= 1
+                heap.__value.los_bytes -= allocation.__value.mapped_bytes
+                internal.gc.registry.los_unregister(heap, allocation)
+                release_storage(allocation)
+                progress = true
+            } else {
+                slot = ref allocation.__value.next
+            }
+        }
+        internal.gc.mark.walk_release(ref walk)
+        require progress
+    }
+}
+
 func free_all(heap: Ref[internal.gc.core.Heap]) {
+    release_captured(heap)
     var candidate: Ref[internal.gc.core.Los_Obj]? = heap.__value.los
     while candidate != nil {
         let obj:  Ref[internal.gc.core.Los_Obj]  = candidate
         let next: Ref[internal.gc.core.Los_Obj]? = obj.__value.next
-        internal.memory.unmap(obj.__value.mapping, obj.__value.mapped_bytes)
+        internal.gc.registry.los_unregister(heap, obj)
+        release_storage(obj)
         candidate = next
     }
     heap.__value.los = nil

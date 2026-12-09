@@ -293,7 +293,7 @@ encode_summary(const ir_summary_t *summary, core_buffer_t *out,
         const ir_sheap_t *heap = &heaps[i];
         core_put_u32(out, heap->origin);
         put_type(out, types, heap->type);
-        core_put_u8(out, heap->elements);
+        core_put_u8(out, heap->elements | (heap->retained << 1));
         put_text(out, texts, heap->module);
         put_text(out, texts, heap->name);
         core_put_u32(out, heap->line);
@@ -331,7 +331,7 @@ points_to_content(const ir_summary_t *summary)
         const ir_sheap_t *heap = &summary->heaps.data[i];
         core_put_u32(&out, heap->origin);
         put_type(&out, types, heap->type);
-        core_put_u8(&out, heap->elements);
+        core_put_u8(&out, heap->elements | (heap->retained << 1));
         put_text(&out, nullptr, heap->module);
         put_text(&out, nullptr, heap->name);
         core_put_u32(&out, heap->line);
@@ -539,7 +539,9 @@ decode_summary(ir_summaries_t *summaries, const ir_func_t *function,
     for (uint32_t i = 0; !r.in.failed && i < heaps; i++) {
         ir_sheap_t heap = {.origin = core_cursor_u32(&r.in)};
         heap.type     = get_type(&r);
-        heap.elements = core_cursor_u8(&r.in) != 0;
+        uint8_t flags = core_cursor_u8(&r.in);
+        heap.elements = (flags & 1) != 0;
+        heap.retained = (flags & 2) != 0;
         heap.module   = get_owned_text(&r, function);
         heap.name   = get_owned_text(&r, function);
         heap.line   = core_cursor_u32(&r.in);

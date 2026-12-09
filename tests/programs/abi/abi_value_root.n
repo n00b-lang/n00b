@@ -1,5 +1,0 @@
-import abi_value_dep
-
-func read_value() -> int {
-    return abi_value_dep.value + abi_value_dep.value
-}

@@ -101,6 +101,14 @@ access_index(flow_query_t *q, const ir_summary_t *s)
     index->params = core_list_new(uint32_t);
     for (size_t i = 0; i < s->paths.len; i++) {
         const ir_spath_t *path = &s->paths.data[i];
+        if (path->root == IR_SPLACE_PARAM && !(path->flags & IR_SPATH_ROOT)) {
+            th_type *signature = th_resolve(s->function->type);
+            const th_param *parameter = path->param < th_func_nparams(signature)
+                ? th_func_param(signature, path->param) : nullptr;
+            th_type *record = parameter ? defined_type(s->function, parameter->type) : nullptr;
+            if (!object_depth(path) || (record && th_kind_of(record) == TH_RECORD))
+                core_list_push(index->params, (uint32_t)i);
+        }
         ir_splace_t       places[2];
         uint32_t          count = query_path_places(q, s, i, places);
         for (uint32_t p = 0; p < count; p++) {
@@ -171,14 +179,7 @@ target_access_flags(flow_query_t *q, const ir_instr_t *call,
     }
     for (size_t k = 0; k < index->params.len; k++) {
         const ir_spath_t *path = &s->paths.data[index->params.data[k]];
-        ir_splace_t       places[2];
-        uint32_t          count = query_path_places(q, s,
-                                                    index->params.data[k],
-                                                    places);
-        for (uint32_t p = 0; p < count; p++)
-            if (places[p].kind == IR_SPLACE_PARAM
-                && argument_is(q, call, path, q->target))
-                flags |= place_flags(path);
+        if (argument_is(q, call, path, q->target)) flags |= path->flags;
     }
     if (index->unknown && unseen_reaches(q->summaries, q->target))
         flags |= index->unknown_flags;
@@ -231,6 +232,29 @@ call_effect(flow_query_t *q, const ir_instr_t *call, ir_path_outcome_t outcome)
     }
     core_list_free(targets.targets);
     return effect;
+}
+
+bool
+ir_summary_call_reads_entry(ir_summaries_t *summaries, ir_func_t *function,
+                            const ir_instr_t *call, const ir_splace_t *place)
+{
+    pt_t *pt = function_engine(summaries, function);
+    if (!pt) return true;
+    core_dict_t cache;
+    core_dict_init(&cache, nullptr, nullptr);
+    flow_query_t query = {.summaries = summaries, .f = function, .pt = pt,
+        .target = place, .path_places = &cache};
+    call_targets_t targets;
+    resolve_targets(summaries, call, &targets);
+    bool reads = targets.unknown || !targets.targets.len;
+    for (size_t t = 0; !reads && t < targets.targets.len; t++) {
+        ir_summary_t *summary = call_summary(summaries, function, targets.targets.data[t]);
+        reads = !summary || (target_access_flags(&query, call, summary) & IR_SPATH_READS_ENTRY);
+
+    }
+    core_list_free(targets.targets);
+    path_places_free(&cache);
+    return reads;
 }
 
 static void
@@ -658,16 +682,17 @@ compose_call(ir_summaries_t *summaries, ir_summary_t *summary,
 }
 
 static uint32_t
-instruction_flags(const ir_func_t *f, const ir_instr_t *in)
+instruction_flags(const ir_func_t *f, const ir_instr_t *in, bool before_placement)
 {
     switch (in->op) {
     case IR_OP_ALLOC:
-        return ir_allocation_has_only_local_uses(f, in)
+        return (before_placement ? ir_allocation_has_only_local_uses_before_placement(f, in)
+                                 : ir_allocation_has_only_local_uses(f, in))
             ? 0
             : IR_SUMMARY_MAY_ALLOCATE | IR_SUMMARY_MAY_COLLECT
                 | IR_SUMMARY_ALLOCATES_DIRECT;
     case IR_OP_ARRAY_NEW: {
-        ir_annot_t *placed = ir_annot_get((ir_annots_t *)&in->annots,
+        ir_annot_t *placed = before_placement ? nullptr : ir_annot_get((ir_annots_t *)&in->annots,
             CORE_STRING_STATIC("ir.allocation_local"));
         if (placed && placed->kind == IR_ANNOT_BOOL && placed->b) return 0;
     }
@@ -678,7 +703,7 @@ instruction_flags(const ir_func_t *f, const ir_instr_t *in)
             : IR_SUMMARY_MAY_ALLOCATE;
     case IR_OP_AGGREGATE: {
         th_type *type = in->dest ? th_resolve(in->dest->type) : nullptr;
-        ir_annot_t *placed = ir_annot_get((ir_annots_t *)&in->annots,
+        ir_annot_t *placed = before_placement ? nullptr : ir_annot_get((ir_annots_t *)&in->annots,
             CORE_STRING_STATIC("ir.allocation_local"));
         if (!type || th_kind_of(type) != TH_SEQUENCE
             || (placed && placed->kind == IR_ANNOT_BOOL && placed->b))
@@ -696,7 +721,7 @@ instruction_flags(const ir_func_t *f, const ir_instr_t *in)
             : in->op == IR_OP_INDEX ? th_resolve(th_ind_referent(
                 th_resolve(base->type)))
             : th_resolve(base->type);
-        ir_annot_t *placed = ir_annot_get((ir_annots_t *)&in->annots,
+        ir_annot_t *placed = before_placement ? nullptr : ir_annot_get((ir_annots_t *)&in->annots,
             CORE_STRING_STATIC("ir.allocation_local"));
         if (!in->dest || !array || th_kind_of(array) != TH_SEQUENCE
             || th_kind_of(th_resolve(th_seq_elem(array))) != TH_SEQUENCE
@@ -707,6 +732,9 @@ instruction_flags(const ir_func_t *f, const ir_instr_t *in)
     }
     case IR_OP_ALLOC_USING:
     case IR_OP_ARRAY_NEW_USING:
+    case IR_OP_ARRAY_COPY_USING:
+        return IR_SUMMARY_MAY_ALLOCATE | IR_SUMMARY_MAY_COLLECT
+            | IR_SUMMARY_ALLOCATES_DIRECT;
     case IR_OP_BOX:
         return IR_SUMMARY_MAY_ALLOCATE;
     case IR_OP_BUFFER_AS_STRING:
@@ -926,7 +954,7 @@ summarize_function(ir_summaries_t *summaries, ir_summary_t *summary,
         for (uint32_t i = 0; i < block->n_instrs; i++) {
             ir_instr_t *in = block->instrs[i];
             if (is_call(in)) compose_call(summaries, summary, in);
-            add_flags(summary, instruction_flags(f, in), in, nullptr,
+            add_flags(summary, instruction_flags(f, in, summaries->hooks && summaries->hooks->before_storage_placement), in, nullptr,
                       (core_string_t){0});
         }
     }
@@ -1009,7 +1037,8 @@ static void
 summarize_writes(ir_summaries_t *summaries, ir_func_t *f, pt_t *pt,
                  ir_summary_t *summary)
 {
-    core_dict_t  cache, stores, effects, leaf_effects, indexes, entries;
+    core_dict_t  cache, stores, effects, leaf_effects, indexes, entries, arguments;
+    core_dict_init(&arguments, nullptr, nullptr);
     core_dict_init(&indexes, nullptr, nullptr);
     core_dict_init(&entries, nullptr, nullptr);
     core_dict_init(&cache, nullptr, nullptr);
@@ -1019,7 +1048,8 @@ summarize_writes(ir_summaries_t *summaries, ir_func_t *f, pt_t *pt,
     flow_query_t q = {.summaries = summaries, .f = f, .pt = pt,
                       .path_places = &cache, .stores = &stores,
                       .effects = &effects, .leaf_effects = &leaf_effects,
-                      .access_index = &indexes, .entry_access = &entries};
+                      .access_index = &indexes, .entry_access = &entries,
+                      .arguments = &arguments};
     for (size_t i = 0; i < summary->paths.len; i++) {
         ir_splace_t targets[2];
         uint32_t    count = summary->paths.data[i].flags & IR_SPATH_WRITE
@@ -1047,6 +1077,19 @@ summarize_writes(ir_summaries_t *summaries, ir_func_t *f, pt_t *pt,
             if (named_place(&targets[t]))
                 path->flags |= must_write(&q, f, &targets[t], path);
     }
+    th_type *signature = th_resolve(f->type);
+    for (size_t i = 0; i < summary->paths.len; i++) {
+        ir_spath_t *path = &summary->paths.data[i];
+        if (path->root != IR_SPLACE_PARAM || !(path->flags & IR_SPATH_WRITE)
+            || (path->flags & IR_SPATH_DEEP) || (path->flags & IR_SPATH_MUST) == IR_SPATH_MUST
+            || path->param >= th_func_nparams(signature)) continue;
+        th_type *type = th_func_param(signature, path->param)->type;
+        th_type *record = defined_type(f, type);
+        if (object_depth(path) && (!record || th_kind_of(record) != TH_RECORD)) continue;
+        ir_splace_t target = {.kind = IR_SPLACE_PARAM, .param = path->param, .type = type};
+        if (!path_touches(&q, summary, i, &target))
+            path->flags |= must_write(&q, f, &target, path);
+    }
     path_places_free(&cache);
     core_dict_foreach(&stores, entry)
         if (entry->value) core_free(entry->value);
@@ -1057,6 +1100,13 @@ summarize_writes(ir_summaries_t *summaries, ir_func_t *f, pt_t *pt,
     core_dict_foreach(&indexes, entry) access_index_free(entry->value);
     core_dict_free(&indexes);
     core_dict_free(&entries);
+    core_dict_foreach(&arguments, call) {
+        core_dict_t *paths = call->value;
+        core_dict_foreach(paths, path) if (path->value) core_free(path->value);
+        core_dict_free(paths);
+        core_free(paths);
+    }
+    core_dict_free(&arguments);
 }
 
 static uint8_t

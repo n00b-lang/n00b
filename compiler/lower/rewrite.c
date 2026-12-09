@@ -4,6 +4,7 @@
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
 #include "compiler_types.h"
+#include "compiler_wrap.h"
 #include "flagset_value.h"
 #include "storage_selection.h"
 #include "ir/analyses.h"
@@ -581,12 +582,27 @@ declared_field_shape(n00bb_rewrite_t *rewrite, th_type *type,
 }
 
 static ir_value_t *
-n00bb_rewrite_object_field(n00bb_rewrite_t *rewrite, ir_instr_t *in)
+n00bb_bound_field_receiver(n00bb_rewrite_t *rewrite, ir_value_t *base,
+                            core_string_t name, ir_span_t span)
+{
+    th_ctx *types = ir_module_types(rewrite->context.module);
+    n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
+    th_type *owner = base->type;
+    while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, owner, nullptr))) {
+        th_type *fields = th_fields_record(types, owner);
+        if (fields && th_record_lookup(th_resolve(fields), name)) break;
+        owner = th_named_arg(th_resolve(owner), 0)->type;
+    }
+    return n00bb_wrapper_receiver(&rewrite->context, base, owner, span);
+}
+
+static ir_value_t *
+n00bb_rewrite_object_field(n00bb_rewrite_t *rewrite, ir_instr_t *in, th_type *member)
 {
     ir_lower_context_t *context = &rewrite->context;
-    th_type *member = in->dest->type;
-    ir_value_t *base = n00bb_reference_view(context,
-        ir_operand_value(&in->operands[0]), in->span);
+    ir_value_t *receiver = n00bb_bound_field_receiver(rewrite,
+        ir_operand_value(&in->operands[0]), in->operands[1].name, in->span);
+    ir_value_t *base = receiver ? n00bb_reference_view(context, receiver, in->span) : nullptr;
     ir_instr_t *address = base
         ? ir_lower_emit_instruction(context, IR_OP_FIELD, in->span) : nullptr;
     bool addressed = address && ir_lower_set_temp_dest(context, address,
@@ -612,6 +628,88 @@ n00bb_rewrite_object_field(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 }
 
 static bool
+n00bb_rewrite_object_field_address(n00bb_rewrite_t *rewrite, ir_instr_t *in);
+
+bool
+n00bb_rewrite_bound_fields(n00bb_link_analysis_t *analysis, ir_func_t *function)
+{
+    core_translation_unit_t *unit = n00bb_unit_for_function(analysis, function);
+    n00bb_rewrite_t rewrite;
+    if (!unit || !n00bb_rewrite_open(&rewrite, analysis, analysis->grammar, unit, function)) return false;
+    bool ok = true;
+    for (uint32_t b = 0; ok && b < function->n_blocks; b++)
+        for (uint32_t i = 0; ok && i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *in = function->blocks[b]->instrs[i];
+            ir_value_t *cast_source = in->op == IR_OP_CAST && in->n_operands == 1
+                ? ir_operand_value(&in->operands[0]) : nullptr;
+            if (cast_source && in->dest
+                && (n00bb_wrapper_arguments_signature(cast_source->type) || n00bb_wrapper_arguments_signature(in->dest->type))
+                && !th_same_type(cast_source->type, in->dest->type)) {
+                n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_WRAPPER_DECLARATION,
+                    n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+                    N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a wrapper argument view cannot be cast to or from its storage representation"))));
+                ok = false;
+                break;
+            }
+            if (!n00bb_check_field_access(ir_module_types(function->owner), analysis, unit, in)) {
+                ok = false;
+                break;
+            }
+            ir_value_t *address = in->op == IR_OP_FIELD && in->n_operands == 2
+                ? ir_operand_value(&in->operands[0]) : nullptr;
+            if (address && th_kind_of(th_resolve(address->type)) == TH_INDIRECTION
+                && n00bb_reference_definition(ir_module_types(function->owner),
+                    th_ind_referent(th_resolve(address->type)))) {
+                ok = n00bb_rewrite_object_field_address(&rewrite, in);
+                continue;
+            }
+            ir_value_t *base = in->op == IR_OP_EXTRACT && in->n_operands == 2
+                && in->operands[1].kind == IR_OPD_NAME ? ir_operand_value(&in->operands[0]) : nullptr;
+            if (base && n00bb_reference_definition(ir_module_types(function->owner), base->type)) {
+                th_type *record = n00bb_record_shape(tu_state(unit), base->type);
+                th_type *member = record ? th_record_lookup(record, in->operands[1].name) : nullptr;
+                if (!member) member = in->dest->type;
+                ir_value_t *value = n00bb_rewrite_object_field(&rewrite, in, member);
+                if (value && !th_same_type(value->type, in->dest->type))
+                    value = is_integer_type(value->type) && is_integer_type(in->dest->type)
+                        ? n00bb_widen_integer_operand(&rewrite.context, value, in->dest->type, in->span) : nullptr;
+                ok = value && n00bb_rewrite_replace(&rewrite, in, value);
+                if (ok) i--;
+                continue;
+            }
+            if (in->op == IR_OP_STORE && in->n_operands == 2) {
+                ir_value_t *place = ir_operand_value(&in->operands[0]);
+                ir_value_t *value = ir_operand_value(&in->operands[1]);
+                th_type *target = place && th_kind_of(th_resolve(place->type)) == TH_INDIRECTION
+                    ? th_ind_referent(th_resolve(place->type)) : nullptr;
+                if (value && target && !th_same_type(value->type, target)
+                    && is_integer_type(value->type) && is_integer_type(target)) {
+                    ir_value_t *converted = n00bb_widen_integer_operand(&rewrite.context, value, target, in->span);
+                    ok = converted && n00bb_rewrite_splice(&rewrite, in);
+                    if (ok) {
+                        in->operands[1].value = converted;
+                        ir_instr_uses_changed(in);
+                    }
+                }
+            }
+        }
+    for (uint32_t b = 0; ok && b < function->n_blocks; b++)
+        for (uint32_t i = 0; ok && i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *in = function->blocks[b]->instrs[i];
+            if (in->op == IR_OP_CONSUME && in->dest
+                && ir_annot_bool(&in->annots, N00BB_WRAP_PARTIAL_TRANSFER_KEY))
+                ok = n00bb_resolve_deferred_consume(&rewrite.context, in->dest, TH_CONSUME) != nullptr;
+        }
+    if (ok && th_is_closed(ir_module_types(function->owner), function->type)
+        && ir_annot_bool(&function->annots, N00BB_WRAP_SPECIALIZE_KEY))
+        ok = n00bb_finalize_frame_objects(&rewrite.context);
+    ok = ir_block_erase(rewrite.scratch) && ok;
+    core_list_free(rewrite.abandoned);
+    core_free(rewrite.lower);
+    return ok;
+}
+
+static bool
 n00bb_rewrite_object_field_address(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 {
     ir_lower_context_t *context = &rewrite->context;
@@ -619,6 +717,8 @@ n00bb_rewrite_object_field_address(n00bb_rewrite_t *rewrite, ir_instr_t *in)
     th_type *object = th_resolve(th_ind_referent(th_resolve(base->type)));
     ir_value_t *reference = n00bb_emit_indirect_read(context, base, object,
                                                      in->span);
+    if (reference) reference = n00bb_bound_field_receiver(rewrite,
+        reference, in->operands[1].name, in->span);
     ir_value_t *view = reference
         ? n00bb_reference_view(context, reference, in->span) : nullptr;
     if (!view || !n00bb_rewrite_splice(rewrite, in)) return false;
@@ -1102,7 +1202,7 @@ n00bb_rewrite_target_symbol(n00bb_rewrite_t *rewrite,
                             const n00bb_dispatch_target_t *target)
 {
     n00bb_tu_state_t *state = tu_state(rewrite->unit);
-    return target->kind == N00BB_TARGET_FUNCTION ? target->function
+    return target->kind == N00BB_TARGET_FUNCTION || target->kind == N00BB_TARGET_WRAPPED ? target->function
         : state->link ? initializer_declaration_symbol(
               linked_method_declaration(state->link, &target->method))
         : nullptr;
@@ -1192,6 +1292,15 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
     if (!ok || (!shaped && !uses.len)) {
         core_list_free(uses);
         return true;
+    }
+    for (uint32_t b = 0; b < function->n_blocks; b++) {
+        ir_instr_t *branch = ir_block_terminator(function->blocks[b]);
+        bool success = false;
+        if (ir_call_outcome_branch(branch, &success) == call
+            && !ir_branch_fold(branch, success ? 0 : 1)) {
+            core_list_free(uses);
+            return false;
+        }
     }
     if (shaped)
         call->dest->type = th_named_arg(th_resolve(call->dest->type),
@@ -1393,7 +1502,7 @@ n00bb_rewrite_byte_literal(n00bb_rewrite_t *rewrite, ir_instr_t *in,
 
 static bool
 n00bb_rewrite_pack_operands(n00bb_rewrite_t *rewrite, ir_instr_t *in,
-                            uint32_t fixed, th_type *collected)
+                            uint32_t fixed, th_type *collected, th_mode rest_mode)
 {
     uint32_t end = 1;
     while (end < in->n_operands && in->operands[end].kind != IR_OPD_NAMED_ARG)
@@ -1405,7 +1514,8 @@ n00bb_rewrite_pack_operands(n00bb_rewrite_t *rewrite, ir_instr_t *in,
             CORE_STRING_STATIC("__n00bb_rest_"), collected)
         && ir_instr_set_aggregate_form(pack, IR_AGGREGATE_ELEMENTS);
     for (uint32_t o = fixed + 1; ok && o < end; o++) {
-        ir_value_t *value = ir_operand_value(&in->operands[o]);
+        ir_value_t *value = n00bb_resolve_deferred_consume(&rewrite->context,
+            ir_operand_value(&in->operands[o]), rest_mode);
         ok = value && ir_instr_operand_value(pack, value);
     }
     ir_value_t *array = ok ? pack->dest : nullptr;
@@ -1442,7 +1552,43 @@ n00bb_rewrite_pack_rest(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     uint32_t fixed = (uint32_t)th_func_nparams(declared);
     th_type *collected = th_resolve(th_func_param(signature, fixed)->type);
     return th_kind_of(collected) != TH_SEQUENCE
-        || n00bb_rewrite_pack_operands(rewrite, in, fixed, collected);
+        || n00bb_rewrite_pack_operands(rewrite, in, fixed, collected, th_func_rest(declared)->mode);
+}
+
+static bool
+resolve_constructor_consumption(n00bb_rewrite_t *rewrite, ir_instr_t *call, ir_func_t *target)
+{
+    if (!ir_annot_get(&call->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
+        && !ir_annot_bool(&call->annots, N00BB_WRAP_OPERATION_GUARD_KEY)
+        && !ir_annot_bool(&call->annots, N00BB_WRAP_CALL_CANDIDATE_KEY)) return true;
+    th_type *signature = th_resolve(target->type);
+    uint32_t position = 0;
+    for (uint32_t o = 1; o < call->n_operands; o++) {
+        uint32_t p = UINT32_MAX;
+        (void)ir_call_param(target, &call->operands[o], &position, &p);
+        const th_param *formal = p != UINT32_MAX ? th_func_param(signature, p) : nullptr;
+        ir_value_t *old = ir_operand_value(&call->operands[o]);
+        if (!formal || !old) continue;
+        ir_value_t *value = n00bb_resolve_deferred_consume(&rewrite->context, old, formal->mode);
+        if (!value) return false;
+        if (value == old) continue;
+        if (call->operands[o].kind == IR_OPD_NAMED_ARG) call->operands[o].named.value = value;
+        else call->operands[o].value = value;
+        ir_instr_uses_changed(call);
+    }
+    ir_func_t *function = call->block->owner;
+    for (uint32_t b = 0; b < function->n_blocks; b++) {
+        ir_block_t *block = function->blocks[b];
+        for (uint32_t i = 0; i < block->n_instrs;) {
+            ir_instr_t *instruction = block->instrs[i];
+            ir_annot_t *deferred = ir_annot_get(&instruction->annots, N00BB_DEFERRED_CONSUME_KEY);
+            if (instruction->op == IR_OP_CONSUME && deferred && deferred->b
+                && !ir_value_has_uses(function, instruction->dest)) {
+                if (!ir_instr_erase(instruction)) return false;
+            } else i++;
+        }
+    }
+    return true;
 }
 
 static bool
@@ -1507,10 +1653,44 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     if (option_builtin.data)
         return n00bb_rewrite_replace(rewrite, in,
             n00bb_rewrite_option_builtin(rewrite, in, option_builtin));
-    ir_func_t *function = nullptr;
-    ir_value_t *callee = n00bb_rewrite_function_address(rewrite, symbol,
-                                                        &function);
+    if (symbol_is_private(symbol) && (target->adapter
+        || ir_annot_get(&rewrite->context.function->annots, N00BB_WRAP_DEFINITION_KEY))) {
+        core_translation_unit_t *owner = unit_for_symbol(rewrite->grammar, &tu_state(rewrite->unit)->link_analysis->units, symbol);
+        if (owner != rewrite->unit) {
+            n00bb_report(core_translation_unit_diagnostics(rewrite->unit), rewrite->unit,
+                N00B_DIAG_WRAPPER_DECLARATION, n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+                N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a forwarded operation is private to its defining module"))));
+            return true;
+        }
+    }
+    ir_func_t *function = target->adapter ? n00bb_wrapper_adapter_for_module(
+        tu_state(rewrite->unit)->link_analysis, rewrite->unit, rewrite->context.module, target->adapter,
+        ir_instr_call_signature(in)) : nullptr;
+    ir_value_t *callee = function ? ir_func_address(function->owner, function)
+        : n00bb_rewrite_function_address(rewrite, symbol, &function);
     if (!callee) return false;
+    if (target->adapter) {
+        if (!ir_annot_set_bool(rewrite->ir_context, &in->annots, N00BB_WRAP_OPERATION_GUARD_KEY, true)
+            || !ir_annot_set(rewrite->ir_context, &in->annots,
+                (ir_annot_t){.key = N00BB_WRAPPED_CONSTRUCTOR_KEY, .kind = IR_ANNOT_INT,
+                    .i = {.mag = n00bb_wrapper_participant(function)}})) return false;
+        for (uint32_t o = 1; o < in->n_operands; o++) {
+            ir_value_t *value = ir_operand_value(&in->operands[o]);
+            if (!value || in->operands[o].kind == IR_OPD_FRESH) continue;
+            if (value->def && value->def->op == IR_OP_CONSUME
+                && ir_annot_bool(&value->def->annots, N00BB_DEFERRED_CONSUME_KEY)) continue;
+            ir_value_t *captured = n00bb_emit_deferred_consume(&rewrite->context, rewrite->grammar,
+                rewrite->unit, nullptr, value);
+            if (!captured) return false;
+            captured->def->span = value->def ? value->def->span : in->span;
+            if (in->operands[o].kind == IR_OPD_NAMED_ARG) in->operands[o].named.value = captured;
+            else in->operands[o].value = captured;
+            ir_instr_use_added(in, o);
+        }
+    }
+    if (!resolve_constructor_consumption(rewrite, in, function))
+        return core_diagnostics_failed(core_translation_unit_diagnostics(rewrite->unit))
+            && n00bb_rewrite_splice(rewrite, in);
     ir_lower_context_t *context = &rewrite->context;
     bool positional = in->n_operands > 1
         && in->operands[1].kind != IR_OPD_NAMED_ARG;
@@ -1544,7 +1724,9 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     in->op = IR_OP_CALL;
     in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE, .value = callee};
     ir_instr_use_added(in, 0);
-    if (!n00bb_rewrite_pack_rest(rewrite, in, symbol, function)) return false;
+    if (!n00bb_rewrite_pack_rest(rewrite, in, symbol, function))
+        return core_diagnostics_failed(core_translation_unit_diagnostics(rewrite->unit))
+            && n00bb_rewrite_splice(rewrite, in);
     th_ctx *types = ir_module_types(rewrite->context.module);
     th_type *current = ir_instr_call_signature(in);
     bool closed = th_is_closed(types, function->type);
@@ -1558,6 +1740,9 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     if (!n00bb_bind_call_target(rewrite->context.function, in, function,
                                 true))
         return false;
+    if (!resolve_constructor_consumption(rewrite, in, function))
+        return core_diagnostics_failed(core_translation_unit_diagnostics(rewrite->unit))
+            && n00bb_rewrite_splice(rewrite, in);
     th_type *settled = ir_instr_call_signature(in);
     th_type *body_ret = th_kind_of(th_resolve(function->type)) == TH_FUNCTION
         ? th_resolve(th_func_ret(function->type)) : nullptr;
@@ -1610,10 +1795,33 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
             written = false;
         }
         if (!target) continue;
+        if (ir_annot_get(&in->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)
+            || ir_annot_bool(&in->annots, N00BB_WRAP_OPERATION_GUARD_KEY)
+            || ir_annot_bool(&in->annots, N00BB_WRAP_CALL_CANDIDATE_KEY)) {
+            ir_local_t *local = nullptr;
+            ir_value_t *storage = nullptr;
+            bool whole = n00bb_place_root(target, &local, &storage);
+            for (uint32_t q = 0; q < p; q++) {
+                const th_param *previous = th_func_param(signature, q);
+                if (!previous || !th_mode_by_reference(previous->mode)) continue;
+                ir_value_t *prior = ir_operand_value(&in->operands[q + 1]);
+                ir_local_t *prior_local = nullptr;
+                ir_value_t *prior_storage = nullptr;
+                bool prior_whole = n00bb_place_root(prior, &prior_local, &prior_storage);
+                if (target != prior && !(whole && prior_whole
+                        && ((local && local == prior_local) || (storage && storage == prior_storage)))) continue;
+                n00bb_report(core_translation_unit_diagnostics(rewrite->unit), rewrite->unit,
+                    N00B_DIAG_SAME_OUTPUT_TWICE, n00bb_span_location(in->span),
+                    N00B_TEXT_IS_PASSED_TO_MORE_THAN, N00BB_ARGS(
+                        ARG_TEXT(n00bb_value_text(rewrite->unit, value, in->span)), ARG_TEXT(symbol->name)));
+                written = false;
+            }
+        }
+        core_list_push(rewrite->abandoned, value);
         operand->value = target;
         ir_instr_use_added(in, p + 1);
     }
-    if (!written) return true;
+    if (!written) return n00bb_rewrite_splice(rewrite, in);
     return n00bb_rewrite_splice(rewrite, in)
         && n00bb_rewrite_arguments(rewrite, in, n00bb_rewrite_operand);
 }
@@ -1771,7 +1979,7 @@ n00bb_rewrite_trait_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         && !n00bb_rewrite_pack_operands(rewrite, in,
                (uint32_t)th_func_nparams(spread),
                th_resolve(th_func_param(resolved,
-                                        th_func_nparams(spread))->type)))
+                                        th_func_nparams(spread))->type), th_func_rest(spread)->mode))
         return false;
     const th_param *self = th_kind_of(resolved) == TH_FUNCTION
         && th_func_nparams(resolved) ? th_func_param(resolved, 0) : nullptr;
@@ -2265,6 +2473,15 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
             && ir_instr_operand_uint(extract, position)
             && n00bb_rewrite_replace(rewrite, in, extract->dest);
     }
+    if (n00bb_wrapper_arguments_signature(receiver_type)
+        && (core_string_eq(method, CORE_STRING_STATIC("__read"))
+            || core_string_eq(method, CORE_STRING_STATIC("__write")))) {
+        ir_value_t *index = in->n_operands >= 3 ? ir_operand_value(&in->operands[2]) : nullptr;
+        ir_value_t *written = in->n_operands == 4 ? ir_operand_value(&in->operands[3]) : nullptr;
+        ir_value_t *value = n00bb_emit_wrapper_argument_access(&rewrite->context,
+            receiver, index, written, in->dest->type, in->span);
+        return value && n00bb_rewrite_replace(rewrite, in, value);
+    }
     ir_class_t class = ir_machine_of(rewrite->context.module,
                                      receiver_type).class;
     if (n00bb_primitive_operator(class, method))
@@ -2315,7 +2532,8 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
                                &assign))
         return n00bb_rewrite_assign_call(rewrite, in, &assign);
     if (found && (target.kind == N00BB_TARGET_METHOD
-                  || target.kind == N00BB_TARGET_FUNCTION))
+                  || target.kind == N00BB_TARGET_FUNCTION
+                  || target.kind == N00BB_TARGET_WRAPPED))
         return n00bb_rewrite_method_call(rewrite, in, &target);
     if (target.kind == N00BB_TARGET_ZEROED && in->n_operands > 2) {
         core_string_t type = n00bb_print_type(
@@ -2348,6 +2566,10 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
                          : variant ? n00bb_emit_unset_variant(rewrite, storage,
                                                               built, in->span)
                                    : storage;
+        ir_annot_t *policy = ir_annot_get(&in->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY);
+        if (object && made && !n00bb_storage_initialize_zeroed(tu_state(rewrite->unit)->link_analysis,
+                &rewrite->context, made, policy && policy->kind == IR_ANNOT_VALUE ? policy->v : nullptr,
+                ir_annot_get(&in->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY) != nullptr, in->span)) return false;
         return made && made->def
             && ir_annot_set(ir_module_ctx(rewrite->context.module),
                             &made->def->annots,
@@ -2723,9 +2945,126 @@ n00bb_rewrite_condition(n00bb_rewrite_t *rewrite, ir_instr_t *in)
         || n00bb_rewrite_flags_condition(rewrite, in);
 }
 
+ir_value_t *
+n00bb_wrapper_field_operator(ir_lower_context_t *context, core_string_t method,
+                             ir_value_t *left, ir_value_t *right, th_type *type, void *opaque)
+{
+    n00bb_rewrite_t *outer = opaque;
+    n00bb_rewrite_t rewrite;
+    if (!n00bb_rewrite_open(&rewrite, tu_state(outer->unit)->link_analysis,
+        outer->grammar, outer->unit, context->function)) return nullptr;
+    rewrite.dispatch = outer->dispatch;
+    ir_instr_t *operation = ir_lower_emit_instruction(context, IR_OP_DISPATCH, context->function->span);
+    bool ready = operation && ir_lower_set_temp_dest(context, operation, CORE_STRING_STATIC("__wrap_updated_"), type)
+        && ir_instr_operand_name(operation, method) && ir_instr_operand_value(operation, left)
+        && ir_instr_operand_value(operation, right);
+    ir_instr_t *ret = ready ? ir_instr_add(context->block, IR_OP_RETURN) : nullptr;
+    bool ok = ret && ir_instr_operand_value(ret, operation->dest)
+        && n00bb_rewrite_dispatch(&rewrite, operation);
+    ir_value_t *result = ok ? ir_operand_value(&ret->operands[0]) : nullptr;
+    if (ret) { context->block = ret->block; ok = ir_instr_erase(ret) && ok; }
+    ok = ir_block_erase(rewrite.scratch) && ok;
+    core_list_free(rewrite.abandoned);
+    core_free(rewrite.lower);
+    return ok ? result : nullptr;
+}
+
+static ir_value_t *
+wrapped_field_base(n00bb_rewrite_t *rewrite, ir_value_t *value, core_string_t *name)
+{
+    ir_instr_t *field = value ? value->def : nullptr;
+    if (field && field->op == IR_OP_LOAD && field->n_operands == 1) {
+        value = ir_operand_value(&field->operands[0]);
+        field = value ? value->def : nullptr;
+    }
+    if (!field || (field->op != IR_OP_FIELD && field->op != IR_OP_EXTRACT)
+        || field->n_operands != 2 || field->operands[1].kind != IR_OPD_NAME
+        || field->span.implied) return nullptr;
+    ir_value_t *base = ir_operand_value(&field->operands[0]);
+    while (base && base->def && base->def->n_operands == 1
+        && (base->def->op == IR_OP_NOMINAL_CAST || base->def->op == IR_OP_ADDRESS_OF))
+        base = ir_operand_value(&base->def->operands[0]);
+    if (!base || !n00bb_wrap_declaration(n00bb_nominal_symbol(
+        tu_state(rewrite->unit)->link_analysis, base->type, nullptr))) return nullptr;
+    *name = field->operands[1].name;
+    return base;
+}
+
+static bool
+rewrite_wrapper_field(n00bb_rewrite_t *rewrite, ir_instr_t *in, bool *handled)
+{
+    *handled = false;
+    ir_func_t *function = rewrite->context.function;
+    bool compound = ir_annot_bool(&in->annots, N00BB_COMPOUND_KEY);
+    ir_value_t *read = compound && in->n_operands == 3 ? ir_operand_value(&in->operands[1]) : nullptr;
+    ir_value_t *place = in->op == IR_OP_STORE ? ir_operand_value(&in->operands[0]) : nullptr;
+    core_string_t name = {0};
+    ir_value_t *base = wrapped_field_base(rewrite, read ? read : place ? place : in->dest, &name);
+    if (!base) return true;
+    *handled = true;
+    if (in->op == IR_OP_FIELD) {
+        th_type *shape = th_fields_record(ir_module_types(function->owner), base->type);
+        if (shape && th_record_lookup(shape, name)) { *handled = false; return true; }
+        for (uint32_t b = 0; b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *user = function->blocks[b]->instrs[i];
+                for (uint32_t o = 0; o < user->n_operands; o++) {
+                    if (ir_operand_value(&user->operands[o]) != in->dest) continue;
+                    if (!o && (user->op == IR_OP_LOAD || user->op == IR_OP_STORE)) continue;
+                    n00bb_report(core_translation_unit_diagnostics(rewrite->unit), rewrite->unit,
+                        N00B_DIAG_WRAPPER_DECLARATION, n00bb_span_location(in->span), N00B_TEXT_WRAPPER_DETAIL,
+                        N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC("a reference to a wrapped field may outlive its protection"))));
+                    return false;
+                }
+            }
+        return true;
+    }
+    if (!compound && !place) {
+        for (uint32_t b = 0; b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *user = function->blocks[b]->instrs[i];
+                if (ir_annot_bool(&user->annots, N00BB_COMPOUND_KEY)
+                    && user->n_operands == 3 && ir_operand_value(&user->operands[1]) == in->dest) return true;
+            }
+    }
+    ir_value_t *value = compound ? ir_operand_value(&in->operands[2])
+        : place ? ir_operand_value(&in->operands[1]) : nullptr;
+    core_string_t assignment = place ? CORE_STRING_STATIC("=") : (core_string_t){0};
+    if (compound) {
+        const n00bb_binary_operator_t *operator = n00bb_binary_operator_method(in->operands[0].name);
+        if (!operator) return false;
+        assignment = operator->assign_spelling;
+    }
+    ir_instr_t *store = nullptr;
+    for (uint32_t b = 0; compound && b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *user = function->blocks[b]->instrs[i];
+            if (user->op == IR_OP_STORE && user->n_operands == 2
+                && ir_operand_value(&user->operands[1]) == in->dest) store = user;
+        }
+    if (compound && !store) return false;
+    th_type *member = read ? read->type : place ? th_ind_referent(th_resolve(place->type)) : in->dest->type;
+    ir_value_t *result = n00bb_wrapper_field_access(&rewrite->context, base, name, member, value, assignment, in->span, rewrite);
+    if (!result) return false;
+    if (store) {
+        core_list_push(rewrite->abandoned, ir_operand_value(&store->operands[0]));
+        if (!ir_instr_erase(store)) return false;
+        core_list_push(rewrite->abandoned, read);
+    }
+    if (place) {
+        core_list_push(rewrite->abandoned, place);
+        return n00bb_rewrite_splice(rewrite, in) && ir_instr_erase(in);
+    }
+    return n00bb_rewrite_replace(rewrite, in, result);
+}
+
 static bool
 n00bb_rewrite_instruction(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 {
+    bool wrapped_field = false;
+    if (!rewrite_wrapper_field(rewrite, in, &wrapped_field)) return false;
+    if (wrapped_field) return true;
+
     parse_sym_entry_t *intrinsic = n00bb_rewrite_intrinsic_symbol(rewrite, in);
     if (intrinsic)
         return n00bb_rewrite_intrinsic(rewrite, in, intrinsic);
@@ -2776,7 +3115,7 @@ n00bb_rewrite_instruction(n00bb_rewrite_t *rewrite, ir_instr_t *in)
     if (in->op == IR_OP_EXTRACT && in->dest && operand
         && n00bb_reference_definition(types, operand->type))
         return n00bb_rewrite_replace(rewrite, in,
-            n00bb_rewrite_object_field(rewrite, in));
+            n00bb_rewrite_object_field(rewrite, in, in->dest->type));
     parse_sym_entry_t *written = in->op == IR_OP_FIELD && operand
         && in->n_operands == 2 && in->operands[1].kind == IR_OPD_NAME
         && th_kind_of(th_resolve(operand->type)) == TH_INDIRECTION
@@ -2854,6 +3193,7 @@ typedef struct {
     n00bb_link_analysis_t *analysis;
     parse_grammar_t *grammar;
     n00bb_typing_t *typing;
+    ir_func_t *only;
     core_dict_t by_function;
     core_dict_t sources;
     n00bb_comparison_t comparison;
@@ -2874,8 +3214,7 @@ n00bb_rewrite_for_function(n00bb_rewriter_t *rewriter, ir_func_t *function)
     n00bb_rewrite_t *rewrite = core_dict_get(&rewriter->by_function,
                                              function, &found);
     if (found) return rewrite;
-    core_translation_unit_t *unit = core_dict_get(&rewriter->modules,
-                                                  function->owner, nullptr);
+    core_translation_unit_t *unit = n00bb_unit_for_function(rewriter->analysis, function);
     rewrite = unit ? core_alloc(n00bb_rewrite_t) : nullptr;
     if (!rewrite || !n00bb_rewrite_open(rewrite, rewriter->analysis,
                                         rewriter->grammar, unit, function)) {
@@ -3001,6 +3340,7 @@ n00bb_rewrite_sites(n00bb_rewriter_t *rewriter,
     bool ok = true;
     for (size_t i = 0; i < sites->len; i++) {
         ir_instr_t *in = sites->data[i];
+        if (rewriter->only && (!in->block || in->block->owner != rewriter->only)) continue;
         bool failed_before = false;
         core_dict_get(&rewriter->failed, in, &failed_before);
         if (failed_before) {
@@ -3282,21 +3622,22 @@ n00bb_makes_object(const ir_func_t *function)
                 && in->n_operands ? ir_operand_value(&in->operands[0])
                                   : nullptr;
             if (fields && fields->kind == IR_VAL_INSTR && fields->def
-                && fields->def->op == IR_OP_ALLOC
+                && (fields->def->op == IR_OP_ALLOC || fields->def->op == IR_OP_ALLOC_USING)
                 && ir_instr_is_fresh(fields->def))
                 return true;
         }
     return false;
 }
 
-bool
-n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
-                       parse_grammar_t *grammar, n00bb_typing_t *typing)
+static bool
+rewrite_typed_ir(n00bb_link_analysis_t *analysis,
+                 parse_grammar_t *grammar, n00bb_typing_t *typing, ir_func_t *only)
 {
     n00bb_rewriter_t rewriter = {
         .analysis = analysis,
         .grammar = grammar,
         .typing = typing,
+        .only = only,
         .rewrites = core_list_new(n00bb_rewrite_ptr_t),
         .retyped = core_list_new(n00bb_ir_instr_ptr_t),
         .demotions = core_list_new(n00bb_ir_instr_ptr_t),
@@ -3309,6 +3650,10 @@ n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
         core_dict_put(&rewriter.modules,
                       tu_state(analysis->units.data[u])->ir_module,
                       analysis->units.data[u]);
+    if (only) {
+        core_translation_unit_t *unit = n00bb_unit_for_function(analysis, only);
+        if (unit) core_dict_put(&rewriter.modules, only->owner, unit);
+    }
     core_dict_init(&rewriter.failed, nullptr, nullptr);
     rewriter.request_calls = core_list_new(n00bb_ir_instr_ptr_t);
     bool ok = n00bb_rewrite_sites(&rewriter, &typing->outcome_calls,
@@ -3335,7 +3680,13 @@ n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
                              n00bb_emit_sinks)
         && n00bb_rewrite_sites(&rewriter, &rewriter.retyped, n00bb_emit_sinks)
         && ok;
-    for (size_t u = 0; ok && u < analysis->units.len; u++) {
+    if (ok) ok = only ? n00bb_stage_wrapper_function_defaults(analysis, only)
+        : n00bb_stage_wrapper_defaults(analysis);
+    if (ok && only && n00bb_makes_object(only)) {
+        n00bb_rewrite_t *rewrite = n00bb_rewrite_for_function(&rewriter, only);
+        ok = rewrite && n00bb_finalize_frame_objects(&rewrite->context);
+    }
+    for (size_t u = 0; ok && !only && u < analysis->units.len; u++) {
         ir_module_t *module = tu_state(analysis->units.data[u])->ir_module;
         for (size_t f = 0; ok && module && f < ir_func_count(module); f++) {
             ir_func_t *function = ir_func_at(module, f);
@@ -3353,13 +3704,20 @@ n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
         core_free(rewrite->lower);
         core_free(rewrite);
     }
-    for (size_t u = 0; ok && u < analysis->units.len; u++)
-        core_dict_foreach(&tu_state(analysis->units.data[u])->intrinsics, item)
-            ok = ir_func_erase(item->key) && ok;
+    if (ok) ok = n00bb_localize_wrapper_defaults(analysis, only ? only->owner : nullptr);
+    for (size_t u = 0; ok && u < analysis->units.len; u++) {
+        core_dict_t *intrinsics = &tu_state(analysis->units.data[u])->intrinsics;
+        core_dict_foreach(intrinsics, item) ok = ir_func_erase(item->key) && ok;
+        if (ok) {
+            core_dict_free(intrinsics);
+            core_dict_init(intrinsics, nullptr, nullptr);
+        }
+    }
     for (size_t u = 0; ok && u < analysis->units.len; u++) {
         ir_module_t *module = tu_state(analysis->units.data[u])->ir_module;
         for (size_t f = 0; module && f < ir_func_count(module); f++) {
             ir_func_t *function = ir_func_at(module, f);
+            if (only && function != only) continue;
             for (uint32_t l = 0; ok && l < function->n_locals; l++) {
                 ir_value_t *local = ir_local_value(function,
                                                    function->locals[l]);
@@ -3380,4 +3738,18 @@ n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
     core_dict_free(&rewriter.failed);
     core_list_free(rewriter.demotions);
     return ok;
+}
+
+bool
+n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
+                       parse_grammar_t *grammar, n00bb_typing_t *typing)
+{
+    return rewrite_typed_ir(analysis, grammar, typing, nullptr);
+}
+
+bool
+n00bb_rewrite_function(n00bb_link_analysis_t *analysis, ir_func_t *function,
+                       n00bb_typing_t *typing)
+{
+    return rewrite_typed_ir(analysis, analysis->grammar, typing, function);
 }

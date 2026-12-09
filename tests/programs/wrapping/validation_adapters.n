@@ -1,0 +1,42 @@
+import sys.validation
+record Test_Regex { expected: string }
+func full_match(view self: Test_Regex, value: string) -> bool { return value == self.expected }
+record Test_Grammar { expected: string }
+func parse_complete(view self: Test_Grammar, value: string) -> bool { return value == self.expected }
+let regex_engine: Test_Regex = (expected = "valid")
+let pattern = sys.validation.regex_validator(regex_engine)
+let grammar_engine: Test_Grammar = (expected = "valid")
+let grammar = sys.validation.bnf_validator(grammar_engine)
+func check_regex(path: string) fail: sys.validation.Validation_Error { sys.validation.validate(pattern, path)! }
+func check_bnf(path: string) fail: sys.validation.Validation_Error { sys.validation.validate(grammar, path)! }
+func source(value: string) -> string { return value }
+func sink(path: string) -> string fail: sys.validation.Validation_Error { return path }
+mark Untrusted { from: source; cleared_by: check_regex(path), check_bnf(path); rejected_by: sink(path) }
+wrapper Checked {
+    checks: uint
+    wrap call sink(path) where marked_sink(path, Untrusted) {
+        checks += 1
+        check_regex(path)!
+        check_bnf(path)!
+        next()!
+    }
+}
+object Input {}
+func exercise(self: Input) {
+    try {
+        require sink(source("valid"))! == "valid"
+        _ = sink(source("invalid"))!
+        require false
+    } fail(error: sys.validation.Validation_Error) {
+        require error == sys.validation.Validation_Error.invalid
+    }
+}
+let checked = new[Checked[Input]]()
+checked.exercise()
+require checked.checks == 2
+try {
+    sys.validation.validate(grammar, "invalid")!
+    require false
+} fail(error: sys.validation.Validation_Error) {
+    require error == sys.validation.Validation_Error.invalid
+}

@@ -41,7 +41,10 @@
                    "fn", "function", "not", "null", "None",
                    "elseif", "effect", "handled_by", "mark",
                    "cleared_by", "rejected_by", "carries",
-                   "rejects", "scope", "open", "has", "is", "default")
+                   "rejects", "scope", "open", "has", "is", "default",
+                   "wrapper", "wrap", "requires", "field",
+                   "config", "init", "before", "after", "inner",
+                   "finalize", "on")
 @lex-ident-profile("n00b-identifiers",
 		   normalize("nfc"),
 		   mixed_scripts("diagnose"),

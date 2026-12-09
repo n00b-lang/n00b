@@ -15,6 +15,7 @@ import sys.gc.registry
 import sys.gc.roots
 import sys.locks
 import sys.memory
+import sys.pool
 import sys.threads
 import gc_root_support
 
@@ -1124,7 +1125,7 @@ func gc_los_allocate() {
 
                     var published: Ref[byte]? = nil
                     let aligned: Ref[byte]? = sys.gc.los.allocate_locked(
-                        heap, mutator, type_index, bytes, 128, false,
+                        heap, mutator, type_index, bytes, 256, false,
                         backing = nil, slot = ref published)
                     if aligned != nil {
                         let aligned_payload: Ref[byte] = aligned
@@ -1134,7 +1135,7 @@ func gc_los_allocate() {
                         assert mutator.__value.last_alloc == nil
                         let second: Ref[sys.gc.core.Los_Obj] = sys.gc.core.los_of(
                             sys.gc.core.header_of(aligned_payload))
-                        assert __abi_ref_address(aligned_payload) % 128 == 0
+                        assert __abi_ref_address(aligned_payload) % 256 == 0
                         assert second.__value.mapping != unsafe_cast[Ref[byte]] second
                         assert second.__value.mapped_bytes > second.__value.bytes
                         assert heap.__value.los_count == 2
@@ -1149,10 +1150,12 @@ func gc_los_allocate() {
                     assert heap.__value.los_count == 0
                     assert heap.__value.los_bytes == 0
                     assert heap.__value.los_cache_bytes == object.__value.mapped_bytes
+                    let allocated_before: u64 = mutator.__value.bytes_allocated
                     let reused: Ref[byte]? = sys.gc.los.allocate_locked(
-                        heap, mutator, type_index, bytes, sys.gc.core.granule_bytes, false)
+                        heap, mutator, type_index, bytes - 16, sys.gc.core.granule_bytes, false)
                     if reused != nil {
                         assert reused == payload
+                        assert mutator.__value.bytes_allocated == allocated_before + cast[u64](bytes)
                         assert reused.__value == cast[byte](0)
                         assert heap.__value.los_count == 1
                         assert heap.__value.los_cache_bytes == 0
@@ -1165,18 +1168,485 @@ func gc_los_allocate() {
                         let tiny: Ref[sys.gc.core.Los_Obj] = sys.gc.core.los_of(
                             sys.gc.core.header_of(small))
                         assert tiny.__value.bytes <= sys.gc.los.los_threshold
-                        assert tiny.__value.mapped_bytes == tiny.__value.bytes
+                        assert tiny.__value.mapped_bytes == sys.gc.los.mapping_bytes(64, 32)
+                        assert __abi_ref_address(small) % 32 == 0
                         heap.__value.los = nil
                         sys.gc.los.release(heap, tiny)
                         assert heap.__value.los_count == 0
                     } else { require false }
                     sys.gc.los.cache_drain(heap)
+                    let domain: Ref[byte]? = sys.pool.create_domain()
+                    require domain != nil
+                    let pooled: Ref[byte]? = sys.gc.los.allocate_locked(
+                        heap, mutator, type_index, 64, 128, false,
+                        storage_pool = domain)
+                    require pooled != nil
+                    require __abi_ref_address(pooled) % 128 == 0
+                    let pooled_object: Ref[sys.gc.core.Los_Obj] = sys.gc.core.los_of(
+                        sys.gc.core.header_of(pooled))
+                    require pooled_object.__value.storage_pool == domain
+                    require sys.gc.registry.los_find(heap, __abi_ref_address(pooled)) == pooled_object
+                    require !sys.pool.reset_domain(domain)
+                    heap.__value.los = nil
+                    sys.gc.los.release(heap, pooled_object)
+                    require heap.__value.los_count == 0
+                    require heap.__value.los_cache_bytes == 0
+                    require sys.pool.reset_domain(domain)
+                    let pending: Ref[byte]? = sys.gc.los.allocate_locked(
+                        heap, mutator, type_index, 64, 16, false,
+                        storage_pool = domain)
+                    require pending != nil
+                    heap.__value.release_los = heap.__value.los
+                    heap.__value.los = nil
+                    sys.gc.collect.release_los(heap)
+                    require sys.pool.destroy_domain(domain)
                 } else { require false }
                 sys.memory.unmap(mutator, mutator_bytes)
             } else { require false }
         } else { require false }
         sys.gc.heap.destroy(heap)
     } else { require false }
+}
+
+object Pooled_Finalized {
+    domain: Ref[byte]?
+}
+
+var pooled_finalized: uint = 0
+
+func __finalize(consume self: Ref[Pooled_Finalized]) {
+    let domain: Ref[byte]? = self.__value.domain
+    require domain != nil
+    self.__value.domain = nil
+    pooled_finalized += 1
+}
+
+func gc_pool_lifecycle() {
+    let heap: Ref[sys.gc.core.Heap]? = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator: Ref[sys.gc.core.Mutator]? = sys.gc.mutator.create(heap)
+    let domain: Ref[byte]? = sys.pool.create_domain()
+    require mutator != nil and domain != nil
+    let node_probe: Ref[Node]? = nil
+    let node_row: Ref[sys.abi.Type_Record]? = sys.abi.optional_reference_target(typeof(node_probe))
+    require node_row != nil
+    let node_trace: Ref[sys.abi.Trace_Record]? = sys.abi.trace_at(node_row.__value.tracing_index)
+    require node_trace != nil
+    let parent: Ref[byte]? = sys.gc.los.allocate_locked(heap, mutator,
+        node_trace.__value.type_index, sys.abi.size_bytes(node_row), 16, false,
+        storage_pool = domain)
+    let sample: byte = 0
+    let child: Ref[byte]? = sys.gc.los.allocate_locked(heap, mutator,
+        cast[u32](typeof(sample)), 16, 16, false, storage_pool = domain)
+    require parent != nil and child != nil
+    let node: Ref[Node] = unsafe_cast[Ref[Node]] parent
+    node.__value.next = child
+    let empty: Array[Ref[byte]?] = []'array
+    let array_index: u32 = cast[u32](typeof(empty))
+    let shape_probe: Ref[sys.abi.Array_Descriptor_Header]? = nil
+    let shape_row = sys.abi.optional_reference_target(typeof(shape_probe))
+    require shape_row != nil
+    let shape_bytes: uint = sys.abi.size_bytes(shape_row) + 8
+    let shape_memory = sys.memory.map_zeroed(shape_bytes, 16)
+    require shape_memory != nil
+    let shape: Ref[sys.abi.Array_Descriptor_Header] = unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] shape_memory
+    shape.__value.total_count = 1
+    shape.__value.rank = 1
+    shape.__value.flat_rank = 1
+    let dimension: Ref[u64] = unsafe_cast[Ref[u64]] __gc_byte_offset(shape_memory,
+        sys.abi.size_bytes(shape_row))
+    dimension.__value = 1
+    let resolved = sys.gc.core.resolve_array_backing(array_index, shape)
+    require resolved != nil
+    var backing: sys.gc.core.Array_Backing = resolved
+    let array = sys.gc.los.allocate_locked(heap, mutator, array_index,
+        backing.data_offset + backing.stride, 16, false,
+        backing = ref backing, storage_pool = domain)
+    require array != nil
+    let element: Ref[Ref[byte]?] = unsafe_cast[Ref[Ref[byte]?]] __gc_byte_offset(array,
+        backing.data_offset)
+    element.__value = parent
+    sys.memory.unmap(shape_memory, shape_bytes)
+    heap.__value.mark_epoch += 1
+    require !sys.gc.mark.is_marked(heap, child)
+    var marker: sys.gc.core.Marker
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.mark.mark_object(ref marker, array)
+    sys.gc.mark.drain_to_termination(ref marker)
+    require sys.gc.mark.is_marked(heap, child)
+    sys.gc.los.free_all(heap)
+    require sys.pool.reset_domain(domain)
+    let probe: Pooled_Finalized? = nil
+    let rows = object_rows(typeof(probe))
+    let payload: Ref[byte]? = sys.gc.los.allocate_locked(heap, mutator,
+        cast[u32](rows[0]), sys.abi.size_bytes(rows[1]), 16, true,
+        storage_pool = domain)
+    require payload != nil
+    var address: uint = __abi_ref_address(payload)
+    let object: Pooled_Finalized = (unsafe_cast[Ref[Pooled_Finalized]] (ref address)).__value
+    object.domain = domain
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.locks.mutex_lock(ref heap.__value.lock)
+    sys.gc.finalize.find_dead_locked(ref marker)
+    sys.locks.mutex_unlock(ref heap.__value.lock)
+    require sys.gc.finalize.run(heap, 0) == 1
+    require pooled_finalized == 1
+    require object.domain == nil
+    require !sys.pool.reset_domain(domain)
+    sys.gc.los.free_all(heap)
+    require sys.pool.destroy_domain(domain)
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+}
+
+func captured_storage_release(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    require context != nil
+    let count: Ref[uint] = unsafe_cast[Ref[uint]] context
+    require count.__value == 11
+    require pooled_finalized == 2
+    count.__value = 12
+    sys.memory.unmap(mapping, bytes)
+}
+
+func gc_captured_storage_release() {
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let sample: byte = 0
+    let index = cast[u32](typeof(sample))
+    let context = sys.gc.los.allocate_locked(heap, mutator, index, 8, 128, false)
+    require context != nil
+    let count: Ref[uint] = unsafe_cast[Ref[uint]] context
+    count.__value = 11
+    let probe: Pooled_Finalized? = nil
+    let rows = object_rows(typeof(probe))
+    let payload_bytes = sys.abi.size_bytes(rows[1])
+    let bytes = sys.gc.los.mapping_bytes(payload_bytes, 128, pooled = true)
+    let mapping = sys.memory.map_zeroed(bytes, 16)
+    require mapping != nil
+    let raw: sys.gc.core.Storage_Block = (mapping = mapping, mapped_bytes = bytes,
+        capacity = bytes, storage_pool = nil, zeroed = true, release = nil,
+        release_context = nil)
+    let handler = callback[sys.gc.core.Storage_Release](ref captured_storage_release)
+    let block = sys.gc.los.with_release(raw, handler, context = context)
+    heap.__value.mark_epoch += 1
+    __atomic_store(ref heap.__value.marking, true)
+    mutator.__value.write_buffer_epoch = heap.__value.mark_epoch
+    var position: uint = 0
+    while position < sys.gc.core.write_buffer_cap - 1 {
+        mutator.__value.write_buffer[position] = context
+        position += 1
+    }
+    mutator.__value.write_buffer_count = position
+    sys.gc.heap.lock(heap)
+    let payload = sys.gc.los.register_storage_locked(heap, mutator, block,
+        cast[u32](rows[0]), payload_bytes, 128, true)
+    sys.gc.heap.unlock(heap)
+    require payload != nil
+    var address: uint = __abi_ref_address(payload)
+    let object: Pooled_Finalized = (unsafe_cast[Ref[Pooled_Finalized]] (ref address)).__value
+    object.domain = context
+    require mutator.__value.write_buffer_count == 0
+    require heap.__value.barrier_queue_count >= sys.gc.core.write_buffer_cap
+    var marking: sys.gc.core.Marker
+    sys.gc.mark.marker_init(marking, heap, false)
+    sys.gc.mark.barrier_queue_drain(ref marking)
+    sys.gc.mark.drain_to_termination(ref marking)
+    require sys.gc.mark.is_marked(heap, context)
+    __atomic_store(ref heap.__value.marking, false)
+    require __abi_ref_address(payload) % 128 == 0
+    mutator.__value.last_alloc = nil
+    heap.__value.mark_epoch += 1
+    require !sys.gc.mark.is_marked(heap, context)
+    var marker: sys.gc.core.Marker
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.collect.mark_roots(ref marker)
+    sys.gc.mark.drain_to_termination(ref marker)
+    require sys.gc.mark.is_marked(heap, context)
+    require !sys.gc.mark.is_marked(heap, payload)
+    sys.locks.mutex_lock(ref heap.__value.lock)
+    sys.gc.finalize.find_dead_locked(ref marker)
+    sys.locks.mutex_unlock(ref heap.__value.lock)
+    sys.gc.mark.drain_to_termination(ref marker)
+    require sys.gc.finalize.run(heap, 0) == 1
+    require pooled_finalized == 2
+    require object.domain == nil
+    let allocation = sys.gc.core.los_of(sys.gc.core.header_of(payload))
+    require heap.__value.los == allocation
+    heap.__value.los = allocation.__value.next
+    allocation.__value.next = nil
+    heap.__value.release_los = allocation
+    heap.__value.los_count -= 1
+    heap.__value.los_bytes -= bytes
+    heap.__value.mark_epoch += 1
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.collect.mark_roots(ref marker)
+    sys.gc.mark.drain_to_termination(ref marker)
+    require sys.gc.mark.is_marked(heap, context)
+    sys.gc.collect.release_los(heap)
+    require count.__value == 12
+    require heap.__value.release_los == nil
+    count.__value = 11
+    let large_payload = sys.gc.los.los_threshold * 2
+    let large_bytes = sys.gc.los.mapping_bytes(large_payload, 16)
+    let large_mapping = sys.memory.map_zeroed(large_bytes, 16)
+    require large_mapping != nil
+    let large_raw: sys.gc.core.Storage_Block = (mapping = large_mapping,
+        mapped_bytes = large_bytes, capacity = large_bytes, storage_pool = nil,
+        zeroed = true, release = nil, release_context = nil)
+    let large_block = sys.gc.los.with_release(large_raw, handler, context = context)
+    let large = sys.gc.los.register_storage_locked(heap, mutator, large_block,
+        index, large_payload, 16, false)
+    require large != nil
+    let cached = sys.gc.core.los_of(sys.gc.core.header_of(large))
+    require cached.__value.mapping == unsafe_cast[Ref[byte]] cached
+    heap.__value.los = cached.__value.next
+    mutator.__value.last_alloc = nil
+    sys.gc.los.release(heap, cached)
+    require count.__value == 12
+    require heap.__value.los_cache_bytes == 0
+    heap.__value.mark_epoch += 1
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.collect.mark_roots(ref marker)
+    require !sys.gc.mark.is_marked(heap, context)
+    sys.gc.los.free_all(heap)
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+}
+
+var captured_teardown_sequence: uint = 0
+
+func release_context_owner(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    require context != nil
+    let graph: Ref[Inline_Nodes] = unsafe_cast[Ref[Inline_Nodes]] context
+    let first = graph.__value.items[0].next
+    require first != nil
+    let node: Ref[Node] = unsafe_cast[Ref[Node]] first
+    let child = node.__value.next
+    require child != nil and child.__value == 77
+    require captured_teardown_sequence == 0
+    captured_teardown_sequence = 1
+    sys.memory.unmap(mapping, bytes)
+}
+
+func release_context_child(mapping: Ref[byte], bytes: uint, context: Ref[byte]?) {
+    require captured_teardown_sequence == 1
+    captured_teardown_sequence = 2
+    sys.memory.unmap(mapping, bytes)
+}
+
+func gc_captured_release_order(teardown: bool) {
+    captured_teardown_sequence = 0
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let probe: Ref[Inline_Nodes]? = nil
+    let row = sys.abi.optional_reference_target(typeof(probe))
+    require row != nil
+    let trace = sys.abi.trace_at(row.__value.tracing_index)
+    require trace != nil
+    let context = sys.gc.alloc.allocate_runtime_known_on_mutator(mutator,
+        trace.__value.type_index, sys.abi.size_bytes(row),
+        cast[u32](sys.abi.alignment_bytes(row)), false, nil)
+    require context != nil
+    let graph: Ref[Inline_Nodes] = unsafe_cast[Ref[Inline_Nodes]] context
+    let sample: byte = 0
+    let index = cast[u32](typeof(sample))
+    let bytes = sys.gc.los.mapping_bytes(1, 16)
+    let owner_mapping = sys.memory.map_zeroed(bytes, 16)
+    let child_mapping = sys.memory.map_zeroed(bytes, 16)
+    require owner_mapping != nil and child_mapping != nil
+    let owner_raw: sys.gc.core.Storage_Block = (mapping = owner_mapping,
+        mapped_bytes = bytes, capacity = bytes, storage_pool = nil, zeroed = true,
+        release = nil, release_context = nil)
+    let child_raw: sys.gc.core.Storage_Block = (mapping = child_mapping,
+        mapped_bytes = bytes, capacity = bytes, storage_pool = nil, zeroed = true,
+        release = nil, release_context = nil)
+    let owner_handler = callback[sys.gc.core.Storage_Release](ref release_context_owner)
+    let child_handler = callback[sys.gc.core.Storage_Release](ref release_context_child)
+    let owner_block = sys.gc.los.with_release(owner_raw, owner_handler, context = context)
+    let child_block = sys.gc.los.with_release(child_raw, child_handler)
+    let owner = sys.gc.los.register_storage_locked(heap, mutator, owner_block,
+        index, 1, 16, false)
+    let child = sys.gc.los.register_storage_locked(heap, mutator, child_block,
+        index, 1, 16, false)
+    require owner != nil and child != nil
+    let node_probe: Ref[Node]? = nil
+    let node_row = sys.abi.optional_reference_target(typeof(node_probe))
+    require node_row != nil
+    let node_trace = sys.abi.trace_at(node_row.__value.tracing_index)
+    require node_trace != nil
+    var position: uint = 0
+    while position < 513 {
+        let payload = sys.gc.alloc.allocate_runtime_known_on_mutator(mutator,
+            node_trace.__value.type_index, sys.abi.size_bytes(node_row),
+            cast[u32](sys.abi.alignment_bytes(node_row)), false, nil)
+        require payload != nil
+        let node: Ref[Node] = unsafe_cast[Ref[Node]] payload
+        node.__value.next = child
+        graph.__value.items[cast[int](position)].next = payload
+        position += 1
+    }
+    child.__value = 77
+    var pending_marker: sys.gc.core.Marker
+    sys.gc.mark.marker_init(pending_marker, heap, false)
+    sys.gc.mark.push(ref pending_marker, sys.gc.core.header_of(context))
+    sys.gc.mark.marker_flush(ref pending_marker)
+    let pending = heap.__value.pool_full
+    require pending != nil
+    let epoch = heap.__value.mark_epoch
+    require !sys.gc.mark.is_marked(heap, context)
+    if !teardown {
+        sys.gc.los.free_all(heap)
+        require captured_teardown_sequence == 2
+        require heap.__value.mark_epoch == epoch
+        require !sys.gc.mark.is_marked(heap, context)
+        require heap.__value.los == nil
+        require heap.__value.pool_full == pending
+        sys.gc.mark.drain_to_termination(ref pending_marker)
+    }
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+    require captured_teardown_sequence == 2
+}
+
+func gc_storage_handoff() {
+    let before = sys.pool.domain_count()
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    let domain = sys.pool.create_domain()
+    require mutator != nil and domain != nil
+    let bytes = sys.gc.los.mapping_bytes(24, 128, pooled = true)
+    let raw = sys.pool.allocate_in(domain, bytes)
+    require raw != nil
+    let block: sys.gc.core.Storage_Block = (mapping = raw,
+        mapped_bytes = bytes, capacity = sys.pool.capacity(raw),
+        storage_pool = domain, zeroed = false, release = nil, release_context = nil)
+    __gc_memset(raw, 0xa5, block.capacity)
+    let sample: byte = 0
+    let type_index: u32 = cast[u32](typeof(sample))
+    var slot: Ref[byte]? = nil
+    var invalid: sys.gc.core.Storage_Block = block
+    invalid.capacity = bytes - 1
+    require sys.gc.los.register_storage_locked(heap, mutator, invalid,
+        type_index, 24, 128, false, slot = ref slot) == nil
+    require sys.gc.los.register_storage_locked(heap, mutator, block,
+        type_index, 24, 3, false, slot = ref slot) == nil
+    require sys.gc.los.register_storage_locked(heap, mutator, block,
+        0, 24, 128, false, slot = ref slot) == nil
+    heap.__value.cfg.max_heap_bytes = 1
+    require sys.gc.los.register_storage_locked(heap, mutator, block,
+        type_index, 24, 128, false, slot = ref slot) == nil
+    heap.__value.cfg.max_heap_bytes = 0
+    require slot == nil and mutator.__value.last_alloc == nil
+    require heap.__value.los_count == 0
+    require mutator.__value.objects_allocated == 0
+    require raw.__value == 0xa5
+    let payload = sys.gc.los.register_storage_locked(heap, mutator, block,
+        type_index, 24, 128, false, slot = ref slot)
+    require payload != nil and slot == payload
+    require __abi_ref_address(payload) % 128 == 0
+    require payload.__value == 0
+    require __gc_byte_offset(payload, 23).__value == 0
+    require mutator.__value.last_alloc == nil
+    require mutator.__value.objects_allocated == 1
+    let header = sys.gc.core.header_of(payload)
+    let object = sys.gc.core.los_of(header)
+    require header.__value.reserved_zero == 0
+    require object.__value.final_next == nil
+    require object.__value.storage_capacity == block.capacity
+    require object.__value.mapping == raw
+    require sys.gc.registry.los_find(heap, __abi_ref_address(payload)) == object
+    sys.pool.retire_domain(domain)
+    payload.__value = 71
+    require payload.__value == 71
+    slot = nil
+    heap.__value.los = nil
+    sys.gc.los.release(heap, object)
+    require sys.pool.domain_count() == before
+    require heap.__value.los_count == 0
+    let mapped = sys.memory.map_zeroed(bytes, 16)
+    require mapped != nil
+    __gc_memset(mapped, 0xcc, bytes)
+    let os_block: sys.gc.core.Storage_Block = (mapping = mapped,
+        mapped_bytes = bytes, capacity = bytes,
+        storage_pool = nil, zeroed = false, release = nil, release_context = nil)
+    let second = sys.gc.los.register_storage_locked(heap, mutator, os_block,
+        type_index, 24, 128, false)
+    require second != nil and second.__value == 0
+    require __abi_ref_address(second) % 128 == 0
+    require mutator.__value.last_alloc == second
+    heap.__value.los = nil
+    mutator.__value.last_alloc = nil
+    sys.gc.los.release(heap, sys.gc.core.los_of(sys.gc.core.header_of(second)))
+    let cancelled = sys.memory.map_zeroed(bytes, 16)
+    require cancelled != nil
+    let unused: sys.gc.core.Storage_Block = (mapping = cancelled,
+        mapped_bytes = bytes, capacity = bytes,
+        storage_pool = nil, zeroed = true, release = nil, release_context = nil)
+    require sys.gc.los.register_storage_locked(heap, mutator, unused,
+        0, 24, 128, false) == nil
+    sys.gc.los.release_unregistered(unused)
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+}
+
+func gc_storage_array_handoff() {
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let sample: byte = 0
+    let child = sys.gc.los.allocate_locked(heap, mutator,
+        cast[u32](typeof(sample)), 16, 32, false)
+    require child != nil
+    let empty: Array[Ref[byte]?] = []'array
+    let array_index: u32 = cast[u32](typeof(empty))
+    let probe: Ref[sys.abi.Array_Descriptor_Header]? = nil
+    let row = sys.abi.optional_reference_target(typeof(probe))
+    require row != nil
+    let shape_bytes = sys.abi.size_bytes(row) + 8
+    let shape_memory = sys.memory.map_zeroed(shape_bytes, 16)
+    require shape_memory != nil
+    let shape: Ref[sys.abi.Array_Descriptor_Header] = unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] shape_memory
+    shape.__value.total_count = 1
+    shape.__value.rank = 1
+    shape.__value.flat_rank = 1
+    let dimension: Ref[u64] = unsafe_cast[Ref[u64]] __gc_byte_offset(shape_memory,
+        sys.abi.size_bytes(row))
+    dimension.__value = 1
+    let resolved = sys.gc.core.resolve_array_backing(array_index, shape)
+    require resolved != nil
+    var backing: sys.gc.core.Array_Backing = resolved
+    let payload_bytes = backing.data_offset + backing.stride
+    let bytes = sys.gc.los.mapping_bytes(payload_bytes, 16, pooled = true)
+    let mapped = sys.memory.map_zeroed(bytes, 16)
+    require mapped != nil
+    __gc_memset(mapped, 0xcc, bytes)
+    let block: sys.gc.core.Storage_Block = (mapping = mapped,
+        mapped_bytes = bytes, capacity = bytes, storage_pool = nil, zeroed = false, release = nil, release_context = nil)
+    let array = sys.gc.los.register_storage_locked(heap, mutator, block,
+        array_index, payload_bytes, 16, false, backing = ref backing)
+    require array != nil
+    let element: Ref[Ref[byte]?] = unsafe_cast[Ref[Ref[byte]?]] __gc_byte_offset(array,
+        backing.data_offset)
+    require element.__value == nil
+    element.__value = child
+    sys.memory.unmap(shape_memory, shape_bytes)
+    heap.__value.mark_epoch += 1
+    require !sys.gc.mark.is_marked(heap, child)
+    var marker: sys.gc.core.Marker
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.mark.mark_object(ref marker, array)
+    sys.gc.mark.drain_to_termination(ref marker)
+    require sys.gc.mark.is_marked(heap, child)
+    mutator.__value.last_alloc = nil
+    sys.gc.los.free_all(heap)
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
 }
 
 func gc_los_registry() {
@@ -1682,6 +2152,76 @@ func gc_grow_batch() {
             sys.memory.unmap(mutator, sys.abi.size_bytes(row))
         } else { require false }
     } else { require false }
+}
+
+func gc_mapped_frame_scan() {
+    var selected: Ref[sys.abi.Native_Frame_Record]? = nil
+    var floor: i128 = 0
+    var index: u32 = 0
+    while index < sys.abi.native_frame_count() and selected == nil {
+        let row = sys.abi.native_frame(index)
+        if row != nil and row.__value.flags == 0 and
+            row.__value.record_offset >= 0 and row.__value.record_offset <= 1024 and
+            row.__value.root_count != 0 {
+            var bounded: bool = true
+            var first: i128 = 0
+            var ordinal: u32 = 0
+            while ordinal < row.__value.root_count {
+                let root = sys.abi.native_frame_root(row, ordinal)
+                let offset: i128 = cast[i128](root.__value.offset)
+                let end: i128 = offset + cast[i128](root.__value.bytes)
+                let saved: i128 = cast[i128](row.__value.record_offset)
+                if offset < -2048 or end > 2048 or
+                    (offset < saved + 16 and end > saved) {
+                    bounded = false
+                }
+                if offset < first { first = offset }
+                ordinal += 1
+            }
+            if bounded { selected = row; floor = first }
+        }
+        index += 1
+    }
+    require selected != nil
+    let row: Ref[sys.abi.Native_Frame_Record] = selected
+    let function = row.__value.function
+    require function != nil
+    let pc: uint = __abi_ref_address(function) + 1
+    let storage = sys.memory.map_zeroed(8192, 16)
+    require storage != nil
+    let fp = __gc_byte_offset(storage, 4096)
+    let sp = __gc_byte_offset(fp, floor - 8)
+    let high = __gc_byte_offset(fp, 2048)
+    let heap = sys.gc.heap.create(nil)
+    require heap != nil
+    let mutator = sys.gc.mutator.create(heap)
+    require mutator != nil
+    let target = sys.gc.alloc.allocate_large(mutator,
+        cast[u32](typeof(cast[uint] 0)), sys.gc.los.los_threshold + 1,
+        sys.gc.core.granule_bytes, false)
+    require target != nil
+    heap.__value.mark_epoch += 1
+    require !sys.gc.mark.is_marked(heap, target)
+    let stale: Ref[uint] = unsafe_cast[Ref[uint]] sp
+    stale.__value = __abi_ref_address(target)
+    var marker: sys.gc.core.Marker
+    sys.gc.mark.marker_init(marker, heap, false)
+    sys.gc.collect.scan_stack(ref marker, sp, fp, pc, high, true)
+    require marker.frame_slots == cast[uint](row.__value.root_count)
+    require !sys.gc.mark.is_marked(heap, target)
+    sys.gc.collect.scan_stack(ref marker, sp, fp, 0, high, true)
+    require sys.gc.mark.is_marked(heap, target)
+    heap.__value.mark_epoch += 1
+    sys.gc.mark.marker_init(marker, heap, false)
+    let root = sys.abi.native_frame_root(row, 0)
+    let live: Ref[uint] = unsafe_cast[Ref[uint]] __gc_byte_offset(fp,
+        cast[i128](root.__value.offset))
+    live.__value = __abi_ref_address(target)
+    sys.gc.collect.scan_stack(ref marker, sp, fp, pc, high, true)
+    require sys.gc.mark.is_marked(heap, target)
+    sys.gc.mutator.destroy(mutator)
+    sys.gc.heap.destroy(heap)
+    sys.memory.unmap(storage, 8192)
 }
 
 func gc_handshake_stack() {
@@ -2773,6 +3313,12 @@ gc_heap()
 gc_epoch()
 gc_los()
 gc_los_allocate()
+gc_pool_lifecycle()
+gc_storage_handoff()
+gc_captured_storage_release()
+gc_captured_release_order(false)
+gc_captured_release_order(true)
+gc_storage_array_handoff()
 gc_los_registry()
 gc_los_pacing()
 gc_mark_pool()
@@ -2781,6 +3327,7 @@ gc_reclaim_caches()
 gc_roots()
 gc_sweep()
 gc_grow_batch()
+gc_mapped_frame_scan()
 gc_handshake_stack()
 gc_handshake_sweep()
 gc_mutator_lifecycle()

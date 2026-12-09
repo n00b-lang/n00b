@@ -1,6 +1,8 @@
+#include "compiler_types.h"
 #include "llvm_backend.h"
 #include "cached_body.h"
 #include "compiler_axioms.h"
+#include "compiler_wrap.h"
 #include "sequence_transfer.h"
 #include "inline_globals.h"
 
@@ -23,6 +25,7 @@
 #include "qualified_names.h"
 #include "runtime_panic.h"
 #include "static_branches.h"
+#include "comptime_output.h"
 #include "llvm_diagnostics.h"
 #include <time.h>
 #include <llvm-c/Analysis.h>
@@ -415,6 +418,7 @@ typedef struct {
     ir_abcd_t *ranges;
     size_t analysis_scope;
     core_indexed_table_t *frame_roots;
+    core_indexed_table_t *frame_storage;
     LLVMValueRef *frame_slots;
     size_t frame_slot_count;
     bool conservative_frame;
@@ -1498,10 +1502,14 @@ global_ref(LLVMModuleRef module, const ir_global_t *global,
             break;
         }
     LLVMValueRef target = named_global(module, name);
-    if (target) return target;
-    LLVMTypeRef type = value_type(global->owner, global->type,
-                                 LLVMGetModuleContext(module));
-    return type ? add_global(module, type, name) : nullptr;
+    if (!target) {
+        LLVMTypeRef type = value_type(global->owner, global->type,
+                                     LLVMGetModuleContext(module));
+        target = type ? add_global(module, type, name) : nullptr;
+    }
+    if (target && ir_global_storage_duration(identity) == IR_STORAGE_DURATION_THREAD)
+        LLVMSetThreadLocal(target, true);
+    return target;
 }
 
 static const ir_global_t *
@@ -1950,6 +1958,10 @@ static LLVMValueRef aggregate_element(lower_state_t *state,
 
 static bool write_frame_root(lower_state_t *state, uint32_t slot,
                              LLVMValueRef value, th_type *type);
+static LLVMValueRef clear_frame_storage(LLVMBuilderRef, LLVMValueRef, uint32_t);
+static bool frame_storage_bytes(lower_state_t *, th_type *, uint32_t *);
+static bool map_frame_storage(lower_state_t *, th_type *, LLVMValueRef);
+
 
 static bool
 spill_root_slot(lower_state_t *state, LLVMValueRef value)
@@ -4350,9 +4362,25 @@ fill_new_slots(lower_state_t *state, LLVMValueRef data, LLVMValueRef count,
 }
 
 static LLVMValueRef
+provided_array_storage(lower_state_t *state, ir_instr_t *instruction, uint32_t first)
+{
+    if (instruction->n_operands != first + 4) return nullptr;
+    ir_value_t *adapter = ir_operand_value(&instruction->operands[first + 1]);
+    ir_func_t *target = adapter && adapter->kind == IR_VAL_FUNC
+        ? n00bb_cached_body(adapter->owner) : nullptr;
+    LLVMValueRef function = target ? lowered_value(state, adapter) : nullptr;
+    LLVMTypeRef signature = target ? function_type(state->module, target) : nullptr;
+    LLVMValueRef arguments[] = {lowered_value(state, ir_operand_value(&instruction->operands[first + 2])),
+        lowered_value(state, ir_operand_value(&instruction->operands[first]))};
+    return function && signature && arguments[0] && arguments[1]
+        ? LLVMBuildCall2(state->builder, signature, function, arguments, 2, "array.storage.payload") : nullptr;
+}
+
+static LLVMValueRef
 new_array(lower_state_t *state, ir_instr_t *instruction)
 {
     if (!instruction->dest) return nullptr;
+    bool supplied = instruction->op == IR_OP_ARRAY_NEW_USING;
     ir_shape_t *shape = ir_value_shape(instruction->dest);
     ir_shape_storage_t storage_shape = {0};
     ir_array_init_t initialization;
@@ -4362,7 +4390,7 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         || !storage_shape.classification_known
         || !storage_shape.flat_prefix_rank
         || storage_shape.flat_prefix_rank > rank
-        || instruction->n_operands != storage_shape.flat_prefix_rank
+        || instruction->n_operands != storage_shape.flat_prefix_rank + (supplied ? 4 : 0)
         || !ir_instr_array_init(instruction, &initialization)
         || initialization != IR_ARRAY_INIT_LANGUAGE_ZERO) return nullptr;
     for (uint32_t i = 0; i < instruction->n_operands; i++)
@@ -4480,7 +4508,7 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         "array.new.total.bytes");
     uint32_t static_rank = 0;
     uint64_t *static_extents = nullptr;
-    bool frame = frame_array_placed(instruction)
+    bool frame = !supplied && frame_array_placed(instruction)
         && storage_shape.flat_prefix_rank == rank
         && LLVMIsConstant(count) && LLVMIsConstant(allocated_bytes)
         && static_shape_extents(shape, &static_rank, &static_extents);
@@ -4488,9 +4516,10 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         ? shaped_array_descriptor(state, static_rank, static_extents)
         : nullptr;
     free(static_extents);
-    LLVMValueRef storage = frame ? frame_descriptor
+    LLVMValueRef storage = supplied ? nullptr : frame ? frame_descriptor
         : gc_array_storage(state, runtime_type_index_value(state, type),
                            bytes, alignment, descriptor);
+    if (supplied) storage = provided_array_storage(state, instruction, storage_shape.flat_prefix_rank);
     if (!storage) return nullptr;
     LLVMValueRef offset = LLVMConstInt(i64, data_offset, false);
     LLVMValueRef data = frame
@@ -4509,8 +4538,10 @@ new_array(lower_state_t *state, ir_instr_t *instruction)
         return nullptr;
     LLVMValueRef array = LLVMBuildInsertValue(state->builder,
         LLVMGetUndef(result_type), data, 0, "array.new.with.data");
-    return LLVMBuildInsertValue(state->builder, array, storage, 1,
-                                "array.new.with.descriptor");
+    LLVMValueRef retained_descriptor = supplied ? lowered_value(state,
+        ir_operand_value(&instruction->operands[storage_shape.flat_prefix_rank + 3])) : storage;
+    return retained_descriptor ? LLVMBuildInsertValue(state->builder, array, retained_descriptor, 1,
+                                "array.new.with.descriptor") : nullptr;
 }
 
 static LLVMValueRef
@@ -4560,6 +4591,21 @@ array_flat_item_stride(lower_state_t *state, th_type *type,
             "array.flat.item.stride");
     }
     return stride;
+}
+
+static LLVMValueRef
+array_bit_origin(lower_state_t *state, LLVMValueRef descriptor)
+{
+    LLVMContextRef context = LLVMGetModuleContext(state->module);
+    LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
+    LLVMValueRef flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, array_descriptor_type(context), descriptor, 3, "array.flags.slot"), "array.flags");
+    emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
+        LLVMBuildAnd(state->builder, flags,
+            LLVMConstInt(i32, ~(N00B_ABI_ARRAY_ORIGIN_BIT_MASK | N00B_ABI_ARRAY_EXTERNAL_STORAGE), false), "array.invalid.flags"),
+        LLVMConstNull(i32), "array.flags.invalid"), "a packed array descriptor has invalid flags");
+    return LLVMBuildAnd(state->builder, flags,
+        LLVMConstInt(i32, N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false), "array.bit.origin");
 }
 
 static LLVMValueRef
@@ -4616,16 +4662,7 @@ rectangular_suffix_address(lower_state_t *state, LLVMValueRef data,
     LLVMValueRef origin = LLVMConstNull(i32);
     LLVMValueRef offset;
     if (packed_width) {
-        LLVMValueRef flags_slot = LLVMBuildStructGEP2(state->builder, header,
-            descriptor, 3, "array.parent.flags.slot");
-        origin = LLVMBuildLoad2(state->builder, i32, flags_slot,
-            "array.parent.bit.origin");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, origin,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.parent.invalid.flags"), LLVMConstNull(i32),
-            "array.parent.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        origin = array_bit_origin(state, descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_offset = LLVMBuildAdd(state->builder,
             LLVMBuildMul(state->builder,
@@ -4698,11 +4735,11 @@ rectangular_suffix_address(lower_state_t *state, LLVMValueRef data,
     LLVMValueRef suffix_flat = LLVMBuildSub(state->builder, flat_rank,
         LLVMConstInt(i32, 1, false), "array.suffix.flat.rank");
     LLVMBuildStore(state->builder, suffix_flat, slot);
-    if (packed_width) {
-        slot = LLVMBuildStructGEP2(state->builder, header, suffix, 3,
-            "array.suffix.flags.slot");
-        LLVMBuildStore(state->builder, origin, slot);
-    }
+    LLVMValueRef parent_flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, header, descriptor, 3, "array.parent.storage.flags"), "array.parent.storage.kind");
+    slot = LLVMBuildStructGEP2(state->builder, header, suffix, 3, "array.suffix.flags.slot");
+    LLVMBuildStore(state->builder, LLVMBuildOr(state->builder, origin,
+        LLVMBuildAnd(state->builder, parent_flags, LLVMConstInt(i32, N00B_ABI_ARRAY_EXTERNAL_STORAGE, false), "array.suffix.storage.kind"), "array.suffix.flags"), slot);
     LLVMValueRef suffix_extents = LLVMBuildStructGEP2(state->builder,
         header, suffix, 5, "array.suffix.extents");
     for (uint32_t i = 1; i < rank; i++) {
@@ -4730,7 +4767,8 @@ static LLVMValueRef copy_boxed_array(lower_state_t *state,
                                      LLVMValueRef value, bool in_frame);
 
 static LLVMValueRef copy_present_sequence(lower_state_t *state,
-                                          LLVMValueRef value, th_type *type);
+                                          LLVMValueRef value, th_type *type,
+                                          ir_instr_t *allocation);
 
 static LLVMValueRef
 copy_sequence_value(lower_state_t *state, LLVMValueRef value, th_type *type)
@@ -4757,14 +4795,15 @@ copy_sequence_value(lower_state_t *state, LLVMValueRef value, th_type *type)
         function, "array.copy.done");
     LLVMBuildCondBr(state->builder, absent, done, copy);
     LLVMPositionBuilderAtEnd(state->builder, copy);
-    LLVMValueRef copied = copy_present_sequence(state, value, type);
+    LLVMValueRef copied = copy_present_sequence(state, value, type, nullptr);
     if (!copied) return nullptr;
     return join_phi(state, done, array_type, value, before, copied,
                     "array.copy.result");
 }
 
 static LLVMValueRef
-copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type)
+copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type,
+                      ir_instr_t *allocation)
 {
     ir_module_t *owner = state->function->owner;
     th_type *sequence = th_resolve(type);
@@ -4831,16 +4870,7 @@ copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type)
         stride, "array.copy.regular.bytes");
     LLVMValueRef data_bytes = regular_bytes;
     if (packed_width) {
-        LLVMValueRef flags_address = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, descriptor, 3, "array.copy.flags.address");
-        LLVMValueRef flags = LLVMBuildLoad2(state->builder, i32,
-            flags_address, "array.copy.flags");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.copy.invalid.flags"), LLVMConstNull(i32),
-            "array.copy.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        LLVMValueRef flags = array_bit_origin(state, descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_extent = LLVMBuildAdd(state->builder,
             LLVMBuildMul(state->builder,
@@ -4883,20 +4913,36 @@ copy_present_sequence(lower_state_t *state, LLVMValueRef value, th_type *type)
                 LLVMConstNull(i64), "array.copy.empty"),
             LLVMConstInt(i64, 1, false), data_bytes,
             "array.copy.allocated.bytes"), "array.copy.total.bytes");
-    LLVMValueRef storage = gc_allocate(state,
-        runtime_type_index_value(state, type), extent, alignment, descriptor,
-        "array.copy.storage");
+    LLVMValueRef storage = allocation ? provided_array_storage(state, allocation, 1)
+        : gc_allocate(state, runtime_type_index_value(state, type), extent, alignment, descriptor,
+            "array.copy.storage");
     if (!storage) return nullptr;
     LLVMBuildMemCpy(state->builder, storage, 8, descriptor, 8,
                     descriptor_bytes);
+    LLVMValueRef copied_flags = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildStructGEP2(state->builder, descriptor_type, descriptor, 3, "array.copy.source.flags"), "array.copy.source.bits");
+    copied_flags = LLVMBuildAnd(state->builder, copied_flags,
+        LLVMConstInt(i32, N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false), "array.copy.retained.flags");
+    if (allocation) {
+        LLVMValueRef retained = lowered_value(state, ir_operand_value(&allocation->operands[4]));
+        LLVMValueRef storage_flags = retained ? LLVMBuildLoad2(state->builder, i32,
+            LLVMBuildStructGEP2(state->builder, descriptor_type, retained, 3, "array.copy.storage.flags"), "array.copy.storage.kind") : nullptr;
+        if (!storage_flags) return nullptr;
+        copied_flags = LLVMBuildOr(state->builder, copied_flags,
+            LLVMBuildAnd(state->builder, storage_flags, LLVMConstInt(i32, N00B_ABI_ARRAY_EXTERNAL_STORAGE, false), "array.copy.external.kind"), "array.copy.external.flags");
+    }
+    LLVMBuildStore(state->builder, copied_flags,
+        LLVMBuildStructGEP2(state->builder, descriptor_type, storage, 3, "array.copy.flags.slot"));
     LLVMValueRef data = LLVMBuildGEP2(state->builder,
         LLVMInt8TypeInContext(context), storage, &data_offset, 1,
         "array.copy.data");
     LLVMBuildMemCpy(state->builder, data, 1, source_data, 1, data_bytes);
     LLVMValueRef copied = LLVMBuildInsertValue(state->builder, value, data,
         0, "array.copy.with.data");
-    return LLVMBuildInsertValue(state->builder, copied, storage, 1,
-                                "array.copy.with.descriptor");
+    LLVMValueRef retained_descriptor = allocation ? lowered_value(state,
+        ir_operand_value(&allocation->operands[4])) : storage;
+    return retained_descriptor ? LLVMBuildInsertValue(state->builder, copied, retained_descriptor, 1,
+                                "array.copy.with.descriptor") : nullptr;
 }
 
 static bool
@@ -4992,22 +5038,8 @@ copy_rectangular_row(lower_state_t *state, LLVMValueRef address,
         .operands = row_counts, .operand_count = 2,
     });
     if (packed_width) {
-        LLVMValueRef target_flags_slot = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, target_descriptor, 3, "array.row.target.flags.slot");
-        LLVMValueRef source_flags_slot = LLVMBuildStructGEP2(state->builder,
-            descriptor_type, source_descriptor, 3, "array.row.source.flags.slot");
-        LLVMValueRef target_origin = LLVMBuildLoad2(state->builder, i32,
-            target_flags_slot, "array.row.target.origin");
-        LLVMValueRef source_origin = LLVMBuildLoad2(state->builder, i32,
-            source_flags_slot, "array.row.source.origin");
-        LLVMValueRef flags = LLVMBuildOr(state->builder,
-            target_origin, source_origin, "array.row.flags");
-        emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-            LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(i32, ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.row.invalid.flags"), LLVMConstNull(i32),
-            "array.row.flags.invalid"),
-            "a packed array descriptor has invalid flags");
+        LLVMValueRef target_origin = array_bit_origin(state, target_descriptor);
+        LLVMValueRef source_origin = array_bit_origin(state, source_descriptor);
         LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
         LLVMValueRef bit_count = LLVMBuildMul(state->builder,
             LLVMBuildZExt(state->builder, count, i128,
@@ -5878,7 +5910,8 @@ type_contains_variable(th_type *pattern, th_type *variable)
     pattern = th_resolve(pattern);
     variable = th_resolve(variable);
     if (!pattern || !variable) return false;
-    if (th_kind_of(pattern) == TH_VAR) return pattern == variable;
+    if (th_same_type(pattern, variable)) return true;
+    if (th_kind_of(pattern) == TH_VAR) return false;
     if (th_kind_of(pattern) == TH_SEQUENCE)
         return type_contains_variable(th_seq_elem(pattern), variable);
     if (th_kind_of(pattern) == TH_INDIRECTION)
@@ -5901,8 +5934,8 @@ variable_from_pattern(lower_state_t *state, th_type *pattern,
     pattern = th_resolve(pattern);
     variable = th_resolve(variable);
     if (!pattern || !variable) return nullptr;
-    if (th_kind_of(pattern) == TH_VAR)
-        return pattern == variable ? actual_type : nullptr;
+    if (th_same_type(pattern, variable)) return actual_type;
+    if (th_kind_of(pattern) == TH_VAR) return nullptr;
     if (th_kind_of(pattern) == TH_SEQUENCE
         || th_kind_of(pattern) == TH_INDIRECTION) {
         th_type *child = th_kind_of(pattern) == TH_SEQUENCE
@@ -5975,7 +6008,7 @@ runtime_type_value(lower_state_t *state, th_type *type)
     if (th_is_closed(ir_module_types(state->function->owner), type)) {
         return runtime_type_index_value(state, type);
     }
-    if (th_kind_of(type) == TH_VAR)
+    if (th_kind_of(type) == TH_VAR || th_kind_of(type) == TH_RECORD)
         return variable_from_inputs(state, type);
     if (th_kind_of(type) == TH_SEQUENCE) {
         LLVMValueRef element = runtime_type_value(state, th_seq_elem(type));
@@ -6029,28 +6062,6 @@ runtime_function_index(lower_state_t *state, const ir_func_t *function)
     return 0;
 }
 
-static th_type *
-trait_contract_named(th_ctx *types, core_string_t name)
-{
-    const th_env *environment = th_ctx_environment(types);
-    th_type *leaf_match = nullptr;
-    for (size_t i = 0; environment && name.data
-         && i < th_env_declaration_count(environment); i++) {
-        th_env_declaration_view_t declaration;
-        if (!th_env_declaration_at(environment, i, &declaration)) break;
-        if (declaration.kind != TH_ENV_DECLARATION_TRAIT
-            || !declaration.qualified_name.data || !declaration.contract)
-            continue;
-        if (core_string_eq(declaration.qualified_name, name))
-            return declaration.contract;
-        if (core_string_eq(n00bb_name_leaf(declaration.qualified_name), name))
-            leaf_match = leaf_match ? th_poison(types)
-                                    : declaration.contract;
-    }
-    return leaf_match && th_kind_of(leaf_match) == TH_TRAIT
-        ? leaf_match : nullptr;
-}
-
 static LLVMValueRef
 dispatched_trait_method(lower_state_t *state, core_string_t trait,
                         core_string_t method, const ir_value_t *receiver,
@@ -6058,7 +6069,7 @@ dispatched_trait_method(lower_state_t *state, core_string_t trait,
 {
     LLVMContextRef context = LLVMGetModuleContext(state->module);
     th_ctx *types = ir_module_types(state->function->owner);
-    th_type *contract = trait_contract_named(types, trait);
+    th_type *contract = n00bb_trait_contract_named(types, trait);
     size_t ordinal = contract ? th_trait_len(contract) : 0;
     for (size_t i = 0; contract && i < th_trait_len(contract); i++) {
         const th_member *member = th_trait_method(contract, i);
@@ -8652,9 +8663,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 const ir_instr_t *source = retained_source(state->function,
                     operands[0].value);
                 if (operands[0].value->kind != IR_VAL_PARAM
-                    && (!source || source->op != IR_OP_ALLOC
-                        || ir_allocation_has_only_local_uses(state->function,
-                                                              source))) break;
+                    && (!source || (source->op != IR_OP_ALLOC && source->op != IR_OP_ALLOC_USING)
+                        || (source->op == IR_OP_ALLOC && ir_allocation_has_only_local_uses(state->function,
+                                                              source)))) break;
             }
         }
         result = lowered_value(state, operands[0].value);
@@ -9236,20 +9247,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             LLVMBasicBlockRef blocks[] = {flat_exit, ragged};
             LLVMAddIncoming(result, addresses, blocks, 2);
         } else if (packed_width) {
-            LLVMTypeRef descriptor_type = array_descriptor_type(context);
-            LLVMValueRef flags_address = LLVMBuildStructGEP2(state->builder,
-                descriptor_type, descriptor, 3, "array.flags.address");
-            LLVMValueRef flags = LLVMBuildLoad2(state->builder,
-                LLVMInt32TypeInContext(context), flags_address,
-                "array.flags");
-            LLVMValueRef invalid_flags = LLVMBuildAnd(state->builder, flags,
-                LLVMConstInt(LLVMTypeOf(flags),
-                    ~N00B_ABI_ARRAY_ORIGIN_BIT_MASK, false),
-                "array.invalid.flags");
-            emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntNE,
-                invalid_flags, LLVMConstNull(LLVMTypeOf(flags)),
-                "array.flags.invalid"),
-                "a packed array descriptor has invalid flags");
+            LLVMValueRef flags = array_bit_origin(state, descriptor);
             LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
             LLVMValueRef bit_position = LLVMBuildAdd(state->builder,
                 LLVMBuildMul(state->builder,
@@ -9762,6 +9760,26 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             : LLVMBuildPhi(state->builder, type, "merge");
         return save_result(state, instruction, result);
     }
+    case IR_OP_ALLOC_USING: {
+        if (count != 4 || operands[0].kind != IR_OPD_TYPE
+            || operands[1].kind != IR_OPD_VALUE
+            || operands[2].kind != IR_OPD_VALUE
+            || operands[3].kind != IR_OPD_VALUE || !instruction->dest) break;
+        ir_value_t *adapter = operands[2].value;
+        ir_func_t *target = adapter && adapter->kind == IR_VAL_FUNC
+            ? n00bb_cached_body(adapter->owner) : nullptr;
+        LLVMValueRef function = target ? lowered_value(state, adapter) : nullptr;
+        LLVMValueRef block = lowered_value(state, operands[1].value);
+        LLVMTypeRef signature = target ? function_type(state->module, target) : nullptr;
+        LLVMValueRef arguments[] = {lowered_value(state, operands[3].value), block};
+        if (!function || !block || !signature || !arguments[0]) break;
+        result = LLVMBuildCall2(state->builder, signature, function, arguments, 2,
+                               "storage.payload");
+        if (result && uses_bitptr(state->function->owner, instruction->dest->type))
+            result = make_packed_bitptr(state, result, LLVMConstNull(
+                LLVMInt64TypeInContext(LLVMGetModuleContext(state->module))), operands[0].type);
+        return result && save_result(state, instruction, result);
+    }
     case IR_OP_ALLOCA:
     case IR_OP_ALLOC: {
         if (count != 1 || operands[0].kind != IR_OPD_TYPE
@@ -9787,6 +9805,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                     instruction, type_index, bytes) : nullptr;
                 result = bits ? entry_alloca(state, type) : nullptr;
                 if (!result) break;
+                if (!state->conservative_frame && state->frame_storage
+                    && core_indexed_table_find(state->frame_storage, instruction)
+                    && !map_frame_storage(state, operands[0].type, result)) break;
                 LLVMBuildStore(state->builder,
                     assemble_box(state, type_index, bits), result);
                 return save_result(state, instruction, result);
@@ -9801,6 +9822,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             || !LLVMABISizeOfType(LLVMGetModuleDataLayout(state->module),
                                   type)) {
             result = entry_alloca(state, type);
+            if (result && !state->conservative_frame && state->frame_storage
+                && core_indexed_table_find(state->frame_storage, instruction)
+                && !map_frame_storage(state, operands[0].type, result)) break;
             if (result && instruction->op == IR_OP_ALLOC)
                 LLVMBuildStore(state->builder, LLVMConstNull(type), result);
         } else {
@@ -9858,7 +9882,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                                         LLVMConstInt(LLVMInt64TypeInContext(
                                             context), bytes, false),
                                         layout->alignment_bytes,
-                                        binding->finalizable);
+                                        binding->finalizable && !ir_annot_bool(&instruction->annots, N00BB_WRAP_INNER_ALLOCATION_KEY));
             if (!result) break;
         }
         if (result && uses_bitptr(state->function->owner,
@@ -10488,6 +10512,33 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         result = runtime_type_index_value(state, source_type);
         return result && save_result(state, instruction, result);
     }
+    case IR_OP_FUNCTION_INDEX: {
+        if (count != 1 || operands[0].kind != IR_OPD_VALUE
+            || !operands[0].value || operands[0].value->kind != IR_VAL_FUNC
+            || !instruction->dest) break;
+        ir_func_t *function = operands[0].value->owner;
+        const n00bb_llvm_index_table_t *table = state->index_slots ? state->index_slots->binding : nullptr;
+        bool local = false;
+        for (size_t i = 0; table && i < table->function_count; i++)
+            local |= same_function(table->functions[i], function);
+        if (!table || local) result = runtime_function_index_value(state, function);
+        else {
+            LLVMContextRef context = LLVMGetModuleContext(state->module);
+            LLVMTypeRef pointer = LLVMPointerTypeInContext(context, 0);
+            LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
+            LLVMTypeRef signature = LLVMFunctionType(i32, &pointer, 1, false);
+            LLVMValueRef address = lowered_value(state, operands[0].value);
+            LLVMValueRef lookup = LLVMGetNamedFunction(state->module, "n00b_abi_v1_runtime_function_index");
+            if (!lookup) lookup = LLVMAddFunction(state->module, "n00b_abi_v1_runtime_function_index", signature);
+            if (!address || LLVMTypeOf(address) != pointer || !lookup
+                || LLVMGlobalGetValueType(lookup) != signature) break;
+            result = LLVMBuildCall2(state->builder, signature, lookup, &address, 1, "function.index");
+            emit_invariant_if(state, LLVMBuildICmp(state->builder, LLVMIntEQ, result,
+                    LLVMConstNull(i32), "function.index.unknown"),
+                "a function index requires a registered n00b function");
+        }
+        return result && save_result(state, instruction, result);
+    }
     case IR_OP_TYPE_INDEX: {
         if (count != 1 || operands[0].kind != IR_OPD_TYPE
             || !instruction->dest) break;
@@ -10609,9 +10660,15 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                       : unsupported(state, instruction);
         }
     case IR_OP_ARRAY_NEW:
+    case IR_OP_ARRAY_NEW_USING:
         result = new_array(state, instruction);
         return result ? save_result(state, instruction, result)
                       : unsupported(state, instruction);
+    case IR_OP_ARRAY_COPY_USING:
+        if (count != 5 || !instruction->dest) break;
+        result = copy_present_sequence(state, lowered_value(state, ir_operand_value(&operands[0])),
+            instruction->dest->type, instruction);
+        return result ? save_result(state, instruction, result) : unsupported(state, instruction);
     case IR_OP_SEQUENCE_SHAPE_CHECK: {
         if (count != 1 || operands[0].kind != IR_OPD_VALUE
             || !instruction->shape_constraint) break;
@@ -11460,6 +11517,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             state->function->owner, handler_type, false);
         unsigned parameter_count = signature
             ? LLVMCountParamTypes(signature) : 0;
+        bool returns_void = signature && LLVMGetTypeKind(LLVMGetReturnType(signature)) == LLVMVoidTypeKind;
         bool stateful = parameter_count == count;
         if (!signature || (parameter_count != count - 1 && !stateful)) {
             state->failure_detail =
@@ -11518,7 +11576,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (!direct_done) {
                 direct_done = LLVMAppendBasicBlockInContext(context,
                     state->target_function, "callback.done");
-                if (instruction->dest) {
+                if (instruction->dest && !returns_void) {
                     LLVMBasicBlockRef current = LLVMGetInsertBlock(
                         state->builder);
                     LLVMPositionBuilderAtEnd(state->builder, direct_done);
@@ -11570,7 +11628,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             }
             LLVMValueRef called = adapted ? LLVMBuildCall2(state->builder,
                 concrete, target, direct_args, count - 1,
-                instruction->dest ? "callback.concrete.result" : "")
+                instruction->dest && !returns_void ? "callback.concrete.result" : "")
                 : nullptr;
             for (uint32_t j = 1; called && j < count; j++)
                 if (!finish_by_reference_argument(state,
@@ -11582,7 +11640,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                     FAILURE_DETAIL("callback direct call arguments cannot be adapted");
                 return unsupported(state, instruction);
             }
-            if (instruction->dest) {
+            if (instruction->dest && !returns_void) {
                 called = adapt_call_result(state, called,
                     binding->handler_signature, handler_type);
                 if (!called || LLVMTypeOf(called)
@@ -11670,7 +11728,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         }
         if (valid) result = LLVMBuildCall2(state->builder, signature, callee,
             arguments, parameter_count,
-            instruction->dest ? "callback.call" : "");
+            instruction->dest && !returns_void ? "callback.call" : "");
         for (unsigned i = 0; valid && result && i < parameter_count; i++)
             valid = finish_by_reference_argument(state, &writebacks[i]);
         free(writebacks);
@@ -11689,13 +11747,13 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             LLVMPositionBuilderAtEnd(state->builder, direct_done);
             if (direct_result) result = direct_result;
         }
-        if (instruction->dest) {
+        if (instruction->dest && !returns_void) {
             th_type *call_signature = ir_instr_call_signature(instruction);
             result = adapt_call_result(state, result, handler_type,
                 call_signature ? call_signature : handler_type);
             if (!result) break;
         }
-        return instruction->dest ? save_result(state, instruction, result)
+        return instruction->dest && !returns_void ? save_result(state, instruction, result)
                                  : true;
     }
     case IR_OP_CALL: {
@@ -11995,6 +12053,19 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         bool valid = !optional_count || record;
         size_t native_index = result_base, optional_index = 0;
         uint64_t omissions = 0;
+        LLVMValueRef forwarded_omissions = nullptr;
+        if (valid && optional_count && ir_annot_bool(&instruction->annots, N00BB_WRAP_FORWARD_OPTIONALS_KEY)) {
+            LLVMTypeRef source_record = optional_record_type(state->module, state->function);
+            unsigned source_count = LLVMCountParams(state->target_function);
+            valid = source_record && source_count > (unsigned)state->with_mutator;
+            if (valid) {
+                LLVMValueRef source = LLVMGetParam(state->target_function,
+                    source_count - 1 - (unsigned)state->with_mutator);
+                LLVMValueRef slot = LLVMBuildStructGEP2(state->builder, source_record, source, 0, "forward.omissions.address");
+                forwarded_omissions = LLVMBuildLoad2(state->builder,
+                    LLVMInt64TypeInContext(LLVMGetModuleContext(state->module)), slot, "forward.omissions");
+            }
+        }
         if (valid && result_base) {
             arguments[0] = prepare_result_box(state, instruction,
                                               formal_signature);
@@ -12023,6 +12094,21 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                     &writebacks[native_index]);
                 valid = arguments[native_index] != nullptr;
             } else {
+                LLVMBasicBlockRef forwarded_next = nullptr;
+                if (optional && forwarded_omissions) {
+                    LLVMContextRef context = LLVMGetModuleContext(state->module);
+                    LLVMTypeRef word = LLVMInt64TypeInContext(context);
+                    LLVMValueRef bit = LLVMBuildAnd(state->builder, forwarded_omissions,
+                        LLVMConstInt(word, UINT64_C(1) << optional_index, false), "forward.omitted.bit");
+                    LLVMValueRef present = LLVMBuildICmp(state->builder, LLVMIntEQ, bit,
+                        LLVMConstNull(word), "forward.parameter.present");
+                    LLVMBasicBlockRef provided = LLVMAppendBasicBlockInContext(context,
+                        state->target_function, "forward.argument.provided");
+                    forwarded_next = LLVMAppendBasicBlockInContext(context,
+                        state->target_function, "forward.argument.next");
+                    LLVMBuildCondBr(state->builder, present, provided, forwarded_next);
+                    LLVMPositionBuilderAtEnd(state->builder, provided);
+                }
                 LLVMValueRef value = lowered_value(state, operands[i].value);
                 if (optional) {
                     LLVMTypeRef expected = LLVMStructGetTypeAtIndex(
@@ -12039,6 +12125,10 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                             (unsigned)optional_index + 1,
                             "optional.argument.address");
                         LLVMBuildStore(state->builder, value, slot);
+                    }
+                    if (forwarded_next) {
+                        LLVMBuildBr(state->builder, forwarded_next);
+                        LLVMPositionBuilderAtEnd(state->builder, forwarded_next);
                     }
                     optional_index++;
                     continue;
@@ -12074,10 +12164,11 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         if (valid && optional_count) {
             LLVMValueRef slot = LLVMBuildStructGEP2(state->builder,
                 record_type, record, 0, "omissions.address");
-            LLVMBuildStore(state->builder,
-                LLVMConstInt(LLVMInt64TypeInContext(
-                    LLVMGetModuleContext(state->module)), omissions, false),
-                slot);
+            LLVMValueRef mask = LLVMConstInt(LLVMInt64TypeInContext(
+                LLVMGetModuleContext(state->module)), omissions, false);
+            if (forwarded_omissions) mask = LLVMBuildOr(state->builder,
+                mask, forwarded_omissions, "forward.combined.omissions");
+            LLVMBuildStore(state->builder, mask, slot);
             arguments[native_index++] = record;
         }
         if (valid && mutator_call) {
@@ -12680,6 +12771,17 @@ count_frame_root(void *opaque, n00bb_frame_root_kind_t kind,
     frame_root_count_t *count = opaque;
     if (frame_root_unreachable_narrow(count->state, kind, value, instruction))
         return true;
+    th_type *storage = n00bb_frame_root_type(kind, value, local, instruction);
+    if (kind == N00BB_FRAME_ROOT_STORAGE
+        || (kind == N00BB_FRAME_ROOT_LOCAL
+            && !n00bb_frame_native_pointer(count->state->function->owner, storage))) {
+        uint32_t bytes = 0;
+        if (!frame_storage_bytes(count->state, storage, &bytes)) count->possible = false;
+        else if (kind == N00BB_FRAME_ROOT_STORAGE
+            && !core_indexed_table_intern(count->state->frame_storage, instruction, nullptr, nullptr))
+            return false;
+        return true;
+    }
     bool traced = kind != N00BB_FRAME_ROOT_LOCAL
         && frame_root_traced(count->state, value);
     uint32_t slots = traced ? frame_root_slot_count(count->state, value) : 1;
@@ -12839,6 +12941,56 @@ summary_has(const ir_func_t *function, uint32_t flag, bool otherwise)
     return summary ? (ir_summary_flags(summary) & flag) != 0 : otherwise;
 }
 
+static LLVMValueRef
+clear_frame_storage(LLVMBuilderRef builder, LLVMValueRef storage, uint32_t bytes)
+{
+    LLVMContextRef context = LLVMGetTypeContext(LLVMTypeOf(storage));
+    LLVMValueRef clear = LLVMBuildMemSet(builder, storage,
+        LLVMConstNull(LLVMInt8TypeInContext(context)),
+        LLVMConstInt(LLVMInt64TypeInContext(context), bytes, false), 8);
+    if (clear) LLVMSetOperand(clear, 3, LLVMConstInt(LLVMInt1TypeInContext(context), 1, false));
+    return clear;
+}
+
+static bool
+frame_storage_bytes(lower_state_t *state, th_type *type, uint32_t *bytes)
+{
+    LLVMTypeRef native = value_type(state->function->owner, type,
+                                    LLVMGetModuleContext(state->module));
+    LLVMTargetDataRef target = LLVMGetModuleDataLayout(state->module);
+    if (!native || !LLVMTypeIsSized(native)) return false;
+    uint64_t size = LLVMABISizeOfType(target, native);
+    if (!size || size > UINT32_MAX || size % 8
+        || LLVMABIAlignmentOfType(target, native) < 8) return false;
+    *bytes = (uint32_t)size;
+    return true;
+}
+
+static bool
+map_frame_storage(lower_state_t *state, th_type *type, LLVMValueRef storage)
+{
+    uint32_t bytes = 0;
+    if (!frame_storage_bytes(state, type, &bytes)) return false;
+    LLVMContextRef context = LLVMGetModuleContext(state->module);
+    LLVMBasicBlockRef current = LLVMGetInsertBlock(state->builder);
+    LLVMMetadataRef location = LLVMGetCurrentDebugLocation2(state->builder);
+    LLVMValueRef next = LLVMGetNextInstruction(storage);
+    if (next) LLVMPositionBuilderBefore(state->builder, next);
+    else LLVMPositionBuilderAtEnd(state->builder, LLVMGetInstructionParent(storage));
+    LLVMValueRef clear = clear_frame_storage(state->builder, storage, bytes);
+    LLVMTypeRef signature = nullptr;
+    LLVMValueRef intrinsic = stack_map_intrinsic(state->module, &signature);
+    LLVMValueRef arguments[] = {
+        LLVMConstInt(LLVMInt64TypeInContext(context), N00BB_LLVM_FRAME_STORAGE_TAG | bytes, false),
+        LLVMConstInt(LLVMInt32TypeInContext(context), 0, false), storage,
+    };
+    LLVMValueRef mapped = clear && intrinsic
+        ? LLVMBuildCall2(state->builder, signature, intrinsic, arguments, 3, "") : nullptr;
+    LLVMPositionBuilderAtEnd(state->builder, current);
+    LLVMSetCurrentDebugLocation2(state->builder, location);
+    return mapped != nullptr;
+}
+
 static bool
 prepare_frame_map(lower_state_t *state)
 {
@@ -12853,12 +13005,16 @@ prepare_frame_map(lower_state_t *state)
                                              local->type).class;
         if (category != IR_CLASS_BOOL && category != IR_CLASS_SINT
             && category != IR_CLASS_UINT && category != IR_CLASS_FLOAT
-            && !n00bb_frame_pointer_free_value(state->function->owner,
-                                               local->type)
-            && !n00bb_frame_native_pointer(state->function->owner,
-                                           local->type))
-            return mark_conservative_frame(state);
+            && !n00bb_frame_pointer_free_value(state->function->owner, local->type)
+            && !n00bb_frame_native_pointer(state->function->owner, local->type)) {
+            uint32_t bytes = 0;
+            if (!frame_storage_bytes(state, local->type, &bytes))
+                return mark_conservative_frame(state);
+        }
     }
+    state->frame_storage = core_indexed_table_new(0, UINT32_MAX,
+        pointer_key_hash, pointer_key_equal);
+    if (!state->frame_storage) return false;
     n00bb_frame_root_list_t roots;
     if (!n00bb_frame_root_list(state->function, &roots)) return false;
     bool counted = n00bb_frame_root_list_visit(&roots, count_frame_root,
@@ -12878,6 +13034,12 @@ prepare_frame_map(lower_state_t *state)
     if (!counted || count > UINT32_MAX - 2) return false;
     if (!selected.possible) return mark_conservative_frame(state);
     if (count && !slotted) return false;
+    for (uint32_t i = 0; i < state->function->n_locals; i++) {
+        ir_local_t *local = state->function->locals[i];
+        if (!n00bb_frame_pointer_free_value(state->function->owner, local->type)
+            && !n00bb_frame_native_pointer(state->function->owner, local->type)
+            && !map_frame_storage(state, local->type, state->locals[i])) return false;
+    }
     LLVMTypeRef signature = nullptr;
     LLVMValueRef intrinsic = stack_map_intrinsic(state->module, &signature);
     if (!intrinsic) return false;
@@ -13014,6 +13176,18 @@ append_used_global(LLVMModuleRef module, LLVMValueRef global)
     LLVMSetLinkage(used, LLVMAppendingLinkage);
     LLVMSetSection(used, "llvm.metadata");
     core_free(items);
+}
+
+static LLVMValueRef
+comptime_output_intent(lower_state_t *state, LLVMValueRef enabled)
+{
+    LLVMTypeRef byte = LLVMInt8TypeInContext(LLVMGetModuleContext(state->module));
+    LLVMTypeRef signature = LLVMFunctionType(byte, &byte, 1, false);
+    core_string_t name = CORE_STRING_STATIC("n00b_comptime_output_intent");
+    LLVMValueRef function = named_function(state->module, name);
+    if (!function) function = add_function(state->module, name, signature);
+    return function && LLVMGlobalGetValueType(function) == signature
+        ? LLVMBuildCall2(state->builder, signature, function, &enabled, 1, "output.intent") : nullptr;
 }
 
 static bool
@@ -13153,6 +13327,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             ok = backend_error(diagnostics,
                 "LLVM backend could not prepare parameter addresses");
     }
+    bool *explicit_comptime = n00bb_explicit_comptime_blocks(function);
     for (uint32_t at = 0; ok && at < reachable_blocks; at++) {
         uint32_t i = block_order[at];
         LLVMPositionBuilderAtEnd(state.builder, state.blocks[i]);
@@ -13161,7 +13336,16 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             ir_instr_t *instruction = block->instrs[j];
             debug_location(state.builder, subprogram, function,
                            debug_file_id, instruction->span);
-            ok = lower_instruction(&state, instruction);
+            ir_func_t *intent_target = instruction->op == IR_OP_CALL ? n00bb_direct_call_target(instruction) : nullptr;
+            bool explicit_call = explicit_comptime && explicit_comptime[i]
+                && (instruction->op == IR_OP_CALLBACK_INVOKE
+                    || (instruction->op == IR_OP_CALL && (!intent_target
+                        || summary_has(intent_target, IR_SUMMARY_MAY_OUTPUT | IR_SUMMARY_CALLS_UNKNOWN, true))));
+            LLVMValueRef prior_intent = explicit_call ? comptime_output_intent(&state,
+                LLVMConstInt(LLVMInt8TypeInContext(LLVMGetModuleContext(target)), 1, false)) : nullptr;
+            ok = (!explicit_call || prior_intent) && lower_instruction(&state, instruction);
+            if (ok && prior_intent && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(state.builder)))
+                ok = comptime_output_intent(&state, prior_intent) != nullptr;
             if (ok && state.conservative_frame
                 && instruction->op == IR_OP_PHI
                 && (j + 1 == block->n_instrs
@@ -13223,6 +13407,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
     if (state.builder) LLVMDisposeBuilder(state.builder);
     free(state.blocks);
     free(state.block_tails);
+    free(explicit_comptime);
     free(block_order);
     free(feasible_blocks);
     free(state.locals);
@@ -13231,6 +13416,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
     free(state.values);
     ir_analysis_scope_end(state.analysis_scope);
     core_indexed_table_free(state.frame_roots);
+    core_indexed_table_free(state.frame_storage);
     core_indexed_table_free(state.used_values);
     core_indexed_table_free(state.value_index);
     free(state.frame_slots);
@@ -13336,6 +13522,14 @@ inline_reaches_self(ir_func_t *current, ir_func_t *start,
 }
 
 static bool
+static_shadow_dispatch(ir_func_t *function)
+{
+    return function->n_blocks
+        && ir_annot_get(&function->annots, N00BB_WRAP_SHADOW_TRAIT_KEY)
+        && ir_annot_get(&function->annots, N00BB_WRAP_STORAGE_KIND_KEY);
+}
+
+static bool
 collect_inline_callees(ir_func_t *function, pointer_set_t *collected,
                        core_diagnostics_t *diagnostics)
 {
@@ -13357,7 +13551,7 @@ collect_inline_callees(ir_func_t *function, pointer_set_t *collected,
                         N00B_TEXT_PHRASE_REMOVE_INLINE_FROM_THE_FUNCTION_2);
             }
             ir_func_t *callee = n00bb_direct_call_target(instruction);
-            if (!callee || !ir_func_is_always_inline(callee)
+            if (!callee || (!ir_func_is_always_inline(callee) && !static_shadow_dispatch(callee))
                 || pointer_set_has(collected, callee)) continue;
             if (!callee->n_blocks) {
                 core_string_t callee_module = ir_module_name(callee->owner);
@@ -13372,7 +13566,7 @@ collect_inline_callees(ir_func_t *function, pointer_set_t *collected,
                 return false;
             }
             pointer_set_t visited = pointer_set_new();
-            bool valid = inline_reaches_self(callee, callee, &visited,
+            bool valid = static_shadow_dispatch(callee) || inline_reaches_self(callee, callee, &visited,
                                              diagnostics);
             pointer_set_free(&visited);
             if (!valid) return false;
@@ -13572,8 +13766,10 @@ lower_module(LLVMModuleRef target, const ir_module_t *source,
         if (!declared)
             return backend_error(diagnostics,
                 "LLVM backend could not declare function");
-        if (ir_func_is_always_inline(function))
+        if (ir_func_is_always_inline(function) || static_shadow_dispatch(function))
             mark_always_inline(LLVMGetModuleContext(target), declared);
+        if (static_shadow_dispatch(function) && function_body_emitted(function, reachable))
+            LLVMSetLinkage(declared, LLVMInternalLinkage);
     }
     pointer_set_t inline_callees = pointer_set_new();
     bool ok = true;
@@ -13677,8 +13873,11 @@ lower_module(LLVMModuleRef target, const ir_module_t *source,
         if (function->owner != source
             && pointer_set_has(&inline_callees, function))
             LLVMSetLinkage(declared, LLVMAvailableExternallyLinkage);
-        if (ir_func_is_always_inline(function))
+        if (ir_func_is_always_inline(function) || static_shadow_dispatch(function))
             mark_always_inline(LLVMGetModuleContext(target), declared);
+        if (static_shadow_dispatch(function) && function->owner == source
+            && function_body_emitted(function, reachable))
+            LLVMSetLinkage(declared, LLVMInternalLinkage);
     }
     core_list_t(layout_match_t) layout_matches = {0};
     core_list_t(member_match_t) member_matches = {0};
@@ -14520,6 +14719,16 @@ is_stack_map_call(LLVMValueRef instruction)
 }
 
 static bool
+is_storage_frame_map(LLVMValueRef instruction)
+{
+    if (!is_stack_map_call(instruction) || LLVMGetNumArgOperands(instruction) != 3)
+        return false;
+    LLVMValueRef id = LLVMGetOperand(instruction, 0);
+    return LLVMIsAConstantInt(id)
+        && n00bb_llvm_frame_storage_bytes(LLVMConstIntGetZExtValue(id));
+}
+
+static bool
 is_conservative_frame_marker(LLVMValueRef instruction)
 {
     if (!is_stack_map_call(instruction)
@@ -14795,7 +15004,7 @@ discard_unpublished_frame_roots(LLVMValueRef function, unsigned init_kind)
          valid && block; block = LLVMGetNextBasicBlock(block))
         for (LLVMValueRef instruction = LLVMGetFirstInstruction(block);
              instruction; instruction = LLVMGetNextInstruction(instruction)) {
-            if (is_stack_map_call(instruction)) {
+            if (is_stack_map_call(instruction) && !is_storage_frame_map(instruction)) {
                 unsigned count = LLVMGetNumArgOperands(instruction);
                 for (unsigned i = 2; i < count; i++)
                     pointer_set_add(&roots, LLVMGetOperand(instruction, i));
@@ -14848,6 +15057,74 @@ discard_unpublished_frame_roots(LLVMValueRef function, unsigned init_kind)
 }
 
 static bool
+clear_ended_frame_slots(LLVMModuleRef module, LLVMBuilderRef builder)
+{
+    LLVMContextRef context = LLVMGetModuleContext(module);
+    LLVMTypeRef pointer = LLVMPointerTypeInContext(context, 0);
+    for (LLVMValueRef function = LLVMGetFirstFunction(module); function;
+            function = LLVMGetNextFunction(function)) {
+        bool mapped = false;
+        core_dict_t storage_sizes;
+        core_dict_init(&storage_sizes, nullptr, nullptr);
+        for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(function); block;
+                block = LLVMGetNextBasicBlock(block))
+            for (LLVMValueRef instruction = LLVMGetFirstInstruction(block); instruction;
+                    instruction = LLVMGetNextInstruction(instruction)) {
+                mapped |= is_stack_map_call(instruction);
+                if (!is_storage_frame_map(instruction)) continue;
+                uint32_t bytes = n00bb_llvm_frame_storage_bytes(
+                    LLVMConstIntGetZExtValue(LLVMGetOperand(instruction, 0)));
+                LLVMValueRef storage = LLVMGetOperand(instruction, 2);
+                uintptr_t old = (uintptr_t)core_dict_get(&storage_sizes, storage, nullptr);
+                if (bytes > old) core_dict_put(&storage_sizes, storage, (void *)(uintptr_t)bytes);
+            }
+        bool ok = true;
+        core_dict_foreach(&storage_sizes, entry) {
+            LLVMValueRef storage = entry->key;
+            if (!LLVMIsAAllocaInst(storage)
+                || LLVMGetInstructionParent(storage) != LLVMGetFirstBasicBlock(function)) continue;
+            LLVMValueRef next = LLVMGetNextInstruction(storage);
+            if (!next) { ok = false; break; }
+            LLVMPositionBuilderBefore(builder, next);
+            ok = clear_frame_storage(builder, storage,
+                (uint32_t)(uintptr_t)entry->value) != nullptr;
+            if (!ok) break;
+        }
+        for (LLVMBasicBlockRef block = mapped ? LLVMGetFirstBasicBlock(function) : nullptr;
+                ok && block; block = LLVMGetNextBasicBlock(block))
+            for (LLVMValueRef instruction = LLVMGetFirstInstruction(block); ok && instruction;) {
+                LLVMValueRef next = LLVMGetNextInstruction(instruction);
+                if (!is_root_lifetime_call(instruction)) { instruction = next; continue; }
+                const char *name = LLVMGetValueName(LLVMGetCalledValue(instruction));
+                const char end[] = "llvm.lifetime.end.";
+                bool ended = !strncmp(name, end, sizeof(end) - 1);
+                LLVMValueRef slot = LLVMGetOperand(instruction, 0);
+                uint32_t bytes = (uint32_t)(uintptr_t)core_dict_get(&storage_sizes, slot, nullptr);
+                if (bytes) {
+                    if (ended) {
+                        LLVMPositionBuilderBefore(builder, instruction);
+                        ok = clear_frame_storage(builder, slot, bytes) != nullptr;
+                    }
+                    LLVMInstructionEraseFromParent(instruction);
+                } else if (ended && LLVMIsAAllocaInst(slot)
+                        && LLVMGetAllocatedType(slot) == pointer) {
+                    LLVMValueRef count = LLVMGetOperand(slot, 0);
+                    if (LLVMIsAConstantInt(count) && LLVMConstIntGetZExtValue(count) == 1) {
+                        LLVMPositionBuilderBefore(builder, instruction);
+                        LLVMValueRef cleared = LLVMBuildStore(builder, LLVMConstNull(pointer), slot);
+                        ok = cleared != nullptr;
+                        if (cleared) LLVMSetVolatile(cleared, true);
+                    }
+                }
+                instruction = next;
+            }
+        core_dict_free(&storage_sizes);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static bool
 emit_frame_maps(LLVMModuleRef module, core_diagnostics_t *diagnostics)
 {
     LLVMContextRef context = LLVMGetModuleContext(module);
@@ -14856,6 +15133,11 @@ emit_frame_maps(LLVMModuleRef module, core_diagnostics_t *diagnostics)
     LLVMBuilderRef builder = LLVMCreateBuilderInContext(context);
     if (!builder) return backend_error(diagnostics,
         "could not create frame map builder");
+    if (!clear_ended_frame_slots(module, builder)) {
+        LLVMDisposeBuilder(builder);
+        return backend_error(diagnostics,
+            "could not clear retired native frame slots");
+    }
     if (!prune_null_frame_roots(module, builder)) {
         LLVMDisposeBuilder(builder);
         return backend_error(diagnostics,
@@ -14902,6 +15184,7 @@ emit_frame_maps(LLVMModuleRef module, core_diagnostics_t *diagnostics)
                  instruction; instruction = LLVMGetNextInstruction(instruction))
                 if (is_stack_map_call(instruction)) {
                     mapped = true;
+                    if (is_storage_frame_map(instruction)) continue;
                     unsigned count = LLVMGetNumArgOperands(instruction);
                     for (unsigned i = 2; i < count; i++) {
                         LLVMValueRef root = LLVMGetOperand(instruction, i);
@@ -15008,6 +15291,7 @@ runtime_function_address_table(n00bb_llvm_backend_t *backend,
     for (size_t i = 0; i < backend->function_index_count; i++) {
         ir_func_t *function = backend->function_indices[i].function;
         ir_func_t *body = n00bb_cached_body(function);
+        if (static_shadow_dispatch(body)) continue;
         if (body == function
             ? !function_body_emitted(function, backend_reachable(backend))
             : !cached_body_linked(backend, function, body)) continue;

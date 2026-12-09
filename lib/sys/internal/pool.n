@@ -8,9 +8,21 @@ private const largest_class: uint = 2048
 private const chunk_bytes: uint = 0x10000
 private const large_block: u64 = 0x8000000000000000
 
-private const heads_at: int = 64
-private var state: Ref[byte]? = internal.memory.map_zeroed(
-    internal.memory.page_size(), 16)
+private record Domain_State layout(c) {
+    mutex: internal.locks.Mutex
+    live: uint
+    retired: bool
+    chunks: Ref[byte]?
+    heads: Array[Ref[byte]?][8]
+}
+
+private var active_domains: Atomic[uint] = 0
+private var retired_domains: Atomic[uint] = 0
+private var state: Ref[byte]? = create_domain()
+
+private func domain(page: Ref[byte]) -> Ref[Domain_State] {
+    return unsafe_cast[Ref[Domain_State]] page
+}
 
 private func state_page() -> Ref[byte] {
     let page: Ref[byte]? = state
@@ -18,13 +30,91 @@ private func state_page() -> Ref[byte] {
     return page
 }
 
-private func lock() -> Ref[internal.locks.Mutex] {
-    return unsafe_cast[Ref[internal.locks.Mutex]] state_page()
+private func lock(page: Ref[byte]) -> Ref[internal.locks.Mutex] {
+    return ref domain(page).__value.mutex
 }
 
-private func head(class: uint) -> Ref[Ref[byte]?] {
-    return unsafe_cast[Ref[Ref[byte]?]] __gc_byte_offset(state_page(),
-        heads_at + cast[int](class * 8))
+private func live(page: Ref[byte]) -> Ref[uint] {
+    return ref domain(page).__value.live
+}
+
+private func chunks(page: Ref[byte]) -> Ref[Ref[byte]?] {
+    return ref domain(page).__value.chunks
+}
+
+private func owner(block: Ref[byte]) -> Ref[Ref[byte]] {
+    return unsafe_cast[Ref[Ref[byte]]] __gc_byte_offset(block, 8)
+}
+
+func create_domain() -> Ref[byte]? {
+    let page: Ref[byte]? = internal.memory.map_zeroed(
+        internal.memory.page_size(), 16)
+    if page != nil {
+        internal.locks.mutex_init(lock(page), collector = true)
+        __atomic_fetch_add(ref active_domains, 1)
+    }
+    return page
+}
+
+func reset_domain(page: Ref[byte]) -> bool {
+    internal.locks.mutex_lock_collector(lock(page))
+    if live(page).__value != 0 {
+        internal.locks.mutex_unlock(lock(page))
+        return false
+    }
+    var chunk: Ref[byte]? = chunks(page).__value
+    chunks(page).__value = nil
+    var class: uint = 0
+    while class < class_count {
+        head(page, class).__value = nil
+        class += 1
+    }
+    while chunk != nil {
+        let current: Ref[byte] = chunk
+        chunk = link(current).__value
+        _ = internal.memory.unmap(current, chunk_bytes)
+    }
+    internal.locks.mutex_unlock(lock(page))
+    return true
+}
+
+func destroy_domain(page: Ref[byte]) -> bool {
+    if !reset_domain(page) {
+        return false
+    }
+    let retired: bool = domain(page).__value.retired
+    if internal.memory.unmap(page, internal.memory.page_size()) != 0 {
+        return false
+    }
+    __atomic_fetch_sub(ref active_domains, 1)
+    if retired {
+        __atomic_fetch_sub(ref retired_domains, 1)
+    }
+    return true
+}
+
+func domain_count() -> uint {
+    return __atomic_load(ref active_domains)
+}
+
+func retired_domain_count() -> uint {
+    return __atomic_load(ref retired_domains)
+}
+
+func retire_domain(page: Ref[byte]) {
+    internal.locks.mutex_lock_collector(lock(page))
+    require !domain(page).__value.retired
+    domain(page).__value.retired = true
+    __atomic_fetch_add(ref retired_domains, 1)
+    let empty: bool = live(page).__value == 0
+    internal.locks.mutex_unlock(lock(page))
+    if empty {
+        require destroy_domain(page)
+    }
+}
+
+private func head(page: Ref[byte], class: uint) -> Ref[Ref[byte]?] {
+    return ref domain(page).__value.heads[class]
 }
 
 private func link(block: Ref[byte]) -> Ref[Ref[byte]?] {
@@ -51,24 +141,30 @@ private func round_up(value: uint, alignment: uint) -> uint {
     return ((value + alignment - 1) / alignment) * alignment
 }
 
-private func refill(class: uint) -> bool {
+private func refill(page: Ref[byte], class: uint) -> bool {
     let chunk: Ref[byte]? = internal.memory.map_zeroed(chunk_bytes, 16)
     if chunk == nil {
         return false
     }
     let base: Ref[byte] = chunk
     let block_bytes: uint = header_bytes + class_bytes(class)
-    var at: uint = 0
+    link(base).__value = chunks(page).__value
+    chunks(page).__value = base
+    var at: uint = header_bytes
     while at + block_bytes <= chunk_bytes {
         let block: Ref[byte] = __gc_byte_offset(base, cast[int](at))
-        link(block).__value = head(class).__value
-        head(class).__value = block
+        link(block).__value = head(page, class).__value
+        head(page, class).__value = block
         at += block_bytes
     }
     return true
 }
 
-private func allocate_large(bytes: uint) -> Ref[byte]? {
+private func allocate_large(page: Ref[byte], bytes: uint) -> Ref[byte]? {
+    let maximum: uint = cast[uint](~large_block)
+    if bytes > maximum - header_bytes - internal.memory.page_size() + 1 {
+        return nil
+    }
     let mapping: uint = round_up(header_bytes + bytes,
                                  internal.memory.page_size())
     let mapped: Ref[byte]? = internal.memory.map_zeroed(mapping, 16)
@@ -77,30 +173,45 @@ private func allocate_large(bytes: uint) -> Ref[byte]? {
     }
     let block: Ref[byte] = mapped
     header(block).__value = cast[u64](mapping) | large_block
+    owner(block).__value = page
+    live(page).__value += 1
     return __gc_byte_offset(block, cast[int](header_bytes))
 }
 
 func allocate(bytes: uint) -> Ref[byte]? {
+    return allocate_in(state_page(), bytes)
+}
+
+func allocate_in(page: Ref[byte], bytes: uint) -> Ref[byte]? {
+    internal.locks.mutex_lock_collector(lock(page))
+    if domain(page).__value.retired {
+        internal.locks.mutex_unlock(lock(page))
+        return nil
+    }
     if bytes > largest_class {
-        return allocate_large(bytes)
+        let allocated: Ref[byte]? = allocate_large(page, bytes)
+        internal.locks.mutex_unlock(lock(page))
+        return allocated
     }
     let class: uint = class_for(bytes)
-    internal.locks.mutex_lock(lock())
-    var taken: Ref[byte]? = head(class).__value
-    if taken == nil and refill(class) {
-        taken = head(class).__value
+    var taken: Ref[byte]? = head(page, class).__value
+    if taken == nil and refill(page, class) {
+        taken = head(page, class).__value
     }
     if taken != nil {
         let block: Ref[byte] = taken
-        head(class).__value = link(block).__value
+        head(page, class).__value = link(block).__value
     }
-    internal.locks.mutex_unlock(lock())
     if taken == nil {
+        internal.locks.mutex_unlock(lock(page))
         return nil
     }
     let block: Ref[byte] = taken
     __gc_memset(block, 0, header_bytes + class_bytes(class))
     header(block).__value = cast[u64](class)
+    owner(block).__value = page
+    live(page).__value += 1
+    internal.locks.mutex_unlock(lock(page))
     return __gc_byte_offset(block, cast[int](header_bytes))
 }
 
@@ -119,15 +230,22 @@ func release(memory: Ref[byte]?) {
     }
     let block: Ref[byte] = __gc_byte_offset(memory, -cast[int](header_bytes))
     let tag: u64 = header(block).__value
+    let page: Ref[byte] = owner(block).__value
+    internal.locks.mutex_lock_collector(lock(page))
+    require live(page).__value != 0
+    live(page).__value -= 1
     if tag & large_block != 0 {
         _ = internal.memory.unmap(block, cast[uint](tag & ~large_block))
-        return
+    } else {
+        let class: uint = cast[uint](tag)
+        link(block).__value = head(page, class).__value
+        head(page, class).__value = block
     }
-    let class: uint = cast[uint](tag)
-    internal.locks.mutex_lock(lock())
-    link(block).__value = head(class).__value
-    head(class).__value = block
-    internal.locks.mutex_unlock(lock())
+    let discard: bool = domain(page).__value.retired and live(page).__value == 0
+    internal.locks.mutex_unlock(lock(page))
+    if discard {
+        require destroy_domain(page)
+    }
 }
 
 func resize(memory: Ref[byte]?, bytes: uint) -> Ref[byte]? {
@@ -139,7 +257,8 @@ func resize(memory: Ref[byte]?, bytes: uint) -> Ref[byte]? {
     if bytes <= held {
         return old
     }
-    let grown: Ref[byte]? = allocate(bytes)
+    let page: Ref[byte] = owner(__gc_byte_offset(old, -cast[int](header_bytes))).__value
+    let grown: Ref[byte]? = allocate_in(page, bytes)
     if grown == nil {
         return nil
     }

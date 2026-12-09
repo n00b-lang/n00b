@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "specialize.h"
+#include "compiler_wrap.h"
 #include "lib/alloc.h"
 #include "lib/list.h"
 
@@ -174,12 +175,14 @@ append_function_row(row_builder_t *builder, ir_func_t *function,
 }
 
 static bool
-append_instances(row_builder_t *builder, ir_module_t *module,
+append_generated_functions(row_builder_t *builder, ir_module_t *module,
                  uint32_t scope_index)
 {
+    bool instances = n00bb_specialization_module(ir_module_name(module));
     for (size_t i = 0; i < ir_func_count(module); i++) {
         ir_func_t *function = ir_func_at(module, i);
         if (!function) return false;
+        if (!instances && !ir_annot_bool(&function->annots, N00BB_WRAP_CALLBACK_KEY)) continue;
         if (!function->n_blocks || ir_func_is_initializer(function)
             || function->owner != module || !function->type) continue;
         if (!th_is_closed(ir_module_types(module), function->type)) continue;
@@ -275,8 +278,8 @@ n00bb_abi_function_rows_build(
         valid = append_function_row(&builder, function, type_index,
             scope_index, (uint32_t)i, row_name);
     }
-    if (valid && n00bb_specialization_module(ir_module_name(module)))
-        valid = append_instances(&builder, module,
+    if (valid)
+        valid = append_generated_functions(&builder, module,
             n00bb_abi_decl_module_scope_index(declarations));
     if (valid) valid = append_module_initializer(index, types, declarations,
         module, names, &rows, &bindings, &initializer_index);

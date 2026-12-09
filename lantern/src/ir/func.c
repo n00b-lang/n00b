@@ -964,7 +964,8 @@ bool ir_instr_is_binding_initialization(const ir_instr_t *instruction)
 bool ir_instr_set_fresh(ir_instr_t *instruction)
 {
     if (!instruction || (instruction->op != IR_OP_COPY
-                         && instruction->op != IR_OP_ALLOC)
+                         && instruction->op != IR_OP_ALLOC
+                         && instruction->op != IR_OP_ALLOC_USING)
         || !instruction->block || !instruction->block->owner
         || !instruction->block->owner->owner) return false;
     return ir_annot_set_bool(instruction->block->owner->owner->ctx,
@@ -1004,7 +1005,8 @@ core_string_t ir_func_effect_at(const ir_func_t *function, uint32_t index)
 bool ir_instr_is_fresh(const ir_instr_t *instruction)
 {
     if (!instruction || (instruction->op != IR_OP_COPY
-                         && instruction->op != IR_OP_ALLOC)) return false;
+                         && instruction->op != IR_OP_ALLOC
+                         && instruction->op != IR_OP_ALLOC_USING)) return false;
     return ir_annot_bool(&instruction->annots, CORE_STRING_STATIC("ir.fresh"));
 }
 
@@ -1017,6 +1019,7 @@ bool ir_instr_allocates_storage(const ir_instr_t *instruction)
     case IR_OP_ALLOC_USING:
     case IR_OP_ARRAY_NEW:
     case IR_OP_ARRAY_NEW_USING:
+    case IR_OP_ARRAY_COPY_USING:
     case IR_OP_BOX:
     case IR_OP_VARIANT_NEW:
     case IR_OP_VARIANT_NEW_USING:

@@ -1,2 +1,0 @@
-import cycle_second
-func first() -> int { return 1 }

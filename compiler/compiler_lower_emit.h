@@ -10,6 +10,7 @@
 #define N00BB_RECORD_LITERAL_KEY CORE_STRING_STATIC("n00bb.record-literal")
 #define N00BB_SWITCH_COPY_KEY CORE_STRING_STATIC("n00bb.switch.copy")
 #define N00BB_WRITE_BACK_KEY CORE_STRING_STATIC("n00bb.write-back")
+#define N00BB_ELEMENT_WRITE_BACK_KEY CORE_STRING_STATIC("n00bb.element-write-back")
 #define N00BB_DECLARATION_KEY CORE_STRING_STATIC("n00bb.declaration")
 #define N00BB_REFERENCE_ESCAPES_KEY CORE_STRING_STATIC("n00bb.reference-escapes")
 #define N00BB_TRAIT_CAST_KEY CORE_STRING_STATIC("n00bb.trait-cast")
@@ -120,6 +121,9 @@ ir_value_t *n00bb_object_from_fields(ir_lower_context_t *context,
                                      ir_value_t *fields,
                                      th_type *object_type, ir_span_t span);
 bool n00bb_finalize_frame_objects(ir_lower_context_t *context);
+bool n00bb_localize_wrapper_defaults(n00bb_link_analysis_t *analysis, ir_module_t *only);
+bool n00bb_stage_wrapper_defaults(n00bb_link_analysis_t *analysis);
+bool n00bb_stage_wrapper_function_defaults(n00bb_link_analysis_t *analysis, ir_func_t *function);
 ir_lower_result_t n00bb_emit_intrinsic(ir_lower_context_t *context,
                                        parse_sym_entry_t *symbol,
                                        ir_value_t *const *operands,
@@ -141,4 +145,31 @@ ir_value_t *n00bb_widen_integer_operand(ir_lower_context_t *context,
                                         th_type *result_type, ir_span_t span);
 bool n00bb_machine_promotes(ir_machine_t source, ir_machine_t destination);
 
+#define N00BB_SOURCE_LOCAL_KEY CORE_STRING_STATIC("n00bb.source-local")
+#define N00BB_BINDING_MODE_KEY CORE_STRING_STATIC("n00bb.binding-mode")
+#define N00BB_DEFERRED_CONSUME_KEY CORE_STRING_STATIC("n00bb.consume.deferred")
+#define N00BB_CONSUME_PART_KEY CORE_STRING_STATIC("n00bb.consume.part")
+#define N00BB_CONSUME_GLOBAL_KEY CORE_STRING_STATIC("n00bb.consume.module-storage")
+#define N00BB_CONSUME_MODE_KEY CORE_STRING_STATIC("n00bb.consume.mode")
+#define N00BB_CONSUME_NAME_KEY CORE_STRING_STATIC("n00bb.consume.name")
+ir_value_t *n00bb_emit_deferred_consume(ir_lower_context_t *context, parse_grammar_t *grammar,
+    core_translation_unit_t *unit, parse_tree_t *argument, ir_value_t *value);
+ir_value_t *n00bb_resolve_deferred_consume(ir_lower_context_t *context, ir_value_t *value, th_mode mode);
+
+bool n00bb_place_root(ir_value_t *place, ir_local_t **local, ir_value_t **storage);
+
+ir_value_t *n00bb_wrapper_argument_owner(ir_lower_context_t *context,
+    ir_value_t *container, size_t position);
+
+ir_value_t *n00bb_emit_wrapper_argument_access(ir_lower_context_t *context,
+    ir_value_t *receiver, ir_value_t *index, ir_value_t *written,
+    th_type *result_type, ir_span_t span);
+
+bool n00bb_storage_initialize_zeroed(n00bb_link_analysis_t *, ir_lower_context_t *, ir_value_t *, ir_value_t *, bool, ir_span_t);
+
 #endif
+
+ir_value_t *n00bb_wrapper_receiver(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);
+ir_value_t *n00bb_wrapper_cast_receiver(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);
+ir_value_t *n00bb_wrapper_field_access(ir_lower_context_t *, ir_value_t *, core_string_t, th_type *, ir_value_t *, core_string_t, ir_span_t, void *);
+ir_value_t *n00bb_wrapper_field_operator(ir_lower_context_t *, core_string_t, ir_value_t *, ir_value_t *, th_type *, void *);

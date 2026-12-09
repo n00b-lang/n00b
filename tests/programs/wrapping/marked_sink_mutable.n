@@ -1,0 +1,124 @@
+object Input {}
+object Text { value: string }
+func __init(self: Text, value: string) { self.value = value }
+func source(value: string) -> Text { return new[Text](value = value) }
+func validate(path: Text) fail: string { if path.value == "bad" { fail "invalid" } }
+func inspect(view path: Text) -> string { return path.value }
+func sink(path: Text) -> string fail: string { return path.value }
+mark Untrusted { from: source; cleared_by: validate(path); rejected_by: sink(path) }
+wrapper Checked {
+    checks: uint
+    wrap call sink(path) where marked_sink(path, Untrusted) {
+        checks += 1
+        validate(path)!
+        next()!
+    }
+}
+let scope = new[Checked[Input]]()
+func exercise(self: Input) {
+    try {
+        require sink(source("good"))! == "good"
+        require scope.checks == 1
+        let clean = new[Text](value = "clean")
+        require sink(clean)! == "clean"
+        require scope.checks == 1
+        let shared = source("good")
+        validate(shared)!
+        require inspect(shared) == "good"
+        require sink(shared)! == "good"
+        require scope.checks == 1
+        let other = shared
+        other.value = "bad"
+        _ = sink(shared)!
+        require false
+    } fail(error: string) { require error == "invalid" }
+}
+scope.exercise()
+require scope.checks == 2
+
+record Packet { value: string; shared: Text }
+func packet_source(value: string) -> Packet { return (value = value, shared = new[Text](value)) }
+func packet_validate(view path: Packet) fail: string { if path.value == "bad" or path.shared.value == "bad" { fail "invalid" } }
+func packet_sink(view path: Packet) -> string fail: string { return path.value }
+mark Packet_Mark { from: packet_source; cleared_by: packet_validate(path); rejected_by: packet_sink(path) }
+wrapper Packets {
+    checks: uint
+    wrap call packet_sink(path) where marked_sink(path, Packet_Mark) {
+        checks += 1
+        packet_validate(path)!
+        next()!
+    }
+}
+let packets = new[Packets[Input]]()
+func exercise_packets(self: Input) {
+    try {
+        require packet_sink(packet_source("good"))! == "good"
+        var original = packet_source("good")
+        packet_validate(original)!
+        var copied = original
+        copied.value = "bad"
+        require original.value == "good" and copied.value == "bad"
+        require packet_sink(original)! == "good"
+        copied.shared.value = "bad"
+        require original.shared.value == "bad"
+        _ = packet_sink(original)!
+        require false
+    } fail(error: string) { require error == "invalid" }
+}
+packets.exercise_packets()
+require packets.checks == 2
+
+func list_source(value: string) -> List[string] {
+    let items = new[List[string]]()
+    items.append(value)
+    return items
+}
+func list_validate(view path: List[string]) fail: string { if path[0] == "bad" { fail "invalid" } }
+func list_sink(view path: List[string]) -> string fail: string { return path[0] }
+func change_list(path: List[string]) { path[0] = "bad" }
+mark List_Mark { from: list_source; cleared_by: list_validate(path); rejected_by: list_sink(path) }
+wrapper Lists {
+    checks: uint
+    wrap call list_sink(path) where marked_sink(path, List_Mark) {
+        checks += 1
+        list_validate(path)!
+        next()!
+    }
+}
+let lists = new[Lists[Input]]()
+func exercise_lists(self: Input) {
+    try {
+        require list_sink(list_source("good"))! == "good"
+        let shared = list_source("good")
+        list_validate(shared)!
+        require list_sink(shared)! == "good"
+        let other = shared
+        change_list(other)
+        _ = list_sink(shared)!
+        require false
+    } fail(error: string) { require error == "invalid" }
+}
+lists.exercise_lists()
+require lists.checks == 2
+
+wrapper Replaced {
+    wrap call sink(path) where marked_sink(path, Untrusted) { return "detoured" }
+}
+let replaced = new[Replaced[Input]]()
+func exercise_replaced(self: Input) {
+    try { require sink(source("bad"))! == "detoured" } fail(error: string) { require false }
+}
+replaced.exercise_replaced()
+wrapper Rechecked {
+    wrap call sink(path) where marked_sink(path, Untrusted) {
+        validate(path)!
+        path.value = "good"
+        validate(path)!
+        next()!
+    }
+}
+let rechecked = new[Rechecked[Input]]()
+func exercise_rechecked(self: Input) {
+    try { require sink(source("good"))! == "good" } fail(error: string) { require false }
+}
+rechecked.exercise_rechecked()

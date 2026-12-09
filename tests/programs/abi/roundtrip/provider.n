@@ -1,0 +1,16 @@
+import peer
+record Point layout(c) { x: i32; y: i64 }
+record Box { value: 'T }
+enum Mode { idle, active }
+const label: string = "a library string longer than inline storage"
+callback Mapper { call(value: int) -> int; handler(value: int) -> int }
+func point() -> Point { return (x = 3, y = peer.offset()) }
+func move(value: Point) -> Point {
+    var copy = value
+    copy.x += 1
+    copy.y += 2
+    return copy
+}
+func echo(value: 'T) -> 'T { return value }
+func apply(mapper: Mapper, value: int) -> int { return mapper.call(value) }
+func change(modify value: 'T, other: 'T) { value = other }

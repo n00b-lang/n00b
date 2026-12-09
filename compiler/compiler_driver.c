@@ -24,6 +24,9 @@ double n00bb_profile_seconds(void);
 #include "toolchain_commands.h"
 #include "compiler_native_roots.h"
 #include "compiler_tu.h"
+#include "compiler_wrap.h"
+#include "compiler_rewrite.h"
+#include "parse/rewrite.h"
 #include "cached_body.h"
 #include "compiler_link.h"
 #include "compiler_ir_setup.h"
@@ -1524,18 +1527,6 @@ note_import_reach(core_list_t(core_translation_unit_ptr_t) *list,
     core_list_push(*list, unit);
 }
 
-static void
-collect_brought_symbols(parse_grammar_t *grammar, parse_tree_t *node,
-                        core_list_t(parse_tree_ptr_t) *out)
-{
-    if (!node || core_tree_is_leaf(node)) return;
-    if (nt_is(grammar, node, CORE_STRING_STATIC("brought-symbol"))) {
-        core_list_push(*out, node);
-        return;
-    }
-    for (size_t i = 0; i < core_tree_num_children(node); i++)
-        collect_brought_symbols(grammar, core_tree_child(node, i), out);
-}
 
 static void
 collect_identifier_leaves(parse_grammar_t *grammar, parse_tree_t *node,
@@ -1617,7 +1608,7 @@ record_import_shape(void *opaque, parse_grammar_t *grammar,
                            CORE_STRING_STATIC("brought-names"));
     if (!brought) return true;
     core_list_t(parse_tree_ptr_t) symbols = core_list_new(parse_tree_ptr_t);
-    collect_brought_symbols(grammar, brought, &symbols);
+    n00bb_collect_nodes(grammar, brought, CORE_STRING_STATIC("brought-symbol"), &symbols);
     core_string_t remote = {0}, local = {0};
     bool all = bring_from && (symbols.len
         ? symbols.len == 1 && !brought_symbol_names(grammar, symbols.data[0],
@@ -3923,6 +3914,17 @@ n00bb_format_parse(parse_grammar_t *grammar, core_string_t text,
     return nullptr;
 }
 
+parse_tree_t *
+n00bb_wrap_parse_tree(parse_grammar_t *grammar, core_string_t source)
+{
+    parse_token_stream_t *tokens = nullptr;
+    parse_pwz_parser_t *parser = n00bb_format_parse(grammar, source, &tokens);
+    parse_tree_t *tree = parser ? parse_tree_clone(parse_pwz_get_tree(parser)) : nullptr;
+    parse_pwz_free(parser);
+    scan_token_stream_free(tokens);
+    return tree;
+}
+
 static bool
 n00bb_format_parses(parse_grammar_t *grammar, core_string_t text)
 {
@@ -4754,6 +4756,10 @@ trait_implementation(void *context, th_ctx *types, th_type *receiver,
 {
     trait_binder_state_t *state = context;
     n00bb_link_analysis_t *analysis = state->analysis;
+    ir_func_t *shadow = n00bb_wrap_shadow_implementation(analysis, receiver, trait, method);
+    if (shadow) return shadow;
+    ir_func_t *wrapped = n00bb_wrapper_operation(analysis, receiver, method, SIZE_MAX);
+    if (wrapped) return wrapped;
     th_env_method_t chosen = {0};
     th_env_method_status_t status = trait.data
         ? th_env_method_resolve(types, receiver, trait, method, &chosen)
@@ -4818,18 +4824,113 @@ instance_order(const void *left, const void *right)
                            ir_module_name(b->instance->owner));
 }
 
+static ir_func_t *
+wrapper_instance(void *context, ir_func_t *function, th_type *signature)
+{
+    trait_binder_state_t *state = context;
+    return n00bb_wrapper_instance(state->analysis, function, signature);
+}
+
+bool
+n00bb_specialize_wrapper_helpers(n00bb_link_analysis_t *analysis, ir_func_t *root)
+{
+    bool operation = ir_annot_get(&root->annots, N00BB_WRAP_OPERATION_TYPE_KEY)
+        && th_is_closed(ir_module_types(root->owner), root->type);
+    bool handler = ir_annot_get(&root->annots, N00BB_WRAP_HANDLER_TYPE_KEY) != nullptr;
+    bool lifecycle = (ir_annot_get(&root->annots, N00BB_WRAP_FINALIZER_KEY)
+            || ir_annot_bool(&root->annots, N00BB_WRAP_FINALIZE_HOOK_KEY))
+        && th_is_closed(ir_module_types(root->owner), root->type);
+    bool needed = false;
+    for (uint32_t b = 0; !needed && b < root->n_blocks; b++)
+        for (uint32_t i = 0; !needed && i < root->blocks[b]->n_instrs; i++) {
+            ir_instr_t *call = root->blocks[b]->instrs[i];
+            if ((call->op == IR_OP_ALLOC_USING || call->op == IR_OP_ARRAY_NEW_USING
+                    || call->op == IR_OP_ARRAY_COPY_USING) && call->n_operands >= 4) {
+                uint32_t tail = call->n_operands - (call->op != IR_OP_ALLOC_USING);
+                ir_value_t *reference = ir_operand_value(&call->operands[tail - 2]);
+                ir_func_t *target = reference && reference->kind == IR_VAL_FUNC ? reference->owner : nullptr;
+                if (target && !th_is_closed(ir_module_types(target->owner), target->type)) needed = true;
+            }
+            if (call->op == IR_OP_TRAIT_METHOD && call->n_operands == 4) {
+                ir_value_t *reference = ir_operand_value(&call->operands[3]);
+                ir_func_t *requirement = reference && reference->kind == IR_VAL_FUNC ? reference->owner : nullptr;
+                if (requirement && ir_annot_get(&requirement->annots, N00BB_WRAP_SHADOW_IMPL_KEY)) needed = true;
+            }
+            if (lifecycle && call->op == IR_OP_TRAIT_METHOD) { needed = true; break; }
+            ir_func_t *target = call->op == IR_OP_CALL ? n00bb_direct_call_target(call) : nullptr;
+            if (!target || th_is_closed(ir_module_types(target->owner), target->type)) continue;
+            needed = operation || handler || lifecycle;
+            for (uint32_t p = 0; !needed && p < ir_call_argument_count(call); p++) {
+                const ir_value_t *argument = ir_call_argument(call, p).value;
+                needed = argument && n00bb_wrapper_arguments_signature(argument->type);
+            }
+        }
+    if (!needed) return true;
+    trait_binder_state_t state = {.analysis = analysis};
+    core_dict_init(&state.found, nullptr, nullptr);
+    n00bb_trait_binder_t binder = {.implementation = trait_implementation,
+        .comparison = comparison_members, .flagset = flagset_type,
+        .wrapper_instance = wrapper_instance, .context = &state};
+    core_list_t(n00bb_ir_func_ptr_t) callers = core_list_new(n00bb_ir_func_ptr_t);
+    core_list_push(callers, root);
+    n00bb_specialization_failure_t failure = {0};
+    size_t first = analysis->specializations.len;
+    bool ok = n00bb_specialize_calls(analysis->ir_context, &callers, nullptr, 0,
+        &analysis->specializations, &analysis->specialization_requests,
+        nullptr, &binder, &failure);
+    for (size_t i = first; ok && i < analysis->specializations.len; i++)
+        ok = n00bb_rewrite_bound_fields(analysis, analysis->specializations.data[i].instance);
+    ir_annot_t *original = operation ? ir_annot_get(&root->annots, N00BB_WRAP_OPERATION_TARGET_KEY) : nullptr;
+    ir_func_t *source = original && original->v ? n00bb_cached_body(original->v->owner) : nullptr;
+    for (uint32_t b = 0; ok && source && b < root->n_blocks; b++)
+        for (uint32_t i = 0; ok && i < root->blocks[b]->n_instrs; i++) {
+            ir_instr_t *call = root->blocks[b]->instrs[i];
+            ir_func_t *bound = call->op == IR_OP_CALL ? n00bb_direct_call_target(call) : nullptr;
+            ir_func_t *generic = bound;
+            for (size_t p = 0; generic && p < analysis->specializations.len; p++)
+                if (analysis->specializations.data[p].instance == generic) {
+                    generic = analysis->specializations.data[p].generic;
+                    p = SIZE_MAX;
+                }
+            if (bound && generic == source)
+                ok = ir_annot_set(analysis->ir_context, &root->annots,
+                    (ir_annot_t){.key = N00BB_WRAP_BOUND_TARGET_KEY, .kind = IR_ANNOT_VALUE,
+                        .v = ir_func_address(bound->owner, bound)});
+        }
+    if (!ok) {
+        bool diagnosed = false;
+        for (size_t u = 0; !diagnosed && u < analysis->units.len; u++)
+            diagnosed = n00bb_unit_failed(analysis->units.data[u]);
+        core_translation_unit_t *unit = n00bb_unit_for_function(analysis, root);
+        if (!diagnosed && unit) n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_WRAPPER_DECLARATION, n00bb_span_location(failure.located ? failure.span : root->span),
+            N00B_TEXT_WRAPPER_DETAIL, N00BB_ARGS(ARG_TEXT(failure.message.byte_len
+                ? core_buffer_string(&failure.message)
+                : CORE_STRING_STATIC("a generic argument-view helper could not be bound before wrapper selection"))));
+    }
+    core_list_free(callers);
+    core_dict_free(&state.found);
+    core_buffer_release(&failure.message);
+    if (failure.missing_implementation) {
+        core_free(failure.after.data);
+        core_free(failure.trait.data);
+    }
+    return ok;
+}
+
 static bool
 specialize_emitted(n00bb_link_analysis_t *analysis,
                    const n00bb_specialization_seed_t *seeds,
                    size_t seed_count, n00bb_specialization_failure_t *failure,
-                   core_diagnostics_t *diagnostics)
+                   core_diagnostics_t *diagnostics, bool required_only)
 {
     trait_binder_state_t binder_state = {.analysis = analysis};
     core_dict_init(&binder_state.found, nullptr, nullptr);
     n00bb_trait_binder_t binder = {
         .implementation = trait_implementation,
         .comparison = comparison_members, .flagset = flagset_type,
-        .context = &binder_state,
+        .wrapper_instance = wrapper_instance, .context = &binder_state,
+        .required_only = required_only,
     };
     core_list_t(n00bb_ir_func_ptr_t) callers =
         n00bb_program_functions(analysis);
@@ -4844,6 +4945,13 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
         if (!ok && !failure->message.byte_len)
             core_buffer_puts(&failure->message,
                 "a generic call could not be specialized");
+        for (size_t i = 0; ok && i < callers.len; i++)
+            core_dict_put(&visited, callers.data[i],
+                (void *)(uintptr_t)(ir_func_shape(callers.data[i]) | 1));
+        if (ok && analysis->has_wrappers)
+            ok = n00bb_weave_function_wrappers(analysis)
+                && n00bb_validate_wrapper_matches(analysis, &analysis->units,
+                                                   diagnostics, false);
         bool reached = ok && build_reachable_functions(analysis,
             &analysis->units, diagnostics);
         if (ok && !reached && !failure->message.byte_len)
@@ -4851,19 +4959,25 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
                 "reachable functions could not be rebuilt after specializing");
         ok = reached;
         seed_count = 0;
-        for (size_t i = 0; i < callers.len; i++)
-            core_dict_put(&visited, callers.data[i], callers.data[i]);
         callers.len = 0;
-        for (size_t i = 0; ok && i < analysis->emitted_functions.len; i++) {
-            ir_func_t *function = analysis->emitted_functions.data[i];
-            if (!core_dict_contains(&visited, function))
+        core_list_t(n00bb_ir_func_ptr_t) available = n00bb_program_functions(analysis);
+        for (size_t i = 0; ok && i < available.len; i++) {
+            ir_func_t *function = available.data[i];
+            if ((uintptr_t)core_dict_get(&visited, function, nullptr)
+                    != (ir_func_shape(function) | 1))
                 core_list_push(callers, function);
         }
-        for (size_t i = 0; ok && i < analysis->cached_functions.len; i++) {
-            ir_func_t *function = analysis->cached_functions.data[i];
-            if (!core_dict_contains(&visited, function))
-                core_list_push(callers, function);
-        }
+        core_list_free(available);
+    }
+    for (size_t i = 0; ok && i < analysis->specializations.len; i++) {
+        ir_func_t *function = analysis->specializations.data[i].instance;
+        bool argument_view = ir_annot_bool(&function->annots, N00BB_WRAP_ARGUMENTS_BOUND_KEY)
+            || ir_annot_bool(&function->annots, N00BB_WRAP_PARTIAL_TRANSFER_KEY);
+        for (size_t p = 0; !argument_view && p < th_func_nparams(th_resolve(function->type)); p++)
+            argument_view = n00bb_wrapper_arguments_signature(th_func_param(th_resolve(function->type), p)->type) != nullptr;
+        if (argument_view || (ir_annot_bool(&function->annots, N00BB_WRAP_SPECIALIZE_KEY)
+                && th_is_closed(ir_module_types(function->owner), function->type)))
+            ok = n00bb_rewrite_bound_fields(analysis, function);
     }
     core_dict_free(&visited);
     core_dict_free(&binder_state.found);
@@ -4949,7 +5063,9 @@ check_post_specialization(n00bb_link_analysis_t *analysis)
 {
     bool traits = check_trait_implementations(analysis);
     bool callbacks = check_callback_bounds(analysis);
-    return traits && callbacks && !analysis->effect_checks_failed;
+    return traits && callbacks && n00bb_validate_wrapped_constructors(analysis)
+        && validate_specialized_frozen_writes(analysis)
+        && !analysis->effect_checks_failed;
 }
 
 static bool
@@ -4962,7 +5078,7 @@ specialize_quietly(n00bb_link_analysis_t *analysis,
     n00bb_cache_seeds(analysis->cache, ir_ctx_types(analysis->ir_context),
                       n00bb_source_unit_module, analysis, &seeds);
     bool ok = specialize_emitted(analysis, seeds.data, seeds.len, &failure,
-                                 diagnostics);
+                                 diagnostics, false);
     core_list_free(seeds);
     core_buffer_release(&failure.message);
     if (failure.missing_implementation) {
@@ -4983,7 +5099,7 @@ typedef struct {
 static bool
 specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
                  core_diagnostics_t *diagnostics,
-                 const deferred_analysis_t *deferred)
+                 const deferred_analysis_t *deferred, bool required_only)
 {
     n00bb_specialization_failure_t failure = {0};
     core_list_t(n00bb_specialization_seed_t) seeds =
@@ -4991,7 +5107,7 @@ specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
     n00bb_cache_seeds(analysis->cache, ir_ctx_types(analysis->ir_context),
                       n00bb_source_unit_module, analysis, &seeds);
     bool ok = specialize_emitted(analysis, seeds.data, seeds.len, &failure,
-                                 diagnostics);
+                                 diagnostics, required_only);
     if (ok && deferred
         && !n00bb_analyze_program(deferred->grammar, deferred->link, analysis,
                                   deferred->dump_control_flow,
@@ -5009,7 +5125,7 @@ specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
     ok = ok && (check_only || n00bb_rewrite_box_operations(analysis))
         && (check_only
             || specialize_emitted(analysis, nullptr, 0, &failure,
-                                  diagnostics));
+                                  diagnostics, required_only));
     core_list_free(seeds);
     if (ok && !check_only) ok = publish_declared_aggregate_layouts(analysis)
         && publish_interned_variant_layouts(analysis);
@@ -5027,6 +5143,9 @@ specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
     };
     core_diagnostics_t *failure_diagnostics = site
         ? core_translation_unit_diagnostics(site) : diagnostics;
+    bool diagnosed = core_diagnostics_failed(diagnostics);
+    for (size_t u = 0; !diagnosed && u < analysis->units.len; u++)
+        diagnosed = n00bb_unit_failed(analysis->units.data[u]);
     if (!ok && failure.located && failure.mismatched_operands) {
         n00bb_report(failure_diagnostics, site,
             N00B_DIAG_GENERIC_MISSING_IMPLEMENTATION, failure_location,
@@ -5072,7 +5191,7 @@ specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
                              "specializing generic calls", "%.*s",
                              (int)failure.message.byte_len,
                              failure.message.data);
-    else if (!ok && !core_diagnostics_failed(diagnostics))
+    else if (!ok && !diagnosed)
         n00bb_internal_error(diagnostics, nullptr, (core_diag_location_t){},
                              "specializing generic calls",
                              "specialization failed without a diagnostic");
@@ -5129,6 +5248,7 @@ struct n00bb_compile_t {
     bool show_symbols;
     int64_t requested_jobs;
     core_string_t *definitions;
+    core_string_t *debug_topics;
     core_string_t *syntax_preferences;
     n00bb_ffi_t *ffi;
     n00bb_module_generator_t generator_items[1];
@@ -5410,7 +5530,22 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         sizeof(c->generator_items) / sizeof(c->generator_items[0]),
     };
     c->module_modifiers[0] = CORE_STRING_STATIC("ffi");
+    size_t debug_topic_count = parse_cmdr_flag_value_count(
+        args, CORE_STRING_STATIC("--debug"));
+    c->debug_topics = debug_topic_count
+        ? core_alloc_array(core_string_t, debug_topic_count) : nullptr;
+    for (size_t i = 0; i < debug_topic_count; i++)
+        c->debug_topics[i] = parse_cmdr_flag_str_at(
+            args, CORE_STRING_STATIC("--debug"), i);
+    int32_t debug_formats = parse_cmdr_flag_value_count(
+        args, CORE_STRING_STATIC("--debug-format"));
     c->preprocessor_options = (n00bb_preprocessor_options_t){
+        .debug_topics = c->debug_topics,
+        .debug_topic_count = debug_topic_count,
+        .debug_format = debug_formats
+            ? parse_cmdr_flag_str_at(args, CORE_STRING_STATIC("--debug-format"),
+                                     debug_formats - 1)
+            : (core_string_t){0},
         .definitions = c->definitions,
         .definition_count = define_count,
         .syntax_preferences = c->syntax_preferences,
@@ -5520,6 +5655,8 @@ n00bb_compile_lower(n00bb_compile_t *c)
     if (c->located && link_analysis) {
         link_analysis->dump_ranges = parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--dump-ranges"));
+        link_analysis->wrappers_explain = parse_cmdr_flag_present(args,
+            CORE_STRING_STATIC("--explain-wrappers"));
         link_analysis->effects_of = parse_cmdr_flag_str(args,
             CORE_STRING_STATIC("--effects-of"));
         link_analysis->effects_json = parse_cmdr_flag_present(args,
@@ -5673,12 +5810,16 @@ n00bb_compile_analyze(n00bb_compile_t *c)
     }
     bool specializing = (emit_program || (located && check_command))
         && specialize;
+    bool required_wrappers = located && emit_program && !specialize && link_analysis->has_wrappers;
     bool analyzed_late = specializing && defer_analysis;
-    if (specializing)
+    if (specializing || required_wrappers)
         located = specialize_calls(link_analysis, !emit_program,
                                    cli_diagnostics,
-                                   analyzed_late ? &deferred : nullptr);
-    else if (located && emit_program)
+                                   analyzed_late ? &deferred : nullptr, required_wrappers);
+    if (located && (build_command || check_command))
+        located = n00bb_validate_wrapper_matches(link_analysis,
+            &link_analysis->units, cli_diagnostics, true);
+    if (located && emit_program && !specialize)
         located = report_boxed_operators(link_analysis);
     if (analyzed_late && cache && link_analysis->summaries)
         n00bb_cache_capture_summaries(cache, link_analysis, N00BB_PHASE_MAIN);
@@ -5696,7 +5837,7 @@ n00bb_compile_analyze(n00bb_compile_t *c)
         && parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--report-specialization-gaps")))
         (void)report_specialization_gaps(link_analysis);
-    if (located && emit_program && !specialize)
+    if (located && emit_program && !specialize && !required_wrappers)
         located = check_post_specialization(link_analysis)
             && n00bb_rewrite_box_operations(link_analysis)
             && publish_declared_aggregate_layouts(link_analysis)
@@ -5887,6 +6028,7 @@ n00bb_compile_close(n00bb_compile_t *c)
     n00bb_resolver_free(c->resolver);
     core_work_queue_free(c->queue);
     n00bb_ffi_free(c->ffi);
+    core_free(c->debug_topics);
     core_free(c->definitions);
     core_free(c->syntax_preferences);
     core_free(c->warnings.quiet_path.data);

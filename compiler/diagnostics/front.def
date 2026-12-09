@@ -453,3 +453,9 @@ N00B_DIAG(PATH_ENTRY_OUTSIDE_CWD, "N00B-B0024", ERROR,
     "Relative `N00B_PATH` entries are resolved against the current directory\n"
     "and must stay inside it, so a build does not depend on where it starts.\n"
     "Use an absolute path for directories elsewhere.")
+
+N00B_DIAG(DEBUG_CHANNEL, "N00B-P0044", ERROR,
+    "invalid debug channel configuration or expression",
+    "Debug topics are selected with --debug=TOPIC or --debug=all,-TOPIC.\n"
+    "debug(topic, message) takes a preprocessor string topic and a string message;\n"
+    "--debug-format supports only %{topic} and %{message} substitutions.")

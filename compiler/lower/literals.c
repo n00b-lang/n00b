@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 
 static bool
 collect_sequence_literal_values(ir_lower_context_t *context,
@@ -225,13 +226,19 @@ n00bb_object_allocate(ir_lower_context_t *context, th_type *object_type,
     th_type *reference = n00bb_reference_definition(
         ir_module_types(context->module), object_type);
     th_type *shape = reference ? th_ind_referent(reference) : nullptr;
+    n00bb_lower_context_t *lower = context->user;
+    ir_value_t *policy = lower ? lower->storage_context : nullptr;
+    if (policy && !n00bb_storage_allocation_handlers(tu_state(lower->unit)->link_analysis, policy)) policy = nullptr;
     ir_instr_t *allocation = shape
-        ? ir_lower_emit_instruction(context, IR_OP_ALLOC, span) : nullptr;
+        ? ir_lower_emit_instruction(context, policy ? IR_OP_ALLOC_USING : IR_OP_ALLOC, span) : nullptr;
     if (!allocation
         || !ir_lower_set_temp_dest(context, allocation,
                                    CORE_STRING_STATIC("__n00bb_object_"),
                                    reference)
         || !ir_instr_operand_type(allocation, shape)
+        || (policy && (!ir_instr_operand_value(allocation, policy)
+            || !ir_annot_set(ir_module_ctx(context->module), &allocation->annots,
+                (ir_annot_t){.key = N00BB_WRAP_STORAGE_PAYLOAD_KEY, .kind = IR_ANNOT_TYPE, .t = object_type})))
         || !ir_instr_set_fresh(allocation)) return nullptr;
     ir_instr_t *conversion = ir_lower_emit_instruction(context,
         IR_OP_NOMINAL_CAST, span);
@@ -248,8 +255,20 @@ ir_value_t *
 n00bb_emit_fresh_object(ir_lower_context_t *context, ir_value_t *storage,
                         th_type *object_type, ir_span_t span)
 {
-    ir_value_t *object = n00bb_object_allocate(context, object_type, nullptr,
-                                               span);
+    ir_instr_t *source = storage && storage->kind == IR_VAL_INSTR ? storage->def : nullptr;
+    ir_annot_t *constructed = source ? ir_annot_get(&source->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY) : nullptr;
+    if (constructed && constructed->kind == IR_ANNOT_VALUE) return constructed->v;
+    ir_annot_t *policy = source ? ir_annot_get(&source->annots, N00BB_WRAP_STORAGE_CONTEXT_KEY) : nullptr;
+    n00bb_lower_context_t *lower = context->user;
+    ir_value_t *previous = lower->storage_context;
+    if (policy && policy->kind == IR_ANNOT_VALUE) lower->storage_context = policy->v;
+    ir_value_t *object = n00bb_object_allocate(context, object_type, nullptr, span);
+    lower->storage_context = previous;
+    if (object && source && ir_annot_bool(&source->annots, N00BB_WRAP_INNER_ALLOCATION_KEY)) {
+        ir_value_t *fields = ir_operand_value(&object->def->operands[0]);
+        if (!fields || !fields->def || !ir_annot_set_bool(ir_module_ctx(context->module),
+                &fields->def->annots, N00BB_WRAP_INNER_ALLOCATION_KEY, true)) return nullptr;
+    }
     return object && n00bb_emit_indirect_write(context, storage, object, span)
         ? object : nullptr;
 }
@@ -258,6 +277,16 @@ ir_value_t *
 n00bb_object_from_fields(ir_lower_context_t *context, ir_value_t *fields,
                          th_type *object_type, ir_span_t span)
 {
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+    parse_sym_entry_t *symbol = state && state->link_analysis
+        ? n00bb_nominal_symbol(state->link_analysis, object_type, nullptr) : nullptr;
+    if (n00bb_wrap_declaration(symbol)) {
+        lower_report(context, N00B_DIAG_WRAPPER_DECLARATION, span,
+            N00B_TEXT_WRAPPER_DETAIL, N00BB_ARGS(ARG_TEXT(CORE_STRING_STATIC(
+                "wrapped values must be freshly constructed with new"))));
+        return nullptr;
+    }
     ir_value_t *storage = nullptr;
     ir_value_t *object = fields
         ? n00bb_object_allocate(context, object_type, &storage, span)

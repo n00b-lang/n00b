@@ -1,0 +1,9 @@
+enum Validation_Error { invalid }
+
+trait Input_Validator {
+    func accepts(view self: 'V, value: string) -> bool
+}
+
+func validate(view validator: 'V, value: string) fail: Validation_Error where 'V: Input_Validator {
+    if !validator.accepts(value) { fail Validation_Error.invalid }
+}

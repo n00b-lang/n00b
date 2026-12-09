@@ -733,7 +733,7 @@ static bool
 allocation(ir_op_t op)
 {
     return op == IR_OP_ALLOC || op == IR_OP_ALLOCA || op == IR_OP_ALLOC_USING
-        || op == IR_OP_ARRAY_NEW || op == IR_OP_ARRAY_NEW_USING
+        || op == IR_OP_ARRAY_NEW || op == IR_OP_ARRAY_NEW_USING || op == IR_OP_ARRAY_COPY_USING
         || op == IR_OP_VARIANT_NEW || op == IR_OP_VARIANT_NEW_USING
         || op == IR_OP_SEQUENCE_SHAPE_CHECK || op == IR_OP_RETAIN_REF
         || op == IR_OP_PREFETCH || op == IR_OP_SIGNAL_FENCE
@@ -1162,6 +1162,7 @@ instruction_edges(query_t *q, const ir_instr_t *in, const ir_instr_t *at,
     ir_interval_t bounds = {0};
     switch (in->op) {
     case IR_OP_COPY:
+    case IR_OP_CONSUME:
         if (in->n_operands == 1 && ir_operand_local(&in->operands[0]))
             local_edges(a, in, edges);
         else if (left && value_bounds(a->f, left, &bounds))
@@ -2045,6 +2046,7 @@ clamped_result(ir_abcd_t *a, const ir_instr_t *in)
             && (x.seen.lo < type.lo || x.seen.hi > type.hi)) return true;
         return operand_clamped(a, in);
     case IR_OP_COPY:
+    case IR_OP_CONSUME:
     case IR_OP_PHI:
     case IR_OP_SELECT:
         return operand_clamped(a, in);

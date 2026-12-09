@@ -1,0 +1,14 @@
+object Item { value: int }
+wrapper Expose { value: uint }
+var wrapped: Expose[Item]? = nil
+
+object Collision_Base {}
+wrapper Collision_Inner { wrap func __init(self: Collision_Inner, ** +start: uint, ***) { _ = start; next()! } }
+wrapper Collision_Outer { wrap func __init(self: Collision_Outer, ** +start: uint, ***) { _ = start; next()! } }
+var collision: Collision_Outer[Collision_Inner[Collision_Base]]? = nil
+var repeated: Collision_Inner[Collision_Inner[Collision_Base]]? = nil
+
+object Constructor_Base {}
+func __init(self: Constructor_Base, base_start: uint) {}
+wrapper Constructor_Input { wrap func __init(self: Constructor_Input, ** +base_start: uint, ***) { _ = base_start; next()! } }
+var base_collision: Constructor_Input[Constructor_Base]? = nil

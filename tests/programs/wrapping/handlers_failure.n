@@ -1,0 +1,64 @@
+object Item { count: uint }
+func get(self: Item, good: bool = false) -> uint fail: string {
+    if good { return self.count + 7 }
+    fail "expected"
+}
+func read(self: Item) -> uint { return self.count }
+wrapper Count { calls: uint; wrap func get(self, ***) { calls += 1; next()!; calls = 100 } }
+let x = new[Count[Item]]()
+var failed = false
+try { x.get()! } fail(error: string) { require error == "expected"; failed = true }
+require failed and x.calls == 1
+try { require x.get(good = true)! == 7 and x.calls == 100 } fail(error: string) { panic(error) }
+wrapper Recovery {
+    wrap func(self, ***) where may_read(self) and !may_write(self) {
+        result = 13
+        try { next()! } fail(error: string) {
+            require error == "expected" and result == 13
+            result = 42
+        }
+    }
+}
+let recovered = new[Recovery[Item]]()
+require recovered.read() == 0
+try { require recovered.get()! == 42 and recovered.get(good = true)! == 7 } fail(error: string) { panic(error) }
+wrapper Rethrow {
+    wrap func(self, ***) where may_read(self) and !may_write(self) {
+        try {
+            try { next()! } fail(error: string) { fail error }
+        } fail(error: string) { fail error }
+    }
+}
+let rethrown = new[Rethrow[Item]]()
+require rethrown.read() == 0
+failed = false
+try { rethrown.get()! } fail(error: string) { require error == "expected"; failed = true }
+require failed
+
+func handler_failure() -> uint fail: string { fail "handler" }
+wrapper Other_Failure {
+    wrap func(self, ***) where may_read(self) and !may_write(self) {
+        try { next()!; _ = handler_failure()! } fail(error: string) {
+            require error == "handler"
+            result = 17
+        }
+    }
+}
+require new[Other_Failure[Item]]().read() == 17
+
+wrapper Failure_Filter {
+    infallible: uint
+    fallible: uint
+    wrap func(self: Failure_Filter, ***) -> uint fail: nil where may_read(self) {
+        infallible += 1
+        next()
+    }
+    wrap func(self: Failure_Filter, ***) -> uint fail: string where may_read(self) {
+        fallible += 1
+        next()!
+    }
+}
+let filtered = new[Failure_Filter[Item]]()
+require filtered.read() == 0
+try { require filtered.get(good = true)! == 7 } fail(error) { panic(error) }
+require filtered.infallible == 1 and filtered.fallible == 1

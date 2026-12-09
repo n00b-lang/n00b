@@ -1,0 +1,30 @@
+import sys.locks
+object Item { value: uint; text: string }
+wrapper Outer {
+    count: uint
+    wrap func where may_read(self) or may_write(self) { count += 1; next()! }
+}
+let value = new[Outer[sys.locks.Lock[Item]]]()
+value.value = 3
+func rhs() -> uint {
+    require value.count == 1
+    value.value = 7
+    return 2
+}
+value.value += rhs()
+require value.count == 3
+require value.value == 9
+value.text = "a"
+value.text += "b"
+require value.text == "ab"
+func read(item: Outer[sys.locks.Lock[Item]]) -> uint { return item.value }
+require read(value) == 9
+
+object Child { value: uint }
+object Holder { child: Child }
+func __init(self: Holder) { self.child = new[Child]() }
+let holder = new[sys.locks.Lock[Holder]]()
+var copied_reference = holder.child
+copied_reference.value = 3
+let again = holder.child
+require again.value == 3

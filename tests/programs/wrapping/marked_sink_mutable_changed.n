@@ -1,0 +1,22 @@
+object Input {}
+object Text { value: string }
+func __init(self: Text, value: string) { self.value = value }
+func source(value: string) -> Text { return new[Text](value) }
+func validate(path: Text) fail: string { if path.value == "bad" { fail "invalid" } }
+func wrapped_sink(path: Text) -> string fail: string { return path.value }
+mark Untrusted { from: source; cleared_by: validate(path); rejected_by: wrapped_sink(path) }
+wrapper Checked {
+    wrap call wrapped_sink(path) where marked_sink(path, Untrusted) {
+        validate(path)!
+        path.value = "bad"
+        next()!
+    }
+}
+let scope = new[Checked[Input]]()
+func exercise(self: Input) { try { _ = wrapped_sink(source("good"))! } fail(error: string) {} }
+scope.exercise()
+func bare_sink(path: Text) -> string { return path.value }
+mark Bare_Untrusted { from: source; rejected_by: bare_sink(path) }
+func unwrapped(self: Input) { _ = bare_sink(source("good")) }
+let plain = new[Input]()
+plain.unwrapped()

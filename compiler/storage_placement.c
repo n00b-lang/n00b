@@ -280,8 +280,8 @@ retire_scope_finalizer(ir_ctx_t *context, ir_value_t *binding)
             .kind = IR_ANNOT_BOOL});
 }
 
-static bool
-retire_scope_finalizers(ir_ctx_t *context, ir_func_t *function)
+bool
+n00bb_retire_scope_finalizers(ir_ctx_t *context, ir_func_t *function)
 {
     bool ok = true;
     for (uint32_t p = 0; ok && p < function->n_params; p++)
@@ -587,12 +587,13 @@ annotate_allocations(ir_ctx_t *context, ir_summaries_t *summaries,
             }
             bool required = false;
             uint64_t array = frame_array(module, allocation);
-            if ((allocation->op != IR_OP_ALLOC && !array) || !allocation->dest
-                || (!array
+            bool supplied_array = allocation->op == IR_OP_ARRAY_NEW_USING || allocation->op == IR_OP_ARRAY_COPY_USING;
+            if ((allocation->op != IR_OP_ALLOC && allocation->op != IR_OP_ALLOC_USING && !array && !supplied_array) || !allocation->dest
+                || (!array && !supplied_array
                     && (ir_instr_storage_class(allocation, &required).data
                         || required))) continue;
             bool local = !block_in_cycle(block)
-                && (array ? array <= budget
+                && (array || supplied_array ? (supplied_array || array <= budget)
                             && array_stays(function,
                                    indexed_uses(function, &uses, &indexed),
                                    allocation->dest)
@@ -805,12 +806,14 @@ flatten_rectangular_literals(ir_ctx_t *context, ir_func_t *function)
 
 bool
 n00bb_place_storage(ir_ctx_t *context, ir_summaries_t *summaries,
-                    ir_module_t *module)
+                    ir_module_t *module, bool retained_only)
 {
     th_ctx *types = ir_module_types(module);
     for (size_t f = 0; f < ir_func_count(module); f++) {
         ir_func_t *function = ir_func_at(module, f);
         if (!function || !function->n_blocks) continue;
+        if (retained_only && !ir_summary_retains_storage(
+                ir_summary_of(summaries, function))) continue;
         if (!flatten_rectangular_literals(context, function)) return false;
         uint32_t locals = function->n_locals;
         ir_local_t **moved = core_alloc_array(ir_local_t *, locals + 1);
@@ -835,7 +838,7 @@ n00bb_place_storage(ir_ctx_t *context, ir_summaries_t *summaries,
         core_free(moved);
         if (!ok) return false;
         if (!annotate_allocations(context, summaries, module, function)
-            || !retire_scope_finalizers(context, function))
+            || !n00bb_retire_scope_finalizers(context, function))
             return false;
     }
     return true;

@@ -2,6 +2,7 @@ import internal.abi
 import internal.gc.core
 import internal.gc.handshake
 import internal.gc.heap
+import internal.gc.hash
 import internal.gc.registry
 import internal.locks
 import internal.threads
@@ -63,7 +64,13 @@ inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]
         let heap:          Ref[internal.gc.core.Heap]          = marker.__value.heap
         let epoch:         u32                           = heap.__value.mark_epoch
 
-        if (header.__value.meta & internal.gc.core.obj_large) != 0 {
+        let walk: Ref[internal.gc.core.Trace_Walk]? = marker.__value.walk
+        if walk != nil {
+            let key = __abi_ref_address(payload)
+            if internal.gc.hash.index_tab_lookup(ref walk.__value.visited, key) != 0 { return }
+            require internal.gc.hash.index_tab_reserve(ref walk.__value.visited, 1)
+            internal.gc.hash.index_tab_insert(ref walk.__value.visited, key, 1)
+        } elif (header.__value.meta & internal.gc.core.obj_large) != 0 {
             let large: Ref[internal.gc.core.Los_Obj] = internal.gc.core.los_of(header)
             if __atomic_exchange_relaxed(ref large.__value.marked, epoch) == epoch {
                 return
@@ -447,8 +454,8 @@ func trace_array(marker: Ref[internal.gc.core.Marker]?,
     let descriptor: Ref[internal.abi.Array_Descriptor_Header]? = value.__value.descriptor
     if data != nil and descriptor != nil {
         visit_managed_pointer(marker, mutator, data)
-        visit_managed_pointer(marker, mutator,
-                              unsafe_cast[Ref[byte]] descriptor)
+        visit_managed_pointer(marker, mutator, unsafe_cast[Ref[byte]] descriptor)
+        if (descriptor.__value.flags & internal.gc.core.array_external_storage) != 0 { return }
         let resolved: internal.gc.core.Array_Backing? =
             internal.gc.core.resolve_array_backing(type_index, descriptor)
         require resolved != nil
@@ -675,7 +682,7 @@ func marker_init(out marker: internal.gc.core.Marker,
                  heap: Ref[internal.gc.core.Heap], worker: bool) {
     marker = (heap = heap, input = nil, output = nil, holding = false,
               worker = worker, marked = 0, objects = 0, bytes = 0,
-              stack_words = 0, frame_slots = 0, hits = 0)
+              stack_words = 0, frame_slots = 0, hits = 0, walk = nil)
 }
 
 func marker_stats(marker: Ref[internal.gc.core.Marker]) {
@@ -736,6 +743,21 @@ inline func append_entry(marker: Ref[internal.gc.core.Marker],
                          header: Ref[internal.gc.core.Object_Header]?,
                          address: Ref[byte], type_index: u32,
                          start_index: u64) {
+    let walk: Ref[internal.gc.core.Trace_Walk]? = marker.__value.walk
+    if walk != nil {
+        let row = internal.abi.record_of(internal.gc.core.Packet_Entry)
+        let stride = internal.abi.size_bytes(row)
+        require internal.gc.heap.grow_array(ref walk.__value.stack,
+            ref walk.__value.capacity, stride, internal.abi.alignment_bytes(row),
+            walk.__value.count, walk.__value.count + 1)
+        let stack = walk.__value.stack
+        require stack != nil
+        let entry: Ref[internal.gc.core.Packet_Entry] = unsafe_cast[Ref[internal.gc.core.Packet_Entry]] __gc_byte_offset(stack, walk.__value.count * stride)
+        entry.__value = (header = header, value_address = address,
+            type_index = type_index, reserved_zero = 0, start_index = start_index)
+        walk.__value.count += 1
+        return
+    }
     if !out_has_room(marker, 1) {
         reserve_out(marker, 1)
     }
@@ -825,7 +847,39 @@ func barrier_value(mutator: Ref[internal.gc.core.Mutator],
     trace_value(nil, mutator, nil, address, type_index, 0)
 }
 
+func walk_release(walk: Ref[internal.gc.core.Trace_Walk]) {
+    internal.gc.hash.index_tab_free(ref walk.__value.visited)
+    let stack = walk.__value.stack
+    if stack != nil {
+        internal.memory.unmap(stack, walk.__value.capacity *
+            internal.abi.size_bytes(internal.abi.record_of(internal.gc.core.Packet_Entry)))
+    }
+    walk.__value.stack = nil
+    walk.__value.count = 0
+    walk.__value.capacity = 0
+}
+
+func walk_drain(marker: Ref[internal.gc.core.Marker], budget: uint) -> uint {
+    let walk = marker.__value.walk
+    require walk != nil
+    let stride = internal.abi.size_bytes(internal.abi.record_of(internal.gc.core.Packet_Entry))
+    var done: uint = 0
+    while walk.__value.count != 0 and (budget == 0 or done < budget) {
+        walk.__value.count -= 1
+        let stack = walk.__value.stack
+        require stack != nil
+        let slot: Ref[internal.gc.core.Packet_Entry] = unsafe_cast[Ref[internal.gc.core.Packet_Entry]] __gc_byte_offset(stack, walk.__value.count * stride)
+        let entry = slot.__value
+        let address = entry.value_address
+        require address != nil
+        trace_value(marker, nil, entry.header, address, entry.type_index, entry.start_index)
+        done += 1
+    }
+    return done
+}
+
 func marker_drain(marker: Ref[internal.gc.core.Marker], budget: uint) -> uint {
+    if marker.__value.walk != nil { return walk_drain(marker, budget) }
     var done: uint = 0
     while true {
         let input: Ref[internal.gc.core.Packet]? = marker.__value.input
@@ -881,6 +935,10 @@ func marker_drain(marker: Ref[internal.gc.core.Marker], budget: uint) -> uint {
 }
 
 func drain_to_termination(marker: Ref[internal.gc.core.Marker]) {
+    if marker.__value.walk != nil {
+        _ = walk_drain(marker, 0)
+        return
+    }
     let heap:  Ref[internal.gc.core.Heap] = marker.__value.heap
     var spins: u32                  = 0
     while true {
@@ -902,5 +960,24 @@ func drain_to_termination(marker: Ref[internal.gc.core.Marker]) {
                 timeout_ns = internal.gc.core.wait_slice_ns, unlock = false)
         }
         internal.locks.condition_unlock(ref heap.__value.mark_progress)
+    }
+}
+
+func trace_storage(marker: Ref[internal.gc.core.Marker], root: Ref[internal.gc.core.Storage_Root]) {
+    trace_root(marker, root.__value.metadata, root.__value.metadata_index)
+    if !root.__value.backing {
+        trace_root(marker, root.__value.address, root.__value.type_index)
+        return
+    }
+    let resolved = internal.gc.core.resolve_array_backing(root.__value.type_index,
+        internal.gc.core.array_descriptor_at(root.__value.address))
+    require resolved != nil
+    let backing: internal.gc.core.Array_Backing = resolved
+    if backing.element.__value.tracing_index == 0 { return }
+    var index: uint = 0
+    while index < backing.shape.__value.total_count {
+        trace_value(marker, nil, nil, __gc_byte_offset(root.__value.address,
+            backing.data_offset + index * backing.stride), backing.element_index, 0)
+        index += 1
     }
 }

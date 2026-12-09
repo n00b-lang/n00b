@@ -635,6 +635,18 @@ static th_type *result_of(gen_t *g, ir_instr_t *in, bool *handled)
                        why_of(in, 29));
         }
         return nullptr;
+    case IR_OP_CALLBACK_CREATE: {
+        th_type *expected = nullptr, *setup = nullptr;
+        th_type *actual = referent(operand_type(in, 0));
+        if (ir_instr_callback_contract(in, nullptr, &expected, &setup)
+            && !setup && actual && th_kind_of(th_resolve(actual)) == TH_FUNCTION) {
+            th_type *required = th_func_error(th_resolve(expected));
+            th_type *raised = th_func_error(th_resolve(actual));
+            if (required && th_is_nil(th_resolve(required)) && raised)
+                ty_unify(g->s, required, raised, why_of(in, 28));
+        }
+        return nullptr;
+    }
     case IR_OP_NIL:
     case IR_OP_OPTION_NONE:
     case IR_OP_CAST:

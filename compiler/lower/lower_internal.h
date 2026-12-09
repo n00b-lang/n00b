@@ -24,6 +24,7 @@
 double n00bb_profile_seconds(void);
 
 #include "call_plan.h"
+#include "compiler_wrap.h"
 
 #include "driver.h"
 
@@ -455,6 +456,7 @@ typedef struct {
     parse_tree_t *node;
     ir_local_t *manager;
     ir_value_t *value;
+    ir_value_t *wrapper_context;
     n00bb_exit_scope_t scope;
 } n00bb_with_item_t;
 
@@ -550,6 +552,8 @@ struct n00bb_lower_context {
     core_list_t(n00bb_with_frame_t) withs;
     core_list_t(n00bb_default_param_t) default_params;
     n00bb_default_param_t *active_default_param;
+    ir_value_t *wrapper_context;
+    ir_value_t *storage_context;
     core_list_t(n00bb_tuple_parts_t) tuple_parts;
     n00bb_literal_frame_t active_literal;
     bool has_active_literal;
@@ -557,6 +561,7 @@ struct n00bb_lower_context {
     uint64_t next_block_id;
     uint64_t next_control_order;
     bool solved;
+    const n00bb_written_call_t *constructor_arguments;
 };
 
 void
@@ -1246,6 +1251,14 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                  th_type *result_type, ir_span_t span, void *state);
 
 ir_lower_result_t
+n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
+                         th_type *result_type, ir_span_t span, bool wrapped, ir_value_t *object);
+
+ir_lower_result_t
+n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
+                        th_type *result_type, ir_span_t span);
+
+ir_lower_result_t
 n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
                             th_type *result_type, ir_span_t span);
 
@@ -1359,8 +1372,6 @@ bool
 n00bb_store_to(ir_lower_context_t *context, ir_value_t *target,
                ir_value_t *value, bool checked, ir_span_t span);
 
-bool
-n00bb_place_root(ir_value_t *place, ir_local_t **local, ir_value_t **storage);
 
 ir_shape_t *
 n00bb_place_shape(ir_value_t *place);
@@ -1456,9 +1467,6 @@ bool
 n00bb_allocate_runtime_global(ir_lower_context_t *context,
                               parse_sym_entry_t *symbol, ir_span_t span);
 
-bool
-n00bb_zero_tolerant(core_translation_unit_t *site, th_type *type,
-                    th_type **blame, uint32_t depth);
 bool
 n00bb_check_zeroed_elements(ir_lower_context_t *context, th_type *element,
                             ir_span_t span);
@@ -1633,6 +1641,9 @@ check_callback_bounds(n00bb_link_analysis_t *analysis);
 bool
 check_marks(n00bb_link_analysis_t *analysis);
 
+const ir_value_t *
+passed_value(ir_func_t *function, const ir_value_t *value);
+
 ir_func_t *
 callback_handler(const ir_instr_t *creation);
 
@@ -1679,6 +1690,10 @@ visit_effect_queries(n00bb_link_analysis_t *analysis,
 
 void
 collect_callback_handlers(n00bb_link_analysis_t *analysis);
+
+bool
+n00bb_trait_call_targets(void *context, const ir_instr_t *call,
+                         ir_summary_target_fn add, void *sink);
 
 bool
 n00bb_summary_call_targets(void *context, const ir_instr_t *call,
@@ -2049,7 +2064,7 @@ bool
 check_field_array_lengths(n00bb_link_analysis_t *analysis);
 
 bool
-place_unit_allocations(n00bb_link_analysis_t *analysis);
+place_unit_allocations(n00bb_link_analysis_t *analysis, bool retained_only);
 
 bool
 n00bb_recompute_summaries(n00bb_link_analysis_t *analysis);
@@ -2094,10 +2109,71 @@ n00bb_static_value_to_ir_initializer(const n00bb_static_value_t *value,
                                     ir_global_init_value_t *out,
                                     size_t depth);
 
+bool n00bb_generate_wrapper_finalizer(n00bb_link_analysis_t *analysis, ir_func_t *function);
+bool n00bb_wrapper_check_active(ir_lower_context_t *context, ir_value_t *object, ir_span_t span);
+
 bool n00bb_emit_store(ir_lower_context_t *context, ir_value_t *address,
                       ir_value_t *value, bool initializes, ir_span_t span);
 bool n00bb_emit_local_assign(ir_lower_context_t *context, ir_local_t *local,
                              ir_value_t *value, bool initializes,
                              ir_span_t span);
 
+bool n00bb_validate_wrapped_constructors(n00bb_link_analysis_t *analysis);
+
+bool n00bb_finish_ownership_provenance(n00bb_link_analysis_t *analysis);
+
+
+bool n00bb_prepare_wrapper_defaults(ir_lower_context_t *context, parse_sym_entry_t *symbol,
+    const core_list_t(parse_sym_entry_ptr_t) *parameters);
+
+bool n00bb_normalize_wrapper_arguments(n00bb_link_analysis_t *analysis, ir_lower_context_t *context,
+    ir_func_t *operation, ir_value_t *inner, core_list_t(n00bb_ir_value_ptr_t) *arguments);
+
+bool n00bb_generate_wrapper_adapters(n00bb_link_analysis_t *analysis);
+th_type *n00bb_wrapper_inner_signature(n00bb_link_analysis_t *analysis, const ir_func_t *operation);
+
+ir_lowerer_t *n00bb_compiler_lowerer(ir_ctx_t *context);
+bool n00bb_lower_generated_body(n00bb_link_analysis_t *analysis,
+    core_translation_unit_t *definition, parse_sym_entry_t *symbol, ir_func_t *function);
+core_translation_unit_t *n00bb_unit_for_function(n00bb_link_analysis_t *analysis, const ir_func_t *function);
+
+ir_lower_result_t n00bb_lower_wrapper_arguments(ir_lower_context_t *context,
+    const n00bb_node_facts_t *facts, ir_span_t span);
+
+bool n00bb_wrapper_predicate(n00bb_link_analysis_t *, core_translation_unit_t *, const n00bb_wrap_clause_t *, parse_tree_t *, ir_func_t *, uint32_t, ir_summaries_t *, const ir_instr_t *, bool *);
+ir_summaries_t *n00bb_wrapper_stage_summaries(n00bb_link_analysis_t *, ir_summaries_t *, ir_func_t *);
+
+bool n00bb_collect_program_roots(n00bb_link_analysis_t *, core_list_t(core_translation_unit_ptr_t) *, core_diagnostics_t *, core_list_t(n00bb_ir_func_ptr_t) *);
+
+bool n00bb_resolve_effect(parse_grammar_t *grammar, core_translation_unit_t *unit,
+                          core_string_t name, core_buffer_t *out);
+
+bool n00bb_prepare_marked_sinks(n00bb_link_analysis_t *, ir_summaries_t *);
+bool n00bb_marked_sink(n00bb_link_analysis_t *, core_translation_unit_t *, parse_tree_t *, core_string_t, uint32_t, const ir_instr_t *, bool *);
+
 #endif
+
+
+th_type *n00bb_storage_binding(ir_value_t *);
+const n00bb_wrap_declaration_t *n00bb_storage_wrapper(n00bb_link_analysis_t *, th_type *);
+core_translation_unit_t *n00bb_wrapper_root_unit(n00bb_link_analysis_t *);
+ir_func_t *n00bb_wrap_shadow_requirement(n00bb_link_analysis_t *, ir_func_t *);
+ir_value_t *n00bb_storage_method_context(n00bb_link_analysis_t *, ir_func_t *, ir_value_t *);
+ir_value_t *n00bb_storage_retained_at(n00bb_link_analysis_t *, ir_lower_context_t *, ir_value_t *, ir_span_t);
+ir_func_t *n00bb_storage_finalizer(ir_lower_context_t *, th_type *, th_type **, ir_span_t);
+bool n00bb_finalize_storage_scopes(ir_lower_context_t *);
+bool n00bb_storage_finalize_call(ir_lower_context_t *, ir_instr_t *, ir_value_t *);
+ir_value_t *n00bb_storage_context(ir_lower_context_t *, th_type *, ir_value_t *, ir_value_t *, ir_span_t);
+ir_func_t *n00bb_storage_runtime(n00bb_link_analysis_t *, core_string_t);
+bool n00bb_storage_method_body(n00bb_link_analysis_t *, ir_func_t *, ir_value_t *);
+bool n00bb_weave_storage_constructor(n00bb_link_analysis_t *, ir_instr_t *, ir_value_t *);
+bool n00bb_storage_initialize_call(n00bb_link_analysis_t *, ir_instr_t *, ir_value_t *, th_type *);
+bool n00bb_weave_storage(n00bb_link_analysis_t *);
+ir_value_t *n00bb_storage_extract(ir_lower_context_t *, ir_value_t *, core_string_t, ir_span_t);
+
+ir_lower_context_t n00bb_wrapper_body(n00bb_link_analysis_t *, core_translation_unit_t *, ir_func_t *, n00bb_lower_context_t *);
+bool n00bb_wrapper_clone_annotation(core_string_t);
+ir_func_t *n00bb_wrapper_clone(ir_func_t *, ir_module_t *, core_string_t, th_type *);
+bool n00bb_wrapper_parameters(ir_func_t *, th_type *, const char *);
+bool n00bb_storage_allocation_handlers(n00bb_link_analysis_t *, ir_value_t *);
+ir_value_t *n00bb_wrapper_forward_result(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);

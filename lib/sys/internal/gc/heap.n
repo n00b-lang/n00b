@@ -227,6 +227,8 @@ func destroy(heap: Ref[internal.gc.core.Heap]) {
 
 func teardown(heap: Ref[internal.gc.core.Heap]) {
     internal.gc.finalize.run(heap, 0)
+    internal.gc.los.release_pending(heap)
+    internal.gc.los.free_all(heap)
     let mutator_probe: Ref[internal.gc.core.Mutator]?      = nil
     let mutator_row:   Ref[internal.abi.Type_Record]? = internal.abi.optional_reference_target(
         typeof(mutator_probe))
@@ -251,7 +253,6 @@ func teardown(heap: Ref[internal.gc.core.Heap]) {
         internal.memory.unmap(block, internal.gc.core.block_bytes)
         candidate = next
     }
-    internal.gc.los.free_all(heap)
     internal.gc.mark.pool_free_all(heap)
     internal.gc.registry.regions_free(heap)
     let final_queue: Ref[byte]? = heap.__value.finq

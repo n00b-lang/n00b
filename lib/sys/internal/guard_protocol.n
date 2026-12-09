@@ -1,0 +1,13 @@
+trait Resource_Request {
+    func guard_domain(self: 'G) -> uint
+    func guard_key(self: 'G) -> uint
+    func guard_mode(self: 'G) -> uint
+    func guard_merge(self: 'G, left: uint, right: uint) -> uint
+    func guard_acquire(self: 'G, mode: uint) -> bool
+    func guard_release(self: 'G, mode: uint) -> nil
+}
+
+enum Guard_Error {
+    identity, incompatible_mode, acquisition, order, upgrade, capacity, state
+}
+

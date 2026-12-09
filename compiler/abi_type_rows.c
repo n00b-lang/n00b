@@ -221,7 +221,13 @@ n00bb_abi_type_identity_rows_build(
         n00b_abi_type_v1 *row = &rows[i];
         failed_reason = CORE_STRING_STATIC("type category");
         valid = type && type_category(runtime, type, category_owner, row);
-        if (!valid) break;
+        if (!valid) {
+            if (type && th_kind_of(th_resolve(type)) == TH_NAMED
+                && !category_owner && !ir_type_definition(runtime, type))
+                failed_reason = CORE_STRING_STATIC(
+                    "nominal type declaration and definition are unavailable in the current program");
+            break;
+        }
         if (row->kind == N00B_ABI_TYPE_VARIABLE) continue;
         failed_reason = CORE_STRING_STATIC("canonical type name");
         core_string_t spelling = th_print(types, type);

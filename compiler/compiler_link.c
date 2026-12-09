@@ -1,7 +1,9 @@
 #include <string.h>
 
 #include "call_plan.h"
+#include "cached_body.h"
 #include "compiler_link.h"
+#include "compiler_wrap.h"
 #include "interface_summaries.h"
 #include "language_hooks.h"
 #include "storage_placement.h"
@@ -280,56 +282,64 @@ bind_field_member_uses(n00bb_link_analysis_t *analysis)
 }
 
 bool
+resolve_unit_type_member_references(core_link_unit_t *link,
+                                    n00bb_link_analysis_t *analysis,
+                                    core_translation_unit_t *unit, size_t first)
+{
+    parse_grammar_t *grammar = analysis->grammar;
+    n00bb_tu_state_t *state = tu_state(unit);
+    for (size_t s = first; state && s < state->link_use_sites.len; s++) {
+        n00bb_link_use_site_t *site = &state->link_use_sites.data[s];
+        parse_tree_t *node = site->node;
+        if (!site->dotted_path || site->unresolved
+            || !n00bb_postfix_node(grammar, node)
+            || core_tree_num_children(node) < 3
+            || !parse_tree_leaf_is(core_tree_child(node, 1),
+                                   CORE_STRING_STATIC("."))
+            || parse_tree_resolution(node).kind
+                == PARSE_NODE_RESOLUTION_SYMBOL) continue;
+        parse_sym_entry_t *receiver = attached_symbol(grammar, unit,
+            core_tree_child(node, 0));
+        if (!receiver || receiver->kind != PARSE_SYM_TYPEDEF
+            || !receiver->type) continue;
+        core_translation_unit_t *owner = nullptr;
+        parse_scope_t *scope = record_scope_for_type(analysis,
+            receiver->type, &owner);
+        parse_sym_entry_t *member = scope && owner
+            ? parse_symtab_lookup_in(scope,
+                  first_token_text(core_tree_child(node, 2)))
+            : nullptr;
+        if (!member || member->kind != PARSE_SYM_ENUM_CONST) continue;
+        if (site->symbol && site->symbol != member)
+            parse_sym_remove_use(site->symbol, node);
+        if (!parse_tree_set_resolution_symbol(node, member)
+            || !parse_sym_add_use(member, node)) return false;
+        link_use_site_bind(site, member);
+        core_buffer_t key = {0};
+        if (!append_link_symbol_key(grammar, owner, member, &key))
+            return false;
+        core_link_reference_t *reference = nullptr;
+        bool registered = core_link_unit_reference_at_scoped_kind(
+            link, unit, node, site->scope,
+            link_symbol_module(owner, member),
+            core_buffer_string(&key), (uint32_t)member->kind,
+            &reference);
+        core_buffer_release(&key);
+        if (!registered
+            || !core_link_reference_set_source_info(link, reference,
+                link_source_location(node),
+                core_source_file_path(&unit->source))) return false;
+    }
+    return true;
+}
+
+bool
 resolve_type_member_references(core_link_unit_t *link,
                                n00bb_link_analysis_t *analysis)
 {
-    parse_grammar_t *grammar = analysis->grammar;
-    for (size_t i = 0; i < analysis->units.len; i++) {
-        core_translation_unit_t *unit = analysis->units.data[i];
-        n00bb_tu_state_t *state = tu_state(unit);
-        for (size_t s = 0; state && s < state->link_use_sites.len; s++) {
-            n00bb_link_use_site_t *site = &state->link_use_sites.data[s];
-            parse_tree_t *node = site->node;
-            if (!site->dotted_path || site->unresolved
-                || !n00bb_postfix_node(grammar, node)
-                || core_tree_num_children(node) < 3
-                || !parse_tree_leaf_is(core_tree_child(node, 1),
-                                       CORE_STRING_STATIC("."))
-                || parse_tree_resolution(node).kind
-                    == PARSE_NODE_RESOLUTION_SYMBOL) continue;
-            parse_sym_entry_t *receiver = attached_symbol(grammar, unit,
-                core_tree_child(node, 0));
-            if (!receiver || receiver->kind != PARSE_SYM_TYPEDEF
-                || !receiver->type) continue;
-            core_translation_unit_t *owner = nullptr;
-            parse_scope_t *scope = record_scope_for_type(analysis,
-                receiver->type, &owner);
-            parse_sym_entry_t *member = scope && owner
-                ? parse_symtab_lookup_in(scope,
-                      first_token_text(core_tree_child(node, 2)))
-                : nullptr;
-            if (!member || member->kind != PARSE_SYM_ENUM_CONST) continue;
-            if (site->symbol && site->symbol != member)
-                parse_sym_remove_use(site->symbol, node);
-            if (!parse_tree_set_resolution_symbol(node, member)
-                || !parse_sym_add_use(member, node)) return false;
-            link_use_site_bind(site, member);
-            core_buffer_t key = {0};
-            if (!append_link_symbol_key(grammar, owner, member, &key))
-                return false;
-            core_link_reference_t *reference = nullptr;
-            bool registered = core_link_unit_reference_at_scoped_kind(
-                link, unit, node, site->scope,
-                link_symbol_module(owner, member),
-                core_buffer_string(&key), (uint32_t)member->kind,
-                &reference);
-            core_buffer_release(&key);
-            if (!registered
-                || !core_link_reference_set_source_info(link, reference,
-                    link_source_location(node),
-                    core_source_file_path(&unit->source))) return false;
-        }
-    }
+    for (size_t i = 0; i < analysis->units.len; i++)
+        if (!resolve_unit_type_member_references(link, analysis,
+                analysis->units.data[i], 0)) return false;
     return true;
 }
 
@@ -2960,6 +2970,8 @@ ir_func_t *
 link_ir_function_for_symbol(n00bb_link_analysis_t *analysis,
                             parse_sym_entry_t *symbol)
 {
+    ir_func_t *native = symbol ? parse_sym_binding(symbol, N00BB_WRAP_FUNCTION_BINDING_KEY) : nullptr;
+    if (native) return native;
     core_link_declaration_t *declaration =
         link_declaration_for_symbol(analysis, symbol);
     return declaration ? core_link_declaration_binding(declaration,
@@ -3190,6 +3202,92 @@ n00bb_resolve_trait_reference(parse_grammar_t *grammar,
         && !parse_tree_set_resolution_symbol(node, resolved_symbol))
         return false;
     return !symbol || parse_sym_add_use(symbol, node);
+}
+
+static void
+wrapper_target_parts(parse_tree_t *node, core_list_t(core_string_t) *parts)
+{
+    if (!node) return;
+    if (core_tree_is_leaf(node)) {
+        core_string_t text = parse_tree_leaf_text(node);
+        if (text.u8_bytes && !core_string_eq(text, CORE_STRING_STATIC("."))) core_list_push(*parts, text);
+        return;
+    }
+    for (size_t c = 0; c < core_tree_num_children(node); c++)
+        wrapper_target_parts(core_tree_child(node, c), parts);
+}
+
+bool
+n00bb_wrapper_named_target(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
+                           parse_tree_t *node, ir_func_t *target, bool *matches)
+{
+    *matches = false;
+    n00bb_storage_target_t storage = n00bb_wrap_storage_target(analysis->grammar, node);
+    if (storage != N00BB_STORAGE_NONE) {
+        ir_annot_t *operation = target ? ir_annot_get(&target->annots, N00BB_WRAP_STORAGE_KIND_KEY) : nullptr;
+        *matches = operation && operation->kind == IR_ANNOT_INT && operation->i.mag == (uint64_t)storage;
+        return storage != N00BB_STORAGE_INVALID;
+    }
+    core_list_t(core_string_t) words = core_list_new(core_string_t);
+    wrapper_target_parts(node, &words);
+    size_t count = words.len;
+    core_string_t *parts = words.data;
+    if (!count) { core_free(parts); return false; }
+    n00bb_tu_state_t *state = tu_state(unit);
+    core_list_t(parse_sym_entry_ptr_t) candidates = core_list_new(parse_sym_entry_ptr_t);
+    core_string_t name = parts[count - 1];
+    if (count == 1) {
+        parse_sym_entry_t *local = parse_symtab_lookup_in(module_scope(state), name);
+        if (local && local->kind == PARSE_SYM_FUNCTION)
+            candidates = function_candidates(state, local, (n00bb_call_lookup_t){.name = name, .unqualified = true});
+        else if (!local) push_import_functions(unit, name, false, &candidates);
+    } else {
+        core_translation_unit_t *provider = nullptr;
+        parse_scope_t *scope = nullptr;
+        if (trait_module_matches_parts(parts, count - 1, unit->module.identifier)) provider = unit;
+        for (size_t a = 0; !provider && a < state->import_aliases.len; a++) {
+            n00bb_import_alias_t *alias = &state->import_aliases.data[a];
+            if ((!alias->renamed && import_path_hidden(state, alias->unit))
+                || !trait_module_matches_parts(parts, count - 1, alias->name)) continue;
+            provider = alias->unit;
+            n00bb_package_declaration_t *package = find_package_declaration(provider, alias->name);
+            scope = package ? package->scope : nullptr;
+        }
+        for (size_t i = 0; !provider && i < core_translation_unit_import_count(unit); i++) {
+            core_translation_unit_t *imported = core_translation_unit_import(unit, i);
+            if (!import_path_hidden(state, imported)
+                && trait_module_matches_parts(parts, count - 1, imported->module.identifier)) provider = imported;
+        }
+        if (provider) {
+            if (!scope) scope = module_scope(tu_state(provider));
+            push_scope_functions(scope, name, (core_string_t){0}, unit, provider, &candidates);
+        }
+    }
+    core_buffer_t spelling = {0};
+    for (size_t p = 0; p < count; p++) {
+        if (p) core_buffer_putc(&spelling, '.');
+        core_buffer_append_string(&spelling, parts[p]);
+    }
+    core_free(parts);
+    bool resolved = candidates.len != 0;
+    for (size_t c = 0; c < candidates.len; c++) {
+        parse_sym_entry_t *symbol = canonical_symbol(candidates.data[c]);
+        ir_func_t *function = link_ir_function_for_symbol(analysis, symbol);
+        function = function ? n00bb_cached_body(function) : nullptr;
+        if (function && target && (function == target
+            || (core_string_eq(ir_module_name(function->owner), ir_module_name(target->owner))
+                && core_string_eq(function->name, target->name)))) *matches = true;
+    }
+    if (!resolved) {
+        core_buffer_t detail = {0};
+        core_string_t text = core_buffer_string(&spelling);
+        core_buffer_printf(&detail, "wrapper target %.*s does not resolve to a visible function in its definition scope", (int)text.u8_bytes, text.data);
+        n00bb_wrap_error(unit, node, false, core_buffer_string(&detail));
+        core_buffer_release(&detail);
+    }
+    core_buffer_release(&spelling);
+    core_list_free(candidates);
+    return resolved;
 }
 
 static bool
@@ -4065,6 +4163,8 @@ n00bb_link_analysis_new(parse_grammar_t *grammar, ir_ctx_t *ir_context,
 void
 n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
 {
+    if (analysis && analysis->ir_context)
+        th_ctx_set_trait_deriver(ir_ctx_types(analysis->ir_context), nullptr, nullptr);
     if (analysis) core_free(analysis->library_ir);
     if (!analysis) return;
     if (analysis->dead_code_sites_ready)
@@ -4075,6 +4175,11 @@ n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
     core_list_free(analysis->dead_regions);
     if (analysis->library_summaries != analysis->summaries)
         ir_summaries_free(analysis->library_summaries);
+    core_dict_foreach(&analysis->comptime_pruning, proof) {
+        core_dict_free(proof->value);
+        core_free(proof->value);
+    }
+    core_dict_free(&analysis->comptime_pruning);
     ir_summaries_free(analysis->summaries);
     ir_summaries_free(analysis->escapes);
     ir_group_pdg_free(analysis->program);
@@ -4131,6 +4236,7 @@ n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
     for (size_t i = 0; i < analysis->specializations.len; i++)
         core_list_free(analysis->specializations.data[i].outcomes);
     core_list_free(analysis->specializations);
+    core_list_free(analysis->wrapper_adapters);
     core_list_free(analysis->specialization_requests);
     core_list_free(analysis->boxed_hooks.addresses);
     core_list_free(analysis->boxed_hooks.mutable_addresses);

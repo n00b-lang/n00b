@@ -96,6 +96,8 @@ n00bb_sequence_transfers_storage(const ir_value_t *source)
     if (!source || !source->def) return false;
     return source->def->op == IR_OP_AGGREGATE
         || source->def->op == IR_OP_ARRAY_NEW
+        || source->def->op == IR_OP_ARRAY_NEW_USING
+        || source->def->op == IR_OP_ARRAY_COPY_USING
         || source->def->op == IR_OP_CONSUME
         || source->def->op == IR_OP_CALL;
 }

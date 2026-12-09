@@ -12,6 +12,7 @@
 #include "compiler_link.h"
 #include "driver.h"
 #include "signature_typevars.h"
+#include "compiler_wrap.h"
 #include "storage_selection.h"
 #include "enum_value.h"
 #include "flagset_value.h"
@@ -36,8 +37,8 @@ static parse_sym_entry_t *
 module_variable_initializer_owner(parse_grammar_t *grammar,
                                   parse_symtab_t *symtab,
                                   parse_tree_t *node);
-static core_string_t *
-cache_trait_name_parts(parse_tree_t *node, size_t *count);
+core_string_t *
+n00bb_trait_name_parts(parse_tree_t *node, size_t *count);
 static bool
 append_link_use_site(n00bb_tu_state_t *state, n00bb_link_use_site_t site);
 static bool
@@ -70,6 +71,8 @@ n00bb_object_type_declared(parse_grammar_t *grammar,
                            parse_sym_entry_t *value);
 static const ir_scalar_t *
 n00bb_scalar_of(th_type *type);
+static th_type *owner_typevar(n00bb_tu_state_t *state,
+    parse_sym_entry_t *owner, core_string_t name, parse_tree_t *node);
 
 #define NT_IS(g, n, lit) nt_is((g), (n), CORE_STRING_STATIC(lit))
 #define CHILD_NT(g, n, lit) child_nt((g), (n), CORE_STRING_STATIC(lit))
@@ -1179,7 +1182,8 @@ register_record_semantic_shape(parse_grammar_t *grammar,
         }
     }
     if (!state || !state->types || !scope) return false;
-    bool object = NT_IS(grammar, declaration, "object-decl");
+    bool object = NT_IS(grammar, declaration, "object-decl")
+        || NT_IS(grammar, declaration, "wrapper-decl");
     parse_sym_entry_t *symbol = parse_tree_sym(declaration);
     n00bb_field_declaration_types_t types = {0};
     bool valid = n00bb_field_declaration_types(grammar, unit, scope, &types);
@@ -1230,6 +1234,24 @@ n00bb_field_declaration_types(parse_grammar_t *grammar,
     core_list_t(parse_sym_entry_ptr_t) fields =
         core_list_new(parse_sym_entry_ptr_t);
     record_fields_in_source_order(scope, &fields);
+    if (NT_IS(grammar, scope->node, "wrapper-decl")) {
+        th_type *inner = owner_typevar(state, parse_tree_sym(scope->node),
+                                        CORE_STRING_STATIC("Inner"), nullptr);
+        if (!inner) { core_list_free(fields); return false; }
+        core_list_push(members, ((th_member){
+            .name = CORE_STRING_STATIC("__wrap_inner"), .type = th_apply(state->types,
+                N00BB_WRAP_PAYLOAD_NAME, &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1),
+        }));
+        core_list_push(members, ((th_member){
+            .name = CORE_STRING_STATIC("__wrap_life"),
+            .type = th_name(state->types, CORE_STRING_STATIC("uint")),
+        }));
+        if (n00bb_wrap_uses_storage(grammar, scope->node))
+            core_list_push(members, ((th_member){
+                .name = CORE_STRING_STATIC("__wrap_domain"),
+                .type = th_name(state->types, CORE_STRING_STATIC("uint")),
+            }));
+    }
     bool valid = true;
     for (size_t i = 0; i < fields.len; i++) {
         parse_sym_entry_t *field = fields.data[i];
@@ -1257,7 +1279,8 @@ n00bb_field_declaration_types(parse_grammar_t *grammar,
         out->shape = out->named;
         out->representation = out->record;
     }
-    if (valid && NT_IS(grammar, scope->node, "object-decl")) {
+    if (valid && (NT_IS(grammar, scope->node, "object-decl")
+                  || NT_IS(grammar, scope->node, "wrapper-decl"))) {
         core_buffer_t shape_name = {0};
         core_buffer_printf(&shape_name, "%.*s%s", (int)qualified.byte_len,
                            qualified.data, n00bb_object_shape_suffix);
@@ -1323,17 +1346,12 @@ n00bb_record_shape(n00bb_tu_state_t *state, th_type *type)
 }
 
 bool
-n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
+n00bb_constructor_argument(n00bb_tu_state_t *caller, th_type *type, core_string_t name)
 {
-    n00bb_tu_state_t *caller = unit ? tu_state(unit) : nullptr;
+    core_translation_unit_t *unit = caller ? caller->unit : nullptr;
     n00bb_link_analysis_t *analysis = caller ? caller->link_analysis : nullptr;
     type = type ? th_resolve(type) : nullptr;
     if (!analysis || !type || th_kind_of(type) != TH_NAMED) return false;
-    uint64_t key = th_hash(caller->types, type);
-    bool cached = false;
-    uintptr_t known = (uintptr_t)core_dict_get(&caller->constructor_types, key,
-                                              &cached);
-    if (cached) return known == 2;
     bool found = false;
     for (size_t i = 0; analysis && type && !found
          && i < analysis->units.len; i++) {
@@ -1355,22 +1373,50 @@ n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
                     && th_kind_of(signature) == TH_FUNCTION
                     && th_func_nparams(signature)
                     ? th_func_param(signature, 0) : nullptr;
-                found = self && th_env_type_pattern_subsumes(self->type, type);
+                size_t parameter = 0;
+                found = self && th_env_type_pattern_subsumes(self->type, type)
+                    && (!name.data || (function_parameter_named(state->grammar, symbol,
+                        callable_formal_parameters(state->grammar, symbol), name, &parameter) && parameter));
             }
         core_list_free(scopes);
     }
-    core_dict_put(&caller->constructor_types, key, found ? 2 : 1);
     return found;
+}
+bool
+n00bb_type_has_constructor(core_translation_unit_t *unit, th_type *type)
+{
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    if (!state || !type) return false;
+    uint64_t key = th_hash(state->types, type);
+    uintptr_t known = (uintptr_t)core_dict_get(&state->constructor_types, key, nullptr);
+    if (known) return known == 2;
+    bool found = n00bb_constructor_argument(state, type, (core_string_t){0});
+    core_dict_put(&state->constructor_types, key, found ? 2 : 1);
+    return found;
+}
+
+static void
+keyword_name_text(parse_tree_t *node, core_buffer_t *text)
+{
+    if (core_tree_is_leaf(node)) core_buffer_append_string(text, parse_tree_leaf_text(node));
+    else for (size_t i = 0; i < core_tree_num_children(node); i++) keyword_name_text(core_tree_child(node, i), text);
 }
 
 core_string_t
 call_keyword_name(parse_tree_t *argument)
 {
-    parse_tree_t *name = argument && !core_tree_is_leaf(argument)
-        && core_tree_num_children(argument)
-        ? core_tree_child(argument, 0) : nullptr;
-    return name && core_tree_is_leaf(name) ? parse_tree_leaf_text(name)
-                                           : (core_string_t){0};
+    parse_tree_t *name = argument && core_tree_num_children(argument) ? core_tree_child(argument, 0) : nullptr;
+    if (name && !core_tree_is_leaf(name)) {
+        core_buffer_t text = {0};
+        keyword_name_text(name, &text);
+        parse_tree_t *token = parse_tree_make_synthetic_token(PARSE_TOK_IDENTIFIER, core_buffer_string(&text));
+        core_buffer_release(&text);
+        if (!token || !core_tree_set_child(argument, 0, token)) return (core_string_t){0};
+        parse_token_copy_location(parse_node_token(token), parse_tree_find_first_terminal(name));
+        parse_tree_free(name);
+        name = token;
+    }
+    return name ? parse_tree_leaf_text(name) : (core_string_t){0};
 }
 
 void
@@ -1454,7 +1500,7 @@ remember_link_use_site(parse_grammar_t *grammar,
             state->annotations ? state->annotations->symtab : nullptr, node);
     size_t trait_path_part_count = 0;
     core_string_t *trait_path_parts = trait_reference
-        ? cache_trait_name_parts(node, &trait_path_part_count) : nullptr;
+        ? n00bb_trait_name_parts(node, &trait_path_part_count) : nullptr;
     n00bb_link_use_site_t use_site = {
                                  .node = node,
                                  .receiver_node = receiver_node,
@@ -3046,6 +3092,20 @@ owner_typevar(n00bb_tu_state_t *state, parse_sym_entry_t *owner,
     return type;
 }
 
+bool
+n00bb_declare_wrapper_parameter(core_translation_unit_t *unit, parse_sym_entry_t *symbol)
+{
+    return unit && symbol && owner_typevar(tu_state(unit), symbol,
+        CORE_STRING_STATIC("Inner"), nullptr) != nullptr;
+}
+
+bool
+n00bb_wrap_bind_inner(core_translation_unit_t *unit, parse_sym_entry_t *symbol, th_type *inner)
+{
+    th_type *parameter = owner_typevar(tu_state(unit), symbol, CORE_STRING_STATIC("Inner"), nullptr);
+    return parameter && inner && th_match(parameter, inner);
+}
+
 void
 note_function_may_fail(parse_grammar_t *grammar, parse_tree_t *node)
 {
@@ -3883,6 +3943,15 @@ short_type_name(core_string_t name, void *context)
     return core_string_slice(name, start, name.u8_bytes - start);
 }
 
+static th_type *
+printed_layer_type(th_ctx *types, th_type *type)
+{
+    th_type *source = n00bb_wrapper_layer_source(n00bb_shape_object(types, type));
+    core_string_t name = {0};
+    return source && th_named_info(th_resolve(source), &name, nullptr, nullptr)
+        ? th_name(types, name) : type;
+}
+
 core_string_t
 n00bb_print_type(th_ctx *types, th_type *type)
 {
@@ -3895,7 +3964,7 @@ n00bb_print_type(th_ctx *types, th_type *type)
         .omit_nil_failure = true,
         .source_spelling = true,
     };
-    return th_print_with_options(types, type, &options);
+    return th_print_with_options(types, printed_layer_type(types, type), &options);
 }
 
 static core_string_t
@@ -3951,7 +4020,7 @@ n00bb_print_type_for_user(th_ctx *types, th_type *type)
         .omit_nil_failure = true,
     };
     return n00bb_hide_reserved_segments(
-        th_print_with_options(types, type, &options));
+        th_print_with_options(types, printed_layer_type(types, type), &options));
 }
 
 core_string_t
@@ -5725,8 +5794,18 @@ n00bb_reference_definition(th_ctx *types, th_type *type)
     th_type *definition = type && types && th_kind_of(type) == TH_NAMED
         ? th_type_definition(types, type) : nullptr;
     definition = definition ? th_resolve(definition) : nullptr;
-    return definition && th_kind_of(definition) == TH_INDIRECTION
-        ? definition : nullptr;
+    if (!definition || th_kind_of(definition) != TH_INDIRECTION) return nullptr;
+    th_type *fields = th_type_definition(types, th_ind_referent(definition));
+    th_type *payload = fields ? th_record_lookup(th_resolve(fields), CORE_STRING_STATIC("__wrap_inner")) : nullptr;
+    core_string_t name = {0};
+    if (payload && th_named_info(th_resolve(payload), &name, nullptr, nullptr)
+        && core_string_eq(name, N00BB_WRAP_PAYLOAD_NAME) && th_is_closed(types, payload)) {
+        const th_arg *inner = th_named_arg(th_resolve(payload), 0);
+        th_type *reference = inner ? n00bb_reference_definition(types, inner->type) : nullptr;
+        th_type *record = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
+        if (!record || !th_type_define(types, payload, record)) return nullptr;
+    }
+    return definition;
 }
 
 static bool
@@ -5945,6 +6024,8 @@ exported_type_shape(parse_grammar_t *grammar, core_translation_unit_t *unit,
             ? CORE_STRING_STATIC("type")
             : NT_IS(grammar, declaration, "record-decl")
             ? CORE_STRING_STATIC("record")
+            : NT_IS(grammar, declaration, "wrapper-decl")
+            ? CORE_STRING_STATIC("wrapper")
             : NT_IS(grammar, declaration, "object-decl")
             ? CORE_STRING_STATIC("object")
             : NT_IS(grammar, declaration, "variant-decl")
@@ -5963,7 +6044,8 @@ exported_type_shape(parse_grammar_t *grammar, core_translation_unit_t *unit,
     if (field_record_declaration(grammar, declaration)) {
         const n00bb_field_declaration_types_t *record =
             n00bb_record_types(symbol);
-        *shape_kind = NT_IS(grammar, declaration, "object-decl")
+        *shape_kind = (NT_IS(grammar, declaration, "object-decl")
+            || NT_IS(grammar, declaration, "wrapper-decl"))
             ? TH_ENV_TYPE_SHAPE_OBJECT : TH_ENV_TYPE_SHAPE_RECORD;
         *shape = record ? th_type_definition(state->types, record->shape)
                         : nullptr;
@@ -6941,7 +7023,8 @@ field_record_declaration(parse_grammar_t *grammar, parse_tree_t *node)
 {
     return NT_IS(grammar, node, "type-decl")
         || NT_IS(grammar, node, "record-decl")
-        || NT_IS(grammar, node, "object-decl");
+        || NT_IS(grammar, node, "object-decl")
+        || NT_IS(grammar, node, "wrapper-decl");
 }
 
 bool
@@ -6949,7 +7032,8 @@ n00bb_field_scope_tag(core_string_t tag)
 {
     return core_string_eq(tag, CORE_STRING_STATIC("type"))
         || core_string_eq(tag, CORE_STRING_STATIC("record"))
-        || core_string_eq(tag, CORE_STRING_STATIC("object"));
+        || core_string_eq(tag, CORE_STRING_STATIC("object"))
+        || core_string_eq(tag, CORE_STRING_STATIC("wrapper"));
 }
 
 static bool
@@ -6995,6 +7079,9 @@ free_tu_state(void *data)
     core_list_free(state->failed_statements);
     core_list_free(state->value_owners);
     core_list_free(state->function_defs);
+    for (size_t i = 0; i < state->restored_wrapper_templates.len; i++)
+        parse_tree_free(state->restored_wrapper_templates.data[i]);
+    core_list_free(state->restored_wrapper_templates);
     core_list_free(state->rewrite_sites);
     core_list_free(state->condition_sites);
     core_list_free(state->write_sites);
@@ -7867,8 +7954,8 @@ cache_trait_group_parts(parse_tree_t *node,
     }
 }
 
-static core_string_t *
-cache_trait_name_parts(parse_tree_t *node, size_t *count)
+core_string_t *
+n00bb_trait_name_parts(parse_tree_t *node, size_t *count)
 {
     *count = 0;
     core_list_t(core_string_t) parts = core_list_new(core_string_t);
@@ -7951,6 +8038,7 @@ module_initializer_declaration(parse_grammar_t *grammar, parse_tree_t *node)
         CORE_STRING_STATIC("enum-stmt"), CORE_STRING_STATIC("import-stmt"),
         CORE_STRING_STATIC("alias-stmt"), CORE_STRING_STATIC("type-decl"),
         CORE_STRING_STATIC("record-decl"), CORE_STRING_STATIC("object-decl"),
+        CORE_STRING_STATIC("wrapper-decl"),
         CORE_STRING_STATIC("variant-decl"),
         CORE_STRING_STATIC("trait-decl"), CORE_STRING_STATIC("callback-decl"),
         CORE_STRING_STATIC("package-decl"), CORE_STRING_STATIC("when-stmt"),
@@ -9351,6 +9439,16 @@ compose_base_type_core(parse_grammar_t *grammar, core_translation_unit_t *unit,
             state->types, base, nullptr);
         report_generic_arity(unit, application, base, declared_arity,
                              arguments.len, declaration);
+        core_list_free(arguments);
+        return th_poison(state->types);
+    }
+    parse_sym_entry_t *wrapper_symbol = valid
+        ? canonical_symbol(type_symbol_in_loaded_imports(unit, state->types, base, nullptr))
+        : nullptr;
+    if (n00bb_wrap_declaration(wrapper_symbol) && arguments.len == 1
+        && arguments.data[0].kind == TH_ARG_TYPE
+        && !n00bb_wrap_validate_inner(unit, application, wrapper_symbol,
+                                      arguments.data[0].type)) {
         core_list_free(arguments);
         return th_poison(state->types);
     }

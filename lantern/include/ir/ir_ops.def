@@ -18,6 +18,7 @@ IR_OP(REST_COLLECT,    "rest.collect",    1, 1,  ANNOTATED,   "v",   0,         
 IR_OP(PARAM_PRESENT,   "param.present",   1, 1,  BOOL,        "v",   0,                              HASRESULT, NOMEM)
 IR_OP(ARRAY_NEW,       "array.new",       0, VAR, ANNOTATED,   "v*",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
 IR_OP(ARRAY_NEW_USING, "array.new.using", 1, VAR, ANNOTATED,   "v*",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
+IR_OP(ARRAY_COPY_USING, "array.copy.using", 2, 5, OPERAND0, "vvvvv", 0, HASRESULT | SIDEEFFECT, MEM(READ, 0, -1, -1, true))
 IR_OP(SEQUENCE_SHAPE_CHECK, "sequence.shape.check", 1, 1, NONE, "v", 0, SIDEEFFECT, NOMEM)
 IR_OP(UNDEF,           "undef",           0, 0,  ANNOTATED,   "",    0,                              HASRESULT, NOMEM)
 
@@ -28,7 +29,7 @@ IR_OP(RETAIN_REF,      "retain.ref",       1, 1,  OPERAND0,    "v",   0,        
 IR_OP(ADDRESS_OF,      "address.of",      1, 1,  ANNOTATED,   "v",   0,                              HASRESULT, NOMEM)
 IR_OP(ALLOCA,          "alloca",          1, 2,  PTR_TO_ARG0, "tv",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
 IR_OP(ALLOC,           "alloc",           1, 2,  PTR_TO_ARG0, "tv",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
-IR_OP(ALLOC_USING,     "alloc.using",     2, 2,  PTR_TO_ARG0, "tv",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
+IR_OP(ALLOC_USING,     "alloc.using",     2, 4,  PTR_TO_ARG0, "tvvv",  0,                              HASRESULT | SIDEEFFECT, NOMEM)
 IR_OP(FINALIZE,        "finalize",        1, 1,  NONE,        "v",   0,                              SIDEEFFECT, MEM(ENDS, 0, -1, -1, false))
 IR_OP(DEALLOC,         "dealloc",         1, 1,  NONE,        "v",   0,                              SIDEEFFECT, MEM(ENDS, 0, -1, -1, false))
 IR_OP(LOAD,            "load",            1, 1,  POINTEE,     "v",   IR_MOD_ACCESS | IR_MOD_ATOMIC_ORDER, HASRESULT, MEM(READ, 0, -1, -1, false))
@@ -135,3 +136,5 @@ IR_OP(TYPE_INDEX,      "type.index",      1, 1,  ANNOTATED,   "t",   0,         
 IR_OP(BOX_RAW,        "box.raw",         1, 1,  ANNOTATED,   "v",   0,                              HASRESULT, NOMEM)
 IR_OP(BOX_FROM_RAW,    "box.from_raw",    1, 1,  ANNOTATED,   "v",   0,                              HASRESULT, NOMEM)
 IR_OP(DISPATCH,        "dispatch",        1, VAR, ANNOTATED,   "nk*", 0,                              HASRESULT | SIDEEFFECT, NOMEM)
+
+IR_OP(FUNCTION_INDEX,  "function.index",  1, 1,  ANNOTATED,   "v",   0,                              HASRESULT, NOMEM)

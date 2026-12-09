@@ -1,0 +1,491 @@
+import internal.abi
+import internal.box
+import internal.gc.alloc
+import internal.gc.core
+import internal.gc.los
+import internal.gc.roots
+import internal.memory
+
+private var sequence: Atomic[uint] = 0
+private var domain_sequence: Atomic[uint] = 0
+
+record Request {
+    private witness: Ref['T]?
+    private index: u32
+    private payload: uint
+    private align_value: uint
+    private storage: uint
+    private domain_value: uint
+    private site_value: uint
+    private ticket: uint
+    private finalization: bool
+    private descriptor: Ref[internal.abi.Array_Descriptor_Header]?
+}
+
+record Allocation {
+    private description: Request['T]
+    private address: uint
+    private bytes: uint
+    private pool: Ref[byte]?
+    private handler: internal.abi.Callback_Value?
+    private context: Ref[byte]?
+    private claim: Ref[Atomic[bool]]
+}
+
+private object Release_State {
+    private allocation: Allocation['T]?
+    private policy: 'Policy
+    private used: Atomic[bool]
+}
+
+func __init(self: Release_State['T, 'Policy], policy: 'Policy) {
+    self.allocation = nil
+    self.policy = policy
+    __atomic_store(ref self.used, false)
+}
+
+object Block {
+    private managed: bool
+    private finalizer: internal.abi.Callback_Value?
+    private description: Request['T]?
+    private native: internal.gc.core.Storage_Block?
+    private used: Atomic[bool]
+}
+
+private record Storage_Header {
+    native: internal.gc.core.Storage_Block
+    finalizer: internal.abi.Callback_Value?
+    root: internal.gc.core.Storage_Root
+}
+
+private func allocation_bytes(payload: uint, alignment: uint) -> uint {
+    let header = internal.abi.size_bytes(internal.abi.record_of(Storage_Header)) + 8
+    require alignment != 0 and (alignment & (alignment - 1)) == 0
+    require header <= ~cast[uint](0) - alignment + 1
+    require payload <= ~cast[uint](0) - header - alignment + 1
+    return header + alignment - 1 + payload
+}
+
+private func object_layout(witness_type: typespec, alignment: uint)
+    -> Tuple[index: u32, payload: uint, align_value: uint, storage: uint] {
+    let option = internal.abi.type_for(witness_type)
+    require option != nil
+    let reference = internal.abi.first_component(option)
+    require reference != nil
+    var index: i64 = internal.abi.range_index(reference.__value.components, 0)
+    require index > 0
+    let row = internal.abi.type_at(cast[u32](index))
+    require row != nil
+    require row.__value.kind != cast[u32](internal.abi.Type_Kind.array_type)
+    var layout: Ref[internal.abi.Type_Record] = row
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.object_type) {
+        let indirect = internal.abi.first_component(row)
+        require indirect != nil
+        let fields = internal.abi.first_component(indirect)
+        require fields != nil
+        index = internal.abi.range_index(indirect.__value.components, 0)
+        require index > 0
+        layout = fields
+    }
+    let payload = internal.abi.size_bytes(layout)
+    var aligned: uint = alignment
+    if aligned == 0 { aligned = internal.abi.alignment_bytes(layout) }
+    require aligned >= internal.abi.alignment_bytes(layout)
+    if aligned < 8 { aligned = 8 }
+    let bytes = allocation_bytes(payload, aligned)
+    require bytes != 0
+    return (index = cast[u32](index), payload = payload, align_value = aligned, storage = bytes)
+}
+
+func object_request(witness: Ref['T]?,
+                    alignment: uint = 0, domain: uint = 0,
+                    site: uint = 0) -> Request['T] {
+    let layout = object_layout(typeof(witness), alignment)
+    let ticket = __atomic_fetch_add(ref sequence, 1)
+    require ticket != ~cast[uint](0)
+    return (witness = witness, index = layout.index, payload = layout.payload,
+        align_value = layout.align_value, storage = layout.storage,
+        domain_value = domain, site_value = site, ticket = ticket + 1, finalization = true, descriptor = nil)
+}
+
+func payload_bytes(view self: Request['T]) -> uint { return self.payload }
+func storage_bytes(view self: Request['T]) -> uint { return self.storage }
+func alignment(view self: Request['T]) -> uint { return self.align_value }
+func domain(view self: Request['T]) -> uint { return self.domain_value }
+func site(view self: Request['T]) -> uint { return self.site_value }
+
+func unsafe_block(request: Request['T], native: internal.gc.core.Storage_Block) -> Block['T] {
+    require request.ticket != 0
+    require native.capacity >= request.storage
+    require native.mapped_bytes >= request.storage
+    let block = new[Block['T]]()
+    block.finalizer = nil
+    block.description = request
+    block.native = native
+    __atomic_store(ref block.used, false)
+    return block
+}
+
+func unsafe_block(request: Request['T], native: internal.gc.core.Storage_Block,
+                  release: internal.gc.core.Storage_Release,
+                  context: Ref[byte]? = nil) -> Block['T] {
+    forbids_effect(release, allocates)
+    return unsafe_block(request, internal.gc.los.with_release(native, release, context = context))
+}
+
+func allocate(request: Request['T]) -> Block['T] {
+    require request.ticket != 0
+    var bytes = internal.gc.los.mapping_bytes(request.payload, request.align_value, pooled = true)
+    if bytes < request.storage { bytes = request.storage }
+    let mapped = internal.memory.map_zeroed(bytes, request.align_value)
+    require mapped != nil
+    let native: internal.gc.core.Storage_Block = (mapping = mapped,
+        mapped_bytes = bytes, capacity = bytes,
+        storage_pool = nil, zeroed = true, release = nil, release_context = nil)
+    let block = unsafe_block(request, native)
+    block.managed = true
+    return block
+}
+
+private func take(consume block: Block['T], request: Request['T]) -> internal.gc.core.Storage_Block {
+    require __atomic_compare_exchange(ref block.used, false, true)
+    let description = block.description
+    let native = block.native
+    require description != nil and native != nil
+    require description.ticket == request.ticket
+    block.native = nil
+    block.description = nil
+    return native
+}
+
+func commit(request: Request['T], consume block: Block['T]) -> Ref[byte] {
+    let finalizer = block.finalizer
+    let managed = block.managed
+    let native = take(block, request)
+    if managed {
+        let payload = internal.gc.alloc.register_runtime_storage(native,
+            request.index, request.payload, cast[u32](request.align_value),
+            descriptor = request.descriptor, suppress_finalizer = !request.finalization)
+        if payload == nil {
+            internal.gc.los.release_unregistered(native)
+            require false
+        }
+        if finalizer != nil {
+            internal.gc.core.los_of(internal.gc.core.header_of(payload)).__value.storage_finalizer = finalizer
+        }
+        return payload
+    }
+    if !native.zeroed { __gc_memset(native.mapping, 0, request.storage) }
+    let header = unsafe_cast[Ref[Storage_Header]] native.mapping
+    let prefix = internal.abi.size_bytes(internal.abi.record_of(Storage_Header)) + 8
+    let address = __abi_ref_address(native.mapping) + prefix
+    let padding = (request.align_value - address % request.align_value) % request.align_value
+    let payload = __gc_byte_offset(native.mapping, prefix + padding)
+    let saved = unsafe_cast[Ref[Ref[Storage_Header]]] __gc_byte_offset(payload, -8)
+    saved.__value = header
+    header.__value.native = native
+    header.__value.finalizer = finalizer
+    header.__value.root.address = payload
+    header.__value.root.type_index = request.index
+    header.__value.root.backing = request.descriptor != nil
+    header.__value.root.metadata = native.mapping
+    header.__value.root.metadata_index = cast[u32](Storage_Header)
+    if request.descriptor != nil {
+        let resolved = internal.gc.core.resolve_array_backing(request.index, request.descriptor)
+        require resolved != nil
+        var backing: internal.gc.core.Array_Backing = resolved
+        require internal.gc.core.initialize_array_backing(payload, request.payload, ref backing)
+        request.descriptor.__value.flags |= internal.gc.core.array_external_storage
+    }
+    internal.gc.roots.register_storage(ref header.__value.root)
+    return payload
+}
+
+private func storage_header(payload: Ref[byte]) -> Ref[Storage_Header] {
+    return (unsafe_cast[Ref[Ref[Storage_Header]]] __gc_byte_offset(payload, -8)).__value
+}
+
+private func release_storage(payload: Ref[byte], native: internal.gc.core.Storage_Block,
+                             finalizer: internal.abi.Callback_Value?) {
+    if finalizer != nil {
+        let bits: internal.abi.Callback_Value = finalizer
+        let handler = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref bits)).__value
+        handler.call(payload, native.mapped_bytes, native.release_context)
+    }
+    internal.gc.los.release_unregistered(native)
+}
+
+func compiler_release_payload(payload: Ref[byte]) {
+    let header = storage_header(payload)
+    let native = header.__value.native
+    let finalizer = header.__value.finalizer
+    internal.gc.roots.unregister_storage(ref header.__value.root)
+    release_storage(payload, native, finalizer)
+}
+
+func compiler_finalize_scope(payload: Ref[byte]) -> bool {
+    let managed = internal.gc.alloc.object_header_at(__abi_ref_address(payload))
+    if managed != nil {
+        require (managed.__value.meta & internal.gc.core.obj_large) != 0
+        managed.__value.meta &= ~internal.gc.core.obj_final
+        let allocation = internal.gc.core.los_of(managed)
+        let bits = allocation.__value.storage_finalizer
+        allocation.__value.storage_finalizer = (handler_function_index = 0, callback_type_index = 0, environment = nil)
+        if bits.handler_function_index == 0 { return false }
+        let handler = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref bits)).__value
+        handler.call(payload, allocation.__value.mapped_bytes, allocation.__value.release_context)
+        return true
+    }
+    let header = storage_header(payload)
+    let finalizer = header.__value.finalizer
+    if finalizer == nil { return false }
+    header.__value.finalizer = nil
+    let bits: internal.abi.Callback_Value = finalizer
+    let handler = (unsafe_cast[Ref[internal.gc.core.Storage_Release]] (ref bits)).__value
+    handler.call(payload, header.__value.native.mapped_bytes, header.__value.native.release_context)
+    return true
+}
+
+func compiler_release_scope(payload: Ref[byte]) {
+    if internal.gc.alloc.object_header_at(__abi_ref_address(payload)) == nil {
+        compiler_release_payload(payload)
+    }
+}
+
+func compiler_release_array_scope(value: Ref['T]) {
+    var index: u32 = 0
+    let array = internal.box.array_value_of(__box_of(value), ref index)
+    let descriptor = array.__value.descriptor
+    let data = array.__value.data
+    require descriptor != nil and data != nil
+    if (descriptor.__value.flags & internal.gc.core.array_external_storage) != 0 {
+        let offset = internal.gc.core.array_backing_offset(index, descriptor)
+        compiler_release_payload(__gc_byte_offset(data, -cast[i128](offset)))
+    }
+}
+
+func compiler_reset_pool(page: Ref[byte]) {
+    while true {
+        internal.gc.roots.storage_write_lock()
+        var root = internal.gc.roots.first_storage()
+        while root != nil {
+            let header = unsafe_cast[Ref[Storage_Header]] root.__value.metadata
+            let selected = header.__value.native.storage_pool
+            if selected != nil {
+                let provider: Ref[byte] = selected
+                if provider == page { break }
+            }
+            root = root.__value.next
+        }
+        if root == nil {
+            internal.gc.roots.storage_write_unlock()
+            return
+        }
+        let header = unsafe_cast[Ref[Storage_Header]] root.__value.metadata
+        let payload = root.__value.address
+        let native = header.__value.native
+        let finalizer = header.__value.finalizer
+        internal.gc.roots.unregister_storage(root)
+        internal.gc.roots.storage_write_unlock()
+        release_storage(payload, native, finalizer)
+    }
+}
+
+func discard(request: Request['T], consume block: Block['T]) {
+    internal.gc.los.release_unregistered(take(block, request))
+}
+
+func __finalize(consume self: Ref[Block['T]]) {
+    if __atomic_compare_exchange(ref self.__value.used, false, true) {
+        let native = self.__value.native
+        self.__value.native = nil
+        self.__value.description = nil
+        if native != nil { internal.gc.los.release_unregistered(native) }
+    }
+}
+
+func payload_bytes(view self: Allocation['T]) -> uint { return self.description.payload }
+func storage_bytes(view self: Allocation['T]) -> uint { return self.description.storage }
+func alignment(view self: Allocation['T]) -> uint { return self.description.align_value }
+func domain(view self: Allocation['T]) -> uint { return self.description.domain_value }
+func site(view self: Allocation['T]) -> uint { return self.description.site_value }
+
+func release(consume allocation: Allocation['T]) {
+    require __atomic_compare_exchange(allocation.claim, false, true)
+    var address = allocation.address
+    let mapping = (unsafe_cast[Ref[Ref[byte]]] (ref address)).__value
+    let native: internal.gc.core.Storage_Block = (mapping = mapping,
+        mapped_bytes = allocation.bytes, capacity = allocation.bytes,
+        storage_pool = allocation.pool, zeroed = false,
+        release = allocation.handler, release_context = allocation.context)
+    internal.gc.los.release_unregistered(native)
+}
+
+func compiler_capture_release(request: Request['T], consume block: Block['T], policy: 'Policy,
+    handler: internal.gc.core.Storage_Release,
+    finalizer: internal.gc.core.Storage_Release? = nil) -> Block['T] {
+    forbids_effect(handler, allocates)
+    let managed = block.managed
+    let native = take(block, request)
+    let state = new[Release_State['T, 'Policy]](policy)
+    let allocation: Allocation['T] = (description = request,
+        address = __abi_ref_address(native.mapping), bytes = native.mapped_bytes,
+        pool = native.storage_pool, handler = native.release,
+        context = native.release_context, claim = ref state.used)
+    state.allocation = allocation
+    let context = (unsafe_cast[Ref[Ref[byte]]] (ref state)).__value
+    let captured = unsafe_block(request, internal.gc.los.with_release(native, handler, context = context))
+    captured.managed = managed
+    if finalizer != nil {
+        let finalizer_handler: internal.gc.core.Storage_Release = finalizer
+        captured.finalizer = (unsafe_cast[Ref[internal.abi.Callback_Value]] (ref finalizer_handler)).__value
+    }
+    return captured
+}
+
+func compiler_finalizer_policy(witness: Ref['T]?, policy_witness: Ref['Policy]?, context: Ref[byte]?) -> 'Policy {
+    require context != nil
+    var address: uint = __abi_ref_address(context)
+    let state = (unsafe_cast[Ref[Release_State['T, 'Policy]]] (ref address)).__value
+    return state.policy
+}
+
+func compiler_release_description(witness: Ref['T]?, policy_witness: Ref['Policy]?,
+    mapping: Ref[byte], bytes: uint, context: Ref[byte]?)
+    -> Tuple[allocation: Allocation['T], policy: 'Policy, claim: Ref[Atomic[bool]]] {
+    require context != nil
+    var address: uint = __abi_ref_address(context)
+    let state = (unsafe_cast[Ref[Release_State['T, 'Policy]]] (ref address)).__value
+    let allocation = state.allocation
+    require allocation != nil
+    require allocation.address == __abi_ref_address(mapping) and allocation.bytes == bytes
+    state.allocation = nil
+    return (allocation = allocation, policy = state.policy, claim = ref state.used)
+}
+
+func compiler_release_complete(claim: Ref[Atomic[bool]]) {
+    require __atomic_load(claim)
+}
+
+func compiler_domain() -> uint fail: nil {
+    let value = __atomic_fetch_add(ref domain_sequence, 1)
+    require value != ~cast[uint](0)
+    return value + 1
+}
+
+func compiler_request(witness: Ref['T]?, domain: uint, site: uint,
+                      finalization: bool) -> Request['T] fail: nil {
+    var request = object_request(witness, domain = domain, site = site)
+    request.finalization = finalization
+    return request
+}
+
+func compiler_commit(request: Request['T], consume block: Block['T]) -> Ref[byte] fail: nil {
+    return commit(request, block)
+}
+
+private func array_layout(witness_type: typespec,
+                          descriptor: Ref[internal.abi.Array_Descriptor_Header])
+    -> Tuple[index: u32, payload: uint, align_value: uint, storage: uint,
+             descriptor: Ref[internal.abi.Array_Descriptor_Header]] {
+    let option = internal.abi.type_for(witness_type)
+    require option != nil
+    let reference = internal.abi.first_component(option)
+    require reference != nil
+    let index = internal.abi.range_index(reference.__value.components, 0)
+    require index > 0
+    let row = internal.abi.type_at(cast[u32](index))
+    require row != nil
+    require row.__value.kind == cast[u32](internal.abi.Type_Kind.array_type)
+    let resolved = internal.gc.core.resolve_array_backing(cast[u32](index), descriptor)
+    require resolved != nil
+    let backing: internal.gc.core.Array_Backing = resolved
+    let descriptor_bytes = internal.gc.core.array_descriptor_bytes(descriptor)
+    require descriptor_bytes != 0 and descriptor_bytes == backing.descriptor_bytes
+    require (descriptor.__value.flags & ~(internal.gc.core.array_external_storage | 7)) == 0 and descriptor.__value.reserved_zero == 0
+    let count = descriptor.__value.total_count
+    let available = ~cast[uint](0) - backing.data_offset
+    var data_bytes: uint = 0
+    if backing.packed_bits != 0 {
+        let whole = count / 8
+        let extra = ((count % 8) * backing.packed_bits + cast[uint](descriptor.__value.flags & 7) + 7) / 8
+        require whole <= available / backing.packed_bits
+        data_bytes = whole * backing.packed_bits
+        require extra <= available - data_bytes
+        data_bytes += extra
+    } else if backing.stride != 0 {
+        require count <= available / backing.stride
+        data_bytes = count * backing.stride
+    }
+    if count == 0 { data_bytes = 1 }
+    require data_bytes <= available
+    let payload = backing.data_offset + data_bytes
+    var aligned: uint = cast[uint](backing.element.__value.alignment_bytes)
+    if aligned < 8 { aligned = 8 }
+    let bytes = allocation_bytes(payload, aligned)
+    require bytes != 0
+    var shape: Array[u64] = new[Array[u64]](descriptor_bytes / 8)
+    let copied = unsafe_cast[Ref[internal.abi.Array_Descriptor_Header]] ref shape[0]
+    __gc_memcpy(unsafe_cast[Ref[byte]] copied, unsafe_cast[Ref[byte]] descriptor, descriptor_bytes)
+    copied.__value.flags = descriptor.__value.flags & 7
+    return (index = cast[u32](index), payload = payload, align_value = aligned,
+        storage = bytes, descriptor = copied)
+}
+
+func compiler_array_request(witness: Ref['T]?,
+                            descriptor: Ref[internal.abi.Array_Descriptor_Header],
+                            domain: uint, site: uint) -> Request['T] fail: nil {
+    let layout = array_layout(typeof(witness), descriptor)
+    let ticket = __atomic_fetch_add(ref sequence, 1)
+    require ticket != ~cast[uint](0)
+    return (witness = witness, index = layout.index, payload = layout.payload,
+        align_value = layout.align_value, storage = layout.storage,
+        domain_value = domain, site_value = site, ticket = ticket + 1,
+        finalization = false, descriptor = layout.descriptor)
+}
+
+func compiler_array_value_request(witness: Ref['T]?, source: 'T,
+                                  domain: uint, site: uint) -> Request['T] fail: nil {
+    var index: u32 = 0
+    let array = internal.box.array_value_of(__box_of(source), ref index)
+    let descriptor = array.__value.descriptor
+    require descriptor != nil
+    return compiler_array_request(witness, descriptor, domain, site)
+}
+
+func compiler_array_extents_request(witness: Ref['T]?, extents: Array[uint],
+                                    rank: uint, domain: uint, site: uint) -> Request['T] fail: nil {
+    require extents.len() != 0 and extents.len() <= rank
+    require rank != 0 and rank <= cast[uint](~cast[u32](0))
+    let probe: Ref[internal.abi.Array_Descriptor_Header]? = nil
+    let row = internal.abi.optional_reference_target(typeof(probe))
+    require row != nil
+    let header = internal.abi.size_bytes(row)
+    require header % 8 == 0
+    require rank <= (~cast[uint](0) - header) / 8
+    var words: Array[u64] = new[Array[u64]](header / 8 + rank)
+    let descriptor = unsafe_cast[Ref[internal.abi.Array_Descriptor_Header]] ref words[0]
+    descriptor.__value.rank = cast[u32](rank)
+    descriptor.__value.flat_rank = cast[u32](extents.len())
+    var count: uint = 1
+    var at: uint = 0
+    while at < extents.len() {
+        let extent = extents[at]
+        require extent == 0 or count <= ~cast[uint](0) / extent
+        count *= extent
+        words[header / 8 + at] = extent
+        at += 1
+    }
+    descriptor.__value.total_count = count
+    return compiler_array_request(witness, descriptor, domain, site)
+}
+
+func array_request(witness: Ref['T]?, extents: Array[uint],
+                   domain: uint = 0, site: uint = 0) -> Request['T] {
+    return compiler_array_extents_request(witness, extents, extents.len(), domain, site)
+}
+
+func compiler_array_descriptor(request: Request['T]) -> Ref[internal.abi.Array_Descriptor_Header] fail: nil {
+    require request.descriptor != nil
+    return request.descriptor
+}

@@ -1,3 +1,4 @@
+#include "compiler_wrap.h"
 #include "comptime.h"
 #include "lower/lower_internal.h"
 #include "sequence_transfer.h"
@@ -1271,7 +1272,7 @@ warn_ignored_results(n00bb_link_analysis_t *analysis,
         for (uint32_t b = 0; facts && b < function->n_blocks; b++)
             for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
                 const ir_instr_t *in = function->blocks[b]->instrs[i];
-                if (calls_failed_function(analysis, in)
+                if (calls_failed_function(analysis, in) || ir_annot_get((ir_annots_t *)&in->annots, N00BB_WRAP_CHAIN_KEY)
                     || !ir_summary_facts_ignored_result(facts, in)) continue;
                 n00bb_rule_chain_t chain = {.ignored = true};
                 ir_summary_facts_explain_ignored_result(
@@ -1463,6 +1464,8 @@ warn_unused_params(n00bb_link_analysis_t *analysis)
         core_translation_unit_t *unit = function->n_blocks
             ? unit_for_ir_module(analysis, function->owner) : nullptr;
         if (!unit || tu_state(unit)->interface_module
+            || ir_annot_get(&function->annots, N00BB_WRAP_DEFINITION_KEY)
+            || ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY)
             || function_signature_fixed(function, &taken)) continue;
         ir_span_t span = ir_func_report_span(function);
         if (!span.start_line) continue;
@@ -1935,16 +1938,50 @@ check_field_array_lengths(n00bb_link_analysis_t *analysis)
     return ok;
 }
 
-bool
-place_unit_allocations(n00bb_link_analysis_t *analysis)
+static bool
+finalize_placed_storage(n00bb_link_analysis_t *analysis, ir_module_t *module)
 {
-    for (size_t u = 0; u < analysis->units.len; u++) {
-        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
-        if (state && state->ir_module && !state->interface_module
-            && !n00bb_place_storage(analysis->ir_context, analysis->escapes,
-                                    state->ir_module)) return false;
+    for (size_t f = 0; f < ir_func_count(module); f++) {
+        ir_func_t *function = ir_func_at(module, f);
+        if (!function || !function->n_blocks) continue;
+        core_translation_unit_t *unit = n00bb_unit_for_function(analysis, function);
+        if (!unit) continue;
+        n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
+        ir_lower_context_t body = {.module = module, .function = function, .user = lower, .reachable = true};
+        bool ok = lower && n00bb_finalize_storage_scopes(&body)
+            && n00bb_retire_scope_finalizers(analysis->ir_context, function);
+        core_free(lower);
+        if (!ok) return false;
     }
     return true;
+}
+
+bool
+place_unit_allocations(n00bb_link_analysis_t *analysis, bool retained_only)
+{
+    core_dict_t placed;
+    core_dict_init(&placed, nullptr, nullptr);
+    bool ok = true;
+    for (size_t u = 0; ok && u < analysis->units.len; u++) {
+        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
+        ir_module_t *module = state && !state->interface_module
+            ? state->ir_module
+            : state && retained_only && analysis->has_wrappers
+                ? interface_body_module(analysis, analysis->units.data[u]->module.identifier)
+                : nullptr;
+        if (module && core_dict_add(&placed, module, module))
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only)
+                && (!analysis->has_wrappers || finalize_placed_storage(analysis, module));
+    }
+    for (size_t s = 0; ok && retained_only && analysis->has_wrappers
+            && s < analysis->specializations.len; s++) {
+        ir_module_t *module = analysis->specializations.data[s].instance->owner;
+        if (core_dict_add(&placed, module, module))
+            ok = n00bb_place_storage(analysis->ir_context, analysis->escapes, module, retained_only)
+                && (!analysis->has_wrappers || finalize_placed_storage(analysis, module));
+    }
+    core_dict_free(&placed);
+    return ok;
 }
 
 bool

@@ -1,3 +1,4 @@
+#include "compiler_wrap.h"
 #include "compiler_system.h"
 #include "language_hooks.h"
 #include "lower/lower_internal.h"
@@ -332,6 +333,7 @@ record_item(recorder_t *recorder, unit_facts_t *facts,
     core_string_t module = unit->module.identifier;
     uint8_t flags = symbol_is_private(symbol) ? UNUSED_PRIVATE : 0;
     if (n00bb_generated_source(core_source_file_path(&unit->source))
+        || core_string_starts_with(symbol->name, CORE_STRING_STATIC("$wrap_"))
         || declaration_failed(unit, symbol))
         flags |= UNUSED_HIDDEN;
     core_buffer_t link = {0};
@@ -726,7 +728,8 @@ used_field_readers(n00bb_link_analysis_t *analysis)
             ? analysis->emitted_functions.data[f]
             : initializers.data[f - analysis->emitted_functions.len];
         if (!annotated_true(function, helper)
-            && !core_dict_contains(&instances, function)
+            && (!core_dict_contains(&instances, function)
+                || ir_annot_get(&function->annots, N00BB_WRAP_FINALIZER_KEY))
             && core_dict_add(&listed, function, 1))
             core_list_push(used, function);
     }
@@ -756,6 +759,27 @@ gather_field_uses(n00bb_link_analysis_t *analysis,
                   size_t count, uint8_t *flags)
 {
     core_list_t(n00bb_ir_func_ptr_t) used = used_field_readers(analysis);
+    for (size_t f = 0; f < used.len; f++) {
+        ir_func_t *function = used.data[f];
+        ir_annot_t *wrapped = ir_annot_get(&function->annots, N00BB_WRAP_HANDLER_TYPE_KEY);
+        if (!wrapped || wrapped->kind != IR_ANNOT_TYPE) continue;
+        parse_sym_entry_t *wrapper = n00bb_nominal_symbol(analysis, wrapped->t, nullptr);
+        core_translation_unit_t *definition = wrapper
+            ? unit_for_symbol(analysis->grammar, &analysis->units, wrapper) : nullptr;
+        core_string_t record = definition ? field_record(tu_state(definition), wrapper) : (core_string_t){0};
+        const ir_summary_t *summary = ir_summary_for(analysis->summaries, function);
+        for (uint32_t p = 0; summary && p < function->n_params; p++) {
+            ir_annot_t *field = ir_annot_get(&function->params[p]->annots, N00BB_WRAP_HANDLER_FIELD_KEY);
+            if (!field || field->kind != IR_ANNOT_STR) continue;
+            uint8_t role = n00bb_parameter_role(function, summary, p);
+            for (size_t c = 0; c < count; c++) {
+                unused_item_t *item = &items->data[fields[c]];
+                if (!core_string_eq(item->link, record) || !core_string_eq(item->name, field->s)) continue;
+                if (role & N00BB_ROLE_READS) flags[c] |= IR_SFIELD_READ;
+                if (role & N00BB_ROLE_WRITES) flags[c] |= IR_SFIELD_WRITE;
+            }
+        }
+    }
     size_t groups = analysis->rule_facts->count;
     size_t *starts = core_alloc_array(size_t, groups + 1);
     size_t *fill = core_alloc_array(size_t, groups + 1);
@@ -823,7 +847,7 @@ expose_type(th_ctx *types, th_type *type, core_dict_t *exposed,
 static ir_func_t *
 foreign_target(const ir_instr_t *in)
 {
-    ir_func_t *target = n00bb_cached_body(n00bb_direct_call_target(in));
+    ir_func_t *target = n00bb_direct_call_target(in);
     return target && (target->linkage == IR_LINK_EXTERN || !target->n_blocks)
         ? target : nullptr;
 }
@@ -967,6 +991,8 @@ note_callee(liveness_t *liveness, ir_func_t *target)
     mark_linked(liveness, target);
     if (body && body != target) mark_linked(liveness, body);
     scan_function(liveness, target);
+    ir_annot_t *origin = ir_annot_get(&target->annots, N00BB_WRAP_CALL_ORIGIN_KEY);
+    if (origin && origin->v && origin->v->owner != target) note_callee(liveness, origin->v->owner);
 }
 
 static void

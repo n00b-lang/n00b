@@ -1,0 +1,6 @@
+object Item { value: uint }
+func __init(self: Item) { self.value = 1 }
+wrapper Invalid {
+    wrap func storage.initialize { return }
+}
+let value = new[Invalid[Item]]()

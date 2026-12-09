@@ -1886,7 +1886,23 @@ static bool implements_uncached(th_ctx *ctx, th_type *receiver,
   bool implemented = contract_len(methods)
       ? trait_methods_match(ctx, receiver, trait, methods, 0)
       : intrinsic_type_matches(ctx, trait, receiver);
+  if (!implemented && ctx->trait_deriver)
+    implemented = ctx->trait_deriver(ctx->trait_deriver_state, ctx, receiver, trait_name, methods);
   return implemented;
+}
+
+void th_ctx_set_trait_deriver(th_ctx *ctx, th_trait_deriver_fn derive, void *state) {
+  if (!ctx || (ctx->trait_deriver == derive && ctx->trait_deriver_state == state)) return;
+  ctx->trait_deriver = derive;
+  ctx->trait_deriver_state = state;
+  if (ctx->implements_memo) {
+    core_dict_free(ctx->implements_memo);
+    core_dict_init(ctx->implements_memo, core_hash_word, nullptr);
+  }
+  if (ctx->method_memo) {
+    core_dict_free(ctx->method_memo);
+    core_dict_init(ctx->method_memo, core_hash_word, nullptr);
+  }
 }
 
 bool th_env_implements(th_ctx *ctx, th_type *receiver,

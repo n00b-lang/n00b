@@ -67,9 +67,22 @@ view_parameter(th_ctx *types, const ir_value_t *value)
 }
 
 static bool
-lent_array_parameter(const ir_value_t *value)
+lent_array_parameter(n00bb_link_analysis_t *analysis, const ir_value_t *value)
 {
-    const th_param *formal = formal_of(value);
+    ir_func_t *function = value->kind == IR_VAL_PARAM ? value->owner : nullptr;
+    for (size_t depth = 0; function && depth < analysis->specializations.len; depth++) {
+        ir_func_t *source = function;
+        for (size_t s = 0; s < analysis->specializations.len; s++) {
+            const n00bb_specialization_t *specialization = &analysis->specializations.data[s];
+            if (specialization->instance != function) continue;
+            function = specialization->generic;
+            break;
+        }
+        if (source == function) break;
+    }
+    th_type *signature = function ? callable_signature(function->type) : nullptr;
+    const th_param *formal = signature && value->index < th_func_nparams(signature)
+        ? th_func_param(signature, value->index) : nullptr;
     th_type *type = formal && formal->type ? th_resolve(formal->type)
                                            : nullptr;
     uint64_t extent = 0;
@@ -78,10 +91,10 @@ lent_array_parameter(const ir_value_t *value)
 }
 
 static bool
-lends_arrays(const ir_func_t *function)
+lends_arrays(n00bb_link_analysis_t *analysis, const ir_func_t *function)
 {
     for (uint32_t p = 0; p < function->n_params; p++)
-        if (lent_array_parameter(function->params[p])) return true;
+        if (lent_array_parameter(analysis, function->params[p])) return true;
     return false;
 }
 
@@ -152,7 +165,8 @@ static bool
 push_stored(void *context, ir_instr_t *from, bool exact)
 {
     (void)exact;
-    int32_t stored = from ? ir_op_stored_operand(from->op) : -1;
+    int32_t stored = from && from->op == IR_OP_COPY && from->dest_kind == IR_DEST_LOCAL
+        && from->n_operands == 1 ? 0 : from ? ir_op_stored_operand(from->op) : -1;
     if (stored >= 0) push_operand(context, from, (uint32_t)stored);
     return true;
 }
@@ -287,6 +301,8 @@ read_only_address(th_ctx *types, const ir_instr_t *call)
 static frozen_root_t
 produced_root(frozen_walk_t *walk, ir_instr_t *in)
 {
+    ir_annot_t *slot = in->dest ? ir_annot_get(&in->dest->annots, N00BB_WRAP_VIEW_SLOT_KEY) : nullptr;
+    if (slot && slot->kind == IR_ANNOT_STR) return (frozen_root_t){.reference = slot->s};
     switch (in->op) {
     case IR_OP_COPY: {
         ir_local_t *local = in->n_operands
@@ -358,7 +374,7 @@ produced_root(frozen_walk_t *walk, ir_instr_t *in)
 }
 
 static const ir_value_t *
-lent_array_root(const ir_value_t *value)
+lent_array_root(n00bb_link_analysis_t *analysis, const ir_value_t *value)
 {
     core_list_t(n00bb_ir_value_ptr_t) pending =
         core_list_new(n00bb_ir_value_ptr_t);
@@ -369,7 +385,7 @@ lent_array_root(const ir_value_t *value)
     while (!found && pending.len) {
         const ir_value_t *at = pending.data[--pending.len];
         if (!at || !core_dict_add(&seen, (void *)at, (void *)at)) continue;
-        if (lent_array_parameter(at)) {
+        if (lent_array_parameter(analysis, at)) {
             found = at;
             continue;
         }
@@ -431,7 +447,9 @@ frozen_root(n00bb_link_analysis_t *analysis, ir_func_t *function,
             continue;
         }
         const ir_value_t *at = walk.pending.data[--walk.pending.len];
-        if (view_parameter(walk.types, at)) root.parameter = at;
+        ir_annot_t *slot = ir_annot_get(ir_value_annots((ir_value_t *)at), N00BB_WRAP_VIEW_SLOT_KEY);
+        if (slot && slot->kind == IR_ANNOT_STR) root.reference = slot->s;
+        else if (view_parameter(walk.types, at)) root.parameter = at;
         else if (constant_global(at)) root.global = constant_global(at);
         else if (at->kind == IR_VAL_INSTR && at->def)
             push_producer(&walk, at->def);
@@ -707,8 +725,8 @@ check_memory_write(n00bb_link_analysis_t *analysis,
     if (!kept.outlives || in_reference_parameter(target)) return true;
     frozen_root_t root = frozen_root(analysis, function, value, false);
     if (!root.parameter && !(frozen(root) && kept.writable)) {
-        const ir_value_t *array = lends_arrays(function)
-            ? lent_array_root(value) : nullptr;
+        const ir_value_t *array = lends_arrays(analysis, function)
+            ? lent_array_root(analysis, value) : nullptr;
         if (!array) return true;
         root = (frozen_root_t){.parameter = array, .array = true};
     }
@@ -876,8 +894,8 @@ check_call(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
             report_escape(analysis, unit, call, root, nullptr);
             return false;
         }
-        const ir_value_t *array = keeps_self && lends_arrays(function)
-            ? lent_array_root(argument) : nullptr;
+        const ir_value_t *array = keeps_self && lends_arrays(analysis, function)
+            ? lent_array_root(analysis, argument) : nullptr;
         if (array) {
             report_escape(analysis, unit, call,
                 (frozen_root_t){.parameter = array, .array = true}, nullptr);
@@ -917,8 +935,28 @@ validate_frozen_writes(n00bb_link_analysis_t *analysis)
         n00bb_tu_state_t *state = tu_state(unit);
         ir_module_t *module = state && !state->interface_module
             ? unit_module(state) : nullptr;
-        for (size_t f = 0; module && f < ir_func_count(module); f++)
-            ok = check_function(analysis, unit, ir_func_at(module, f)) && ok;
+        for (size_t f = 0; module && f < ir_func_count(module); f++) {
+            ir_func_t *function = ir_func_at(module, f);
+            core_translation_unit_t *definition = n00bb_unit_for_function(analysis, function);
+            ok = check_function(analysis, definition ? definition : unit, function) && ok;
+        }
     }
+    return ok;
+}
+
+bool
+validate_specialized_frozen_writes(n00bb_link_analysis_t *analysis)
+{
+    bool ok = true;
+    core_dict_t checked;
+    core_dict_init(&checked, nullptr, nullptr);
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        n00bb_specialization_t *specialization = &analysis->specializations.data[i];
+        ir_func_t *function = specialization->instance;
+        if (!function || !core_dict_add(&checked, function, function)) continue;
+        core_translation_unit_t *unit = n00bb_unit_for_function(analysis, specialization->generic);
+        if (unit) ok = check_function(analysis, unit, function) && ok;
+    }
+    core_dict_free(&checked);
     return ok;
 }

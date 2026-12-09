@@ -112,8 +112,9 @@ void
 n00bb_rewrite_later(ir_lower_context_t *context, ir_instr_t *in)
 {
     n00bb_lower_context_t *lower = context ? context->user : nullptr;
-    if (in && lower && lower->unit && !lower->solved)
+    if (in && lower && lower->unit && !lower->solved) {
         core_list_push(tu_state(lower->unit)->rewrite_sites, in);
+    }
 }
 
 bool
@@ -1024,11 +1025,16 @@ n00bb_emit_indirect_read(ir_lower_context_t *context, ir_value_t *address,
         || !ir_instr_operand_value(instruction, address)
         || (atomic_element
             && !ir_instr_add_mod(instruction, CORE_STRING_STATIC("atomic")))) return nullptr;
+    ir_instr_t *projection = address->kind == IR_VAL_INSTR ? address->def : nullptr;
+    if (projection && projection->op == IR_OP_FIELD && projection->n_operands == 2
+        && projection->operands[1].kind == IR_OPD_NAME
+        && core_string_eq(projection->operands[1].name, CORE_STRING_STATIC("__wrap_inner"))
+        && !ir_annot_set_bool(ir_module_ctx(context->module), &instruction->annots,
+            IR_SUMMARY_BOOKKEEPING_ACCESS_KEY, true)) return nullptr;
     if (th_kind_of(th_resolve(result_type)) == TH_INDIRECTION
         || n00bb_reference_definition(ir_module_types(context->module),
                                       result_type)) {
-        n00bb_lower_context_t *lower = context->user;
-        if (!lower || !ir_value_set_indirect_access(lower->ir_context,
+        if (!ir_value_set_indirect_access(ir_module_ctx(context->module),
                 instruction->dest, IR_INDIRECT_ACCESS_READ_WRITE))
             return nullptr;
     }

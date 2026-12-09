@@ -1,3 +1,0 @@
-func leaf_value() -> int {
-    return 41
-}

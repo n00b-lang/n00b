@@ -1,0 +1,39 @@
+import sys.invariants
+import sys.locks
+import invariant_subject
+let first = new[sys.locks.Lock[sys.invariants.Invariant[invariant_subject.Pair]]]()
+let second = new[sys.invariants.Invariant[invariant_subject.Pair]]()
+first.change()
+require first.value() == 12 and second.value() == 10
+let other_ref = first
+try { other_ref.failing()!; require false } fail(error: string) { require error == "expected" }
+first.change()
+require other_ref.value() == 15
+func observe() { require first.value() == 16; second.change() }
+first.notify(callback[invariant_subject.Observer](ref observe))
+require first.value() == 16 and second.value() == 12
+
+object Protection_Probe { active: bool }
+object Protected_Pair { probe: Protection_Probe; left: uint; right: uint }
+func __init(self: Protected_Pair, probe: Protection_Probe) { self.probe = probe }
+func invariant(view self: Protected_Pair) -> bool { return self.probe.active and self.left == self.right }
+func change(self: Protected_Pair) { self.left += 1; self.right += 1 }
+func value(self: Protected_Pair) -> uint { return self.left }
+wrapper Protection_Window {
+    private probe: Protection_Probe
+    wrap func __init(self, ..., ** +window_probe: Protection_Probe, ...) {
+        self.probe = window_probe
+        next()!
+    }
+
+    wrap func where may_read(self) or may_write(self) {
+        probe.active = true
+        next()!
+        probe.active = false
+        return result
+    }
+}
+let probe = new[Protection_Probe]()
+let protected = new[sys.locks.Lock[Protection_Window[sys.invariants.Invariant[Protected_Pair]]]](probe, window_probe = probe)
+protected.change()
+require protected.value() == 1 and !probe.active
