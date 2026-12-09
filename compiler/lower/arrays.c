@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_wrap.h"
 
 ir_instr_t *
 n00bb_emit_checked_product(ir_lower_context_t *context, ir_value_t *left,
@@ -502,6 +503,16 @@ n00bb_lower_array_new(ir_lower_context_t *context, parse_visit_t *visit,
                               "`new` has no resolved result type");
     th_type *resolved_type = th_resolve(result_type);
     n00bb_lower_context_t *lower = context->user;
+    const n00bb_wrap_declaration_t *bare_wrapper =
+        lower ? n00bb_wrap_self_type(lower->unit, result_type) : nullptr;
+    if (bare_wrapper) {
+        ir_lower_result_t failed = lower_report(context,
+            N00B_DIAG_WRAP_BARE_INSTANTIATION, span,
+            N00B_TEXT_WRAPPER_TYPES_ARE_CONCRETE_BUT, N00BB_NO_ARGS);
+        lower_help(context, N00B_TEXT_WRAP_IT_WITH_NEW,
+            N00BB_ARGS(ARG_TEXT(bare_wrapper->symbol->name)));
+        return failed;
+    }
     if (th_kind_of(resolved_type) != TH_SEQUENCE)
         return n00bb_lower_constructor_new(context, visit, result_type, span);
 

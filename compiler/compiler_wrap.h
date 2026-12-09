@@ -38,6 +38,11 @@ typedef struct {
 const n00bb_wrap_declaration_t *n00bb_wrap_declaration(
     const parse_sym_entry_t *symbol);
 
+const n00bb_wrap_declaration_t *n00bb_wrap_self_type(
+    core_translation_unit_t *unit, th_type *type);
+
+bool n00bb_wrap_is_layer_type(th_ctx *types, th_type *type);
+
 bool n00bb_wrap_collect(parse_grammar_t *grammar,
                          core_translation_unit_t *unit, parse_tree_t *node);
 

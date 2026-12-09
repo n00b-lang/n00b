@@ -428,3 +428,8 @@ N00B_DIAG(WRAP_APPLICATION_ARITY, "N00B-T0607", ERROR,
     "a wrapper is applied to something other than one wrapped type",
     "A wrapper is applied to exactly one type argument: the type it wraps.\n"
     "    alias Guarded = Lock[Dict[string, string]]")
+N00B_DIAG(WRAP_BARE_INSTANTIATION, "N00B-T0608", ERROR,
+    "a wrapper is constructed without the type it wraps",
+    "Wrapper types are concrete, but not independently instantiable without\n"
+    "the type they wrap. Name the wrapped type to construct one:\n"
+    "    let guarded = new[Lock[Dict[string, string]]]()")

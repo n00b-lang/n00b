@@ -4,6 +4,7 @@
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
 #include "compiler_types.h"
+#include "compiler_wrap.h"
 #include "flagset_value.h"
 #include "storage_selection.h"
 #include "ir/analyses.h"
@@ -2642,6 +2643,19 @@ n00bb_record_literal_buildable(n00bb_rewrite_t *rewrite, ir_instr_t *in)
     if (th_kind_of(type) != TH_NAMED
         || !th_named_info(type, nullptr, &variant, nullptr) || variant)
         return true;
+    const n00bb_wrap_declaration_t *bare_wrapper =
+        n00bb_wrap_self_type(rewrite->unit, type);
+    if (bare_wrapper) {
+        core_diagnostics_t *diagnostics =
+            core_translation_unit_diagnostics(rewrite->unit);
+        if (n00bb_report(diagnostics, rewrite->unit,
+                N00B_DIAG_WRAP_BARE_INSTANTIATION,
+                n00bb_span_location(in->span),
+                N00B_TEXT_WRAPPER_TYPES_ARE_CONCRETE_BUT, N00BB_NO_ARGS))
+            n00bb_report_help(diagnostics, N00B_TEXT_WRAP_IT_WITH_NEW,
+                N00BB_ARGS(ARG_TEXT(bare_wrapper->symbol->name)));
+        return false;
+    }
     core_string_t text = n00bb_print_type(
         ir_module_types(rewrite->context.module), type);
     core_diagnostics_t *diagnostics =

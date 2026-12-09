@@ -17,6 +17,40 @@ n00bb_wrap_declaration(const parse_sym_entry_t *symbol)
                   : nullptr;
 }
 
+bool
+n00bb_wrap_is_layer_type(th_ctx *types, th_type *type)
+{
+    type = type ? th_resolve(type) : nullptr;
+    core_string_t name = {0};
+    return type && th_named_info(type, &name, nullptr, nullptr)
+        && core_string_eq(name, N00BB_WRAP_LAYER_NAME);
+}
+
+const n00bb_wrap_declaration_t *
+n00bb_wrap_self_type(core_translation_unit_t *unit, th_type *type)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    type = type ? th_resolve(type) : nullptr;
+    if (!state || !state->types || !type
+        || n00bb_wrap_is_layer_type(state->types, type))
+        return nullptr;
+    th_type *named = type;
+    if (th_kind_of(named) == TH_INDIRECTION)
+        named = th_resolve(th_ind_referent(named));
+    if (named && th_kind_of(named) == TH_NAMED) {
+        core_string_t shape_name = {0};
+        th_named_info(named, &shape_name, nullptr, nullptr);
+        if (core_string_ends_with(shape_name,
+                CORE_STRING_STATIC(".__fields")))
+            named = nullptr;
+    }
+    parse_sym_entry_t *symbol = named
+        ? type_symbol_in_loaded_imports(unit, state->types, named, nullptr)
+        : nullptr;
+    const n00bb_wrap_declaration_t *wrapper = n00bb_wrap_declaration(symbol);
+    return wrapper && wrapper->symbol == symbol ? wrapper : nullptr;
+}
+
 static core_string_t
 clause_word(parse_grammar_t *grammar, parse_tree_t *node, core_string_t nt)
 {
