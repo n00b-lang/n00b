@@ -33,10 +33,16 @@ typedef struct {
 
 #define N00BB_WRAP_DECLARATION_KEY CORE_STRING_STATIC("n00bb.wrap.declaration")
 
+#define N00BB_WRAP_LAYER_NAME CORE_STRING_STATIC("__wrap_Layer")
+
 const n00bb_wrap_declaration_t *n00bb_wrap_declaration(
     const parse_sym_entry_t *symbol);
 
 bool n00bb_wrap_collect(parse_grammar_t *grammar,
                          core_translation_unit_t *unit, parse_tree_t *node);
+
+th_type *n00bb_wrap_layer_type(core_translation_unit_t *unit,
+                                const n00bb_wrap_declaration_t *wrapper,
+                                th_type *inner);
 
 #endif

@@ -6928,6 +6928,7 @@ is_named_type_declaration(parse_grammar_t *grammar,
 {
     return symbol && symbol->decl_node
         && (field_record_declaration(grammar, symbol->decl_node)
+            || NT_IS(grammar, symbol->decl_node, "wrapper-decl")
             || NT_IS(grammar, symbol->decl_node, "alias-stmt")
             || NT_IS(grammar, symbol->decl_node, "enum-stmt")
             || NT_IS(grammar, symbol->decl_node, "flagset-stmt")

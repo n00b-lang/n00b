@@ -93,6 +93,72 @@ count_clauses(parse_grammar_t *grammar, parse_tree_t *node)
     return count;
 }
 
+static bool
+resolve_wrapper_fields(parse_grammar_t *grammar, core_translation_unit_t *unit,
+                       const n00bb_wrap_declaration_t *wrapper,
+                       core_list_t(parse_sym_entry_ptr_t) *fields)
+{
+    *fields = core_list_new(parse_sym_entry_ptr_t);
+    bool ok = !wrapper->member_scope
+        || record_fields_in_source_order(wrapper->member_scope, fields);
+    for (size_t i = 0; ok && i < fields->len; i++) {
+        parse_sym_entry_t *field = fields->data[i];
+        if (!field->type) {
+            field->type = declared_type_from_node(grammar, unit,
+                                                  field->decl_node);
+            if (field->type) parse_tree_set_type(field->decl_node, field->type);
+        }
+        if (!field->type) ok = false;
+    }
+    return ok;
+}
+
+static bool
+define_self_type(parse_grammar_t *grammar, core_translation_unit_t *unit,
+                 n00bb_wrap_declaration_t *wrapper)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    parse_sym_entry_t *symbol = wrapper->symbol;
+    if (!state->types) return false;
+    if (!symbol->type) {
+        core_buffer_t qualified = {0};
+        append_module_type_name(unit, symbol->name, &qualified);
+        symbol->type = th_name(state->types, core_buffer_string(&qualified));
+        core_buffer_release(&qualified);
+        if (!symbol->type) return false;
+        parse_tree_set_type(wrapper->declaration, symbol->type);
+    }
+    if (th_kind_of(th_resolve(symbol->type)) != TH_NAMED) return false;
+    core_list_t(parse_sym_entry_ptr_t) fields;
+    bool ok = resolve_wrapper_fields(grammar, unit, wrapper, &fields);
+    th_member *members = ok && fields.len
+        ? core_alloc_array(th_member, fields.len) : nullptr;
+    if (fields.len && !members) ok = false;
+    for (size_t i = 0; ok && i < fields.len; i++)
+        members[i] = (th_member){
+            .name = fields.data[i]->name, .type = fields.data[i]->type};
+    th_type *record = ok ? th_record(state->types, members, fields.len)
+                         : nullptr;
+    core_buffer_t shape_name = {0};
+    if (record) {
+        core_string_t name = {0};
+        th_named_info(th_resolve(symbol->type), &name, nullptr, nullptr);
+        core_buffer_printf(&shape_name, "%.*s%s", (int)name.u8_bytes,
+            name.data, n00bb_object_shape_suffix);
+    }
+    th_type *shape = record
+        ? th_apply(state->types, core_buffer_string(&shape_name), nullptr, 0)
+        : nullptr;
+    ok = record && shape
+        && th_type_define(state->types, shape, record)
+        && th_type_define(state->types, symbol->type,
+                          th_ind(state->types, 0, shape));
+    core_buffer_release(&shape_name);
+    core_free(members);
+    core_list_free(fields);
+    return ok;
+}
+
 bool
 n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
                     parse_tree_t *node)
@@ -118,6 +184,7 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
 
     parse_tree_t *body = child_nt(grammar, node,
         CORE_STRING_STATIC("wrapper-body"));
+    if (!define_self_type(grammar, unit, wrapper)) return false;
     size_t count = count_clauses(grammar, body);
     if (count) {
         n00bb_wrap_clause_t *items = core_arena_alloc(&state->semantic_values,
@@ -129,4 +196,66 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
         wrapper->clause_count = used;
     }
     return true;
+}
+
+static bool
+wrapper_field_conflict(th_type *inner_shape, core_string_t name)
+{
+    inner_shape = inner_shape ? th_resolve(inner_shape) : nullptr;
+    if (!inner_shape || th_kind_of(inner_shape) != TH_RECORD) return false;
+    return th_record_lookup(inner_shape, name) != nullptr;
+}
+
+th_type *
+n00bb_wrap_layer_type(core_translation_unit_t *unit,
+                       const n00bb_wrap_declaration_t *wrapper, th_type *inner)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    parse_grammar_t *grammar = state ? state->grammar : nullptr;
+    if (!state || !state->types || !wrapper || !wrapper->symbol || !inner)
+        return nullptr;
+    inner = th_resolve(inner);
+
+    th_type *inner_shape = n00bb_record_shape(state, inner);
+    inner_shape = inner_shape ? th_resolve(inner_shape) : nullptr;
+    if (!inner_shape || th_kind_of(inner_shape) != TH_RECORD) return nullptr;
+    size_t inner_count = th_record_len(inner_shape);
+
+    core_list_t(parse_sym_entry_ptr_t) fields;
+    bool ok = resolve_wrapper_fields(grammar, unit, wrapper, &fields);
+    if (!ok) { core_list_free(fields); return nullptr; }
+
+    for (size_t i = 0; i < fields.len; i++)
+        if (wrapper_field_conflict(inner_shape, fields.data[i]->name)) {
+            core_list_free(fields);
+            return nullptr;
+        }
+
+    size_t total = inner_count + fields.len;
+    th_member *members = core_alloc_array(th_member, total ? total : 1);
+    if (!members) { core_list_free(fields); return nullptr; }
+    for (size_t i = 0; i < inner_count; i++)
+        members[i] = *th_record_member(inner_shape, i);
+    for (size_t i = 0; i < fields.len; i++)
+        members[inner_count + i] = (th_member){
+            .name = fields.data[i]->name,
+            .type = fields.data[i]->type,
+        };
+    core_list_free(fields);
+
+    th_type *record = th_record(state->types, members, total);
+    core_free(members);
+    if (!record) return nullptr;
+
+    th_type *shape = th_apply(state->types,
+        CORE_STRING_STATIC("__wrap_Layer.__fields"),
+        &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1);
+    th_type *layer = th_apply(state->types, N00BB_WRAP_LAYER_NAME,
+        &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1);
+    if (!shape || !layer
+        || !th_type_define(state->types, shape, record)
+        || !th_type_define(state->types, layer,
+                           th_ind(state->types, 0, shape)))
+        return nullptr;
+    return layer;
 }
