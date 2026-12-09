@@ -249,3 +249,33 @@ try { forward_only_owner.final_child(forward_only_counter, false)! } fail(error:
 require forward_only_counter.depth == 1
 collect()
 require forward_only_counter.depth == 1
+
+wrapper GC {
+    wrap func __allocate(self: GC, request: sys.storage.Request['T]) -> sys.storage.Block['T] {
+        return sys.storage.allocate(request)
+    }
+}
+record Mixed_Storage { before: Empty; nested: Empty; after: Empty }
+func nested_storage(self: Maker) -> Mixed_Storage {
+    let before = self.make()
+    let child = new[GC[Maker]]()
+    let nested = child.make()
+    let after = self.make()
+    return (before = before, nested = nested, after = after)
+}
+func managed_storage(view value: Empty) -> bool {
+    let payload = (unsafe_cast[Ref[Ref[byte]]] (ref value)).__value
+    return sys.gc.alloc.object_header_at(__abi_ref_address(payload)) != nil
+}
+func nested_allocators() {
+    let pool = new[sys.pool.Handle]()
+    let owner = new[sys.pool.Pool[Maker]](pool = pool)
+    let values = owner.nested_storage()
+    require values.before.value == 17 and values.nested.value == 17 and values.after.value == 17
+    require !managed_storage(values.before) and managed_storage(values.nested) and !managed_storage(values.after)
+    let kept = values.nested
+    require pool.reset()
+    collect()
+    require kept.value == 17
+}
+nested_allocators()
