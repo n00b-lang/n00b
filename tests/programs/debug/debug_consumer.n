@@ -25,7 +25,7 @@ func run(self: Item) {
 }
 wrapper Capture {
     private events: Events
-    wrap func __init(self, ..., ** events: Events, ...) { self.events = events; next()! }
+    wrap func __init(self: Capture, ..., ** +events: Events, ...) { self.events = events; next()! }
     wrap call where performs(debug) as c {
         events.calls += 1
         require c.args[0] == "my_debug" and c.args[1] == "intercepted"
@@ -33,7 +33,7 @@ wrapper Capture {
 }
 when preproc_value("DEBUG_TEST_ENABLED") {
     let events = new[Events]()
-    let value = new[Capture[Item]](outer.events = events)
+    let value = new[Capture[Item]](events = events)
     value.run()
     require events.calls == 1
 }
