@@ -1037,6 +1037,10 @@ bool
 n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
                      const ir_func_t *target, th_type *signature, uint32_t participant, parse_tree_t **aliases, bool *matches)
 {
+    const ir_func_t *formals = target;
+    ir_annot_t *original = n00bb_wrap_constructor(clause)
+        ? ir_annot_get(&((ir_func_t *)target)->annots, N00BB_WRAP_OPERATION_TARGET_KEY) : nullptr;
+    if (original && original->kind == IR_ANNOT_VALUE && original->v) formals = original->v->owner;
     size_t count = th_func_nparams(th_resolve(signature));
     bool *covered = core_alloc_array(bool, count);
     if (count && !covered) return false;
@@ -1062,10 +1066,10 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
             parse_tree_t *alias = child_nt(grammar, binding, CORE_STRING_STATIC("pos-param"));
             if (!alias) alias = child_nt(grammar, binding, CORE_STRING_STATIC("default-param"));
             core_string_t name = alias ? n00bb_parameter_name(alias) : first_token_text(binding);
-            if (section && n00bb_wrap_constructor(clause)) continue;
+            if (core_string_eq(first_token_text(binding), CORE_STRING_STATIC("+"))) continue;
             if (!section && positional == 0 && n00bb_wrap_allocate_hook(clause)
                 && core_string_eq(name, CORE_STRING_STATIC("self"))) continue;
-            int64_t p = section ? n00bb_parameter_named(target, name) : (int64_t)positional++;
+            int64_t p = section ? n00bb_parameter_named(formals, name) : (int64_t)positional++;
             if (!section && participant < count)
                 p = p == 0 ? participant : (uint64_t)p <= participant ? p - 1 : p;
             if ((!alias && !core_string_eq(name, CORE_STRING_STATIC("_"))) || p < 0 || (uint64_t)p >= count || covered[p]) { *matches = false; continue; }
@@ -1075,7 +1079,7 @@ n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
         core_list_free(bindings);
     }
     for (size_t p = 0; p < count; p++)
-        if (!covered[p] && !open[ir_func_parameter_is_optional(target, p) ? 1 : 0]) *matches = false;
+        if (!covered[p] && !open[ir_func_parameter_is_optional(formals, p) ? 1 : 0]) *matches = false;
     core_free(covered);
     return true;
 }
@@ -1204,7 +1208,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         if (!n00bb_wrap_mentions(request ? clause->guard : clause->body, alias)
             && !(constructor && !n00bb_wrap_zero_field(definition, field->type, 0))) continue;
         if (constructor && wrapper->config
-            && n00bb_wrap_mentions(child_nt(analysis->grammar, clause->signature, CORE_STRING_STATIC("wrapper-key-bindings")), alias)) {
+            && n00bb_wrap_mentions(wrapper->config, alias)) {
             core_buffer_t hidden = {0};
             core_buffer_printf(&hidden, "$wrap_field_%zu", f);
             alias = store_semantic_string(state, core_buffer_string(&hidden));

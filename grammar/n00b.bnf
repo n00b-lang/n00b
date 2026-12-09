@@ -932,7 +932,7 @@
                            | %"(" <wrapper-key-bindings> %","? %")" <function-result>?
 <wrapper-pos-bindings> ::= <wrapper-binding> (%"," <wrapper-binding>)*
 <wrapper-key-bindings> ::= %"**" <wrapper-binding> (%"," <wrapper-binding>)*
-<wrapper-binding> ::= <pos-param> | <default-param> | %"_" | %"..." | %"***"
+<wrapper-binding> ::= <pos-param> | <default-param> | %"+" <pos-param> | %"+" <default-param> | %"_" | %"..." | %"***"
 <wrapper-participant> ::= %"on" %IDENTIFIER
 <wrapper-predicate> ::= %"where" <expression>
 <wrapper-scope> ::= %"scope" %IDENTIFIER

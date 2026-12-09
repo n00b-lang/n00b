@@ -7,7 +7,7 @@ func __init(self: Item, first: uint = step(1), second: uint = first + step(2)) {
     order = order * 10 + 6
 }
 wrapper Outer {
-    wrap func __init(self, ..., ** start: uint = step(3), ...) {
+    wrap func __init(self, ..., ** +start: uint = step(3), ...) {
         require order == 1234 and self.value == 0
         self.value = 5
         self.inner_seen = start
@@ -20,9 +20,9 @@ wrapper Outer {
 }
 wrapper Inner {
     inner_seen: uint
-    wrap func __init(self, ..., ** start: uint = step(4), ...) {
+    wrap func __init(self, ..., ** +inner_start: uint = step(4), ...) {
         require order == 12345 and self.inner_seen == 3
-        self.inner_seen = start
+        self.inner_seen = inner_start
         next()!
     }
 }
@@ -34,21 +34,27 @@ var route: uint = 0
 object Routed { value: uint }
 func __init(self: Routed, start: uint) { route = route * 10 + start; self.value = start }
 wrapper RoutedTag {
-    wrap func __init(self, ..., ** start: uint, ...) {
-        route = route * 10 + start
+    wrap func __init(self: RoutedTag, ** +tag_start: uint, ***) {
+        route = route * 10 + tag_start
         next()!
     }
 }
-let routed = new[RoutedTag[RoutedTag[Routed]]](outer.start = 5, inner.start = 6, inner.inner.start = 7)
+wrapper RoutedOuter {
+    wrap func __init(self: RoutedOuter, +outer_start: uint, ***) {
+        route = route * 10 + outer_start
+        next()!
+    }
+}
+let routed = new[RoutedOuter[RoutedTag[Routed]]](5, tag_start = 6, start = 7)
 require route == 567 and routed.value == 7
 route = 0
-let qualified = new[RoutedTag[Routed]](RoutedTag.start = 8, inner.start = 9)
-require route == 89 and qualified.value == 9
+let named = new[RoutedTag[Routed]](tag_start = 8, start = 9)
+require route == 89 and named.value == 9
 
 object Empty {}
 wrapper Configured {
     config: uint
-    wrap func __init(self: Configured, ..., ** config: uint = 4, ...) {
+    wrap func __init(self: Configured, ..., ** +config: uint = 4, ...) {
         self.config = config
         next()!
         self.config += 1
@@ -66,7 +72,7 @@ func __init(self: Recursive, depth: uint) {
 }
 wrapper Initialized {
     stamp: uint
-    wrap func __init(self, ..., ** stamp: uint = 3, ...) {
+    wrap func __init(self, ..., ** +stamp: uint = 3, ...) {
         constructor_entries += 1
         self.stamp = stamp
         next()!
@@ -80,7 +86,7 @@ object Resource { value: uint }
 func use_resource(consume held: Resource) -> uint { return held.value }
 wrapper Consumed {
     value: uint
-    wrap func __init(self: Consumed, ** consume held: Resource, ***) {
+    wrap func __init(self: Consumed, ** +consume held: Resource, ***) {
         self.value = use_resource(held)
         next()!
     }
@@ -92,3 +98,20 @@ func consumed_input() {
     require consumed.value == 9
 }
 consumed_input()
+
+object Forwarded { value: uint; label: string }
+func __init(self: Forwarded, value: uint, label: string = "base") {
+    self.value = value
+    self.label = label
+}
+wrapper Prefix {
+    amount: uint
+    wrap func __init(self: Prefix, +offset: uint, current: uint, ** label: string) {
+        self.amount = offset
+        current += offset
+        label = "wrapped"
+        next()!
+    }
+}
+let prefixed = new[Prefix[Forwarded]](3, 4, label = "input")
+require prefixed.amount == 3 and prefixed.value == 7 and prefixed.label == "wrapped"

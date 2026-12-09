@@ -13,7 +13,7 @@ func random_script() -> Array[u8] fail: sys.os.Errno {
 let injected_failure = sys.os.Errno.EIO
 wrapper Scripted {
     private fault: bool
-    wrap func __init(self, ..., ** fault: bool = false, ...) {
+    wrap func __init(self, ..., ** +fault: bool = false, ...) {
         self.fault = fault
         next()!
     }
@@ -73,6 +73,6 @@ var caught = false
 func inject_failure(self: Script) {
     try { _ = random_script()! } fail(error) { caught = error == sys.os.Errno.EIO }
 }
-let faulty = new[Scripted[Script]](outer.fault = true)
+let faulty = new[Scripted[Script]](fault = true)
 faulty.inject_failure()
 require caught and faulty.randoms == 1 and script.randoms == 1

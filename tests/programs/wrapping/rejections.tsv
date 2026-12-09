@@ -29,7 +29,7 @@ hook_early_state	a wrapper field may be read before initialization
 constructor_alias	wrapper construction may retain an unwrapped alias
 config_missing	missing required wrapper constructor argument
 config_type	but this argument is `string`
-config_type	is ambiguous; qualify it
+field_conflict	added constructor parameter `start` conflicts with an inner constructor parameter
 constraint_missing	does not implement required trait
 constraint_exclusion	excluded by the wrapper constraints
 constraint_method	does not satisfy required method
@@ -69,3 +69,6 @@ config_on_plain	takes no arguments
 literal_attach	wrapped values must be freshly constructed with new
 projection_escape	wrapper inner storage is accessible only to the compiler
 lock_field_address	a reference to a wrapped field may outlive its protection
+invalid_declarations	only constructor wrappers can add parameters with +
+invalid_declarations	added positional parameters must immediately follow the constructor receiver
+field_conflict	added constructor parameter `base_start` conflicts with an inner constructor parameter

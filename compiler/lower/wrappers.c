@@ -327,49 +327,46 @@ constructor_layer_accepts(const constructor_layer_t *layer, core_string_t name)
 
 static bool
 constructor_route(ir_lower_context_t *context, parse_visit_t *visit,
-                   core_list_t(constructor_layer_t) *layers, th_type *base,
+                   core_list_t(constructor_layer_t) *layers,
                    n00bb_call_plan_t *arguments, n00bb_written_call_t *inner)
 {
-    inner->positional = arguments->positional;
+    n00bb_lower_context_t *lower = context->user;
+    inner->positional = core_list_new(n00bb_call_argument_t);
     inner->keywords = core_list_new(n00bb_call_argument_t);
+    size_t position = 0;
+    for (size_t l = 0; l < layers->len; l++) {
+        const n00bb_wrap_declaration_t *wrapper = layers->data[l].wrapper;
+        for (size_t c = 0; c < wrapper->clause_count; c++) {
+            const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+            if (!n00bb_wrap_constructor(clause)) continue;
+            core_list_t(parse_tree_ptr_t) bindings = core_list_new(parse_tree_ptr_t);
+            n00bb_collect_nodes(lower->grammar, child_nt(lower->grammar, clause->signature,
+                CORE_STRING_STATIC("wrapper-pos-bindings")), CORE_STRING_STATIC("wrapper-binding"), &bindings);
+            for (size_t p = 0; p < bindings.len && position < arguments->positional.len; p++) {
+                if (!core_string_eq(first_token_text(bindings.data[p]), CORE_STRING_STATIC("+"))) continue;
+                parse_tree_t *formal = child_nt(lower->grammar, bindings.data[p], CORE_STRING_STATIC("pos-param"));
+                if (!formal) continue;
+                n00bb_call_argument_t argument = arguments->positional.data[position++];
+                argument.name = n00bb_parameter_name(formal);
+                core_list_push(layers->data[l].arguments, argument);
+            }
+            core_list_free(bindings);
+        }
+    }
+    for (; position < arguments->positional.len; position++)
+        core_list_push(inner->positional, arguments->positional.data[position]);
     bool ok = true;
     for (size_t k = 0; ok && k < arguments->keywords.len; k++) {
         n00bb_call_argument_t argument = arguments->keywords.data[k];
-        core_string_t full = argument.name;
-        size_t dot = full.u8_bytes;
-        while (dot && full.data[dot - 1] != '.') dot--;
-        core_string_t prefix = dot ? core_string_slice(full, 0, dot - 1) : (core_string_t){0};
-        if (dot) argument.name = core_string_slice(full, dot, full.u8_bytes - dot);
-        size_t matches = 0, selected = layers->len;
-        if (!prefix.u8_bytes && n00bb_constructor_argument(tu_state(((n00bb_lower_context_t *)context->user)->unit), base, argument.name)) matches++;
-        bool path = core_string_eq(prefix, CORE_STRING_STATIC("outer"));
-        size_t depth = 0, at = 0;
-        while (at < prefix.u8_bytes && prefix.u8_bytes - at >= 5 && !memcmp(prefix.data + at, "inner", 5)) {
-            depth++;
-            at += 5;
-            if (at < prefix.u8_bytes && prefix.data[at] == '.') at++;
-            else break;
-        }
-        path |= at && at == prefix.u8_bytes;
-        for (size_t l = 0; l < layers->len; l++) {
-            constructor_layer_t *layer = &layers->data[l];
-            bool qualified = !prefix.u8_bytes || (path ? depth == l
-                : core_string_eq(prefix, layer->wrapper->symbol->name));
-            if (qualified && constructor_layer_accepts(layer, argument.name)) {
-                matches++;
-                selected = l;
-            }
-        }
-        if (path && depth == layers->len) { matches++; selected = layers->len; }
-        if (matches > 1 || (prefix.u8_bytes && !matches)) {
-            core_buffer_t message = {0};
-            core_buffer_printf(&message, matches > 1
-                ? "constructor argument `%.*s` is ambiguous; qualify it with a wrapper name or an outer/inner layer path"
-                : "unknown qualified constructor argument `%.*s`", (int)full.u8_bytes, full.data);
-            construction_error(context, visit, core_buffer_string(&message));
-            core_buffer_release(&message);
+        if (memchr(argument.name.data, '.', argument.name.u8_bytes)) {
+            construction_error(context, visit, CORE_STRING_STATIC("constructor arguments cannot use wrapper or layer qualification"));
             ok = false;
-        } else if (matches && selected < layers->len) core_list_push(layers->data[selected].arguments, argument);
+            break;
+        }
+        size_t selected = layers->len;
+        for (size_t l = 0; l < layers->len; l++)
+            if (constructor_layer_accepts(&layers->data[l], argument.name)) { selected = l; break; }
+        if (selected < layers->len) core_list_push(layers->data[selected].arguments, argument);
         else core_list_push(inner->keywords, argument);
     }
     return ok;
@@ -498,7 +495,7 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
         base = inner->type;
     }
     n00bb_written_call_t inner = {0};
-    bool routed = constructor_route(context, visit, &layers, base, &arguments, &inner);
+    bool routed = constructor_route(context, visit, &layers, &arguments, &inner);
     core_list_t(n00bb_ir_value_ptr_t) configs = core_list_new(n00bb_ir_value_ptr_t);
     bool ok = routed;
     th_type *current = result_type;
@@ -554,6 +551,7 @@ n00bb_lower_wrapper_new(ir_lower_context_t *context, parse_visit_t *visit,
     lower->constructor_arguments = previous_arguments;
     for (size_t l = 0; l < layers.len; l++) core_list_free(layers.data[l].arguments);
     core_list_free(layers);
+    core_list_free(inner.positional);
     core_list_free(inner.keywords);
     n00bb_call_plan_free(&arguments);
     core_list_free(configs);

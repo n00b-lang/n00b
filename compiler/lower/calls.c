@@ -269,6 +269,8 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
             && dispatch->operands[i].kind != IR_OPD_NAMED_ARG
             && ir_operand_value(&dispatch->operands[i]) != nullptr;
     n00bb_lower_context_t *annotating = context->user;
+    if (annotating->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY))
+        written.len = annotating->constructor_arguments->positional.len;
     if (ok && positional > written.len)
         ok = ir_annot_set(annotating->ir_context, &dispatch->annots,
             (ir_annot_t){.key = N00BB_DISPATCH_IMPLICIT_SELF_KEY,
@@ -301,6 +303,12 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
     if (ok && call) {
         n00bb_written_call_t *written = n00bb_written_call_record(grammar, call, arguments);
         if (written && lower->constructor_arguments && ir_annot_get(&dispatch->annots, N00BB_WRAPPED_CONSTRUCTOR_KEY)) {
+            written->positional.len = 0;
+            for (size_t p = 0; p < lower->constructor_arguments->positional.len; p++) {
+                n00bb_call_argument_t argument = lower->constructor_arguments->positional.data[p];
+                argument.expression = nullptr;
+                core_list_push(written->positional, argument);
+            }
             written->keywords.len = 0;
             for (size_t k = 0; k < lower->constructor_arguments->keywords.len; k++) {
                 n00bb_call_argument_t argument = lower->constructor_arguments->keywords.data[k];
@@ -1663,6 +1671,12 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
     collect_positional_nodes(visit->grammar,
         child_nt(visit->grammar, args, CORE_STRING_STATIC("positional-args")),
         &nodes);
+    n00bb_lower_context_t *lower = context->user;
+    if (wrapped && lower->constructor_arguments) {
+        nodes.len = 0;
+        for (size_t p = 0; p < lower->constructor_arguments->positional.len; p++)
+            core_list_push(nodes, lower->constructor_arguments->positional.data[p].expression);
+    }
     th_type *address_type = n00bb_indirect_type(types, result_type);
     ir_instr_t *allocation = address_type
         ? ir_lower_emit_instruction(context, IR_OP_ALLOC, span) : nullptr;
@@ -1690,7 +1704,6 @@ n00bb_lower_dispatch_new(ir_lower_context_t *context, parse_visit_t *visit,
             ok = ir_instr_move(value->def, init->block, init->index);
         ok = ok && value && ir_instr_operand_value(init, value);
     }
-    n00bb_lower_context_t *lower = context->user;
     if (ok && lower->storage_context)
         ok = ir_annot_set(lower->ir_context, &allocation->annots,
             (ir_annot_t){.key = N00BB_WRAP_STORAGE_CONTEXT_KEY, .kind = IR_ANNOT_VALUE,

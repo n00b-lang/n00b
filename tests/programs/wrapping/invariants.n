@@ -21,8 +21,8 @@ func change(self: Protected_Pair) { self.left += 1; self.right += 1 }
 func value(self: Protected_Pair) -> uint { return self.left }
 wrapper Protection_Window {
     private probe: Protection_Probe
-    wrap func __init(self, ..., ** probe: Protection_Probe, ...) {
-        self.probe = probe
+    wrap func __init(self, ..., ** +window_probe: Protection_Probe, ...) {
+        self.probe = window_probe
         next()!
     }
 
@@ -34,6 +34,6 @@ wrapper Protection_Window {
     }
 }
 let probe = new[Protection_Probe]()
-let protected = new[sys.locks.Lock[Protection_Window[sys.invariants.Invariant[Protected_Pair]]]](probe, inner.probe = probe)
+let protected = new[sys.locks.Lock[Protection_Window[sys.invariants.Invariant[Protected_Pair]]]](probe, window_probe = probe)
 protected.change()
 require protected.value() == 1 and !probe.active

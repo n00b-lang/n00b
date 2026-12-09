@@ -8,7 +8,7 @@ func retain_and_release(consume allocation: sys.storage.Allocation['T], cache: C
 }
 wrapper Invalid {
     private cache: Cache[Array[uint]]
-    wrap func __init(self: Invalid, ..., ** cache: Cache[Array[uint]], ...) {
+    wrap func __init(self: Invalid, ..., ** +cache: Cache[Array[uint]], ...) {
         self.cache = cache
         next()!
     }
@@ -18,4 +18,4 @@ wrapper Invalid {
     }
 }
 let cache = new[Cache[Array[uint]]]()
-let value = new[Invalid[Item]](outer.cache = cache)
+let value = new[Invalid[Item]](cache = cache)
