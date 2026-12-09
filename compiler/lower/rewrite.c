@@ -1293,6 +1293,15 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
         core_list_free(uses);
         return true;
     }
+    for (uint32_t b = 0; b < function->n_blocks; b++) {
+        ir_instr_t *branch = ir_block_terminator(function->blocks[b]);
+        bool success = false;
+        if (ir_call_outcome_branch(branch, &success) == call
+            && !ir_branch_fold(branch, success ? 0 : 1)) {
+            core_list_free(uses);
+            return false;
+        }
+    }
     if (shaped)
         call->dest->type = th_named_arg(th_resolve(call->dest->type),
                                         0)->type;

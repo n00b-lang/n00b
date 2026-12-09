@@ -81,7 +81,10 @@ static bool analyze_block(ir_visit_t *vi)
         return a->rd != nullptr;
     }
 
-    if (b->index) {
+    bool implied = b->n_instrs != 0;
+    for (uint32_t i = 0; implied && i < b->n_instrs; i++)
+        implied = b->instrs[i]->span.implied;
+    if (b->index && !implied) {
         say(a->d, IR_DIAG_DEAD_CODE, b->n_instrs ? b->instrs[0] : nullptr, b,
             vi->func,
             IR_MESSAGE_ARGS(DEAD_BLOCK, CORE_TEXT_STRING(b->name)));
