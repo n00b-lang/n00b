@@ -31,6 +31,8 @@ compare_fields(const n00bb_record_field_t *fields, size_t a, size_t b,
 {
     const n00bb_record_field_t *left = &fields[a];
     const n00bb_record_field_t *right = &fields[b];
+    if (left->region_id != right->region_id)
+        return left->region_id < right->region_id ? -1 : 1;
     if (kind == SORT_ALIGNED
         && left->alignment_bits != right->alignment_bits)
         return left->alignment_bits > right->alignment_bits ? -1 : 1;
@@ -91,13 +93,14 @@ static bool
 fill_gap(const n00bb_record_field_t *fields, const size_t *unaligned,
          size_t unaligned_count, bool *placed,
          n00bb_record_placement_t *placements, uint64_t limit,
-         uint64_t *cursor, uint64_t *high_water)
+         uint64_t *cursor, uint64_t *high_water, uint32_t region_id)
 {
     while (*cursor < limit) {
         size_t chosen = SIZE_MAX;
         for (size_t i = 0; i < unaligned_count; i++) {
             size_t field = unaligned[i];
-            if (!placed[field] && fields[field].extent_bits <= limit - *cursor) {
+            if (!placed[field] && fields[field].region_id == region_id
+                && fields[field].extent_bits <= limit - *cursor) {
                 chosen = field;
                 break;
             }
@@ -118,15 +121,30 @@ place_default(const n00bb_record_field_t *fields,
               uint64_t *high_water)
 {
     uint64_t cursor = 0;
+    uint32_t current_region = 0;
+    bool region_started = false;
     for (size_t remaining = aligned_count; remaining;) {
         size_t anchor = SIZE_MAX;
         for (size_t i = 0; i < aligned_count; i++)
             if (!placed[aligned[i]]) { anchor = aligned[i]; break; }
+        if (anchor != SIZE_MAX && region_started
+            && fields[anchor].region_id != current_region) {
+            uint64_t boundary;
+            if (!align_up(cursor, fields[anchor].alignment_bits, &boundary))
+                return false;
+            cursor = boundary;
+            current_region = fields[anchor].region_id;
+        }
+        if (anchor != SIZE_MAX && !region_started) {
+            region_started = true;
+            current_region = fields[anchor].region_id;
+        }
         uint64_t position;
         if (anchor == SIZE_MAX
             || !align_up(cursor, fields[anchor].alignment_bits, &position)
             || !fill_gap(fields, unaligned, unaligned_count, placed,
-                         placements, position, &cursor, high_water)
+                         placements, position, &cursor, high_water,
+                         current_region)
             || !place_at(fields, anchor, position, placements, &cursor,
                          high_water)) return false;
         placed[anchor] = true;
@@ -139,7 +157,8 @@ place_default(const n00bb_record_field_t *fields,
             uint64_t next = 0;
             for (size_t i = 0; i < aligned_count; i++) {
                 size_t field = aligned[i];
-                if (placed[field]) continue;
+                if (placed[field] || fields[field].region_id != current_region)
+                    continue;
                 uint64_t candidate;
                 if (!align_up(cursor, fields[field].alignment_bits,
                               &candidate)) return false;
@@ -152,13 +171,15 @@ place_default(const n00bb_record_field_t *fields,
             }
             if (chosen == SIZE_MAX) {
                 if (!fill_gap(fields, unaligned, unaligned_count, placed,
-                              placements, boundary, &cursor, high_water))
+                              placements, boundary, &cursor, high_water,
+                              current_region))
                     return false;
                 cursor = boundary;
                 break;
             }
             if (!fill_gap(fields, unaligned, unaligned_count, placed,
-                          placements, next, &cursor, high_water)
+                          placements, next, &cursor, high_water,
+                          current_region)
                 || !place_at(fields, chosen, next, placements, &cursor,
                              high_water)) return false;
             placed[chosen] = true;
@@ -168,6 +189,14 @@ place_default(const n00bb_record_field_t *fields,
     for (size_t i = 0; i < unaligned_count; i++) {
         size_t field = unaligned[i];
         if (placed[field]) continue;
+        if (region_started && fields[field].region_id != current_region) {
+            uint64_t boundary;
+            if (!align_up(cursor, fields[field].alignment_bits
+                              ? fields[field].alignment_bits : 1,
+                          &boundary)) return false;
+            cursor = boundary;
+            current_region = fields[field].region_id;
+        }
         if (!place_at(fields, field, cursor, placements, &cursor,
                       high_water)) return false;
     }
