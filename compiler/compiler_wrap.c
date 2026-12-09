@@ -160,6 +160,7 @@ define_self_type(parse_grammar_t *grammar, core_translation_unit_t *unit,
         symbol->type = th_name(state->types, core_buffer_string(&qualified));
         core_buffer_release(&qualified);
         if (!symbol->type) return false;
+        symbol->adt_kind = CORE_STRING_STATIC("object");
         parse_tree_set_type(wrapper->declaration, symbol->type);
     }
     if (th_kind_of(th_resolve(symbol->type)) != TH_NAMED) return false;
