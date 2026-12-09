@@ -39,8 +39,28 @@ func broken(self: Item, fail_now: bool) -> uint fail: string {
 func replaced(self: Item) -> uint { return self.value }
 wrapper Watch {
     private probe: Probe
-    wrap func __init(self, ..., ** probe: Probe, ...) {
+    wrap func __init(self, ..., ** +probe: Probe, ...) {
         self.probe = probe
+        next()!
+    }
+
+    wrap func(self, ..., ** ...) where may_write(self) {
+        with request(probe, 2) {
+            require probe.held == 2
+            next()!
+        }
+    }
+    wrap func(self, ..., ** ...) where may_read(self) and !may_write(self) {
+        with request(probe, 1) {
+            require probe.held >= 1
+            next()!
+        }
+    }
+}
+wrapper Inner_Watch {
+    private probe: Probe
+    wrap func __init(self, ..., ** +inner_probe: Probe, ...) {
+        self.probe = inner_probe
         next()!
     }
 
@@ -59,7 +79,7 @@ wrapper Watch {
 }
 wrapper Replace {
     private probe: Probe
-    wrap func __init(self, ..., ** probe: Probe, ...) {
+    wrap func __init(self, ..., ** +probe: Probe, ...) {
         self.probe = probe
         next()!
     }
@@ -74,8 +94,8 @@ wrapper Replace {
 wrapper Forward { wrap func get { next()! } }
 let a = new[Probe](1)
 let b = new[Probe](2)
-let left = new[Watch[Item]](outer.probe = a)
-let right = new[Watch[Item]](outer.probe = b)
+let left = new[Watch[Item]](probe = a)
+let right = new[Watch[Item]](probe = b)
 left.put(7)
 require a.acquired == 1 and a.released == 1 and a.held == 0
 require left.noop() == 1
@@ -90,17 +110,17 @@ require a.acquired == 4 and a.released == 4 and a.held == 0
 var caught = false
 try { left.broken(true)! } fail(error) { require error == "body"; caught = true }
 require caught and a.acquired == 5 and a.released == 5 and a.held == 0
-let replacement = new[Replace[Item]](outer.probe = a)
+let replacement = new[Replace[Item]](probe = a)
 require replacement.replaced() == 99
 require a.acquired == 6 and a.released == 6 and a.held == 0
-let nested = new[Watch[Watch[Item]]](outer.probe = b, inner.probe = a)
+let nested = new[Watch[Inner_Watch[Item]]](probe = b, inner_probe = a)
 require nested.get() == 0
 require a.acquired == 7 and a.released == 7
 require b.acquired == 3 and b.released == 3
-let forwarded = new[Forward[Watch[Item]]](inner.probe = a)
+let forwarded = new[Forward[Watch[Item]]](probe = a)
 require forwarded.get() == 0
 require a.acquired == 8 and a.released == 8
-let other_nested = new[Watch[Watch[Item]]](outer.probe = a, inner.probe = b)
+let other_nested = new[Watch[Inner_Watch[Item]]](probe = a, inner_probe = b)
 transfer(nested, other_nested)
 transfer(other_nested, nested)
 transfer(left, nested)

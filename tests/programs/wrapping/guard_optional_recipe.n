@@ -2,7 +2,7 @@ import guard_coordination
 func optional(self: guard_coordination.Item, mode: uint = 1) -> uint { return self.value + mode }
 wrapper Unsafe {
     private probe: guard_coordination.Probe
-    wrap func __init(self, ..., ** probe: guard_coordination.Probe, ...) {
+    wrap func __init(self, ..., ** +probe: guard_coordination.Probe, ...) {
         self.probe = probe
         next()!
     }
@@ -13,5 +13,5 @@ wrapper Unsafe {
         }
     }
 }
-let value = new[Unsafe[guard_coordination.Item]](outer.probe = new[guard_coordination.Probe](51))
+let value = new[Unsafe[guard_coordination.Item]](probe = new[guard_coordination.Probe](51))
 _ = value.optional()

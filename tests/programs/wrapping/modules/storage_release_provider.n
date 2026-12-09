@@ -10,7 +10,7 @@ func read(self: Item) -> uint { return self.value }
 wrapper Observe {
     private counter: Counter
     private pool: sys.pool.Handle
-    wrap func __init(self: Observe, ..., ** counter: Counter, pool: sys.pool.Handle, ...) {
+    wrap func __init(self: Observe, ..., ** +counter: Counter, +pool: sys.pool.Handle, ...) {
         self.counter = counter
         self.pool = pool
         next()!
@@ -25,8 +25,8 @@ wrapper Observe {
 }
 wrapper Around {
     private counter: Counter
-    wrap func __init(self: Around, ..., ** counter: Counter, ...) {
-        self.counter = counter
+    wrap func __init(self: Around, ..., ** +around_counter: Counter, ...) {
+        self.counter = around_counter
         next()!
     }
 
@@ -39,11 +39,11 @@ wrapper Around {
     }
 }
 func create(counter: Counter, pool: sys.pool.Handle) {
-    let value = new[Around[Observe[Item]]](outer.counter = counter, inner.counter = counter, inner.pool = pool)
+    let value = new[Around[Observe[Item]]](around_counter = counter, counter = counter, pool = pool)
     require value.read() == 0
 }
 func create_reverse(counter: Counter, pool: sys.pool.Handle) {
-    let value = new[Observe[Around[Item]]](outer.counter = counter, outer.pool = pool, inner.counter = counter)
+    let value = new[Observe[Around[Item]]](counter = counter, pool = pool, around_counter = counter)
     require value.read() == 0
 }
 func collect() {
@@ -76,7 +76,7 @@ object Empty { value: uint }
 wrapper Lifecycle {
     private counter: Counter
     private pool: sys.pool.Handle
-    wrap func __init(self: Lifecycle, ** counter: Counter, pool: sys.pool.Handle, ***) {
+    wrap func __init(self: Lifecycle, ** +counter: Counter, +pool: sys.pool.Handle, ***) {
         self.counter = counter
         self.pool = pool
         counter.layers += 1
@@ -133,7 +133,7 @@ func local_child(self: Local_Owner) {
 wrapper Local_Storage {
     private counter: Counter
     private pool: sys.pool.Handle
-    wrap func __init(self: Local_Storage, ** counter: Counter, pool: sys.pool.Handle, ***) {
+    wrap func __init(self: Local_Storage, ** +counter: Counter, +pool: sys.pool.Handle, ***) {
         self.counter = counter
         self.pool = pool
         next()!
@@ -220,7 +220,7 @@ require managed_array[0] == 29
 
 wrapper Forward_Storage {
     private counter: Counter
-    wrap func __init(self: Forward_Storage, ** counter: Counter, ***) {
+    wrap func __init(self: Forward_Storage, ** +counter: Counter, ***) {
         self.counter = counter
         next()!
     }

@@ -9,7 +9,7 @@ func echo(self: Item['T], value: 'U) -> 'U { return value }
 wrapper Counted {
     requires field number: int
     calls: uint
-    wrap func __init(self, ** start: uint = 0, ***) { self.calls = start; next()! }
+    wrap func __init(self: Counted, ** +start: uint = 0, ***) { self.calls = start; next()! }
     wrap func read as c {
         require c.symbol.module == "wrap_provider" and c.symbol.name == "read"
         calls += 1

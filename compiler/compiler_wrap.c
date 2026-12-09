@@ -203,6 +203,9 @@ validate_config(parse_grammar_t *grammar, core_translation_unit_t *unit,
             CORE_STRING_STATIC("wrapper constructor inputs do not accept variadic parameters"));
     if (formal_node(grammar, node)) {
         core_string_t name = n00bb_parameter_name(node);
+        if (reserved(name) || core_string_eq(name, CORE_STRING_STATIC("result")))
+            return n00bb_wrap_error(unit, node, false,
+                CORE_STRING_STATIC("an added constructor input cannot shadow self, next, or result"));
         if (formal_count(grammar, signature, name) > 1)
             return n00bb_wrap_error(unit, node, false,
                 CORE_STRING_STATIC("wrapper constructor input names must be distinct"));
@@ -248,15 +251,30 @@ constructor_inputs(parse_grammar_t *grammar, core_translation_unit_t *unit,
             return n00bb_wrap_error(unit, clause->node, false,
                 CORE_STRING_STATIC("a wrapper may declare only one constructor"));
     core_list_t(parse_tree_ptr_t) parameters = core_list_new(parse_tree_ptr_t);
-    parse_tree_t *keywords = child_nt(grammar, clause->signature, CORE_STRING_STATIC("wrapper-key-bindings"));
-    n00bb_collect_nodes(grammar, keywords, CORE_STRING_STATIC("wrapper-binding"), &parameters);
+    n00bb_collect_nodes(grammar, clause->signature, CORE_STRING_STATIC("wrapper-binding"), &parameters);
+    parse_tree_t *positions = child_nt(grammar, clause->signature, CORE_STRING_STATIC("wrapper-pos-bindings"));
+    core_list_t(parse_tree_ptr_t) positional = core_list_new(parse_tree_ptr_t);
+    n00bb_collect_nodes(grammar, positions, CORE_STRING_STATIC("wrapper-binding"), &positional);
+    bool prefix = positional.len != 0;
+    for (size_t p = 0; p < positional.len; p++) {
+        bool added = core_string_eq(first_token_text(positional.data[p]), CORE_STRING_STATIC("+"));
+        if (added && (!p || !prefix)) {
+            core_list_free(positional); core_list_free(parameters);
+            return n00bb_wrap_error(unit, clause->node, false,
+                CORE_STRING_STATIC("added positional parameters must immediately follow the constructor receiver"));
+        }
+        if (p && !added) prefix = false;
+    }
+    core_list_free(positional);
     core_buffer_t source = {0};
     core_buffer_puts(&source, "wrapper Placeholder { config(");
     size_t count = 0;
     for (size_t p = 0; p < parameters.len; p++) {
+        if (!core_string_eq(first_token_text(parameters.data[p]), CORE_STRING_STATIC("+"))) continue;
         parse_tree_t *formal = child_nt(grammar, parameters.data[p], CORE_STRING_STATIC("pos-param"));
         if (!formal) formal = child_nt(grammar, parameters.data[p], CORE_STRING_STATIC("default-param"));
         if (!formal) continue;
+        if (!validate_config(grammar, unit, clause->signature, formal)) { core_list_free(parameters); core_buffer_release(&source); return false; }
         if (count++) core_buffer_puts(&source, ", ");
         append_type_syntax(&source, formal);
     }
@@ -270,7 +288,7 @@ constructor_inputs(parse_grammar_t *grammar, core_translation_unit_t *unit,
     wrapper->config = n00bb_find_node(grammar, root, CORE_STRING_STATIC("wrapper-config"));
     if (!wrapper->config) { parse_tree_free(root); return false; }
     core_list_push(tu_state(unit)->restored_wrapper_templates, root);
-    return validate_config(grammar, unit, keywords, keywords);
+    return true;
 }
 
 static bool
@@ -279,6 +297,12 @@ validate_bindings(parse_grammar_t *grammar, core_translation_unit_t *unit,
                     parse_tree_t *node, core_string_t descriptor, bool inputs, bool generic)
 {
     if (!node || core_tree_is_leaf(node)) return true;
+    bool added = nt_is(grammar, node, CORE_STRING_STATIC("wrapper-binding"))
+        && core_string_eq(first_token_text(node), CORE_STRING_STATIC("+"));
+    if (added && !inputs)
+        return n00bb_wrap_error(unit, node, false,
+            CORE_STRING_STATIC("only constructor wrappers can add parameters with +"));
+    if (added) return true;
     bool formal = formal_node(grammar, node);
     if (nt_is(grammar, node, CORE_STRING_STATIC("vargs-param")))
         return n00bb_wrap_error(unit, node, true,
@@ -357,9 +381,8 @@ collect_item(parse_grammar_t *grammar, core_translation_unit_t *unit,
         if (clause.signature
             && ((!n00bb_wrap_allocate_hook(&clause) && !validate_type_variables(grammar, unit, clause.signature))
                 || !validate_bindings(grammar, unit, wrapper,
-                    clause.signature, constructor ? child_nt(grammar, clause.signature,
-                        CORE_STRING_STATIC("wrapper-pos-bindings")) : clause.signature, clause.descriptor,
-                    false, n00bb_wrap_allocate_hook(&clause)))) return false;
+                    clause.signature, clause.signature, clause.descriptor,
+                    constructor, n00bb_wrap_allocate_hook(&clause)))) return false;
         if (constructor && !constructor_inputs(grammar, unit, wrapper, &clause)) return false;
         if (descriptor && field_named(grammar, wrapper->declaration, clause.descriptor))
             return n00bb_wrap_error(unit, descriptor, false,
@@ -584,6 +607,33 @@ n00bb_wrap_validate_inner(core_translation_unit_t *unit, parse_tree_t *site,
         core_buffer_release(&message);
         return false;
     }
+    const n00bb_wrap_declaration_t *declaration = n00bb_wrap_declaration(wrapper);
+    core_list_t(parse_tree_ptr_t) inputs = core_list_new(parse_tree_ptr_t);
+    if (declaration) n00bb_collect_nodes(state->grammar, declaration->config,
+        CORE_STRING_STATIC("pos-param"), &inputs);
+    if (declaration) n00bb_collect_nodes(state->grammar, declaration->config,
+        CORE_STRING_STATIC("default-param"), &inputs);
+    for (size_t p = 0; p < inputs.len; p++) {
+        core_string_t name = n00bb_parameter_name(inputs.data[p]);
+        th_type *type = inner;
+        const n00bb_wrap_declaration_t *layer = n00bb_wrap_declaration(base);
+        bool conflict = false;
+        while (layer) {
+            conflict |= formal_count(state->grammar, layer->config, name) != 0;
+            type = th_named_arg(th_resolve(type), 0)->type;
+            layer = n00bb_wrap_declaration(canonical_symbol(type_symbol_in_loaded_imports(unit, state->types, type, nullptr)));
+        }
+        conflict |= n00bb_constructor_argument(state, type, name);
+        if (conflict) {
+            core_buffer_t message = {0};
+            core_buffer_printf(&message, "added constructor parameter `%.*s` conflicts with an inner constructor parameter",
+                (int)name.u8_bytes, name.data);
+            n00bb_wrap_error(unit, site, false, core_buffer_string(&message));
+            core_buffer_release(&message); core_list_free(inputs);
+            return false;
+        }
+    }
+    core_list_free(inputs);
     return validate_required_fields(unit, site, wrapper, inner);
 }
 

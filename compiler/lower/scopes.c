@@ -386,9 +386,14 @@ finalize_frame_objects(ir_lower_context_t *context, bool supplied)
     if (entry) {
         context->block = entry;
         ok = body != nullptr;
-        for (size_t i = 0; ok && i < objects.len; i++)
-            ok = n00bb_set_flag(context, objects.data[i].owned, false,
-                                function->span);
+        for (size_t i = 0; ok && i < objects.len; i++) {
+            th_type *type = objects.data[i].handle->type;
+            ir_value_t *empty = n00bb_emit_wrapping(context, IR_OP_OPTION_NONE, nullptr,
+                th_option(ir_module_types(context->module), type), function->span);
+            ir_value_t *zero = empty ? n00bb_emit_temp(context, IR_OP_OPTION_GET, type, empty, function->span) : nullptr;
+            ok = zero && n00bb_emit_local_write(context, objects.data[i].handle, zero, function->span)
+                && n00bb_set_flag(context, objects.data[i].owned, false, function->span);
+        }
         ok = ok && n00bb_emit_jump(context, body, function->span);
     }
     for (size_t i = 0; ok && objects.len && i < exits.len; i++)

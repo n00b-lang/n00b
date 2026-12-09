@@ -1,17 +1,11 @@
 object Item { value: uint }
 wrapper Config {
-    wrap func __init(self, ..., ** start: uint, ...) {
+    wrap func __init(self, ..., ** +start: uint, ...) {
         observed = start
         next()!
     }
 
     observed: uint
 }
-var x = new[Config[Item]](outer.start = "bad")
+var x = new[Config[Item]](start = "bad")
 
-wrapper Shared {
-    wrap func __init(self, ..., ** start: uint = 0, ...) {
-        next()!
-    }
-  }
-var ambiguous = new[Config[Shared[Item]]](start = 1)

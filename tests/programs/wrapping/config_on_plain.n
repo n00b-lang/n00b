@@ -1,2 +1,2 @@
 object Item { value: int }
-x = new[Item](outer.unknown = 1)
+x = new[Item](unknown = 1)
