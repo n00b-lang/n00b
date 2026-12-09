@@ -1545,3 +1545,4 @@ N00B_TEXT(WRIT_UNSUPPORTED_RESULT_TYPE_TRANSPORT_RULE, "a result type no transpo
 N00B_TEXT(WRIT_UNSUPPORTED_CLAUSES_ON_RUST_FUNCTIONS, "clauses on Rust functions")
 N00B_TEXT(A_WRAP_CLAUSE_NEEDS_A, "a wrap clause needs a target or a `where` predicate")
 N00B_TEXT(SCOPE_IS_VALID_ONLY_ON, "`scope` is valid only on `wrap call`")
+N00B_TEXT(A_WRAPPER_TAKES_EXACTLY_ONE, "wrapper `{0}` takes exactly one type argument, the type it wraps")

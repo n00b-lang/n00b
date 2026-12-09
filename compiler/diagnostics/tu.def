@@ -424,3 +424,7 @@ N00B_DIAG(WRAP_SCOPE_ON_FUNCTION, "N00B-T0606", ERROR,
     "a wrap func clause has a `scope`",
     "`scope` chooses which calls a call-site wrap intercepts, so it is only\n"
     "meaningful on `wrap call`, not `wrap func`.")
+N00B_DIAG(WRAP_APPLICATION_ARITY, "N00B-T0607", ERROR,
+    "a wrapper is applied to something other than one wrapped type",
+    "A wrapper is applied to exactly one type argument: the type it wraps.\n"
+    "    alias Guarded = Lock[Dict[string, string]]")
