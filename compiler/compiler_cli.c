@@ -307,6 +307,8 @@ static const parse_cmdr_cmd_t COMMANDS[] = {
             BUILD_FLAGS, "module|file", 1, -1, false),
     COMMAND("run", "build a program and run it; arguments after -- go to it",
             RUN_FLAGS, "module|file", 1, 1, false),
+    COMMAND("repl", "start the interactive REPL",
+	    nullptr, "module|file", 0, 1, false),
     COMMAND("check", "report errors and warnings without building",
             LOWERING_FLAGS, "module|file", 1, -1, false),
     COMMAND("fmt", "format source files in place",
@@ -436,7 +438,8 @@ make_cli(void)
         .tool = CORE_STRING_STATIC("n00b"),
         .usage = CORE_STRING_STATIC(
             "usage: n00b <command> [options] <module|file>\n"
-            "       n00b <module|file>              same as n00b build"),
+            "       n00b <module|file>              same as n00b build\n"
+            "       n00b                            same as n00b repl"),
         .flags = GLOBAL_FLAGS,
         .commands = COMMANDS,
         .default_command = CORE_STRING_STATIC("build"),
@@ -658,8 +661,11 @@ n00bb_invocation_open(n00bb_invocation_t *invocation, int argc, char **argv,
             && invocation->words[i].data[0] != '-'
             && parse_cmdr_has_command(invocation->cli, invocation->words[i]))
             invocation->command_at = i;
-    invocation->parsed = parse_cmdr_parse(invocation->cli,
-        invocation->end - 1, (const char **)argv + 1);
+    static const char *bare[] = {"repl"};
+    invocation->parsed = argc <= 1
+        ? parse_cmdr_parse(invocation->cli, 1, bare)
+        : parse_cmdr_parse(invocation->cli, invocation->end - 1,
+                           (const char **)argv + 1);
 }
 
 void
