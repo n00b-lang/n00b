@@ -19,13 +19,39 @@ n00bb_wrapper_receiver(ir_lower_context_t *context, ir_value_t *value, th_type *
     span.implied = true;
     n00bb_lower_context_t *lower = context->user;
     n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
-    while (value && !th_same_type(value->type, target)) {
+    th_type *source = value ? n00bb_wrapper_layer_source(value->type) : nullptr;
+    if (source) value = n00bb_emit_temp(context, IR_OP_NOMINAL_CAST, source, value, span);
+    th_type *layer = n00bb_wrapper_layer_source(target);
+    th_type *wanted = layer ? layer : target;
+    while (value && !th_same_type(value->type, wanted)) {
         if (!n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, value->type, nullptr))) return nullptr;
         th_type *inner = th_named_arg(th_resolve(value->type), 0)->type;
         ir_value_t *place = n00bb_field_storage(context, value, CORE_STRING_STATIC("__wrap_inner"), inner, span);
         value = place ? n00bb_emit_indirect_read(context, place, inner, span) : nullptr;
     }
-    return value;
+    return value && layer ? n00bb_emit_temp(context, IR_OP_NOMINAL_CAST, target, value, span) : value;
+}
+
+ir_value_t *
+n00bb_wrapper_cast_receiver(ir_lower_context_t *context, ir_value_t *value,
+                             th_type *target, ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+    th_type *source = n00bb_wrapper_layer_source(value->type);
+    parse_sym_entry_t *wanted = n00bb_nominal_symbol(analysis, target, nullptr);
+    if (n00bb_wrap_declaration(wanted) && th_named_nargs(th_resolve(target)) == 0) {
+        th_type *layer = source ? source : value->type;
+        while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, layer, nullptr))) {
+            if (n00bb_nominal_symbol(analysis, layer, nullptr) == wanted) {
+                target = n00bb_wrapper_layer_type(ir_module_types(context->module), layer);
+                return target ? n00bb_wrapper_receiver(context, value, target, span) : nullptr;
+            }
+            layer = th_named_arg(th_resolve(layer), 0)->type;
+        }
+        return nullptr;
+    }
+    return source ? n00bb_wrapper_receiver(context, value, target, span) : nullptr;
 }
 
 ir_func_t *

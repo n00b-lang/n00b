@@ -224,6 +224,8 @@ guard_request(ir_lower_context_t *context, ir_func_t *helper, ir_value_t *object
             ir_instr_t *unused = ir_lower_emit_instruction(context, IR_OP_UNDEF, context->function->span);
             if (unused && ir_lower_set_temp_dest(context, unused, CORE_STRING_STATIC("__guard_unused_"), type)) value = unused->dest;
         }
+        if (value && n00bb_wrapper_layer_source(type))
+            value = n00bb_wrapper_receiver(context, object, type, context->function->span);
         ok = value != nullptr;
         core_list_push(values, value);
     }

@@ -240,6 +240,28 @@ n00bb_wrap_allocate_hook(const n00bb_wrap_clause_t *clause)
         && core_string_eq(first_token_text(clause->target), CORE_STRING_STATIC("__allocate"));
 }
 
+th_type *
+n00bb_wrapper_layer_source(th_type *type)
+{
+    core_string_t name = {0};
+    return type && th_named_info(th_resolve(type), &name, nullptr, nullptr)
+        && core_string_eq(name, N00BB_WRAP_LAYER_NAME) && th_named_nargs(th_resolve(type)) == 1
+        ? th_named_arg(th_resolve(type), 0)->type : nullptr;
+}
+
+th_type *
+n00bb_wrapper_layer_type(th_ctx *types, th_type *source)
+{
+    th_type *type = th_apply(types, N00BB_WRAP_LAYER_NAME,
+        &(th_arg){.kind = TH_ARG_TYPE, .type = source}, 1);
+    th_type *reference = n00bb_reference_definition(types, source);
+    th_type *fields = reference ? th_type_definition(types, th_ind_referent(reference)) : nullptr;
+    th_type *shape = th_apply(types, CORE_STRING_STATIC("__wrap_Layer.__fields"),
+        &(th_arg){.kind = TH_ARG_TYPE, .type = source}, 1);
+    return type && fields && shape && th_type_define(types, shape, fields)
+        && th_type_define(types, type, th_ind(types, 0, shape)) ? type : nullptr;
+}
+
 static void append_type_syntax(core_buffer_t *, parse_tree_t *);
 
 static bool

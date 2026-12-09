@@ -36,7 +36,7 @@ constraint_method	does not satisfy required method
 handlers_overlap	multiple wrapper clauses match this operation
 handlers_retry	next can be invoked at most once
 handlers_escape	next may only be invoked directly
-handlers_bad_return	does not convert to
+handlers_receiver_type	a handler receiver must name its wrapper layer
 descriptors_owned_caller_after	after it may have been consumed
 descriptors_bad_index	descriptor argument index is outside the selected signature
 descriptors_escape	a wrapper descriptor cannot be copied, returned, or rebound
@@ -67,7 +67,7 @@ effect_origin_checks	is not a declared or intrinsic source of effect `output`
 effect_origin_checks	is a declared or intrinsic source of effect `output`
 config_on_plain	takes no arguments
 literal_attach	wrapped values must be freshly constructed with new
-projection_escape	wrapper inner storage is accessible only to the compiler
+projection_escape	`Tag` has no field `value`
 lock_field_address	a reference to a wrapped field may outlive its protection
 invalid_declarations	only constructor wrappers can add parameters with +
 invalid_declarations	added positional parameters must immediately follow the constructor receiver

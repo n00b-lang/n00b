@@ -76,3 +76,16 @@ func introduced(value: 'T) -> 'T {
 }
 require introduced(cast[uint] 7) == 7
 require introduced("introduced") == "introduced"
+
+trait Named { func name(view self: 'T) -> string }
+object Person {}
+func name(view self: Person) -> string { return "person" }
+func show(self: Item, person: Person) -> string { return person.name() }
+wrapper Names {
+    wrap func show(self: Names, person: Named) {
+        require person.name() == "person"
+        next()!
+    }
+}
+let names = new[Names[Item]]()
+require names.show(new[Person]()) == "person"

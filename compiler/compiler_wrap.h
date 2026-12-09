@@ -41,6 +41,8 @@ typedef struct {
 
 bool n00bb_wrap_constructor(const n00bb_wrap_clause_t *clause);
 bool n00bb_wrap_allocate_hook(const n00bb_wrap_clause_t *clause);
+th_type *n00bb_wrapper_layer_type(th_ctx *, th_type *);
+th_type *n00bb_wrapper_layer_source(th_type *);
 struct n00bb_link_analysis_t;
 th_type *n00bb_wrapper_input_type(struct n00bb_link_analysis_t *, th_type *);
 parse_tree_t *n00bb_wrap_body_with(parse_grammar_t *, parse_tree_t *);
@@ -245,3 +247,5 @@ struct ir_func_t *n00bb_wrap_shadow_implementation(struct n00bb_link_analysis_t 
     th_type *receiver, core_string_t trait, core_string_t method);
 
 #define N00BB_WRAP_PAYLOAD_NAME CORE_STRING_STATIC("__wrap_Payload")
+
+#define N00BB_WRAP_LAYER_NAME CORE_STRING_STATIC("__wrap_Layer")

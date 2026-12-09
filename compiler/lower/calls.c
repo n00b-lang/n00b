@@ -900,6 +900,8 @@ lower_wrapper_next(ir_lower_context_t *context, parse_visit_t *visit,
             if (value && parameter->mode == TH_CONSUME)
                 value = n00bb_emit_consume(context, visit->grammar, lower->unit, nodes.data[p], value);
         }
+        if (value && n00bb_wrapper_layer_source(value->type))
+            value = n00bb_wrapper_receiver(context, value, parameter->type, span);
         ok = value != nullptr;
         core_list_push(values, value);
     }

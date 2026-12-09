@@ -8,12 +8,14 @@ func __init(self: Item, first: uint = step(1), second: uint = first + step(2)) {
 }
 wrapper Outer {
     wrap func __init(self, ..., ** +start: uint = step(3), ...) {
-        require order == 1234 and self.value == 0
-        self.value = 5
-        self.inner_seen = start
+        let base = cast[Item] self
+        let inner = cast[Inner[Item]] self
+        require order == 1234 and base.value == 0
+        base.value = 5
+        inner.inner_seen = start
         seen = step(5)
         next()!
-        require order == 123456 and self.inner_seen == 4
+        require order == 123456 and inner.inner_seen == 4
     }
 
     seen: uint
