@@ -1,4 +1,8 @@
 object Item { value: uint }
-wrapper Tag { tag: uint }
-var x = new[Tag[Item]]()
-let leaked = x.__wrap_inner
+func get(self: Item) -> uint { return self.value }
+wrapper Tag {
+    tag: uint
+    wrap func get(self: Tag, ***) { let copied = self; return copied.value }
+}
+let x = new[Tag[Item]]()
+_ = x.get()

@@ -4,7 +4,7 @@ func amount() -> uint { evaluations += 1; return 3 }
 func add(self: Item, value: uint = amount()) -> uint { self.value += value; return self.value }
 func echo(self: Item, word: string) -> string { return word }
 func inspect(args) -> uint { return args[1] }
-func initial(args) -> uint { return args[0].value }
+func initial(args) -> uint { return args[0].calls }
 func argument_text(args) -> string { return args[1] }
 wrapper Count {
     calls: uint
@@ -14,6 +14,9 @@ wrapper Count {
         let args = c.args
         require inspect(args) == 90
         require initial(args) == 0
+        require (cast[Item] receiver).value == 0
+        let layer = receiver
+        require layer.calls == 0
         args[1] = 91
         require value == 91 and c.args[1] == 91
         calls += inspect(args)
@@ -67,7 +70,7 @@ wrapper ReceiverCounter {
 }
 let receiver_replacement = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](8)
 wrapper RedirectReceiver {
-    wrap func redirected_get(receiver, ..., ** ...) { receiver = receiver_replacement; next()! }
+    wrap func redirected_get(receiver, ..., ** ...) { receiver = cast[RedirectReceiver] receiver_replacement; next()! }
 }
 let receiver_original = new[RedirectReceiver[ReceiverCounter[RedirectedItem]]](7)
 require receiver_original.redirected_get() == 8
@@ -92,11 +95,13 @@ let boundary_other = new[BoundaryInner[BoundaryItem]](7)
 wrapper BoundaryOuter {
     outer_calls: uint
     wrap func boundary_get(receiver, ..., ** ...) {
-        self.stamp += 1
-        require receiver.stamp == 1
+        let inner = cast[BoundaryInner[BoundaryItem]] self
+        inner.stamp += 1
+        require inner.stamp == 1
         if true { let self = new[BoundaryLocal](); self.boundary_value = 3; require self.boundary_value == 3 }
         outer_calls += 1
-        require self.boundary_get() == 7 and boundary_helper(self) == 7
+        let base = cast[BoundaryItem] receiver
+        require base.boundary_get() == 7 and boundary_helper(base) == 7
         require boundary_other.boundary_get() == 7
         _ = boundary_event(10)
         next()!

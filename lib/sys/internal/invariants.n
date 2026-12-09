@@ -40,16 +40,16 @@ wrapper Invariant where 'Inner: Data_Invariant {
 
     wrap func(self: Invariant, ***) where may_write(self) {
         with boundary(ref state) {
-            check_entry(self.invariant())
+            check_entry((cast[Data_Invariant] self).invariant())
             next()!
-            check_success(self.invariant())
+            check_success((cast[Data_Invariant] self).invariant())
             return result
         }
     }
     wrap func(self: Invariant, ***) where may_read(self) and !may_write(self) {
-        check_entry(self.invariant())
+        check_entry((cast[Data_Invariant] self).invariant())
         next()!
-        check_success(self.invariant())
+        check_success((cast[Data_Invariant] self).invariant())
         return result
     }
 }

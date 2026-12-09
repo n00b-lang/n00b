@@ -749,73 +749,6 @@ handler_alias(core_translation_unit_t *definition, parse_tree_t *function,
     return ok;
 }
 
-static ir_func_t *
-handler_self_view(n00bb_link_analysis_t *analysis, core_translation_unit_t *definition,
-                    ir_func_t *operation, th_type *receiver, th_type *base)
-{
-    th_ctx *types = ir_ctx_types(analysis->ir_context);
-    if (!base) {
-        base = receiver;
-        while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, base, nullptr)))
-            base = th_named_arg(th_resolve(base), 0)->type;
-    }
-    th_param parameter = {.type = receiver, .mode = TH_IN};
-    th_type *signature = th_func_with_error(types, base, th_nil(types), &parameter, 1, nullptr, nullptr, 0);
-    core_buffer_t name = {0};
-    core_buffer_printf(&name, "$wrap_view_%016llx", (unsigned long long)th_hash(types, signature));
-    ir_func_t *view = ir_func_find(operation->owner, core_buffer_string(&name));
-    if (!view) {
-        view = ir_func_add(operation->owner, core_buffer_string(&name), signature, IR_LINK_INTERNAL);
-        n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, definition);
-        ir_lower_context_t body = view ? n00bb_wrapper_body(analysis, definition, view, lower) : (ir_lower_context_t){0};
-        ir_value_t *value = view ? ir_param_add(view, CORE_STRING_STATIC("self"), receiver) : nullptr;
-        value = n00bb_wrapper_receiver(&body, value, base, operation->span);
-        ir_instr_t *ret = value ? ir_instr_add(body.block, IR_OP_RETURN) : nullptr;
-        bool ok = ret && ir_instr_operand_value(ret, value)
-            && ir_annot_set(analysis->ir_context, &view->annots,
-                (ir_annot_t){.key = N00BB_WRAP_HANDLER_TYPE_KEY, .kind = IR_ANNOT_TYPE, .t = receiver});
-        core_free(lower);
-        if (!ok) view = nullptr;
-    }
-    core_buffer_release(&name);
-    return view;
-}
-
-static bool
-handler_view_binding(core_translation_unit_t *definition, ir_func_t *view)
-{
-    n00bb_tu_state_t *state = tu_state(definition);
-    parse_sym_entry_t *existing = parse_symtab_lookup_in(module_scope(state), view->name);
-    if (existing) return parse_sym_set_binding(existing, N00BB_WRAP_FUNCTION_BINDING_KEY, view);
-    parse_tree_t *root = n00bb_wrap_parse_tree(state->grammar,
-        CORE_STRING_STATIC("private func projection(self: uint) -> uint {}"));
-    parse_tree_t *function = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("func-def"));
-    parse_tree_t *top = n00bb_find_node(state->grammar, root, CORE_STRING_STATIC("top-level-stmt"));
-    bool ok = function && handler_set_identifier(function, CORE_STRING_STATIC("projection"), view->name)
-        && n00bb_semantic_generated_declaration(definition, top, false);
-    parse_tree_t *parameter = n00bb_find_node(state->grammar, function, CORE_STRING_STATIC("pos-param"));
-    parse_sym_entry_t *symbol = ok ? parse_tree_sym(function) : nullptr;
-    parse_sym_entry_t *input = ok ? parse_tree_sym(parameter) : nullptr;
-    if (symbol && input) {
-        symbol->type = view->type;
-        symbol->is_synthetic = true;
-        input->is_synthetic = true;
-        input->type = th_func_param(th_resolve(view->type), 0)->type;
-        handler_prime_type(state, child_nt(state->grammar, parameter, CORE_STRING_STATIC("type-spec")), input->type);
-        ok = parse_sym_set_binding(symbol, N00BB_WRAP_FUNCTION_BINDING_KEY, view);
-    } else ok = false;
-    if (root) core_list_push(state->restored_wrapper_templates, root);
-    return ok;
-}
-
-static void
-handler_rename(parse_tree_t *node, core_string_t old, core_string_t name)
-{
-    if (!node || core_tree_is_leaf(node)) return;
-    handler_set_identifier(node, old, name);
-    for (size_t i = 0; i < core_tree_num_children(node); i++) handler_rename(core_tree_child(node, i), old, name);
-}
-
 static bool
 handler_receiver(core_translation_unit_t *definition, parse_tree_t *node, parse_sym_entry_t *self)
 {
@@ -829,25 +762,19 @@ handler_receiver(core_translation_unit_t *definition, parse_tree_t *node, parse_
 
 static bool
 handler_internal_self(n00bb_link_analysis_t *analysis, core_translation_unit_t *definition,
-                        ir_func_t *operation, parse_tree_t *node, bool constructor,
-                        th_type *receiver, parse_sym_entry_t *self, th_type *forward, th_type *project,
+                        parse_tree_t *node, th_type *receiver, parse_sym_entry_t *self,
                         const handler_parameter_t *parameters, size_t fields, th_type *record)
 {
     if (!node || core_tree_is_leaf(node)) return true;
     parse_grammar_t *grammar = analysis->grammar;
     if (nt_is(grammar, node, CORE_STRING_STATIC("typeof-expr"))) return true;
-    core_string_t callee = nt_is(grammar, node, CORE_STRING_STATIC("postfix-expr"))
-        && core_tree_num_children(node) > 1 ? handler_identifier(core_tree_child(node, 0)) : (core_string_t){0};
-    bool next = core_string_eq(callee, CORE_STRING_STATIC("next"))
-        || core_string_eq(callee, CORE_STRING_STATIC("$wrap_next_default"));
-    if (next) project = forward;
     for (size_t c = 0; c < core_tree_num_children(node); c++) {
         parse_tree_t *child = core_tree_child(node, c), *replacement = nullptr;
         bool member = core_tree_num_children(child) == 3
             && parse_tree_leaf_is(core_tree_child(child, 1), CORE_STRING_STATIC("."))
             && handler_receiver(definition, core_tree_child(child, 0), self);
         core_string_t field = member ? parse_tree_leaf_text(core_tree_child(child, 2)) : (core_string_t){0};
-        if (member) {
+        if (member && n00bb_wrapper_layer_source(receiver)) {
             for (size_t f = 0; f < fields; f++) {
                 if (!parameters[f].field
                     || !core_string_eq(th_record_member(th_resolve(record), parameters[f].argument)->name, field)) continue;
@@ -856,41 +783,12 @@ handler_internal_self(n00bb_link_analysis_t *analysis, core_translation_unit_t *
                 break;
             }
         }
-        bool bare = (nt_is(grammar, child, CORE_STRING_STATIC("postfix-expr")) || nt_is(grammar, child, CORE_STRING_STATIC("place")))
-            && core_tree_num_children(child) == 1 && handler_receiver(definition, child, self);
-        bool assigns = c == 0 && (nt_is(grammar, node, CORE_STRING_STATIC("assign-stmt"))
-            || nt_is(grammar, node, CORE_STRING_STATIC("binop-assign-stmt")));
-        bool wrapped = n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr)) != nullptr;
-        th_type *owner = receiver;
-        if (member && !replacement) {
-            while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, owner, nullptr))) {
-                th_type *layout = th_fields_record(ir_ctx_types(analysis->ir_context), owner);
-                if (layout && th_record_lookup(th_resolve(layout), field)) break;
-                owner = th_named_arg(th_resolve(owner), 0)->type;
-            }
-        }
-        if (!replacement && wrapped && ((member && !th_same_type(owner, receiver)) || (bare && !assigns))) {
-            ir_func_t *view = handler_self_view(analysis, definition, operation, receiver, member ? owner : project);
-            if (!view || !handler_view_binding(definition, view)) return false;
-            core_buffer_t source = {0};
-            core_buffer_printf(&source, "func pending() { return wrapSelf(self)%s%.*s }",
-                member ? "." : "", (int)field.u8_bytes, field.data);
-            parse_tree_t *root = n00bb_wrap_parse_tree(grammar, core_buffer_string(&source));
-            core_buffer_release(&source);
-            parse_tree_t *call = n00bb_find_node(grammar, root, CORE_STRING_STATIC("postfix-expr"));
-            replacement = call ? parse_tree_clone(call) : nullptr;
-            parse_tree_free(root);
-            if (replacement) {
-                handler_rename(replacement, CORE_STRING_STATIC("wrapSelf"), view->name);
-                handler_rename(replacement, CORE_STRING_STATIC("self"), handler_identifier(member ? core_tree_child(child, 0) : child));
-            }
-        }
         if (replacement) {
             if (!core_tree_set_child(node, c, replacement)) return false;
             handler_copy_location(replacement, parse_tree_find_first_terminal(child));
             core_list_push(tu_state(definition)->restored_wrapper_templates, child);
-        } else if (!member && !handler_internal_self(analysis, definition, operation, child, constructor,
-                receiver, self, forward, project, parameters, fields, record)) return false;
+        } else if (!handler_internal_self(analysis, definition, child, receiver, self,
+                parameters, fields, record)) return false;
     }
     return true;
 }
@@ -1033,6 +931,16 @@ handler_filter_type(core_translation_unit_t *definition,
     return bound && result && th_match(bound, inner) ? result : nullptr;
 }
 
+static bool
+handler_receiver_annotation(n00bb_link_analysis_t *analysis, core_translation_unit_t *definition,
+                              const n00bb_wrap_declaration_t *wrapper, parse_tree_t *syntax, th_type *type)
+{
+    if (!syntax || (type && th_named_nargs(th_resolve(type)) == 0
+        && n00bb_nominal_symbol(analysis, type, nullptr) == wrapper->symbol)) return true;
+    return n00bb_wrap_error(definition, syntax, false,
+        CORE_STRING_STATIC("a handler receiver must name its wrapper layer; cast explicitly to access the inner type"));
+}
+
 bool
 n00bb_wrap_bindings(parse_grammar_t *grammar, const n00bb_wrap_clause_t *clause,
                      const ir_func_t *target, th_type *signature, uint32_t participant, parse_tree_t **aliases, bool *matches)
@@ -1115,10 +1023,10 @@ handler_signature_matches(n00bb_link_analysis_t *analysis, core_translation_unit
         ok = filter != nullptr;
         ir_annot_t *owner = p == 0 && n00bb_wrap_constructor(clause)
             ? ir_annot_get(&target->annots, N00BB_WRAP_OPERATION_TYPE_KEY) : nullptr;
-        if (ok && (owner || (p == participant && clause->attachment == N00BB_WRAP_FUNCTION))
-            && th_named_nargs(th_resolve(filter)) == 0
-            && n00bb_nominal_symbol(analysis, filter, nullptr) == wrapper->symbol)
+        if (ok && (owner || (p == participant && clause->attachment == N00BB_WRAP_FUNCTION))) {
+            ok = handler_receiver_annotation(analysis, definition, wrapper, syntax, filter);
             filter = owner ? owner->t : actual->type;
+        }
         if (ok) *matches = th_match(filter, owner ? owner->t : actual->type);
     }
     parse_tree_t *result = child_nt(analysis->grammar, clause->signature, CORE_STRING_STATIC("function-result"));
@@ -1160,6 +1068,13 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     if (!state || !wrapped || !signature || !th_is_closed(types, signature)) {
         if (definition) n00bb_wrap_error(definition, clause->node, true, CORE_STRING_STATIC("generic interception targets are not implemented yet"));
         return nullptr;
+    }
+    if (allocate_hook) {
+        parse_tree_t *group = child_nt(analysis->grammar, clause->signature, CORE_STRING_STATIC("wrapper-pos-bindings"));
+        parse_tree_t *formal = n00bb_find_node(analysis->grammar, group, CORE_STRING_STATIC("pos-param"));
+        parse_tree_t *syntax = child_nt(analysis->grammar, formal, CORE_STRING_STATIC("type-spec"));
+        th_type *declared = syntax ? handler_filter_type(definition, wrapper, syntax, inner_argument->type) : nullptr;
+        if (!handler_receiver_annotation(analysis, definition, wrapper, syntax, declared)) return nullptr;
     }
     bool body_request = request && nt_is(analysis->grammar, parse_tree_parent(clause->guard), CORE_STRING_STATIC("context-manager"));
     if (request && !body_request && n00bb_wrap_mentions(clause->guard, CORE_STRING_STATIC("next"))) {
@@ -1249,6 +1164,22 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
         }
         th_type *type = ((constructor && p == 0) || (!call_clause && p == participant)) ? wrapped->t : request && !body_request && th_mode_by_reference(parameter->mode)
             ? th_ind(types, 0, parameter->type) : parameter->type;
+        parse_tree_t *annotation = aliases.data[p] ? child_nt(analysis->grammar, aliases.data[p], CORE_STRING_STATIC("type-spec")) : nullptr;
+        if (annotation && !((constructor && p == 0) || (!call_clause && p == participant))) {
+            type = handler_filter_type(definition, wrapper, annotation, inner_argument->type);
+            if (!type || (allocate_hook && !th_match(type, parameter->type))) {
+                core_list_free(parameters); core_list_free(aliases); core_buffer_release(&name); return nullptr;
+            }
+        }
+        if ((constructor && p == 0) || (!call_clause && p == participant)) {
+            parse_tree_t *syntax = aliases.data[p] ? child_nt(analysis->grammar, aliases.data[p], CORE_STRING_STATIC("type-spec")) : nullptr;
+            th_type *declared = syntax ? handler_filter_type(definition, wrapper, syntax, inner_argument->type) : nullptr;
+            if (!handler_receiver_annotation(analysis, definition, wrapper, syntax, declared)) {
+                core_list_free(parameters); core_list_free(aliases); core_buffer_release(&name); return nullptr;
+            }
+            type = n00bb_wrapper_layer_type(types, wrapped->t);
+            if (!type) { core_list_free(parameters); core_list_free(aliases); core_buffer_release(&name); return nullptr; }
+        }
         core_list_push(parameters, ((handler_parameter_t){.name = alias, .type = type,
             .mode = request && !body_request ? TH_VIEW : body_request && parameter->mode == TH_OUT
                 ? TH_INOUT : parameter->mode, .argument = (int32_t)p}));
@@ -1256,7 +1187,7 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     if (call_clause) {
         if (!storage || allocate_hook)
             core_list_push(parameters, ((handler_parameter_t){.name = CORE_STRING_STATIC("self"),
-                .type = allocate_hook ? wrapped->t : inner_argument->type, .mode = TH_IN, .self = true, .argument = -1}));
+                .type = n00bb_wrapper_layer_type(types, wrapped->t), .mode = TH_IN, .self = true, .argument = -1}));
         for (uint32_t p = th_func_nparams(th_resolve(signature)); p < participant; p++) {
             core_buffer_t name = {0};
             core_buffer_printf(&name, "$wrap_capture_%u", p);
@@ -1356,9 +1287,9 @@ compile_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation,
     parse_sym_entry_t *self = self_type ? symbols.data[argument_start + (!call_clause ? participant : 0)] : nullptr;
     if (call_clause && (!storage || allocate_hook))
         for (size_t p = 0; p < parameters.len; p++) if (parameters.data[p].self) self = symbols.data[p];
-    if (self_type) ok = ok && handler_internal_self(analysis, definition, operation, copy, constructor,
-        self_type, self, constructor ? th_func_param(signature, 0)->type
-            : !call_clause ? th_func_param(signature, participant)->type : nullptr, nullptr, parameters.data, field_count, fields);
+    if (self) self_type = self->type;
+    if (self_type) ok = ok && handler_internal_self(analysis, definition, copy,
+        self_type, self, parameters.data, field_count, fields);
     parse_tree_t *result = child_nt(analysis->grammar, function_signature, CORE_STRING_STATIC("function-result"));
     ok = ok && handler_prime_type(state, child_nt(analysis->grammar,
         child_nt(analysis->grammar, result, CORE_STRING_STATIC("return-type")), CORE_STRING_STATIC("union-tspec")), request ? th_var(types) : th_func_ret(signature))
@@ -1599,8 +1530,11 @@ emit_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation, ir_func_t *h
 {
     ir_annot_t *wrapped = ir_annot_get(&operation->annots, N00BB_WRAP_OPERATION_TYPE_KEY);
     const th_arg *inner_type = wrapped ? th_named_arg(th_resolve(wrapped->t), 0) : nullptr;
-    core_translation_unit_t *unit = unit_for_ir_module(analysis, operation->owner);
-    if (!inner_type || !ir_func_discard_body(operation)) return false;
+    const n00bb_wrap_declaration_t *wrapper = wrapped
+        ? n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, wrapped->t, nullptr)) : nullptr;
+    core_translation_unit_t *unit = wrapper
+        ? unit_for_symbol(analysis->grammar, &analysis->units, wrapper->symbol) : nullptr;
+    if (!unit || !inner_type || !ir_func_discard_body(operation)) return false;
     operation->linkage = IR_LINK_INTERNAL;
     n00bb_lower_context_t *lower = n00bb_solved_lower_new(analysis, analysis->grammar, unit);
     ir_lower_context_t context = n00bb_wrapper_body(analysis, unit, operation, lower);
@@ -1645,7 +1579,7 @@ emit_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation, ir_func_t *h
             } else value = owner ? n00bb_field_storage(&context, owner, field->s, type, span) : nullptr;
         }
         else if (ir_annot_get(&formal->annots, N00BB_WRAP_CALL_SELF_KEY)) {
-            value = inner;
+            value = n00bb_wrapper_layer_source(type) ? object : inner;
             if (storage_operation)
                 value = handler_storage_part(&context, operation, object, CORE_STRING_STATIC("receiver"), span);
         }
@@ -1664,6 +1598,11 @@ emit_handler(n00bb_link_analysis_t *analysis, ir_func_t *operation, ir_func_t *h
             ir_instr_t *unused = ir_lower_emit_instruction(&context, IR_OP_UNDEF, span);
             if (unused && ir_lower_set_temp_dest(&context, unused, CORE_STRING_STATIC("__wrap_next_"), type)) value = unused->dest;
         }
+        if (value && n00bb_wrapper_layer_source(type))
+            value = n00bb_wrapper_receiver(&context, value, type, span);
+        else if (value && argument && argument->i.mag == participant
+            && !storage_operation && !th_same_type(value->type, type))
+            value = n00bb_wrapper_receiver(&context, value, type, span);
         ok = value != nullptr;
         core_list_push(arguments, value);
     }

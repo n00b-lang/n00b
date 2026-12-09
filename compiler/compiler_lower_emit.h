@@ -170,5 +170,6 @@ bool n00bb_storage_initialize_zeroed(n00bb_link_analysis_t *, ir_lower_context_t
 #endif
 
 ir_value_t *n00bb_wrapper_receiver(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);
+ir_value_t *n00bb_wrapper_cast_receiver(ir_lower_context_t *, ir_value_t *, th_type *, ir_span_t);
 ir_value_t *n00bb_wrapper_field_access(ir_lower_context_t *, ir_value_t *, core_string_t, th_type *, ir_value_t *, core_string_t, ir_span_t, void *);
 ir_value_t *n00bb_wrapper_field_operator(ir_lower_context_t *, core_string_t, ir_value_t *, ir_value_t *, th_type *, void *);

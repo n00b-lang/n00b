@@ -1039,6 +1039,26 @@ n00bb_lower_cast(ir_lower_context_t *context, parse_visit_t *visit,
     th_type *target = spec ? parse_tree_type(spec) : nullptr;
     parse_sym_entry_t *trait = spec ? n00bb_cast_trait(visit->grammar, spec)
                                     : nullptr;
+    ir_value_t *projected[1];
+    th_type *layer = operand_count == 1 && operands && operands[0]
+        ? n00bb_wrapper_layer_source(operands[0]->type) : nullptr;
+    if (layer && trait) {
+        n00bb_lower_context_t *lower = context->user;
+        n00bb_link_analysis_t *analysis = tu_state(lower->unit)->link_analysis;
+        while (n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, layer, nullptr)))
+            layer = th_named_arg(th_resolve(layer), 0)->type;
+        projected[0] = n00bb_wrapper_receiver(context, operands[0], layer, span);
+        if (!projected[0]) return report_undefined_cast(context, ir_module_types(context->module), operands[0]->type, target, span);
+        operands = projected;
+    }
+    n00bb_lower_context_t *lower = context->user;
+    if (!trait && operand_count == 1 && operands && operands[0] && target
+        && n00bb_wrap_declaration(n00bb_nominal_symbol(tu_state(lower->unit)->link_analysis, target, nullptr))
+        && th_named_nargs(th_resolve(target)) == 0 && th_is_closed(ir_module_types(context->module), operands[0]->type)) {
+        ir_value_t *view = n00bb_wrapper_cast_receiver(context, operands[0], target, span);
+        return view ? (ir_lower_result_t){IR_LOWER_VALUE, view}
+            : report_undefined_cast(context, ir_module_types(context->module), operands[0]->type, target, span);
+    }
     if (operand_count == 1 && operands && operands[0]
         && (n00bb_wrapper_arguments_signature(operands[0]->type) || n00bb_wrapper_arguments_signature(target))
         && (!target || !th_same_type(target, operands[0]->type)))
@@ -1073,7 +1093,6 @@ n00bb_lower_cast(ir_lower_context_t *context, parse_visit_t *visit,
                            "cast target and expression type are incomplete");
     bool unsafe_cast = parse_tree_leaf_is(core_tree_child(visit->node, 0),
                                           CORE_STRING_STATIC("unsafe_cast"));
-    n00bb_lower_context_t *lower = context->user;
     ir_instr_t *cast = ir_lower_emit_instruction(context, IR_OP_CAST, span);
     n00bb_rewrite_later(context, cast);
     if (!cast || !ir_lower_set_temp_dest(context, cast,
@@ -1117,6 +1136,12 @@ n00bb_emit_cast(ir_lower_context_t *context, parse_grammar_t *grammar,
                 parse_tree_t *operand_node, ir_value_t *const *operands,
                 th_type *target, bool unsafe_cast, ir_span_t span)
 {
+    if (n00bb_wrapper_layer_source(operands[0]->type)) {
+        ir_value_t *value = n00bb_wrapper_cast_receiver(context, operands[0], target, span);
+        return value ? (ir_lower_result_t){IR_LOWER_VALUE, value}
+            : report_undefined_cast(context, ir_module_types(context->module), operands[0]->type, target, span);
+    }
+
     if (ir_type_eq(context->module, operands[0]->type, target)) {
         if (operands[0]->owner == context->function)
             return (ir_lower_result_t){IR_LOWER_VALUE, operands[0]};

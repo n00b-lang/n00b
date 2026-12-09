@@ -5494,6 +5494,15 @@ bool n00bb_check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
     core_translation_unit_t *owner = nullptr;
     parse_scope_t           *scope = record_scope_for_type(analysis, receiver,
                                                            &owner);
+    th_type *shape = n00bb_record_shape(tu_state(unit), receiver);
+    if (!scope && shape && th_is_closed(types, receiver)
+        && !n00bb_wrap_declaration(n00bb_nominal_symbol(analysis, receiver, nullptr))
+        && !th_record_lookup(shape, in->operands[1].name)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit, N00B_DIAG_FIELD_MISSING,
+            n00bb_name_location(unit, in->span, in->operands[1].name), N00B_TEXT_HAS_NO_FIELD,
+            N00BB_ARGS(ARG_TEXT(n00bb_print_type(types, receiver)), ARG_TEXT(in->operands[1].name)));
+        return false;
+    }
     parse_sym_entry_t       *field = scope
         ? parse_symtab_lookup_in(scope, in->operands[1].name)
         : nullptr;

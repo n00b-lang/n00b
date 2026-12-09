@@ -3943,6 +3943,15 @@ short_type_name(core_string_t name, void *context)
     return core_string_slice(name, start, name.u8_bytes - start);
 }
 
+static th_type *
+printed_layer_type(th_ctx *types, th_type *type)
+{
+    th_type *source = n00bb_wrapper_layer_source(n00bb_shape_object(types, type));
+    core_string_t name = {0};
+    return source && th_named_info(th_resolve(source), &name, nullptr, nullptr)
+        ? th_name(types, name) : type;
+}
+
 core_string_t
 n00bb_print_type(th_ctx *types, th_type *type)
 {
@@ -3955,7 +3964,7 @@ n00bb_print_type(th_ctx *types, th_type *type)
         .omit_nil_failure = true,
         .source_spelling = true,
     };
-    return th_print_with_options(types, type, &options);
+    return th_print_with_options(types, printed_layer_type(types, type), &options);
 }
 
 static core_string_t
@@ -4011,7 +4020,7 @@ n00bb_print_type_for_user(th_ctx *types, th_type *type)
         .omit_nil_failure = true,
     };
     return n00bb_hide_reserved_segments(
-        th_print_with_options(types, type, &options));
+        th_print_with_options(types, printed_layer_type(types, type), &options));
 }
 
 core_string_t
