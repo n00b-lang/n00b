@@ -513,8 +513,15 @@ n00bb_lower_array_new(ir_lower_context_t *context, parse_visit_t *visit,
             N00BB_ARGS(ARG_TEXT(bare_wrapper->symbol->name)));
         return failed;
     }
-    if (th_kind_of(resolved_type) != TH_SEQUENCE)
+    if (th_kind_of(resolved_type) != TH_SEQUENCE) {
+        const n00bb_wrap_declaration_t *layer_wrapper = lower
+            ? n00bb_wrap_layer_declaration(lower->unit, resolved_type)
+            : nullptr;
+        if (layer_wrapper)
+            return n00bb_wrap_construct_layer(context, visit, resolved_type,
+                                              span);
         return n00bb_lower_constructor_new(context, visit, result_type, span);
+    }
 
     n00bb_tu_state_t *tu = lower ? tu_state(lower->unit) : nullptr;
     n00bb_link_analysis_t *analysis = tu ? tu->link_analysis : nullptr;

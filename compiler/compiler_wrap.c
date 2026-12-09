@@ -292,5 +292,25 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
         || !th_type_define(state->types, layer,
                            th_ind(state->types, 0, shape)))
         return nullptr;
+    if (!state->wrap_layers.buckets)
+        core_dict_init(&state->wrap_layers, nullptr, nullptr);
+    core_dict_put(&state->wrap_layers, layer, (void *)wrapper);
     return layer;
+}
+
+const n00bb_wrap_declaration_t *
+n00bb_wrap_layer_declaration(core_translation_unit_t *unit, th_type *layer)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    layer = layer ? th_resolve(layer) : nullptr;
+    if (!state || !layer) return nullptr;
+    if (th_kind_of(layer) == TH_INDIRECTION)
+        layer = th_resolve(th_ind_referent(layer));
+    if (!layer || th_kind_of(layer) != TH_NAMED) return nullptr;
+    core_string_t name = {0};
+    th_named_info(layer, &name, nullptr, nullptr);
+    if (core_string_ends_with(name, CORE_STRING_STATIC(".__fields")))
+        return nullptr;
+    if (!state->wrap_layers.buckets) return nullptr;
+    return core_dict_get(&state->wrap_layers, layer, nullptr);
 }

@@ -7953,6 +7953,7 @@ module_initializer_declaration(parse_grammar_t *grammar, parse_tree_t *node)
         CORE_STRING_STATIC("enum-stmt"), CORE_STRING_STATIC("import-stmt"),
         CORE_STRING_STATIC("alias-stmt"), CORE_STRING_STATIC("type-decl"),
         CORE_STRING_STATIC("record-decl"), CORE_STRING_STATIC("object-decl"),
+        CORE_STRING_STATIC("wrapper-decl"),
         CORE_STRING_STATIC("variant-decl"),
         CORE_STRING_STATIC("trait-decl"), CORE_STRING_STATIC("callback-decl"),
         CORE_STRING_STATIC("package-decl"), CORE_STRING_STATIC("when-stmt"),

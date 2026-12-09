@@ -41,6 +41,9 @@ const n00bb_wrap_declaration_t *n00bb_wrap_declaration(
 const n00bb_wrap_declaration_t *n00bb_wrap_self_type(
     core_translation_unit_t *unit, th_type *type);
 
+const n00bb_wrap_declaration_t *n00bb_wrap_layer_declaration(
+    core_translation_unit_t *unit, th_type *layer);
+
 bool n00bb_wrap_is_layer_type(th_ctx *types, th_type *type);
 
 bool n00bb_wrap_collect(parse_grammar_t *grammar,
@@ -49,5 +52,21 @@ bool n00bb_wrap_collect(parse_grammar_t *grammar,
 th_type *n00bb_wrap_layer_type(core_translation_unit_t *unit,
                                 const n00bb_wrap_declaration_t *wrapper,
                                 th_type *inner);
+
+struct ir_lowerer_t;
+struct ir_ctx_t;
+struct ir_func_t;
+core_list_decl(core_translation_unit_ptr_t);
+struct ir_func_t *n00bb_wrap_lower_init_clause(struct ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, core_translation_unit_t *unit,
+    core_list_t(core_translation_unit_ptr_t) *units, struct ir_ctx_t *ir_context,
+    const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause, th_type *layer);
+
+#include "ir/builder.h"
+
+ir_lower_result_t n00bb_wrap_construct_layer(
+    ir_lower_context_t *context, parse_visit_t *visit,
+    th_type *layer, ir_span_t span);
 
 #endif
