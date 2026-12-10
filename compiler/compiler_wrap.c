@@ -314,7 +314,8 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
         return nullptr;
     inner = th_resolve(inner);
 
-    uintptr_t cache_key = (uintptr_t)wrapper->symbol ^ (uintptr_t)inner;
+    uintptr_t cache_key = ((uintptr_t)wrapper->symbol
+        ^ ((uintptr_t)th_hash(state->types, inner) << 1));
     if (state->wrap_layer_types.buckets) {
         bool found = false;
         th_type *existing = core_dict_get(&state->wrap_layer_types,
@@ -365,7 +366,9 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
         return nullptr;
     if (!state->wrap_layers.buckets)
         core_dict_init(&state->wrap_layers, nullptr, nullptr);
-    core_dict_put(&state->wrap_layers, layer, (void *)wrapper);
+    core_dict_put(&state->wrap_layers,
+                  (void *)(uintptr_t)th_hash(state->types, layer),
+                  (void *)wrapper);
     if (!state->wrap_layer_types.buckets)
         core_dict_init(&state->wrap_layer_types, nullptr, nullptr);
     core_dict_put(&state->wrap_layer_types, (void *)cache_key, layer);
@@ -386,27 +389,9 @@ n00bb_wrap_layer_declaration(core_translation_unit_t *unit, th_type *layer)
     if (core_string_ends_with(name, CORE_STRING_STATIC(".__fields")))
         return nullptr;
     if (!state->wrap_layers.buckets) return nullptr;
-    void *found = core_dict_get(&state->wrap_layers, layer, nullptr);
-    if (found) return found;
-    if (n00bb_wrap_is_layer_type(state->types, layer)) {
-        const th_arg *wanted = th_named_arg(layer, 0);
-        th_type *wanted_inner = wanted && wanted->kind == TH_ARG_TYPE
-            ? th_resolve(wanted->type) : nullptr;
-        core_dict_foreach(&state->wrap_layers, entry) {
-            th_type *candidate = entry->key
-                ? th_resolve((th_type *)entry->key) : nullptr;
-            const th_arg *arg = candidate
-                && th_kind_of(candidate) == TH_NAMED
-                ? th_named_arg(candidate, 0) : nullptr;
-            th_type *candidate_inner = arg && arg->kind == TH_ARG_TYPE
-                ? th_resolve(arg->type) : nullptr;
-            if (wanted_inner && candidate_inner
-                && th_hash(state->types, wanted_inner)
-                       == th_hash(state->types, candidate_inner))
-                return entry->value;
-        }
-    }
-    return nullptr;
+    return core_dict_get(&state->wrap_layers,
+                         (void *)(uintptr_t)th_hash(state->types, layer),
+                         nullptr);
 }
 
 const n00bb_wrap_clause_t *

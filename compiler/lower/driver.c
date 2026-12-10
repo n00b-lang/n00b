@@ -447,11 +447,15 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     for (size_t i = 0; i < units.len; i++) {
         core_translation_unit_t *unit = units.data[i];
         n00bb_tu_state_t *state = tu_state(unit);
-        if (state && state->wrap_layers.buckets)
-            core_dict_foreach(&state->wrap_layers, entry) {
-                bodies_ok = n00bb_wrap_lower_func_clauses(lowerer, grammar,
-                    unit, &units, ir_context, entry->key, entry->value)
-                    && bodies_ok;
+        if (state && state->wrap_layer_types.buckets)
+            core_dict_foreach(&state->wrap_layer_types, entry) {
+                th_type *layer = entry->value;
+                const n00bb_wrap_declaration_t *wrapper =
+                    n00bb_wrap_layer_declaration(unit, layer);
+                if (wrapper)
+                    bodies_ok = n00bb_wrap_lower_func_clauses(lowerer,
+                        grammar, unit, &units, ir_context, layer, wrapper)
+                        && bodies_ok;
             }
     }
     ok = bodies_ok;
