@@ -1508,13 +1508,15 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         const n00bb_wrap_clause_t *clause = target->wrap_clause;
         const n00bb_wrap_declaration_t *wrapper =
             n00bb_wrap_layer_declaration(rewrite->unit, target->wrap_layer);
+        core_string_t method = in->n_operands
+            ? in->operands[0].name : (core_string_t){0};
         th_type *ret = th_func_ret(th_resolve(target->signature));
         th_type *error = th_func_error(th_resolve(target->signature));
         ir_func_t *handler = wrapper
             ? n00bb_wrap_lower_func_clause(rewrite->lower->lowerer,
                   rewrite->grammar, rewrite->unit, rewrite->lower->units,
                   rewrite->ir_context, wrapper, clause, target->wrap_layer,
-                  ret, error)
+                  ret, error, method)
             : nullptr;
         ir_value_t *handler_addr = handler
             ? ir_func_address(rewrite->context.module, handler) : nullptr;

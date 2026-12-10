@@ -4,30 +4,36 @@
 #include "compiler_wrap.h"
 
 static uintptr_t
-clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal)
+clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal,
+                    core_string_t method)
 {
     th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
     uint64_t inner_hash = inner
         ? th_hash(state->types, th_resolve(inner)) : 0;
-    return ((uintptr_t)inner_hash << 8) ^ ((uintptr_t)ordinal << 1) ^ 0x9e37;
+    uint64_t method_hash = 0;
+    for (size_t i = 0; i < method.u8_bytes; i++)
+        method_hash = method_hash * 131u + method.data[i];
+    return ((uintptr_t)inner_hash << 8) ^ ((uintptr_t)ordinal << 1)
+        ^ ((uintptr_t)method_hash << 20) ^ 0x9e37;
 }
 
 static ir_func_t *
 cached_clause_function(n00bb_tu_state_t *state, th_type *layer,
-                       uint32_t ordinal)
+                       uint32_t ordinal, core_string_t method)
 {
     if (!state->wrap_clause_functions.buckets) return nullptr;
-    uintptr_t key = clause_function_key(state, layer, ordinal);
+    uintptr_t key = clause_function_key(state, layer, ordinal, method);
     return core_dict_get(&state->wrap_clause_functions, (void *)key, nullptr);
 }
 
 static bool
 cache_clause_function(n00bb_tu_state_t *state, th_type *layer,
-                      uint32_t ordinal, ir_func_t *function)
+                      uint32_t ordinal, core_string_t method,
+                      ir_func_t *function)
 {
     if (!state->wrap_clause_functions.buckets)
         core_dict_init(&state->wrap_clause_functions, nullptr, nullptr);
-    uintptr_t key = clause_function_key(state, layer, ordinal);
+    uintptr_t key = clause_function_key(state, layer, ordinal, method);
     core_dict_put(&state->wrap_clause_functions, (void *)key, function);
     return true;
 }
@@ -140,7 +146,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     ir_module_t *module = unit_module(state);
     if (!state || !module || !clause->body || !layer) return nullptr;
 
-    ir_func_t *cached = cached_clause_function(state, layer, clause->ordinal);
+    ir_func_t *cached = cached_clause_function(state, layer, clause->ordinal,
+                                               tag);
     if (cached) return cached;
 
     core_list_t(parse_sym_entry_ptr_t) parameters =
@@ -216,7 +223,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     ir_annot_set(ir_module_ctx(module), &function->annots,
         (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.target"),
                      .kind = IR_ANNOT_STR,
-                     .s = first_token_text(clause->target)});
+                     .s = tag.u8_bytes ? tag
+                                       : first_token_text(clause->target)});
     for (size_t i = 1; i < parameters.len; i++)
         if (parameters.data[i]->is_optional
             && !ir_func_set_parameter_optional(function, (uint32_t)i, true)) {
@@ -245,7 +253,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     if (!ok) {
         return nullptr;
     }
-    cache_clause_function(state, layer, clause->ordinal, function);
+    cache_clause_function(state, layer, clause->ordinal, tag, function);
     return function;
 }
 
@@ -259,7 +267,7 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
 {
     return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
         wrapper, clause, layer, nullptr, nullptr,
-        CORE_STRING_STATIC("init"));
+        CORE_STRING_STATIC("__init"));
 }
 
 ir_func_t *
@@ -269,11 +277,12 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                               ir_ctx_t *ir_context,
                               const n00bb_wrap_declaration_t *wrapper,
                               const n00bb_wrap_clause_t *clause, th_type *layer,
-                              th_type *ret, th_type *error)
+                              th_type *ret, th_type *error, core_string_t method)
 {
+    core_string_t tag = method.u8_bytes ? method
+                                        : first_token_text(clause->target);
     return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
-        wrapper, clause, layer, ret, error,
-        first_token_text(clause->target));
+        wrapper, clause, layer, ret, error, tag);
 }
 
 static parse_sym_entry_t *
@@ -311,6 +320,35 @@ inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
 {
     parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
     return symbol ? th_resolve(symbol->type) : nullptr;
+}
+
+static void
+inner_op_symbols(n00bb_tu_state_t *state, th_type *inner,
+                 core_list_t(parse_sym_entry_ptr_t) *out)
+{
+    th_ctx *types = state ? state->types : nullptr;
+    if (!types || !inner) return;
+    core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
+    for (size_t s = 0; s < scopes.len; s++) {
+        for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
+             symbol; symbol = symbol->next_in_scope) {
+            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
+                || n00bb_injected_member(symbol)
+                || core_string_starts_with(symbol->name,
+                                           CORE_STRING_STATIC("__"))
+                || core_string_eq(symbol->name, CORE_STRING_STATIC("__init")))
+                continue;
+            th_type *signature = th_resolve(symbol->type);
+            const th_param *self = th_kind_of(signature) == TH_FUNCTION
+                && th_func_nparams(signature)
+                ? th_func_param(signature, 0) : nullptr;
+            if (self && self->type
+                && th_hash(types, th_resolve(self->type))
+                       == th_hash(types, th_resolve(inner)))
+                core_list_push(*out, symbol);
+        }
+    }
+    core_list_free(scopes);
 }
 
 static uint8_t
@@ -469,10 +507,29 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         : nullptr;
     if (!var || !nil) return false;
     th_type *inner = n00bb_wrap_layer_inner(types, layer);
+    core_list_t(parse_sym_entry_ptr_t) inner_ops =
+        core_list_new(parse_sym_entry_ptr_t);
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->target || !clause->body) continue;
+            || !clause->body) continue;
+        if (!clause->target) {
+            if (!clause->predicate) continue;
+            if (!inner_ops.len && inner)
+                inner_op_symbols(state, inner, &inner_ops);
+            for (size_t m = 0; m < inner_ops.len; m++) {
+                parse_sym_entry_t *op_symbol = inner_ops.data[m];
+                th_type *op = th_resolve(op_symbol->type);
+                th_type *ret = th_func_ret(op);
+                th_type *error = th_func_error(op);
+                if (!ret || !error
+                    || !n00bb_wrap_lower_clause(lowerer, grammar, unit,
+                            units, ir_context, wrapper, clause, layer, ret,
+                            error, op_symbol->name))
+                    return false;
+            }
+            continue;
+        }
         core_string_t target = first_token_text(clause->target);
         if (core_string_eq(target, CORE_STRING_STATIC("__init")))
             continue;
@@ -484,6 +541,7 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                     ir_context, wrapper, clause, layer, ret, error, target))
             return false;
     }
+    core_list_free(inner_ops);
     return true;
 }
 
