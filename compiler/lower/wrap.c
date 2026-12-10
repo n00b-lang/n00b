@@ -6,6 +6,9 @@
 static th_type *layer_inner_type(th_type *layer);
 static th_type *inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
                                    core_string_t method);
+static parse_sym_entry_t *inner_op_symbol(n00bb_tu_state_t *state,
+                                          th_type *inner,
+                                          core_string_t method);
 
 static uintptr_t
 clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal,
@@ -194,31 +197,29 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     if (!core_string_eq(tag, CORE_STRING_STATIC("__init"))
         && clause_forwards_positional(grammar, clause, state) && inner)
         inner_op = inner_op_signature(state, inner, tag);
-    size_t inner_positional = 0;
-    if (inner_op && th_kind_of(th_resolve(inner_op)) == TH_FUNCTION)
-        inner_positional = th_func_nparams(th_resolve(inner_op));
-    inner_positional = inner_positional ? inner_positional - 1 : 0;
-    parse_sym_entry_t *fwd_symbols = inner_positional
-        ? core_alloc_array(parse_sym_entry_t, inner_positional) : nullptr;
-    if (inner_positional && !fwd_symbols) ok = false;
+    core_list_t(parse_sym_entry_ptr_t) inner_params =
+        core_list_new(parse_sym_entry_ptr_t);
+    parse_sym_entry_t *inner_op_symbol_entry = inner_op
+        ? inner_op_symbol(state, inner, tag) : nullptr;
+    if (inner_op_symbol_entry && inner_op_symbol_entry->decl_node) {
+        parse_tree_t *signature_node = child_nt(grammar,
+            inner_op_symbol_entry->decl_node,
+            CORE_STRING_STATIC("func-type-signature"));
+        parse_tree_t *param_decl = signature_node
+            ? child_nt(grammar, signature_node, CORE_STRING_STATIC("param-decl"))
+            : child_nt(grammar, inner_op_symbol_entry->decl_node,
+                       CORE_STRING_STATIC("param-decl"));
+        if (param_decl)
+            collect_ir_parameters(grammar, param_decl, &inner_params, nullptr);
+    }
+    size_t inner_positional = inner_params.len > 1 ? inner_params.len - 1 : 0;
     for (size_t i = 0; ok && i < inner_positional; i++) {
-        const th_param *formal = th_func_param(th_resolve(inner_op), i + 1);
+        parse_sym_entry_t *formal = inner_params.data[i + 1];
         if (!formal || !formal->type) { ok = false; break; }
-        core_buffer_t pname = {0};
-        core_buffer_printf(&pname, "__fwd_%zu", i);
-        fwd_symbols[i] = (parse_sym_entry_t){
-            .name = store_semantic_string(state, core_buffer_string(&pname)),
-            .kind = PARSE_SYM_PARAM,
-            .type = formal->type,
-            .has_mode = true,
-            .mode = formal->mode,
-            .mutability = PARSE_SYM_IMMUTABLE,
-            .storage_duration = PARSE_SYM_STORAGE_UNSPECIFIED,
-        };
-        core_buffer_release(&pname);
-        core_list_push(parameters, &fwd_symbols[i]);
+        core_list_push(parameters, formal);
         forwarded++;
     }
+    core_list_free(inner_params);
     for (size_t i = 0; i < collected.keyword.len; i++) {
         wrap_clause_param_t *parameter = &collected.keyword.data[i];
         parameter->symbol->is_optional = true;
@@ -833,20 +834,43 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     th_type *ret = is_init
         ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
         : ir_call_outcome_type(context->module, signature);
-    size_t n_operands = 1;
-    if (!is_init)
-        for (size_t p = 1; p < context->function->n_params; p++) {
-            if (ir_func_parameter_is_optional(context->function, (uint32_t)p))
-                break;
-            n_operands++;
+    n00bb_tu_state_t *state = tu_state(unit);
+    core_list_t(parse_sym_entry_ptr_t) forwarded_params =
+        core_list_new(parse_sym_entry_ptr_t);
+    if (!is_init) {
+        parse_sym_entry_t *op_symbol = inner_op_symbol(state, inner, target);
+        if (op_symbol && op_symbol->decl_node) {
+            parse_tree_t *sig_node = child_nt(visit->grammar,
+                op_symbol->decl_node,
+                CORE_STRING_STATIC("func-type-signature"));
+            parse_tree_t *param_decl = sig_node
+                ? child_nt(visit->grammar, sig_node,
+                           CORE_STRING_STATIC("param-decl"))
+                : child_nt(visit->grammar, op_symbol->decl_node,
+                           CORE_STRING_STATIC("param-decl"));
+            if (param_decl)
+                collect_ir_parameters(visit->grammar, param_decl,
+                                      &forwarded_params, nullptr);
         }
+    }
+    size_t forwarded_count = forwarded_params.len > 1
+        ? forwarded_params.len - 1 : 0;
+    size_t n_operands = is_init ? 1 : context->function->n_params;
     ir_value_t **operands = core_alloc_array(ir_value_t *, n_operands);
     operands[0] = inner_obj;
     bool operands_ok = operands != nullptr;
     for (size_t p = 1; operands_ok && p < n_operands; p++) {
-        operands[p] = ir_func_param_value(context->function, (uint32_t)p);
+        operands[p] = nullptr;
+        if (p - 1 < forwarded_count) {
+            parse_sym_entry_t *formal = forwarded_params.data[p];
+            if (formal)
+                operands[p] = ir_lower_bound_value(context, formal);
+        }
+        if (!operands[p])
+            operands[p] = ir_func_param_value(context->function, (uint32_t)p);
         operands_ok = operands[p] != nullptr;
     }
+    core_list_free(forwarded_params);
     ir_value_t *proceed_result = ret && operands_ok
         ? n00bb_dispatch(context, target, operands, n_operands, ret, span)
         : nullptr;
