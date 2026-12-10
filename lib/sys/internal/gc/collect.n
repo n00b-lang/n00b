@@ -736,6 +736,7 @@ func finish_cycle(heap: Ref[internal.gc.core.Heap], fresh: bool) {
     heap.__value.sweep_ready = true
 
     start_world(heap)
+    internal.gc.alloc.allocator_release_pending_pages(heap)
     release_los(heap)
     emit_cycle(heap, heap.__value.cycle.kind)
 }

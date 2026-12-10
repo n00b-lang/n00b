@@ -104,6 +104,7 @@ record Allocator_Page layout(c) {
     owner: uint
     reserved: u32
     live: uint
+    pending_release: bool
     bump:  internal.gc.core.Bump
     allocations: Ref[byte]?
     allocation_count: uint
@@ -443,7 +444,69 @@ func allocator_finish(owner: uint) {
     }
     allocator_compact(page)
     if page.__value.live == 0 {
-        allocator_reset_page(page)
+        page.__value.pending_release = true
+    }
+}
+
+func allocator_release_page(heap: Ref[internal.gc.core.Heap],
+                            page: Ref[Allocator_Page]) {
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        entry.__value.payload = nil
+        entry.__value.size = 0
+        entry.__value.kind = 0
+        entry.__value.seen = false
+        index += 1
+    }
+    var bump: Ref[internal.gc.core.Bump] = ref page.__value.bump
+    let block: Ref[internal.gc.core.Block_Metadata]? = bump.__value.blk
+    let owner: uint = page.__value.owner
+    if owner != 0 {
+        internal.gc.hash.tab_delete(ref allocator_page_index, owner,
+            unsafe_cast[Ref[byte]] page)
+    }
+    page.__value.owner = 0
+    page.__value.live = 0
+    page.__value.pending_release = false
+    page.__value.allocations = nil
+    page.__value.allocation_count = 0
+    page.__value.allocation_capacity = 0
+    bump.__value.blk = nil
+    bump.__value.cursor = nil
+    bump.__value.limit = nil
+    if block != nil {
+        internal.gc.finalize.remove_block_payloads(heap, block)
+        internal.gc.finalize.remove_block(heap, block)
+        block_release(heap, block)
+    }
+}
+
+func allocator_remove_page_entry(index: uint) {
+    let last: uint = allocator_page_count - 1
+    let target: Ref[Allocator_Page] = allocator_page_at(index)
+    if index != last {
+        let source: Ref[Allocator_Page] = allocator_page_at(last)
+        target.__value = source.__value
+        if source.__value.owner != 0 {
+            internal.gc.hash.tab_insert(ref allocator_page_index,
+                source.__value.owner, unsafe_cast[Ref[byte]] target)
+        }
+    }
+    allocator_page_count = last
+}
+
+func allocator_release_pending_pages(heap: Ref[internal.gc.core.Heap]) {
+    var index: uint = allocator_page_count
+    while index != 0 {
+        index -= 1
+        let page: Ref[Allocator_Page] = allocator_page_at(index)
+        if !page.__value.pending_release {
+            continue
+        }
+        allocator_release_page(heap, page)
+        allocator_remove_page_entry(index)
     }
 }
 
