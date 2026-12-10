@@ -950,6 +950,18 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             && !n00bb_wrap_memory_manager_hook(caller))
             return lower_report(context, N00B_DIAG_WRAP_FINALIZE_CALL, span,
                 N00B_TEXT_CALL_FINALIZE_FROM_MEMORY_MANAGER, N00BB_NO_ARGS);
+        if (!builtin_memory_manager) {
+            ir_value_t *raw = caller && caller->n_params
+                ? ir_func_param_value(caller, 0) : nullptr;
+            ir_value_t *result = raw
+                ? n00bb_wrap_finalize_storage(context, caller, raw,
+                                              result_type, span)
+                : nullptr;
+            return result
+                ? (ir_lower_result_t){IR_LOWER_VALUE, result}
+                : lower_internal(context, span,
+                    "could not lower the privileged finalizer call");
+        }
     }
     bool has_type_call = has_type && has_type->owner_unit
         && core_string_eq(has_type->name, CORE_STRING_STATIC("has_type"))

@@ -1196,6 +1196,49 @@ n00bb_wrap_memory_manager_hook(const ir_func_t *function)
             CORE_STRING_STATIC("__gc_finished"));
 }
 
+ir_value_t *
+n00bb_wrap_finalize_storage(ir_lower_context_t *context, ir_func_t *caller,
+                            ir_value_t *raw, th_type *result_type,
+                            ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    core_translation_unit_t *unit = lower ? lower->unit : nullptr;
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    ir_annot_t *layer_annot = caller
+        ? ir_annot_get(&caller->annots, CORE_STRING_STATIC("n00bb.wrap.layer"))
+        : nullptr;
+    th_type *layer = layer_annot && layer_annot->kind == IR_ANNOT_TYPE
+        ? layer_annot->t : nullptr;
+    th_type *inner = layer ? layer_inner_type(layer) : nullptr;
+    th_env_method_t finalizer = {0};
+    bool has_finalizer = inner
+        && n00bb_type_finalizer(unit, inner, &finalizer);
+    ir_module_t *owner = nullptr;
+    ir_func_t *function = has_finalizer
+        ? n00bb_record_field_method(context, &finalizer, &owner) : nullptr;
+    th_type *shape = state && layer
+        ? n00bb_record_shape(state, layer) : nullptr;
+    th_type *storage = shape
+        ? th_ind(ir_module_types(context->module), 0, shape) : nullptr;
+    th_type *inner_shape = state && inner
+        ? n00bb_record_shape(state, inner) : nullptr;
+    th_type *inner_shape_reference = inner_shape
+        ? th_ind(ir_module_types(context->module), 0, inner_shape) : nullptr;
+    ir_value_t *consumed = raw;
+    ir_value_t *callee = owner && function
+        ? ir_func_address(owner, function) : nullptr;
+    ir_instr_t *call = raw && callee
+        ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    return call
+        && ir_lower_set_temp_dest(context, call,
+               CORE_STRING_STATIC("__wrap_finalized_"), result_type)
+        && ir_instr_operand_value(call, callee)
+        && ir_instr_operand_value(call, raw)
+        && ir_instr_set_call_signature(call, finalizer.signature)
+        && n00bb_bind_call_target(context->function, call, function, true)
+        ? call->dest : nullptr;
+}
+
 ir_func_t *
 n00bb_wrap_default_allocate(ir_lower_context_t *context, th_type *type,
                             ir_span_t span)

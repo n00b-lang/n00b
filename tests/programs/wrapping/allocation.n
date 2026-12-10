@@ -2,10 +2,14 @@ var raw_allocations: uint = 0
 var raw_releases: uint = 0
 var raw_allocated_addresses: uint = 0
 var raw_released_addresses: uint = 0
+var finalize_calls: uint = 0
 var proceed_allocations: uint = 0
 var proceed_releases: uint = 0
 
 object Item { value: uint }
+func __finalize(consume self: Ref[Item]) {
+    finalize_calls += 1
+}
 
 wrapper Raw {
     wrap func __init(self: Raw, ...) { }
@@ -22,6 +26,7 @@ wrapper Raw {
         require count == 1
         raw_releases += 1
         raw_released_addresses += __abi_ref_address(storage)
+        __finalize(storage)
     }
 }
 
@@ -69,6 +74,7 @@ func main() {
     require raw_releases == 2
     require raw_allocated_addresses != 0
     require raw_released_addresses == raw_allocated_addresses
+    require finalize_calls == 2
     make_proceed()
     require proceed_allocations == 1
     require proceed_releases == 1
@@ -77,6 +83,7 @@ func main() {
     require escaped.value == 13
     require raw_allocations == 3
     require raw_releases == 2
+    require finalize_calls == 2
 
     try {
         _ = failing()!
@@ -86,5 +93,6 @@ func main() {
     }
     require raw_allocations == 4
     require raw_releases == 3
+    require finalize_calls == 3
     _ = __fd_write(2, "ok")
 }

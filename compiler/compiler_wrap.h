@@ -107,6 +107,10 @@ bool n00bb_wrap_function_target(const ir_func_t *function,
 
 bool n00bb_wrap_memory_manager_hook(const ir_func_t *function);
 
+ir_value_t *n00bb_wrap_finalize_storage(ir_lower_context_t *context,
+    ir_func_t *caller, ir_value_t *raw, th_type *result_type,
+    ir_span_t span);
+
 ir_func_t *n00bb_wrap_release_for_cast(ir_instr_t *cast,
     ir_instr_t **source, ir_value_t **storage);
 
