@@ -7,6 +7,8 @@
 #include "lower_internal.h"
 #include "walk.h"
 
+#include "compiler_wrap.h"
+
 #define lower_failure(context, code, span, literal) \
     ((context) && ir_diags_failed((context)->diagnostics) \
         ? (ir_lower_result_t){.status = IR_LOWER_FAILED} \
@@ -683,6 +685,8 @@ lower_builtin_action(ir_lower_context_t *context, const n00bb_emit_t *emit,
                      ir_span_t span)
 {
     core_string_t action = emit->action;
+    if (core_string_eq(action, CORE_STRING_STATIC("proceed")))
+        return n00bb_wrap_lower_proceed(context, visit, span);
     if (core_string_eq(action, CORE_STRING_STATIC("identity"))) {
         if (operand_count == 1 && operands && operands[0])
             return (ir_lower_result_t){IR_LOWER_VALUE, operands[0]};

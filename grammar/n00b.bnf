@@ -656,6 +656,9 @@
 
 <primary> @varref($0) @disambig(n00bb_penalize_nil_identifier, 100) ::= %IDENTIFIER
 
+<primary> ::= <proceed-expr>
+<proceed-expr> ::= %"proceed"
+
 <typeof-expr> @nospace ::= %"typeof" %"(" <expression> %")"
 
 <typespec-expr> @nospace ::= %"typespec" %"[" <type-spec> %"]"

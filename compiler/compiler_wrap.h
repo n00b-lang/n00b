@@ -69,4 +69,9 @@ ir_lower_result_t n00bb_wrap_construct_layer(
     ir_lower_context_t *context, parse_visit_t *visit,
     th_type *layer, ir_span_t span);
 
+bool n00bb_wrap_clause_body(parse_grammar_t *grammar, parse_tree_t *body);
+
+ir_lower_result_t n00bb_wrap_lower_proceed(
+    ir_lower_context_t *context, parse_visit_t *visit, ir_span_t span);
+
 #endif

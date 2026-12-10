@@ -151,6 +151,8 @@ n00bb_node_emit(parse_grammar_t *grammar, parse_tree_t *node,
         emit_set(emit, S("typespec_literal"), 0, 0, 0);
     else if (core_string_eq(name, S("effect-query")))
         emit_set(emit, S("effect_query"), 0, 0, 0);
+    else if (core_string_eq(name, S("proceed-expr")))
+        emit_set(emit, S("proceed"), 0, 0, 0);
     else if (core_string_eq(name, S("new-expr")))
         emit_set(emit, S("array_new"), 0, 0, 0);
     else if (core_string_eq(name, S("callback-expr")))

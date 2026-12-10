@@ -182,3 +182,41 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
             "could not emit the wrapper constructor call");
     return (ir_lower_result_t){IR_LOWER_VALUE, object};
 }
+
+bool
+n00bb_wrap_clause_body(parse_grammar_t *grammar, parse_tree_t *body)
+{
+    parse_tree_t *parent = body ? parse_tree_parent(body) : nullptr;
+    return parent && nt_is(grammar, parent, CORE_STRING_STATIC("wrapper-clause"));
+}
+
+static th_type *
+layer_inner_type(th_type *layer)
+{
+    layer = layer ? th_resolve(layer) : nullptr;
+    if (!layer || th_kind_of(layer) != TH_NAMED
+        || th_named_nargs(layer) != 1)
+        return nullptr;
+    const th_arg *arg = th_named_arg(layer, 0);
+    return arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
+}
+
+ir_lower_result_t
+n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
+                         ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    core_translation_unit_t *unit = lower ? lower->unit : nullptr;
+    if (!lower || !unit || !context->function || !context->function->n_params)
+        return lower_internal(context, span,
+            "proceed outside a wrapper clause");
+    ir_value_t *self = ir_func_param_value(context->function, 0);
+    th_type *layer = self ? self->type : nullptr;
+    th_type *inner = layer_inner_type(layer);
+    if (!self || !inner)
+        return lower_internal(context, span,
+            "proceed has no inner layer to initialize");
+
+    return lower_internal(context, span,
+        "proceed is not implemented yet");
+}
