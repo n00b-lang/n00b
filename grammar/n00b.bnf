@@ -824,13 +824,13 @@
        <member-visibility>? %"object" %IDENTIFIER <type-body>
 
 <wrapper-decl> @namespace("type") @scope("wrapper", $2) @type($2) @exposes ::=
-       <member-visibility>? %"wrapper" %IDENTIFIER <where-clause>? <wrapper-body>
+       <member-visibility>? %"wrapper" %IDENTIFIER <wrapper-body>
 
 <wrapper-body> @hardline($1) @indent($1) @hardline($2) ::= <block-start> <wrapper-items> <block-end>
 <wrapper-items> @hardline ::= (<wrapper-item> (<eos>+ <wrapper-item>)*)?
 <wrapper-item> ::= <type-member> | <wrapper-clause>
 
-<wrapper-clause> @scope("wrapper-clause") ::= %"wrap" <wrapper-attachment> <wrapper-target>? <wrapper-signature>? <wrapper-predicate>? <wrapper-scope>? <wrapper-descriptor>? <wrapper-guard>? <body>
+<wrapper-clause> @scope("wrapper-clause") ::= %"wrap" <wrapper-attachment> <wrapper-target>? <wrapper-signature>? <wrapper-predicate>? <wrapper-scope>? <body>
 <wrapper-attachment> ::= %"func" | %"call"
 <wrapper-target> ::= <dotted-name>
 
@@ -849,8 +849,6 @@
 
 <wrapper-predicate> ::= %"where" <expression>
 <wrapper-scope> ::= %"scope" %IDENTIFIER
-<wrapper-descriptor> ::= %"as" %IDENTIFIER
-<wrapper-guard> ::= %"with" <expression>
 
 <type-layout-modifier> ::= <type-layout>
                          | <type-align>

@@ -136,12 +136,9 @@ collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
             CORE_STRING_STATIC("wrapper-signature")),
         .predicate = child_nt(grammar, node,
             CORE_STRING_STATIC("wrapper-predicate")),
-        .guard = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-guard")),
         .body = child_nt(grammar, node, CORE_STRING_STATIC("body")),
         .scope = clause_word(grammar, node,
             CORE_STRING_STATIC("wrapper-scope")),
-        .descriptor = clause_word(grammar, node,
-            CORE_STRING_STATIC("wrapper-descriptor")),
         .attachment = is_func ? N00BB_WRAP_ATTACHMENT_FUNCTION
                               : N00BB_WRAP_ATTACHMENT_CALL,
         .ordinal = ordinal,
@@ -273,8 +270,6 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
     *wrapper = (n00bb_wrap_declaration_t){
         .symbol = symbol,
         .declaration = node,
-        .constraints = child_nt(grammar, node,
-            CORE_STRING_STATIC("where-clause")),
         .member_scope = symbol->member_scope,
     };
     if (!parse_sym_set_binding(symbol, N00BB_WRAP_DECLARATION_KEY, wrapper))

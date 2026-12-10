@@ -13,10 +13,8 @@ typedef struct {
     parse_tree_t *target;
     parse_tree_t *signature;
     parse_tree_t *predicate;
-    parse_tree_t *guard;
     parse_tree_t *body;
     core_string_t scope;
-    core_string_t descriptor;
     n00bb_wrap_attachment_t attachment;
     uint32_t ordinal;
 } n00bb_wrap_clause_t;
@@ -24,7 +22,6 @@ typedef struct {
 typedef struct {
     parse_sym_entry_t *symbol;
     parse_tree_t *declaration;
-    parse_tree_t *constraints;
     parse_scope_t *member_scope;
     n00bb_wrap_clause_t *clauses;
     size_t clause_count;
