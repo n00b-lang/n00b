@@ -102,6 +102,12 @@ ir_value_t *n00bb_wrap_inner_view(ir_lower_context_t *context,
 ir_func_t *n00bb_wrap_default_allocate(ir_lower_context_t *context,
     th_type *layer, ir_span_t span);
 
+ir_func_t *n00bb_wrap_release_for_cast(ir_instr_t *cast,
+    ir_instr_t **source, ir_value_t **storage);
+
+bool n00bb_wrap_emit_release(ir_lower_context_t *context,
+    ir_func_t *release, ir_value_t *storage, ir_span_t span);
+
 ir_lower_result_t n00bb_wrap_construct_layer(
     ir_lower_context_t *context, parse_visit_t *visit,
     th_type *layer, ir_span_t span);

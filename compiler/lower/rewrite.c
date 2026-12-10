@@ -3382,9 +3382,10 @@ n00bb_makes_object(const ir_func_t *function)
             const ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST
                 && in->n_operands ? ir_operand_value(&in->operands[0])
                                   : nullptr;
-            if (fields && fields->kind == IR_VAL_INSTR && fields->def
-                && fields->def->op == IR_OP_ALLOC
-                && ir_instr_is_fresh(fields->def))
+            if ((fields && fields->kind == IR_VAL_INSTR && fields->def
+                 && fields->def->op == IR_OP_ALLOC
+                 && ir_instr_is_fresh(fields->def))
+                || n00bb_wrap_release_for_cast(in, nullptr, nullptr))
                 return true;
         }
     return false;

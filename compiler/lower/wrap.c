@@ -219,6 +219,13 @@ collect_clause_bindings(parse_grammar_t *grammar, parse_tree_t *node,
     return collect_clause_bindings_mode(grammar, node, out, false);
 }
 
+static bool
+receiverless_memory_hook(core_string_t target)
+{
+    return core_string_eq(target, CORE_STRING_STATIC("__allocate"))
+        || core_string_eq(target, CORE_STRING_STATIC("__release"));
+}
+
 static ir_func_t *
 n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                          core_translation_unit_t *unit,
@@ -246,10 +253,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     };
     core_string_t clause_target = clause->target
         ? first_token_text(clause->target) : (core_string_t){0};
-    bool storage_hook = core_string_eq(tag,
-        CORE_STRING_STATIC("__allocate"))
-        || core_string_eq(clause_target,
-                          CORE_STRING_STATIC("__allocate"));
+    bool storage_hook = receiverless_memory_hook(tag)
+        || receiverless_memory_hook(clause_target);
     bool ok = collect_clause_bindings_mode(grammar, clause->signature,
                                            &collected, storage_hook);
     th_type *hook_layer_type = collected.layer_type;
@@ -904,6 +909,17 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         core_string_t target = first_token_text(clause->target);
         if (core_string_eq(target, CORE_STRING_STATIC("__init")))
             continue;
+        if (receiverless_memory_hook(target)) {
+            th_type *ret = core_string_eq(target,
+                CORE_STRING_STATIC("__allocate"))
+                ? th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte")))
+                : nil;
+            if (!ret || !n00bb_wrap_lower_clause(lowerer, grammar, unit,
+                    units, ir_context, wrapper, clause, layer, ret, nil,
+                    target))
+                return false;
+            continue;
+        }
         th_type *op = inner_op_signature(state, inner, target);
         th_type *ret = op ? th_func_ret(op) : var;
         th_type *error = op ? th_func_error(op) : nil;
@@ -925,11 +941,10 @@ find_allocate_clause(core_translation_unit_t *unit,
 }
 
 static bool
-emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
-                  th_type *layer, th_type *reference, th_type *shape,
-                  ir_span_t span, ir_value_t **storage)
+emit_storage_request(ir_lower_context_t *context, th_type *layer,
+                     th_type *shape, ir_span_t span, ir_value_t **size_value,
+                     ir_value_t **kind_value, ir_value_t **count_value)
 {
-    n00bb_lower_context_t *lower = context->user;
     ir_lower_result_t type = n00bb_emit_type_literal(context, layer, span);
     ir_instr_t *size = type.status == IR_LOWER_VALUE
         ? ir_lower_emit_instruction(context, IR_OP_SIZEOF, span) : nullptr;
@@ -937,26 +952,42 @@ emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
         ? ir_lower_emit_instruction(context, IR_OP_CONST, span) : nullptr;
     th_type *uint_type = th_name(ir_module_types(context->module),
                                  CORE_STRING_STATIC("uint"));
-    ir_value_t *callee = allocator
-        ? ir_func_address(context->module, allocator) : nullptr;
-    ir_instr_t *call = callee
-        ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
-    bool ok = size && count && uint_type && call
+    bool ok = size && count && uint_type
         && ir_lower_set_temp_dest(context, size,
                CORE_STRING_STATIC("__wrap_size_"), uint_type)
         && ir_instr_operand_type(size, shape)
         && ir_lower_set_temp_dest(context, count,
                CORE_STRING_STATIC("__wrap_count_"), uint_type)
-        && ir_instr_operand_int_lit(count, ir_lit_of(1))
+        && ir_instr_operand_int_lit(count, ir_lit_of(1));
+    if (ok) {
+        *size_value = size->dest;
+        *kind_value = type.value;
+        *count_value = count->dest;
+    }
+    return ok;
+}
+
+static bool
+emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
+                  th_type *layer, th_type *reference, th_type *shape,
+                  ir_span_t span, ir_value_t **storage)
+{
+    ir_value_t *size = nullptr, *type = nullptr, *count = nullptr;
+    bool requested = emit_storage_request(context, layer, shape, span,
+                                          &size, &type, &count);
+    ir_value_t *callee = allocator
+        ? ir_func_address(context->module, allocator) : nullptr;
+    ir_instr_t *call = requested && callee
+        ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    bool ok = requested && call
         && ir_lower_set_temp_dest(context, call,
                CORE_STRING_STATIC("__wrap_storage_"), reference)
         && ir_instr_operand_value(call, callee)
-        && ir_instr_operand_value(call, size->dest)
-        && ir_instr_operand_value(call, type.value)
-        && ir_instr_operand_value(call, count->dest)
+        && ir_instr_operand_value(call, size)
+        && ir_instr_operand_value(call, type)
+        && ir_instr_operand_value(call, count)
         && ir_instr_set_call_signature(call, allocator->type)
         && n00bb_bind_call_target(context->function, call, allocator, true);
-    (void)lower;
     if (ok && storage) *storage = call->dest;
     return ok;
 }
@@ -998,6 +1029,22 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                                          shape, span, &storage))
         return lower_internal(context, span,
             "could not allocate the wrapped object");
+    const n00bb_wrap_clause_t *release_clause = find_target_clause(unit,
+        wrapper, n00bb_wrap_layer_inner(state->types, layer),
+        CORE_STRING_STATIC("__release"));
+    ir_func_t *release = release_clause
+        ? n00bb_wrap_lower_func_clause(lower->lowerer, visit->grammar, unit,
+            lower->units, lower->ir_context, wrapper, release_clause, layer,
+            n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil")),
+            n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil")),
+            CORE_STRING_STATIC("__release")) : nullptr;
+    if ((release_clause && !release) || (release && (!storage->def
+            || !ir_annot_set(lower->ir_context, &storage->def->annots,
+                (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.release"),
+                             .kind = IR_ANNOT_VALUE,
+                             .v = ir_func_address(context->module, release)}))))
+        return lower_internal(context, span,
+            "could not lower the wrapper release hook");
     ir_instr_t *storage_view = storage
         ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
     ir_instr_t *conversion = storage_view
@@ -1070,6 +1117,61 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
 }
 
 ir_func_t *
+n00bb_wrap_release_for_cast(ir_instr_t *cast, ir_instr_t **source,
+                            ir_value_t **storage)
+{
+    ir_value_t *view = cast && cast->op == IR_OP_NOMINAL_CAST
+        && cast->n_operands ? ir_operand_value(&cast->operands[0]) : nullptr;
+    ir_instr_t *bitcast = view && view->kind == IR_VAL_INSTR
+        ? view->def : nullptr;
+    ir_value_t *raw = bitcast && bitcast->op == IR_OP_BITCAST
+        && bitcast->n_operands ? ir_operand_value(&bitcast->operands[0])
+                               : nullptr;
+    ir_instr_t *call = raw && raw->kind == IR_VAL_INSTR ? raw->def : nullptr;
+    ir_annot_t *annot = call && call->op == IR_OP_CALL
+        ? ir_annot_get(&call->annots, CORE_STRING_STATIC("n00bb.wrap.release"))
+        : nullptr;
+    ir_func_t *release = annot && annot->kind == IR_ANNOT_VALUE
+        && annot->v && annot->v->kind == IR_VAL_FUNC ? annot->v->owner
+                                                     : nullptr;
+    if (release && source) *source = call;
+    if (release && storage) *storage = raw;
+    return release;
+}
+
+bool
+n00bb_wrap_emit_release(ir_lower_context_t *context, ir_func_t *release,
+                        ir_value_t *storage, ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+    ir_annot_t *layer_annot = release ? ir_annot_get(&release->annots,
+        CORE_STRING_STATIC("n00bb.wrap.layer")) : nullptr;
+    th_type *layer = layer_annot && layer_annot->kind == IR_ANNOT_TYPE
+        ? layer_annot->t : nullptr;
+    th_type *shape = state && layer ? n00bb_record_shape(state, layer)
+                                    : nullptr;
+    ir_value_t *size = nullptr, *type = nullptr, *count = nullptr;
+    bool requested = shape && emit_storage_request(context, layer, shape,
+        span, &size, &type, &count);
+    ir_value_t *callee = release
+        ? ir_func_address(context->module, release) : nullptr;
+    ir_instr_t *call = requested && callee
+        ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    return call
+        && ir_lower_set_temp_dest(context, call,
+               CORE_STRING_STATIC("__wrap_released_"),
+               n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil")))
+        && ir_instr_operand_value(call, callee)
+        && ir_instr_operand_value(call, storage)
+        && ir_instr_operand_value(call, size)
+        && ir_instr_operand_value(call, type)
+        && ir_instr_operand_value(call, count)
+        && ir_instr_set_call_signature(call, release->type)
+        && n00bb_bind_call_target(context->function, call, release, true);
+}
+
+ir_func_t *
 n00bb_wrap_default_allocate(ir_lower_context_t *context, th_type *type,
                             ir_span_t span)
 {
@@ -1114,10 +1216,10 @@ n00bb_wrap_default_allocate(ir_lower_context_t *context, th_type *type,
                                IR_LINK_INTERNAL);
     core_buffer_release(&name);
     if (!function || function->n_blocks) return function;
-    bool params_ok = ir_param_add(function, CORE_STRING_STATIC("size"),
+    bool params_ok = ir_param_add(function, CORE_STRING_STATIC("_size"),
                                   size_type)
-        && ir_param_add(function, CORE_STRING_STATIC("type"), type_type)
-        && ir_param_add(function, CORE_STRING_STATIC("count"), size_type);
+        && ir_param_add(function, CORE_STRING_STATIC("_type"), type_type)
+        && ir_param_add(function, CORE_STRING_STATIC("_count"), size_type);
     if (!params_ok) return nullptr;
     ir_block_t *entry = ir_block_add(function, CORE_STRING_STATIC("entry"));
     if (!entry) return nullptr;

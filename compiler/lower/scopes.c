@@ -1,5 +1,7 @@
 #include "lower_internal.h"
 
+#include "compiler_wrap.h"
+
 static bool
 n00bb_binding_in_loop_scope(parse_sym_entry_t *symbol,
                             parse_tree_t *loop)
@@ -167,25 +169,35 @@ typedef struct {
     ir_local_t *handle;
     ir_local_t *owned;
     th_env_method_t method;
+    ir_func_t *release;
+    ir_value_t *value;
 } n00bb_frame_object_t;
 
 core_list_decl(n00bb_frame_object_t);
 
 static ir_instr_t *
-finalizable_object(core_translation_unit_t *unit, ir_instr_t *in,
-                   th_env_method_t *method)
+finalizable_object(ir_lower_context_t *context, ir_instr_t *in,
+                   n00bb_frame_object_t *object)
 {
+    n00bb_lower_context_t *lower = context->user;
+    core_translation_unit_t *unit = lower->unit;
     ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST && in->dest
         && in->n_operands ? ir_operand_value(&in->operands[0]) : nullptr;
     ir_instr_t *allocation = fields && fields->kind == IR_VAL_INSTR
         ? fields->def : nullptr;
     th_ctx *types = tu_state(unit)->types;
-    th_type *object = in->dest ? th_resolve(in->dest->type) : nullptr;
-    if (!allocation || allocation->op != IR_OP_ALLOC
-        || !ir_instr_is_fresh(allocation) || !object
-        || !th_is_closed(types, object) || !n00bb_object_type(types, object))
-        return nullptr;
-    return n00bb_type_finalizer(unit, object, method) ? allocation : nullptr;
+    th_type *object_type = in->dest ? th_resolve(in->dest->type) : nullptr;
+    if (allocation && allocation->op == IR_OP_ALLOC
+        && ir_instr_is_fresh(allocation) && object_type
+        && th_is_closed(types, object_type)
+        && n00bb_object_type(types, object_type)
+        && n00bb_type_finalizer(unit, object_type, &object->method)) {
+        object->value = in->dest;
+        return allocation;
+    }
+    ir_instr_t *source = nullptr;
+    object->release = n00bb_wrap_release_for_cast(in, &source, &object->value);
+    return object->release ? source : nullptr;
 }
 
 static ir_block_t *
@@ -222,7 +234,7 @@ track_frame_object(ir_lower_context_t *context, n00bb_frame_object_t *object,
     th_type *truth = n00bb_ir_builtin_type(context->module,
                                            CORE_STRING_STATIC("bool"));
     object->handle = frame_object_local(context, "frame_object",
-                                        cast->dest->type);
+                                        object->value->type);
     object->owned = truth
         ? frame_object_local(context, "frame_object_made", truth) : nullptr;
     ir_block_t *block = cast->block;
@@ -233,7 +245,7 @@ track_frame_object(ir_lower_context_t *context, n00bb_frame_object_t *object,
     ir_instr_t *keep = ir_lower_emit_instruction(context, IR_OP_COPY,
                                                  cast->span);
     return keep && ir_instr_set_dest_local(keep, object->handle)
-        && ir_instr_operand_value(keep, cast->dest)
+        && ir_instr_operand_value(keep, object->value)
         && n00bb_set_flag(context, object->owned, true, cast->span)
         && n00bb_emit_jump(context, tail, cast->span)
         && ir_annot_set(lower->ir_context, &allocation->annots, (ir_annot_t){
@@ -263,9 +275,12 @@ finalize_before_exit(ir_lower_context_t *context, ir_instr_t *exit,
                    finalize, next, span))
             return false;
         context->block = finalize;
-        if (!n00bb_emit_local_finalizer(context, object->handle,
-                                        &object->method, span)
-            || !n00bb_emit_jump(context, next, span))
+        bool cleaned = object->release
+            ? n00bb_wrap_emit_release(context, object->release,
+                ir_local_value(context->function, object->handle), span)
+            : n00bb_emit_local_finalizer(context, object->handle,
+                                         &object->method, span);
+        if (!cleaned || !n00bb_emit_jump(context, next, span))
             return false;
         context->block = next;
     }
@@ -289,8 +304,7 @@ n00bb_finalize_frame_objects(ir_lower_context_t *context)
         for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
             ir_instr_t *in = function->blocks[b]->instrs[i];
             n00bb_frame_object_t object = {.cast = in};
-            ir_instr_t *allocation = finalizable_object(lower->unit, in,
-                                                        &object.method);
+            ir_instr_t *allocation = finalizable_object(context, in, &object);
             if (allocation) {
                 core_list_push(objects, object);
                 core_list_push(allocations, allocation);
