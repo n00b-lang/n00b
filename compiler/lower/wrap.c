@@ -372,9 +372,10 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             "proceed has no inner layer to initialize");
 
     th_ctx *types = ir_module_types(context->module);
+    th_type *inner_shape = n00bb_record_shape(tu_state(unit), inner);
     ir_value_t *self_ref = n00bb_reference_view(context, self, span);
-    th_type *inner_ref = self_ref ? n00bb_indirect_type(types, inner)
-                                  : nullptr;
+    th_type *inner_ref = self_ref && inner_shape
+        ? n00bb_indirect_type(types, inner_shape) : nullptr;
     ir_instr_t *cast = self_ref && inner_ref
         ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
     bool ok = cast
@@ -385,8 +386,13 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "could not reinterpret the inner storage for proceed");
 
-    ir_value_t *inner_obj = n00bb_emit_indirect_read(context, cast->dest,
-        inner, span);
+    ir_instr_t *view = ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST,
+                                                 span);
+    ok = view
+        && ir_lower_set_temp_dest(context, view,
+               CORE_STRING_STATIC("__wrap_inner_obj_"), inner)
+        && ir_instr_operand_value(view, cast->dest);
+    ir_value_t *inner_obj = ok ? view->dest : nullptr;
     if (!inner_obj)
         return lower_internal(context, span,
             "could not read the inner object for proceed");
