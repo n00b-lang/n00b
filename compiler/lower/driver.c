@@ -690,6 +690,8 @@ analyze_lowered_program(parse_grammar_t *grammar, core_link_unit_t *link,
     if (ok) ok = build_function_summaries(analysis, &initializer_functions,
                                           &runtime_init.entry_functions)
         && visit_effect_queries(analysis, nullptr);
+    if (ok && !n00bb_wrap_route_effects(analysis))
+        ok = false;
     if (ok) {
         bool marks = check_marks(analysis);
         bool checks = evaluate_effect_checks(analysis);

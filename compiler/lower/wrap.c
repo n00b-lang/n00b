@@ -360,36 +360,130 @@ inner_op_self_role(n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
         ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
     if (!op || !op->n_blocks)
         return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
-    ir_summaries_t *summaries = analysis->wrap_summaries;
+    ir_summaries_t *summaries = analysis->summaries;
     if (!summaries || !ir_summary_known(summaries, op))
         return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
     return n00bb_parameter_role(op, ir_summary_of(summaries, op), 0);
 }
 
-bool
-n00bb_wrap_prepare_effect_summaries(n00bb_link_analysis_t *analysis)
+static th_type *
+layer_for_inner_hash(n00bb_tu_state_t *state, uint64_t inner_hash)
 {
-    if (analysis->wrap_summaries_ready) return true;
-    bool any_wrap = false;
-    for (size_t u = 0; u < analysis->units.len && !any_wrap; u++) {
-        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
-        any_wrap = state && state->wrap_layers.buckets;
+    if (!state || !state->wrap_layer_types.buckets) return nullptr;
+    th_type *found = nullptr;
+    core_dict_foreach(&state->wrap_layer_types, entry) {
+        th_type *layer = entry->value;
+        th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
+        if (inner && th_hash(state->types, th_resolve(inner)) == inner_hash) {
+            found = layer;
+            break;
+        }
     }
-    analysis->wrap_summaries_ready = true;
-    if (!any_wrap) return true;
-    core_list_t(n00bb_ir_func_ptr_t) roots =
-        core_list_new(n00bb_ir_func_ptr_t);
-    n00bb_unit_bodies(analysis, &roots);
-    n00bb_push_summary_roots(analysis, &roots);
-    uint8_t prior_phase = analysis->summary_phase;
-    analysis->summary_phase = N00BB_PHASE_MAIN;
-    bind_summary_hooks(analysis, false);
-    ir_summaries_free(analysis->wrap_summaries);
-    analysis->wrap_summaries = ir_summaries_over(roots.data, roots.len,
-        &analysis->summary_hooks, nullptr);
-    analysis->summary_phase = prior_phase;
-    core_list_free(roots);
-    return analysis->wrap_summaries != nullptr;
+    return found;
+}
+
+static ir_value_t *
+candidate_layer_receiver(ir_instr_t *in)
+{
+    if (!in || in->n_operands < 2) return nullptr;
+    ir_value_t *receiver = ir_operand_value(&in->operands[1]);
+    for (size_t depth = 0; receiver && receiver->kind == IR_VAL_INSTR
+         && receiver->def && depth < 8; depth++) {
+        ir_instr_t *def = receiver->def;
+        if (def->op != IR_OP_NOMINAL_CAST && def->op != IR_OP_BITCAST)
+            break;
+        if (def->n_operands < 1) break;
+        ir_value_t *next = ir_operand_value(&def->operands[0]);
+        if (!next) break;
+        receiver = next;
+        if (def->op == IR_OP_BITCAST) break;
+    }
+    return receiver;
+}
+
+static bool
+route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
+                ir_func_t *caller, ir_instr_t *in, core_string_t evidence)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    if (!state || !evidence.u8_bytes) return true;
+    uint64_t inner_hash = 0;
+    size_t at = 0;
+    while (at < evidence.u8_bytes && evidence.data[at] != ' ') {
+        char c = (char)evidence.data[at++];
+        uint32_t digit = c >= '0' && c <= '9' ? (uint32_t)(c - '0')
+            : c >= 'a' && c <= 'f' ? (uint32_t)(c - 'a' + 10) : 16;
+        if (digit > 15) return true;
+        inner_hash = (inner_hash << 4) | digit;
+    }
+    core_string_t method = at < evidence.u8_bytes
+        ? (core_string_t){.data = evidence.data + at + 1,
+                          .u8_bytes = evidence.u8_bytes - at - 1}
+        : (core_string_t){0};
+    th_type *layer = layer_for_inner_hash(state, inner_hash);
+    const n00bb_wrap_declaration_t *wrapper = layer
+        ? n00bb_wrap_layer_declaration(unit, layer) : nullptr;
+    th_type *inner = layer
+        ? n00bb_wrap_layer_inner(state->types, layer) : nullptr;
+    const n00bb_wrap_clause_t *clause = wrapper && inner
+        ? n00bb_wrap_select_clause(analysis, unit, wrapper, inner, method)
+        : nullptr;
+    if (!clause || clause->target)
+        return true;
+    ir_func_t *handler = nullptr;
+    th_type *op = inner_op_signature(state, inner, method);
+    th_type *ret = op ? th_func_ret(op) : nullptr;
+    th_type *error = op ? th_func_error(op) : nullptr;
+    ir_lowerer_t *lowerer = nullptr;
+    (void)lowerer;
+    if (ret && error)
+        handler = n00bb_wrap_lower_func_clause(nullptr, state->grammar, unit,
+            &analysis->units, analysis->ir_context, wrapper, clause, layer,
+            ret, error, method);
+    ir_value_t *handler_addr = handler
+        ? ir_func_address(tu_state(unit)->ir_module, handler) : nullptr;
+    ir_value_t *layer_receiver = candidate_layer_receiver(in);
+    if (!handler_addr || !layer_receiver) return false;
+    in->op = IR_OP_CALL;
+    in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                     .value = handler_addr};
+    ir_instr_use_added(in, 0);
+    in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                     .value = layer_receiver};
+    ir_instr_use_added(in, 1);
+    return ir_instr_set_call_signature(in, handler->type)
+        && n00bb_bind_call_target(caller, in, handler, true);
+}
+
+bool
+n00bb_wrap_route_effects(n00bb_link_analysis_t *analysis)
+{
+    if (!analysis || !analysis->summaries) return true;
+    bool ok = true;
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        core_translation_unit_t *unit = analysis->units.data[u];
+        n00bb_tu_state_t *state = tu_state(unit);
+        ir_module_t *module = state ? state->ir_module : nullptr;
+        if (!module) continue;
+        for (size_t f = 0; f < ir_func_count(module); f++) {
+            ir_func_t *caller = ir_func_at(module, f);
+            if (!caller) continue;
+            for (uint32_t b = 0; b < caller->n_blocks; b++) {
+                ir_block_t *block = caller->blocks[b];
+                for (uint32_t i = 0; i < block->n_instrs; i++) {
+                    ir_instr_t *in = block->instrs[i];
+                    ir_annot_t *tag = in
+                        ? ir_annot_get(&in->annots,
+                               CORE_STRING_STATIC("n00bb.wrap.candidate"))
+                        : nullptr;
+                    if (!tag || tag->kind != IR_ANNOT_STR) continue;
+                    if (!route_candidate(analysis, unit, caller, in, tag->s))
+                        ok = false;
+                }
+            }
+        }
+    }
+    return ok;
 }
 
 static bool

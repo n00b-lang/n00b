@@ -405,8 +405,6 @@ typedef struct n00bb_link_analysis_t {
     ir_summaries_t *library_summaries;
     bool program_layer;
     ir_summaries_t *escapes;
-    ir_summaries_t *wrap_summaries;
-    bool wrap_summaries_ready;
     ir_group_pdg_t *program;
     struct n00bb_rule_facts_t *rule_facts;
     core_dict_t dead_code_sites;

@@ -53,7 +53,7 @@ const n00bb_wrap_clause_t *n00bb_wrap_select_clause(
     const n00bb_wrap_declaration_t *wrapper, th_type *inner,
     core_string_t method);
 
-bool n00bb_wrap_prepare_effect_summaries(
+bool n00bb_wrap_route_effects(
     struct n00bb_link_analysis_t *analysis);
 
 th_type *n00bb_wrap_layer_inner(th_ctx *types, th_type *layer);

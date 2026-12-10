@@ -1536,6 +1536,30 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ir_lower_context_t *context = &rewrite->context;
         th_ctx *types = ir_module_types(context->module);
         th_type *inner = n00bb_wrap_layer_inner(types, target->wrap_layer);
+        const n00bb_wrap_declaration_t *delegate_wrapper =
+            n00bb_wrap_layer_declaration(rewrite->unit, target->wrap_layer);
+        bool has_catchall = false;
+        for (size_t c = 0; delegate_wrapper && c < delegate_wrapper->clause_count;
+             c++) {
+            const n00bb_wrap_clause_t *cl = &delegate_wrapper->clauses[c];
+            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION && !cl->target
+                && cl->predicate && cl->body) {
+                has_catchall = true;
+                break;
+            }
+        }
+        if (has_catchall && inner && in->n_operands) {
+            core_buffer_t evidence = {0};
+            core_buffer_printf(&evidence, "%llx %.*s",
+                (unsigned long long)th_hash(types, th_resolve(inner)),
+                (int)in->operands[0].name.u8_bytes, in->operands[0].name.data);
+            ir_annot_set(ir_module_ctx(context->module), &in->annots,
+                (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.candidate"),
+                             .kind = IR_ANNOT_STR,
+                             .s = store_semantic_string(tu_state(rewrite->unit),
+                                 core_buffer_string(&evidence))});
+            core_buffer_release(&evidence);
+        }
         th_type *inner_shape = inner
             ? n00bb_record_shape(tu_state(rewrite->unit), inner) : nullptr;
         ir_value_t *receiver = in->n_operands > 1
