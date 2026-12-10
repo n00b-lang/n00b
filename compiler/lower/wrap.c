@@ -170,6 +170,16 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
     ir_value_t *callee = ir_func_address(context->module, init);
     ir_instr_t *call = callee
         ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    parse_tree_t *args = child_nt(visit->grammar, visit->node,
+        CORE_STRING_STATIC("call-args"));
+    core_list_t(n00bb_tree_ptr_t) positional = core_list_new(n00bb_tree_ptr_t);
+    collect_positional_nodes(visit->grammar,
+        child_nt(visit->grammar, args, CORE_STRING_STATIC("positional-args")),
+        &positional);
+    core_list_t(n00bb_tree_ptr_t) keywords = core_list_new(n00bb_tree_ptr_t);
+    collect_keyword_nodes(visit->grammar,
+        child_nt(visit->grammar, args, CORE_STRING_STATIC("keyword-args")),
+        &keywords);
     bool ok = call
         && ir_lower_set_temp_dest(context, call,
                CORE_STRING_STATIC("__wrap_init_"),
@@ -177,6 +187,21 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                    CORE_STRING_STATIC("nil")))
         && ir_instr_operand_value(call, callee)
         && ir_instr_operand_value(call, object);
+    for (size_t i = 0; ok && i < positional.len; i++) {
+        ir_value_t *value = ir_lower_node_value(context, positional.data[i]);
+        ok = value && ir_instr_operand_value(call, value);
+    }
+    for (size_t i = 0; ok && i < keywords.len; i++) {
+        parse_tree_t *expression = child_nt(visit->grammar, keywords.data[i],
+            CORE_STRING_STATIC("expression"));
+        ir_value_t *value = expression
+            ? ir_lower_node_value(context, expression) : nullptr;
+        ok = value && ir_instr_operand_named(call,
+            call_keyword_name(keywords.data[i]), value);
+    }
+    core_list_free(keywords);
+    core_list_free(positional);
+    ok = ok && ir_instr_set_call_signature(call, init->type);
     if (!ok)
         return lower_internal(context, span,
             "could not emit the wrapper constructor call");
