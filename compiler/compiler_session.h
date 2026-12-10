@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend.h"
+#include "compiler_jit.h"
 #include "compiler_tu.h"
 #include "parse/commander.h"
 
@@ -15,6 +17,9 @@ typedef struct {
 n00bb_compile_t *n00bb_compile_open(parse_cmdr_result_t *args,
                                     core_string_t argv0,
                                     const n00bb_compile_source_t *source);
+void n00bb_compile_set_backend(n00bb_compile_t *compile,
+                               const n00bb_backend_t *backend,
+                               n00bb_jit_t *jit);
 bool n00bb_compile_lower(n00bb_compile_t *compile);
 bool n00bb_compile_analyze(n00bb_compile_t *compile);
 bool n00bb_compile_emit(n00bb_compile_t *compile);

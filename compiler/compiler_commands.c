@@ -1,7 +1,9 @@
 #include "compiler_cli.h"
 #include "compiler_session.h"
 
+#include "backend.h"
 #include "cache_location.h"
+#include "compiler_jit.h"
 #include "config.h"
 #include "diagnostics.h"
 #include "driver.h"
@@ -560,10 +562,61 @@ effects_command(const n00bb_invocation_t *invocation)
 }
 
 static int
+run_in_process(const n00bb_invocation_t *invocation)
+{
+    char **argv = invocation->argv;
+    int end = invocation->end;
+    char **words = core_alloc_array(char *, (size_t)end + 1);
+    for (int i = 0; i < end; i++)
+        words[i] = i == invocation->command_at ? "build" : argv[i];
+    parse_cmdr_result_t *build = parse_cmdr_parse(invocation->cli, end - 1,
+                                                  (const char **)words + 1);
+    core_free(words);
+    if (!parse_cmdr_result_ok(build)) {
+        n00bb_cli_report_errors(build);
+        parse_cmdr_result_free(build);
+        return 2;
+    }
+    core_diagnostics_t *d = core_diagnostics_new();
+    n00bb_jit_t *jit = n00bb_jit_new(d);
+    int status = 1;
+    if (jit) {
+        n00bb_compile_t *compile = n00bb_compile_open(build,
+                                                      invocation->argv0,
+                                                      nullptr);
+        n00bb_compile_set_backend(compile, n00bb_backend(N00BB_BACKEND_MIR),
+                                  jit);
+        n00bb_compile_lower(compile);
+        n00bb_compile_analyze(compile);
+        n00bb_compile_emit(compile);
+        int built = n00bb_compile_close(compile);
+        int passed = invocation->argc - end - (end < invocation->argc);
+        char **program_args = core_alloc_array(char *, (size_t)passed + 2);
+        program_args[0] = (char *)"n00b";
+        for (int i = 0; i < passed; i++)
+            program_args[i + 1] = argv[end + 1 + i];
+        if (built) status = built;
+        else if (!n00bb_jit_run(jit, passed + 1, program_args, &status, d))
+            status = 1;
+        core_free(program_args);
+        n00bb_jit_free(jit);
+    }
+    parse_cmdr_result_free(build);
+    return core_diagnostics_count(d)
+        ? n00bb_finish_command_diagnostics(d, status ? status : 1)
+        : (core_diagnostics_free(d), status);
+}
+
+static int
 run_command(const n00bb_invocation_t *invocation)
 {
     parse_cmdr_result_t *parsed = parsed_or_report(invocation);
     if (!parsed) return 2;
+    core_string_t chosen = parse_cmdr_flag_str(parsed,
+                                               CORE_STRING_STATIC("--backend"));
+    if (chosen.data ? core_string_eq(chosen, CORE_STRING_STATIC("mir"))
+            : n00bb_backend_select(N00BB_BACKEND_FOR_BUILD)->runs_in_process)
+        return run_in_process(invocation);
     int argc = invocation->argc;
     char **argv = invocation->argv;
     int end = invocation->end;
@@ -727,11 +780,24 @@ repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
         .text = text,
         .quiet_lines = quiet_lines,
     };
+    const n00bb_backend_t *backend =
+        n00bb_backend_select(N00BB_BACKEND_FOR_REPL);
+    n00bb_jit_t *jit = backend->runs_in_process ? n00bb_jit_new(d) : nullptr;
+    if (backend->runs_in_process && !jit) return false;
     n00bb_compile_t *compile = n00bb_compile_open(build, argv0, &source);
+    n00bb_compile_set_backend(compile, backend, jit);
     n00bb_compile_lower(compile);
     n00bb_compile_analyze(compile);
     n00bb_compile_emit(compile);
-    if (n00bb_compile_close(compile)) return false;
+    bool failed = n00bb_compile_close(compile) != 0;
+    if (jit) {
+        char *arguments[] = {(char *)"n00b_repl", nullptr};
+        int status = 0;
+        bool ran = !failed && n00bb_jit_run(jit, 1, arguments, &status, d);
+        n00bb_jit_free(jit);
+        return ran && !status;
+    }
+    if (failed) return false;
     char *program_args[] = {program_path, nullptr};
     fflush(stdout);
     fflush(stderr);

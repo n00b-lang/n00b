@@ -672,36 +672,15 @@ uses_bitptr(ir_module_t *module, th_type *type)
 }
 
 enum {
-    N00BB_PACKED_MAX_BITS = 128,
     N00BB_PACKED_SCRATCH_BYTES =
         (N00BB_PACKED_MAX_BITS + 2 * N00B_ABI_ARRAY_ORIGIN_BIT_MASK)
         / CHAR_BIT,
 };
 
 static uint64_t
-packed_value_width(ir_module_t *module, th_type *type)
-{
-    if (!type || th_builtin_kind_of(th_resolve(type)) == TH_BUILTIN_ATOMIC)
-        return 0;
-    th_type *definition = ir_type_definition(module, type);
-    if (!definition) definition = th_resolve(type);
-    uint64_t width = 0;
-    th_bitint_flavor flavor = TH_BITINT_UNSIGNED;
-    if (definition && th_kind_of(definition) == TH_BITINT
-        && th_bitint_info(definition, &width, &flavor)
-        && flavor == TH_BITINT_BITS)
-        return width && width <= N00BB_PACKED_MAX_BITS ? width : 0;
-    const ir_final_layout_t *layout = ir_layout_final_visible(module, type,
-        ir_module_target(module));
-    return n00bb_abi_layout_packable(layout)
-        && layout->occupied[0].width <= N00BB_PACKED_MAX_BITS
-        ? layout->occupied[0].width : 0;
-}
-
-static uint64_t
 packed_array_width(ir_module_t *module, th_type *type)
 {
-    uint64_t width = packed_value_width(module, type);
+    uint64_t width = n00bb_packed_value_width(module, type);
     if (!width || ir_machine_of(module, type).class == IR_CLASS_BOOL)
         return width;
     th_type *definition = ir_type_definition(module, type);
@@ -838,7 +817,7 @@ empty_unaligned_member(ir_module_t *module, const record_shape_t *shape,
     uint64_t bytes = 0;
     uint32_t alignment = 1;
     return member->bit_offset % 8 && !member->inline_element_count
-        && !packed_value_width(module, record_member_type(shape, member))
+        && !n00bb_packed_value_width(module, record_member_type(shape, member))
         && record_member_extent(module, member, &bytes, &alignment)
         && !bytes;
 }
@@ -909,7 +888,7 @@ record_shape_build(ir_module_t *requester, th_type *type,
     for (size_t i = 0; ok && i < stored;) {
         const ir_final_member_layout_t *member = &layout->members[order[i]];
         uint64_t width = member->inline_element_count ? 0
-            : packed_value_width(module, record_member_type(shape, member));
+            : n00bb_packed_value_width(module, record_member_type(shape, member));
         uint64_t bytes = 0;
         uint32_t alignment = 1;
         bool sized = record_member_extent(module, member, &bytes,
@@ -928,7 +907,7 @@ record_shape_build(ir_module_t *requester, th_type *type,
             const ir_final_member_layout_t *next = &layout->members[order[j]];
             if (next->bit_offset / 8 >= last) break;
             uint64_t next_width = next->inline_element_count ? 0
-                : packed_value_width(module, record_member_type(shape, next));
+                : n00bb_packed_value_width(module, record_member_type(shape, next));
             uint64_t next_bytes = 0;
             uint32_t next_alignment = 1;
             if (!width || !next_width || overlay) {
@@ -1012,7 +991,7 @@ record_shape_build(ir_module_t *requester, th_type *type,
                 shape->slots[order[k]] = (record_slot_t){
                     .element = shape->n_elements - 1,
                     .shift = packed->bit_offset - first * 8,
-                    .width = packed_value_width(module,
+                    .width = n00bb_packed_value_width(module,
                         record_member_type(shape, packed)),
                     .packed = true,
                 };
@@ -2511,7 +2490,7 @@ make_packed_bitptr(lower_state_t *state, LLVMValueRef data,
     LLVMTypeRef i64 = LLVMInt64TypeInContext(context);
     uint32_t type_index = 0;
     bool indexed = runtime_type_index(state, element, &type_index);
-    uint64_t width = packed_value_width(state->function->owner, element);
+    uint64_t width = n00bb_packed_value_width(state->function->owner, element);
     if (!indexed || !width) {
         backend_error(state->diagnostics,
             "packed element has no runtime type index or semantic width");
@@ -2865,7 +2844,7 @@ static LLVMValueRef
 load_packed_bitptr(lower_state_t *state, LLVMValueRef bitptr,
                    th_type *element)
 {
-    uint64_t width = packed_value_width(state->function->owner, element);
+    uint64_t width = n00bb_packed_value_width(state->function->owner, element);
     if (width == 1)
         return packed_value_from_bits(state, load_bool_bitptr(state, bitptr),
                                       width, element);
@@ -2884,7 +2863,7 @@ static bool
 store_packed_bitptr(lower_state_t *state, LLVMValueRef bitptr,
                     LLVMValueRef value, th_type *element)
 {
-    uint64_t width = packed_value_width(state->function->owner, element);
+    uint64_t width = n00bb_packed_value_width(state->function->owner, element);
     if (width == 1)
         return store_bool_bitptr(state, bitptr, packed_bits_from_value(state,
             value, width,
@@ -3740,23 +3719,6 @@ tuple_aggregate(lower_state_t *state, ir_instr_t *instruction)
     return result;
 }
 
-static bool
-union_member_absent(core_string_t list, uint32_t ordinal)
-{
-    size_t at = 0;
-    while (list.data && at < list.u8_bytes) {
-        uint64_t value = 0;
-        size_t consumed = 0;
-        core_string_parse_u64(core_string_slice(list, at,
-            list.u8_bytes - at), 10, &value, &consumed);
-        if (!consumed) return false;
-        if (value == ordinal) return true;
-        at += consumed;
-        if (at < list.u8_bytes && list.data[at] == ',') at++;
-    }
-    return false;
-}
-
 static LLVMValueRef
 record_aggregate(lower_state_t *state, ir_instr_t *instruction)
 {
@@ -3808,7 +3770,7 @@ record_aggregate(lower_state_t *state, ir_instr_t *instruction)
     for (size_t i = 0; result && i < count; i++) {
         uint32_t ordinal = layout->members[i].ordinal;
         if (absent && absent->kind == IR_ANNOT_STR
-            && union_member_absent(absent->s, ordinal)) continue;
+            && n00bb_union_member_absent(absent->s, ordinal)) continue;
         uint32_t position = ordinal;
         core_string_t name = layout->members[i].name;
         if (name.data && (ordinal >= count || !core_string_eq(name,
@@ -6029,28 +5991,6 @@ runtime_function_index(lower_state_t *state, const ir_func_t *function)
     return 0;
 }
 
-static th_type *
-trait_contract_named(th_ctx *types, core_string_t name)
-{
-    const th_env *environment = th_ctx_environment(types);
-    th_type *leaf_match = nullptr;
-    for (size_t i = 0; environment && name.data
-         && i < th_env_declaration_count(environment); i++) {
-        th_env_declaration_view_t declaration;
-        if (!th_env_declaration_at(environment, i, &declaration)) break;
-        if (declaration.kind != TH_ENV_DECLARATION_TRAIT
-            || !declaration.qualified_name.data || !declaration.contract)
-            continue;
-        if (core_string_eq(declaration.qualified_name, name))
-            return declaration.contract;
-        if (core_string_eq(n00bb_name_leaf(declaration.qualified_name), name))
-            leaf_match = leaf_match ? th_poison(types)
-                                    : declaration.contract;
-    }
-    return leaf_match && th_kind_of(leaf_match) == TH_TRAIT
-        ? leaf_match : nullptr;
-}
-
 static LLVMValueRef
 dispatched_trait_method(lower_state_t *state, core_string_t trait,
                         core_string_t method, const ir_value_t *receiver,
@@ -6058,16 +5998,8 @@ dispatched_trait_method(lower_state_t *state, core_string_t trait,
 {
     LLVMContextRef context = LLVMGetModuleContext(state->module);
     th_ctx *types = ir_module_types(state->function->owner);
-    th_type *contract = trait_contract_named(types, trait);
-    size_t ordinal = contract ? th_trait_len(contract) : 0;
-    for (size_t i = 0; contract && i < th_trait_len(contract); i++) {
-        const th_member *member = th_trait_method(contract, i);
-        if (member && member->name.data
-            && core_string_eq(member->name, method)) {
-            ordinal = i;
-            break;
-        }
-    }
+    th_type *contract = n00bb_trait_contract_named(types, trait);
+    size_t ordinal = n00bb_trait_method_ordinal(contract, method);
     if (!contract || ordinal == th_trait_len(contract)) {
         state->failure_detail =
             FAILURE_DETAIL("trait method has no requirement to dispatch on");
@@ -7298,69 +7230,6 @@ adapt_call_result(lower_state_t *state, LLVMValueRef value,
                           "call.result");
 }
 
-static bool
-variant_layout(ir_module_t *module, th_type *type,
-               const ir_final_layout_t **out, uint64_t *stride_bytes)
-{
-    bool variant = false;
-    if (!th_named_info(th_resolve(type), nullptr, &variant, nullptr)
-        || !variant) return false;
-    const ir_final_layout_t *layout = ir_layout_final(module, type,
-        ir_module_target(module));
-    uint64_t stride_bits = 0;
-    if (!layout || !layout->has_discriminant
-        || layout->discriminant_is_niche
-        || !ir_layout_final_stride_bits(layout, &stride_bits)
-        || layout->discriminant.unit_bit_offset % 8
-        || !layout->discriminant.unit_width_bits
-        || layout->discriminant.unit_width_bits > 64
-        || layout->discriminant.unit_width_bits % 8
-        || !layout->discriminant.value_width_bits
-        || layout->discriminant.value_width_bits > 64
-        || layout->discriminant.value_width_bits
-            > layout->discriminant.unit_width_bits
-        || layout->discriminant.lsb
-            > layout->discriminant.unit_width_bits
-                - layout->discriminant.value_width_bits
-        || layout->discriminant.unit_bit_offset > stride_bits
-        || layout->discriminant.unit_width_bits > stride_bits
-            - layout->discriminant.unit_bit_offset) return false;
-    if (out) *out = layout;
-    if (stride_bytes) *stride_bytes = stride_bits / 8;
-    return true;
-}
-
-static const ir_final_member_layout_t *
-variant_member(const ir_final_layout_t *layout, core_string_t name)
-{
-    for (size_t i = 0; layout && name.data && i < layout->n_members; i++)
-        if (layout->members[i].name.data
-            && core_string_eq(layout->members[i].name, name))
-            return &layout->members[i];
-    return nullptr;
-}
-
-static bool
-variant_payload_bytes(const ir_final_layout_t *layout,
-                      const ir_final_member_layout_t *member,
-                      uint64_t payload_bits, uint64_t stride_bytes,
-                      uint64_t *offset)
-{
-    if (!layout || !member || !offset || member->bit_offset % 8
-        || payload_bits % 8) return false;
-    uint64_t first = member->bit_offset / 8;
-    uint64_t bytes = payload_bits / 8;
-    if (first > stride_bytes || bytes > stride_bytes - first)
-        return false;
-    uint64_t tag_first = layout->discriminant.unit_bit_offset / 8;
-    uint64_t tag_end = tag_first
-        + layout->discriminant.unit_width_bits / 8;
-    if (bytes && first < tag_end && tag_first < first + bytes)
-        return false;
-    *offset = first;
-    return true;
-}
-
 static LLVMValueRef
 variant_byte_address(lower_state_t *state, LLVMValueRef storage,
                      uint64_t offset)
@@ -7374,35 +7243,6 @@ variant_byte_address(lower_state_t *state, LLVMValueRef storage,
 }
 
 static bool
-value_only_returned(const ir_func_t *function, const ir_value_t *value,
-                    unsigned depth)
-{
-    if (depth > 8) return false;
-    for (uint32_t b = 0; b < function->n_blocks; b++) {
-        const ir_block_t *block = function->blocks[b];
-        for (uint32_t i = 0; i < block->n_instrs; i++) {
-            const ir_instr_t *instruction = block->instrs[i];
-            for (uint32_t o = 0; o < instruction->n_operands; o++) {
-                if (ir_operand_value(&instruction->operands[o]) != value)
-                    continue;
-                if ((instruction->op == IR_OP_RETURN
-                        || instruction->op == IR_OP_FAIL) && o == 0)
-                    continue;
-                if (instruction->op == IR_OP_VARIANT_TAG) continue;
-                if ((instruction->op == IR_OP_COPY
-                        || instruction->op == IR_OP_VARIANT_PAYLOAD)
-                    && instruction->dest_kind == IR_DEST_VALUE
-                    && instruction->dest
-                    && value_only_returned(function, instruction->dest,
-                                           depth + 1)) continue;
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-static bool
 inherits_result_box(lower_state_t *state, const ir_instr_t *call)
 {
     th_type *signature = ir_instr_call_signature(call);
@@ -7411,7 +7251,7 @@ inherits_result_box(lower_state_t *state, const ir_instr_t *call)
     return state->result_box && call->dest_kind == IR_DEST_VALUE
         && call->dest && returned && own
         && ir_type_eq(state->function->owner, returned, own)
-        && value_only_returned(state->function, call->dest, 0);
+        && n00bb_value_only_returned(state->function, call->dest, 0);
 }
 
 enum { frame_payload_capacity = 64 };
@@ -7829,6 +7669,12 @@ native_array_slot(lower_state_t *state, LLVMValueRef array_address,
         &position, 1, "array.element.address");
 }
 
+static bool
+state_type_index(void *context, th_type *type, uint32_t *index)
+{
+    return runtime_type_index(context, type, index);
+}
+
 static int
 static_type_test_result(lower_state_t *state, const ir_instr_t *test)
 {
@@ -7844,16 +7690,8 @@ static_type_test_result(lower_state_t *state, const ir_instr_t *test)
     if (!source || !pattern || !th_is_closed(types, source)
         || value_type(state->function->owner, source, context)
             == box_llvm_type(context)) return -1;
-    core_string_t trait = {0};
-    if (th_kind_of(th_resolve(pattern)) == TH_TRAIT
-        && th_trait_name(th_resolve(pattern), &trait))
-        return th_env_implements(types, source, trait);
-    if (!th_is_closed(types, pattern))
-        return th_env_type_pattern_accepts(types, pattern, source);
-    uint32_t source_index = 0, pattern_index = 0;
-    if (!runtime_type_index(state, source, &source_index)
-        || !runtime_type_index(state, pattern, &pattern_index)) return -1;
-    return source_index == pattern_index;
+    return n00bb_static_type_match(types, source, pattern,
+                                   state_type_index, state);
 }
 
 static int
@@ -8296,9 +8134,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         ir_module_t *owner = state->function->owner;
         const ir_final_layout_t *layout = nullptr;
         uint64_t stride = 0;
-        if (!variant_layout(owner, instruction->dest->type, &layout, &stride))
+        if (!n00bb_variant_layout(owner, instruction->dest->type, &layout, &stride))
             break;
-        const ir_final_member_layout_t *member = variant_member(layout,
+        const ir_final_member_layout_t *member = n00bb_variant_member(layout,
             operands[0].name);
         LLVMTypeRef type = value_type(owner, instruction->dest->type,
             LLVMGetModuleContext(state->module));
@@ -8327,7 +8165,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (!payload || !native || !payload_layout
                 || !ir_layout_final_stride_bits(payload_layout,
                                                 &payload_stride)
-                || !variant_payload_bytes(layout, member, payload_stride,
+                || !n00bb_variant_payload_bytes(layout, member, payload_stride,
                                           stride, &payload_offset)
                 || LLVMABISizeOfType(target, native) != payload_stride / 8
                 || LLVMABIAlignmentOfType(target, native)
@@ -9955,7 +9793,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         if (uses_bitptr(state->function->owner,
                         operands[0].value->type)) {
             if (instruction->n_mods || !storage
-                || !packed_value_width(state->function->owner, storage)) break;
+                || !n00bb_packed_value_width(state->function->owner, storage)) break;
             if (LLVMTypeOf(address) != bitptr_llvm_type(
                     LLVMGetModuleContext(state->module))) {
                 const ir_instr_t *source = operands[0].value->def;
@@ -10024,7 +9862,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         if (uses_bitptr(state->function->owner,
                         operands[0].value->type)) {
             if (instruction->n_mods || !storage
-                || !packed_value_width(state->function->owner, storage)
+                || !n00bb_packed_value_width(state->function->owner, storage)
                 || LLVMTypeOf(address) != bitptr_llvm_type(
                     LLVMGetModuleContext(state->module)))
             {
@@ -10042,7 +9880,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                     TEXT_ARGS(module_name),
                     TEXT_ARGS(state->function->name),
                     TEXT_ARGS(printed),
-                    (unsigned long long)packed_value_width(
+                    (unsigned long long)n00bb_packed_value_width(
                         state->function->owner, storage),
                     (int)LLVMGetTypeKind(LLVMTypeOf(address)),
                     TEXT_ARGS(producer));
@@ -11081,7 +10919,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         const ir_final_layout_t *layout = nullptr;
         uint64_t stride = 0;
         if (!native_call_outcome(owner, operands[0].value)
-            && variant_layout(owner, operands[0].value->type, &layout,
+            && n00bb_variant_layout(owner, operands[0].value->type, &layout,
                               &stride)) {
             LLVMValueRef variant = lowered_value(state, operands[0].value);
             LLVMTypeRef native = variant ? LLVMTypeOf(variant) : nullptr;
@@ -11141,9 +10979,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         const ir_final_layout_t *layout = nullptr;
         uint64_t stride = 0;
         if (!native_call_outcome(owner, operands[0].value)
-            && variant_layout(owner, operands[0].value->type, &layout,
+            && n00bb_variant_layout(owner, operands[0].value->type, &layout,
                               &stride)) {
-            const ir_final_member_layout_t *member = variant_member(layout,
+            const ir_final_member_layout_t *member = n00bb_variant_member(layout,
                 operands[1].name);
             const ir_final_layout_t *payload_layout = ir_layout_final(owner,
                 instruction->dest->type, ir_module_target(owner));
@@ -11158,7 +10996,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (!member || !native || !payload_type || !payload_layout
                 || !ir_layout_final_stride_bits(payload_layout,
                                                 &payload_stride)
-                || !variant_payload_bytes(layout, member, payload_stride,
+                || !n00bb_variant_payload_bytes(layout, member, payload_stride,
                                           stride, &payload_offset)
                 || LLVMABISizeOfType(target, native) != stride
                 || LLVMABISizeOfType(target, payload_type)

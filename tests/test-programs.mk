@@ -18,7 +18,8 @@ TEST_PROGRAMS := writ-coexistence \
     abi-emit-strings-test \
     abi-type-signatures-test \
     llvm-native-cache-test \
-    llvm-stack-maps-test
+    llvm-stack-maps-test \
+    $(if $(MIR_DIR),mir-lower-test)
 
 writ-coexistence_SOURCES := tests/writ_coexistence.c
 writ-coexistence_LIBS := $(WRIT_LIB) $(LANTERN_LIB)
@@ -125,3 +126,8 @@ llvm-stack-maps-test_SOURCES := tests/llvm_stack_maps.c \
     compiler/native_frame_saves.c
 llvm-stack-maps-test_LIBS := $(LANTERN_LIB)
 llvm-stack-maps-test_LLVM := yes
+
+mir-lower-test_SOURCES := tests/mir_lower.c compiler/mir_lower.c \
+    compiler/builtin_types.c compiler/static_branches.c runtime/jit_bridge.c
+mir-lower-test_LIBS := $(BUILD)/obj/mir/mir.o $(BUILD)/obj/mir/mir-gen.o \
+    $(LANTERN_LIB)

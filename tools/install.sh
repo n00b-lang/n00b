@@ -199,6 +199,10 @@ stage_files() {
     cp "$COMPILER" "$STAGE/bin/n00b" || return 1
     cp "$BUILD/libn00b-abi-runtime.a" "$BUILD/libn00b-abi-runtime.bc" \
        "$BUILD/n00b-comptime.o" "$STAGE/lib/" || return 1
+    for jit in "$BUILD/libn00b-abi-runtime-jit.so"; do
+        [ -f "$jit" ] || continue
+        cp "$jit" "$STAGE/lib/" || return 1
+    done
     for cross in "$BUILD"/*/libn00b-abi-runtime.a; do
         [ -f "$cross" ] || continue
         profile="$(basename "$(dirname "$cross")")"

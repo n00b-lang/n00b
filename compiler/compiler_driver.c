@@ -33,6 +33,7 @@ double n00bb_profile_seconds(void);
 #include "compiler_layout.h"
 #include "compiler_phases.h"
 #include "compiler_session.h"
+#include "mir_program.h"
 #include "compiler_abi_driver.h"
 #include "compiler_tu_interface.h"
 #include "abi_layout.h"
@@ -5149,6 +5150,8 @@ struct n00bb_compile_t {
     bool defer_analysis;
     bool emit_program;
     bool located;
+    const n00bb_backend_t *backend;
+    n00bb_jit_t *jit;
 };
 
 static void
@@ -5220,6 +5223,7 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         && !n00bb_cross_target(&output_target);
 
     c->command = parse_cmdr_result_command(args);
+    c->backend = n00bb_backend_select(N00BB_BACKEND_FOR_BUILD);
     c->input_count = parse_cmdr_arg_count(args);
     c->queue = core_work_queue_new();
     c->cli_diagnostics = core_diagnostics_new();
@@ -5479,6 +5483,14 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
     return c;
 }
 
+void
+n00bb_compile_set_backend(n00bb_compile_t *c, const n00bb_backend_t *backend,
+                          n00bb_jit_t *jit)
+{
+    c->backend = backend;
+    c->jit = jit;
+}
+
 bool
 n00bb_compile_lower(n00bb_compile_t *c)
 {
@@ -5736,7 +5748,29 @@ n00bb_compile_emit(n00bb_compile_t *c)
     bool emit_interface = c->emit_interface;
     bool located = c->located;
     bool abi_emitted = false;
-    if (located && c->emit_program) {
+    if (located && c->emit_program
+        && c->backend->kind == N00BB_BACKEND_MIR) {
+        if (!n00bb_backend_available(c->backend)) {
+            n00bb_internal_error(cli_diagnostics, nullptr,
+                (core_diag_location_t){}, "selecting the code generator",
+                "this toolchain was built without the MIR backend");
+            located = false;
+        }
+        else located = n00bb_emit_abi_artifacts(link, link_analysis,
+                !c->preprocessor_options.release_mode)
+            && n00bb_mir_build_program(link, link_analysis, c->jit, ffi,
+            parse_cmdr_flag_present(args,
+                CORE_STRING_STATIC("--dev-mir-report")),
+            cli_diagnostics);
+        if (located && !c->jit) {
+            n00bb_internal_error(cli_diagnostics, nullptr,
+                (core_diag_location_t){}, "writing the program",
+                "the MIR backend compiles in memory and cannot write an "
+                "executable; use `n00b repl`, or build with --backend llvm");
+            located = false;
+        }
+    }
+    else if (located && c->emit_program) {
         located = n00bb_emit_abi_artifacts(link, link_analysis,
             !c->preprocessor_options.release_mode);
         profile_step(c, "abi");

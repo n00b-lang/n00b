@@ -111,4 +111,33 @@ n00bb_return_transfers_storage(const ir_func_t *function,
     return formal && formal->mode == TH_CONSUME;
 }
 
+static inline bool
+n00bb_value_only_returned(const ir_func_t *function,
+                          const ir_value_t *value, unsigned depth)
+{
+    if (depth > 8) return false;
+    for (uint32_t b = 0; b < function->n_blocks; b++) {
+        const ir_block_t *block = function->blocks[b];
+        for (uint32_t i = 0; i < block->n_instrs; i++) {
+            const ir_instr_t *instruction = block->instrs[i];
+            for (uint32_t o = 0; o < instruction->n_operands; o++) {
+                if (ir_operand_value(&instruction->operands[o]) != value)
+                    continue;
+                if ((instruction->op == IR_OP_RETURN
+                        || instruction->op == IR_OP_FAIL) && o == 0)
+                    continue;
+                if (instruction->op == IR_OP_VARIANT_TAG) continue;
+                if ((instruction->op == IR_OP_COPY
+                        || instruction->op == IR_OP_VARIANT_PAYLOAD)
+                    && instruction->dest_kind == IR_DEST_VALUE
+                    && instruction->dest
+                    && n00bb_value_only_returned(function, instruction->dest,
+                                           depth + 1)) continue;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 #endif

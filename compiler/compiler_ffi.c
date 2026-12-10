@@ -1522,8 +1522,10 @@ shim_key(const n00bb_ffi_t *ffi, const n00bb_native_cache_t *cache, core_string_
     return key;
 }
 
+typedef bool (*shim_use_t)(void *context, core_string_t directory, core_string_t source);
+
 static bool
-compile_uncached(const n00bb_ffi_t *ffi, core_string_t triple, size_t index, core_buffer_t *bitcode)
+with_shim_files(const n00bb_ffi_t *ffi, size_t index, shim_use_t use, void *context)
 {
     core_string_t directory_text = temporary_directory("n00bb-shims.");
     if (!directory_text.data) {
@@ -1543,24 +1545,77 @@ compile_uncached(const n00bb_ffi_t *ffi, core_string_t triple, size_t index, cor
         ok = write_whole_file(core_buffer_string(&path), shim->contents);
         core_list_push(written, path);
     }
-    core_buffer_t source = {0}, output = {0};
+    core_buffer_t source = {0};
     core_buffer_append_string(&source, directory_text);
     core_buffer_putc(&source, '/');
     core_buffer_append_string(&source, ffi->shims.data[index].name);
-    core_buffer_append_string(&output, core_buffer_string(&source));
-    core_buffer_puts(&output, ".bc");
-    ok = ok
-      && run_clang(ffi, triple, directory_text, core_buffer_string(&source), core_buffer_string(&output))
-      && read_whole_file(core_buffer_string(&output), bitcode);
-    unlink_path(core_buffer_string(&output));
+    ok = ok && use(context, directory_text, core_buffer_string(&source));
     for (size_t i = 0; i < written.len; i++) {
         unlink_path(core_buffer_string(&written.data[i]));
         core_buffer_release(&written.data[i]);
     }
     core_list_free(written);
     core_buffer_release(&source);
-    core_buffer_release(&output);
     remove_directory(directory_text);
+    return ok;
+}
+
+typedef struct {
+    const n00bb_ffi_t *ffi;
+    core_string_t triple;
+    core_buffer_t *bitcode;
+} clang_shim_t;
+
+static bool
+clang_bitcode(void *context, core_string_t directory, core_string_t source)
+{
+    clang_shim_t *shim = context;
+    core_buffer_t output = {0};
+    core_buffer_append_string(&output, source);
+    core_buffer_puts(&output, ".bc");
+    bool ok = run_clang(shim->ffi, shim->triple, directory, source, core_buffer_string(&output))
+      && read_whole_file(core_buffer_string(&output), shim->bitcode);
+    unlink_path(core_buffer_string(&output));
+    core_buffer_release(&output);
+    return ok;
+}
+
+static bool
+compile_uncached(const n00bb_ffi_t *ffi, core_string_t triple, size_t index, core_buffer_t *bitcode)
+{
+    clang_shim_t shim = {.ffi = ffi, .triple = triple, .bitcode = bitcode};
+    return with_shim_files(ffi, index, clang_bitcode, &shim);
+}
+
+typedef struct {
+    const n00bb_ffi_t *ffi;
+    n00bb_ffi_shim_visitor_t visit;
+    void *context;
+} shim_visit_t;
+
+static bool
+visit_shim(void *context, core_string_t directory, core_string_t source)
+{
+    shim_visit_t *visit = context;
+    size_t count = visit->ffi->contract_dirs.len + 1;
+    core_string_t *includes = core_alloc_array(core_string_t, count);
+    includes[0] = directory;
+    for (size_t i = 1; i < count; i++) includes[i] = visit->ffi->contract_dirs.data[i - 1];
+    bool ok = visit->visit(visit->context, source, includes, count);
+    core_free(includes);
+    return ok;
+}
+
+bool
+n00bb_ffi_visit_shims(const n00bb_ffi_t *ffi, n00bb_ffi_shim_visitor_t visit, void *context)
+{
+    shim_visit_t state = {.ffi = ffi, .visit = visit, .context = context};
+    bool ok = true;
+    for (size_t selected = 0; ok && ffi && selected < ffi->selected_shims.len; selected++) {
+        size_t i = ffi->selected_shims.data[selected];
+        if (core_string_ends_with(ffi->shims.data[i].name, CORE_STRING_STATIC(".c")))
+            ok = with_shim_files(ffi, i, visit_shim, &state);
+    }
     return ok;
 }
 

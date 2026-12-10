@@ -2,12 +2,20 @@
 
 #include <stdint.h>
 
+#ifdef N00B_JIT_RUNTIME
+#include "jit_bridge.h"
+
+typedef n00b_jit_section_bases_t section_bases_t;
+
+#define n00b_abi_section_bases (*n00b_jit_section_bases())
+#else
 typedef struct {
     uint64_t count;
     const uint8_t *bases[];
 } section_bases_t;
 
 extern const section_bases_t n00b_abi_section_bases;
+#endif
 extern const uint8_t *n00bb_abi_tls_address_current_thread(uint64_t key);
 
 static const uint8_t *

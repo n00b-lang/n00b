@@ -37,6 +37,10 @@ bool             n00bb_ffi_generate(void *ffi, core_translation_unit_t *unit, co
 void             n00bb_ffi_inputs(void *ffi, core_string_t module, core_buffer_t *out);
 bool             n00bb_ffi_write_headers(const n00bb_ffi_t *ffi, core_string_t output);
 size_t           n00bb_ffi_shim_count(const n00bb_ffi_t *ffi);
+typedef bool (*n00bb_ffi_shim_visitor_t)(void *context, core_string_t source,
+                                         const core_string_t *includes, size_t include_count);
+bool             n00bb_ffi_visit_shims(const n00bb_ffi_t *ffi, n00bb_ffi_shim_visitor_t visit,
+                                       void *context);
 bool             n00bb_ffi_has_exports(const n00bb_ffi_t *ffi);
 size_t           n00bb_ffi_archive_count(const n00bb_ffi_t *ffi);
 core_string_t    n00bb_ffi_archive_at(const n00bb_ffi_t *ffi, size_t index);

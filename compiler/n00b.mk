@@ -8,6 +8,12 @@ RUNTIME_SRCS := runtime/runtime_abi.c runtime/runtime_allocate.c \
 COMPTIME_RUNTIME_SRC := runtime/comptime/n00b_comptime.c
 N00B_SRCS := $(wildcard compiler/*.c) $(wildcard compiler/lower/*.c) $(wildcard compiler/analysis/*.c) abi/abi_directory.c abi/abi_string.c \
     runtime/runtime_native_roots.c
+N00B_JIT := $(if $(and $(MIR_DIR),$(filter Linux,$(UNAME))),1)
+JIT_RUNTIME_SRCS := $(filter-out runtime/runtime_main.c runtime/runtime_comptime_stub.c,$(RUNTIME_SRCS)) \
+    runtime/hosted_linux.c runtime/jit_bridge.c
+JIT_RUNTIME_OBJ := $(BUILD)/runtime-jit
+JIT_RUNTIME_OBJS := $(JIT_RUNTIME_SRCS:%.c=$(JIT_RUNTIME_OBJ)/%.o)
+JIT_RUNTIME_LIB := $(if $(N00B_JIT),$(BUILD)/libn00b-abi-runtime-jit.so)
 
 ifeq ($(UNAME),Linux)
 PROGRAM_RUNTIME_SRCS := $(RUNTIME_SRCS) runtime/linux_start.c
@@ -23,6 +29,8 @@ RUNTIME_LTO_OBJ := $(BUILD)/runtime-lto
 N00B_OBJS := $(N00B_SRCS:%.c=$(N00B_OBJ)/%.o)
 LINENOISE_OBJ := $(if $(LINENOISE_DIR),$(N00B_OBJ)/linenoise/linenoise.o)
 N00B_OBJS += $(LINENOISE_OBJ)
+MIR_SRCS := $(if $(N00B_JIT),mir.c mir-gen.c c2mir/c2mir.c)
+N00B_OBJS += $(MIR_SRCS:%.c=$(N00B_OBJ)/mir/%.o)
 RUNTIME_OBJS := $(PROGRAM_RUNTIME_SRCS:%.c=$(RUNTIME_OBJ)/%.o)
 RUNTIME_LTO_OBJS := $(PROGRAM_RUNTIME_SRCS:%.c=$(RUNTIME_LTO_OBJ)/%.o)
 VERSION_HEADER := $(BUILD)/n00bb_version.h
@@ -32,7 +40,8 @@ IDENTITY_SOURCE := $(BUILD)/n00bb_identity.c
 IDENTITY_OBJECT := $(N00B_OBJ)/n00bb_identity.o
 
 N00B_INC := -I$(SRC) -I$(SRC)/compiler -I$(SRC)/abi -I$(SRC)/runtime -I$(BUILD) \
-    $(if $(LINENOISE_DIR),-isystem $(LINENOISE_DIR)) $(LANTERN_INC)
+    $(if $(LINENOISE_DIR),-isystem $(LINENOISE_DIR)) \
+    $(if $(N00B_JIT),-isystem $(MIR_DIR)) $(LANTERN_INC)
 N00B_DEFINES := \
     -DN00BB_SOURCE_ROOT="\"$(NATIVE_SRC)\"" \
     -DN00BB_BUILD_ROOT="\"$(NATIVE_BUILD)\"" \
@@ -48,12 +57,16 @@ N00B_DEFINES := \
     -DN00BB_LAYOUT_WRIT_PROFILES="\"share/writ/profiles\"" \
     -DN00BB_LAYOUT_WRIT_CONTRACTS="\"share/writ/contracts\"" \
     -DN00BB_RUNTIME_ARCHIVE="\"$(notdir $(RUNTIME_LIB))\"" \
+    -DN00BB_JIT_RUNTIME_LIBRARY="\"libn00b-abi-runtime-jit.so\"" \
+    $(if $(N00B_JIT),-DN00BB_HAVE_JIT=1) \
     -DN00BB_RUNTIME_BITCODE="\"$(notdir $(RUNTIME_BITCODE))\"" \
     -DN00BB_COMPTIME_RUNTIME="\"$(notdir $(COMPTIME_RUNTIME))\""
 N00B_CFLAGS := $(BASE_CFLAGS) $(OPT) $(N00B_INC) -I$(SRC)/writ/include \
     $(LLVM_CFLAGS) $(N00B_DEFINES)
 HOST_RUNTIME_CFLAGS := $(BASE_CFLAGS) -O3 -g -fno-omit-frame-pointer $(N00B_INC) \
     -DN00BB_SOURCE_ROOT="\"$(NATIVE_SRC)\"" -DN00BB_STACK_OBJECT_LIMIT_BYTES=4096
+MIR_CFLAGS := -std=gnu11 -fsigned-char -fPIC -w $(OPT) -I$(MIR_DIR)
+JIT_RUNTIME_CFLAGS := $(HOST_RUNTIME_CFLAGS) -fPIC -DN00B_JIT_RUNTIME
 RUNTIME_CFLAGS := $(HOST_RUNTIME_CFLAGS) \
     $(if $(filter Linux,$(UNAME)),-DN00B_LIBC_FREE \
         $(if $(filter aarch64 arm64,$(shell uname -m)),-mno-outline-atomics))
@@ -78,6 +91,8 @@ $(IDENTITY_OBJECT): $(IDENTITY_SOURCE) $(call flags_file,n00b)
 	$(CC) $(N00B_CFLAGS) -c $< -o $@
 
 $(eval $(call record_flags,n00b,$(CC) $(N00B_CFLAGS)))
+$(eval $(call record_flags,mir,$(CC) $(MIR_CFLAGS)))
+$(eval $(call record_flags,runtime-jit,$(CC) $(JIT_RUNTIME_CFLAGS)))
 $(eval $(call record_flags,runtime,$(CC) $(RUNTIME_CFLAGS)))
 
 $(N00B_OBJ)/%.o: %.c $(call flags_file,n00b) | $(VERSION_HEADER)
@@ -87,6 +102,17 @@ $(N00B_OBJ)/%.o: %.c $(call flags_file,n00b) | $(VERSION_HEADER)
 $(LINENOISE_OBJ): $(LINENOISE_DIR)/linenoise.c $(call flags_file,n00b)
 	@mkdir -p $(dir $@)
 	$(CC) $(N00B_CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(N00B_OBJ)/mir/%.o: $(MIR_DIR)/%.c $(call flags_file,mir)
+	@mkdir -p $(dir $@)
+	$(CC) $(MIR_CFLAGS) -MMD -MP -c $< -o $@
+
+$(JIT_RUNTIME_OBJ)/%.o: %.c $(call flags_file,runtime-jit)
+	@mkdir -p $(dir $@)
+	$(CC) $(JIT_RUNTIME_CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(BUILD)/libn00b-abi-runtime-jit.so: $(JIT_RUNTIME_OBJS)
+	$(CC) -shared -Wl,-z,defs -o $@ $^ $(SYSTEM_LIBS)
 
 $(RUNTIME_OBJ)/%.o: %.c $(call flags_file,runtime)
 	@mkdir -p $(dir $@)

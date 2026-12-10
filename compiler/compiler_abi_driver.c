@@ -2131,6 +2131,135 @@ n00bb_check_start_signature(core_link_unit_t *link,
     return true;
 }
 
+static bool
+read_type_indices(const n00bb_abi_object_view_t *view,
+                  n00bb_llvm_type_index_t **out, size_t *count)
+{
+    const n00bb_abi_directory_entry_t *table =
+        n00bb_abi_object_table(view, N00B_ABI_TABLE_TYPE);
+    if (!table) return false;
+    *count = table->record_count;
+    *out = calloc(*count ? *count : 1, sizeof(**out));
+    bool ok = *out != nullptr;
+    for (uint32_t i = 0; ok && i < *count; i++) {
+        const n00b_abi_type_v1 *type = n00bb_abi_object_row(view,
+            N00B_ABI_TABLE_TYPE, i);
+        ok = type != nullptr;
+        if (ok) (*out)[i] = (n00bb_llvm_type_index_t){
+            .typehash = type->typehash, .index = i,
+            .finalizable = type->finalizer_function_index != 0,
+            .array_type = type->kind == N00B_ABI_TYPE_ARRAY,
+        };
+    }
+    return ok;
+}
+
+bool
+n00bb_link_program(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
+                   core_translation_unit_t *const *order, size_t count,
+                   n00bb_linked_program_t *out,
+                   core_diagnostics_t *diagnostics)
+{
+    *out = (n00bb_linked_program_t){0};
+    if (!n00bb_link_abi_artifact(link, analysis, &analysis->target, true,
+            &out->object, &out->object_bytes, diagnostics)) return false;
+    const char *read_stage = "opening ABI object";
+    n00bb_abi_object_view_t view = {0};
+    bool ok = n00bb_abi_object_open(&analysis->target, out->object,
+                                    out->object_bytes, &view);
+    if (ok) {
+        read_stage = "reading type rows";
+        ok = read_type_indices(&view, &out->type_indices,
+                               &out->type_index_count);
+        if (ok) {
+            read_stage = "matching global bindings";
+            ok = n00bb_linked_global_bindings(&view, analysis, order, count,
+                &out->globals, &out->global_count, diagnostics);
+        }
+        if (ok) {
+            read_stage = "matching finalizers";
+            ok = n00bb_linked_finalizers(&view, order, count,
+                &analysis->specializations, &out->finalizers,
+                &out->finalizer_count);
+        }
+        if (ok) {
+            read_stage = "matching boxed hooks";
+            ok = n00bb_bind_boxed_hooks(&analysis->boxed_hooks.addresses,
+                    out->type_indices, out->type_index_count,
+                    &out->boxed_addresses, &out->boxed_address_count)
+                && n00bb_bind_boxed_hooks(
+                    &analysis->boxed_hooks.mutable_addresses,
+                    out->type_indices, out->type_index_count,
+                    &out->boxed_mutable_addresses,
+                    &out->boxed_mutable_address_count);
+        }
+        if (ok) {
+            read_stage = "matching function indices";
+            ok = n00bb_linked_function_indices(&view, order, count,
+                &analysis->specializations, &out->functions,
+                &out->function_count);
+        }
+        n00bb_abi_object_close(&view);
+    }
+    if (!ok && !core_diagnostics_failed(diagnostics))
+        n00bb_internal_error(diagnostics, nullptr, (core_diag_location_t){},
+            "reading the linked type table",
+            "could not read the linked ABI type table while %s", read_stage);
+    return ok;
+}
+
+void
+n00bb_linked_program_release(n00bb_linked_program_t *program)
+{
+    core_free(program->object);
+    free(program->type_indices);
+    for (size_t i = 0; i < program->global_count; i++)
+        core_free(program->globals[i].native_name.data);
+    free(program->globals);
+    free(program->finalizers);
+    free(program->boxed_addresses);
+    free(program->boxed_mutable_addresses);
+    free(program->functions);
+    *program = (n00bb_linked_program_t){0};
+}
+
+bool
+n00bb_program_initializers(n00bb_link_analysis_t *analysis,
+                           core_translation_unit_t *const *order,
+                           size_t count, core_string_t *names,
+                           size_t *out_count,
+                           core_diagnostics_t *diagnostics)
+{
+    size_t initializer_count = 0;
+    bool ok = true;
+    core_string_t initializer = CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME);
+    for (size_t i = 0; ok && i < count; i++) {
+        n00bb_tu_state_t *state = tu_state(order[i]);
+        if (!state || !state->ir_module) {
+            n00bb_internal_error(diagnostics, order[i],
+                (core_diag_location_t){}, "emitting native code",
+                "the module has no intermediate code to emit");
+            ok = false;
+            break;
+        }
+        if (state->interface_module && state->package_interface) continue;
+        if (!ir_func_find(state->ir_module, initializer)) continue;
+        names[initializer_count] = qualified_function_name(
+            ir_module_name(state->ir_module), initializer);
+        ok = names[initializer_count++].data != nullptr;
+    }
+    ir_func_t *entry = ok
+        ? n00bb_root_entry(analysis, CORE_STRING_STATIC(N00BB_START_NAME))
+        : nullptr;
+    if (entry) {
+        names[initializer_count] = qualified_function_name(
+            ir_module_name(entry->owner), entry->name);
+        ok = names[initializer_count++].data != nullptr;
+    }
+    *out_count = initializer_count;
+    return ok;
+}
+
 bool
 n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                        parse_cmdr_result_t *args, bool debug_enabled,
@@ -2174,90 +2303,13 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     core_buffer_t *lto_modules = lto
         ? calloc(modules + 1, sizeof(*lto_modules)) : nullptr;
     ok = names && objects && (!lto || lto_modules);
-    uint8_t *linked_abi = nullptr;
-    size_t linked_abi_bytes = 0;
-    n00bb_llvm_type_index_t *type_indices = nullptr;
-    size_t type_index_count = 0;
-    n00bb_llvm_global_binding_t *global_bindings = nullptr;
-    size_t global_binding_count = 0;
-    n00bb_llvm_finalizer_binding_t *finalizers = nullptr;
-    size_t finalizer_count = 0;
-    n00bb_llvm_finalizer_binding_t *boxed_addresses = nullptr;
-    size_t boxed_address_count = 0;
-    n00bb_llvm_finalizer_binding_t *boxed_mutable_addresses = nullptr;
-    size_t boxed_mutable_address_count = 0;
-    n00bb_llvm_function_binding_t *function_indices = nullptr;
-    size_t function_index_count = 0;
+    n00bb_linked_program_t linked = {0};
     const char *build_stage = "linking ABI metadata";
-    if (ok) ok = n00bb_link_abi_artifact(link, analysis, &analysis->target,
-        true, &linked_abi, &linked_abi_bytes, diagnostics);
-    if (ok) build_stage = "reading linked ABI metadata";
-    if (ok) {
-        const char *read_stage = "opening ABI object";
-        n00bb_abi_object_view_t view = {0};
-        ok = n00bb_abi_object_open(&analysis->target, linked_abi,
-            linked_abi_bytes, &view);
-        if (ok) {
-            read_stage = "reading type rows";
-            const n00bb_abi_directory_entry_t *table =
-                n00bb_abi_object_table(&view, N00B_ABI_TABLE_TYPE);
-            ok = table != nullptr;
-            if (ok) {
-                type_index_count = table->record_count;
-                type_indices = calloc(type_index_count ? type_index_count : 1,
-                    sizeof(*type_indices));
-                ok = type_indices != nullptr;
-            }
-            for (uint32_t i = 0; ok && i < type_index_count; i++) {
-                const n00b_abi_type_v1 *type = n00bb_abi_object_row(&view,
-                    N00B_ABI_TABLE_TYPE, i);
-                ok = type != nullptr;
-                if (ok) type_indices[i] = (n00bb_llvm_type_index_t){
-                    .typehash = type->typehash, .index = i,
-                    .finalizable = type->finalizer_function_index != 0,
-                    .array_type = type->kind == N00B_ABI_TYPE_ARRAY,
-                };
-            }
-            if (ok) {
-                read_stage = "matching global bindings";
-                ok = n00bb_linked_global_bindings(&view, analysis,
-                    order.data, count, &global_bindings,
-                    &global_binding_count, diagnostics);
-            }
-            if (ok) {
-                read_stage = "matching finalizers";
-                ok = n00bb_linked_finalizers(&view, order.data, count,
-                    &analysis->specializations, &finalizers,
-                    &finalizer_count);
-            }
-            if (ok) {
-                read_stage = "matching boxed hooks";
-                ok = n00bb_bind_boxed_hooks(&analysis->boxed_hooks.addresses,
-                        type_indices, type_index_count, &boxed_addresses,
-                        &boxed_address_count)
-                    && n00bb_bind_boxed_hooks(
-                        &analysis->boxed_hooks.mutable_addresses,
-                        type_indices, type_index_count,
-                        &boxed_mutable_addresses,
-                        &boxed_mutable_address_count);
-            }
-            if (ok) {
-                read_stage = "matching function indices";
-                ok = n00bb_linked_function_indices(&view, order.data,
-                    count, &analysis->specializations, &function_indices,
-                    &function_index_count);
-            }
-            n00bb_abi_object_close(&view);
-        }
-        if (!ok)
-            n00bb_internal_error(diagnostics, nullptr,
-                (core_diag_location_t){}, "reading the linked type table",
-                "could not read the linked ABI type table while %s",
-                read_stage);
-    }
+    if (ok) ok = n00bb_link_program(link, analysis, order.data, count,
+                                    &linked, diagnostics);
     core_object_section_t metadata = {0};
     if (ok) build_stage = "emitting native module objects";
-    if (ok) ok = core_object_section_find(linked_abi, linked_abi_bytes,
+    if (ok) ok = core_object_section_find(linked.object, linked.object_bytes,
         analysis->target.object_format,
         analysis->target.object_format == CORE_TARGET_OBJECT_MACH_O
             ? CORE_STRING_STATIC("__DATA_CONST") : (core_string_t){},
@@ -2268,34 +2320,11 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                 : CORE_STRING_STATIC(".data.rel.ro.n00b_meta"),
         &metadata);
     if (ok) objects[modules] = temporary_object_argument(
-        linked_abi, linked_abi_bytes);
+        linked.object, linked.object_bytes);
     ok = ok && objects[modules];
-    core_free(linked_abi);
     size_t initializer_count = 0;
-    core_string_t initializer = CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME);
-    for (size_t i = 0; ok && i < count; i++) {
-        n00bb_tu_state_t *state = tu_state(order.data[i]);
-        if (!state || !state->ir_module) {
-            n00bb_internal_error(diagnostics, order.data[i],
-                (core_diag_location_t){}, "emitting native code",
-                "the module has no intermediate code to emit");
-            ok = false;
-            break;
-        }
-        if (state->interface_module && state->package_interface) continue;
-        if (!ir_func_find(state->ir_module, initializer)) continue;
-        names[initializer_count] = qualified_function_name(
-            ir_module_name(state->ir_module), initializer);
-        ok = names[initializer_count++].data != nullptr;
-    }
-    ir_func_t *entry = ok
-        ? n00bb_root_entry(analysis, CORE_STRING_STATIC(N00BB_START_NAME))
-        : nullptr;
-    if (entry) {
-        names[initializer_count] = qualified_function_name(
-            ir_module_name(entry->owner), entry->name);
-        ok = names[initializer_count++].data != nullptr;
-    }
+    if (ok) ok = n00bb_program_initializers(analysis, order.data, count,
+        names, &initializer_count, diagnostics);
     n00bb_storage_origin_context_t origin_context = {
         .has_user_native_objects = parse_cmdr_flag_value_count(args,
             CORE_STRING_STATIC("--link-object")) != 0,
@@ -2335,11 +2364,12 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .lto = lto,
         .storage_origin = storage_origin,
         .callback_bindings = callback_bindings,
-        .type_indices = type_indices, .type_index_count = type_index_count,
-        .function_indices = function_indices,
-        .function_index_count = function_index_count,
-        .global_bindings = global_bindings,
-        .global_binding_count = global_binding_count,
+        .type_indices = linked.type_indices,
+        .type_index_count = linked.type_index_count,
+        .function_indices = linked.functions,
+        .function_index_count = linked.function_count,
+        .global_bindings = linked.globals,
+        .global_binding_count = linked.global_count,
         .native_frames = native_frames, .diagnostics = diagnostics,
     };
     int64_t requested_workers = n00bb_setting_int(
@@ -2350,11 +2380,12 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .initializers = names,
         .initializer_count = initializer_count,
         .metadata_bytes = metadata.size,
-        .finalizers = finalizers, .finalizer_count = finalizer_count,
-        .boxed_addresses = boxed_addresses,
-        .boxed_address_count = boxed_address_count,
-        .boxed_mutable_addresses = boxed_mutable_addresses,
-        .boxed_mutable_address_count = boxed_mutable_address_count,
+        .finalizers = linked.finalizers,
+        .finalizer_count = linked.finalizer_count,
+        .boxed_addresses = linked.boxed_addresses,
+        .boxed_address_count = linked.boxed_address_count,
+        .boxed_mutable_addresses = linked.boxed_mutable_addresses,
+        .boxed_mutable_address_count = linked.boxed_mutable_address_count,
     };
     module_emitter_t emitter;
     module_emitter_start(&emitter, &emission,
@@ -2560,14 +2591,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         free(lto_modules);
     }
     free(names);
-    free(type_indices);
-    for (size_t i = 0; i < global_binding_count; i++)
-        core_free(global_bindings[i].native_name.data);
-    free(global_bindings);
-    free(finalizers);
-    free(boxed_addresses);
-    free(boxed_mutable_addresses);
-    free(function_indices);
+    n00bb_linked_program_release(&linked);
     n00bb_native_frames_free(native_frames);
     ir_storage_origin_free(storage_origin);
     n00bb_llvm_callback_bindings_free(callback_bindings);

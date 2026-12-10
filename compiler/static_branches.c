@@ -1,4 +1,5 @@
 #include "static_branches.h"
+#include "qualified_names.h"
 
 #include "ir/doms.h"
 #include "ir/pass.h"
@@ -25,6 +26,24 @@ n00bb_type_test_source(th_ctx *types, ir_value_t *value)
         value = source;
     }
     return value ? value->type : nullptr;
+}
+
+int
+n00bb_static_type_match(th_ctx *types, th_type *source, th_type *pattern,
+                        bool (*index)(void *context, th_type *type,
+                                      uint32_t *out),
+                        void *context)
+{
+    core_string_t trait = {0};
+    if (th_kind_of(th_resolve(pattern)) == TH_TRAIT
+        && th_trait_name(th_resolve(pattern), &trait))
+        return th_env_implements(types, source, trait);
+    if (!th_is_closed(types, pattern))
+        return th_env_type_pattern_accepts(types, pattern, source);
+    uint32_t source_index = 0, pattern_index = 0;
+    if (!index(context, source, &source_index)
+        || !index(context, pattern, &pattern_index)) return -1;
+    return source_index == pattern_index;
 }
 
 int
@@ -186,4 +205,38 @@ n00bb_fold_static_branches(ir_func_t *function,
     if (replaced) ir_func_replace_values(function, &replacements);
     core_dict_free(&replacements);
     return folded || replaced;
+}
+
+th_type *
+n00bb_trait_contract_named(th_ctx *types, core_string_t name)
+{
+    const th_env *environment = th_ctx_environment(types);
+    th_type *leaf_match = nullptr;
+    for (size_t i = 0; environment && name.data
+         && i < th_env_declaration_count(environment); i++) {
+        th_env_declaration_view_t declaration;
+        if (!th_env_declaration_at(environment, i, &declaration)) break;
+        if (declaration.kind != TH_ENV_DECLARATION_TRAIT
+            || !declaration.qualified_name.data || !declaration.contract)
+            continue;
+        if (core_string_eq(declaration.qualified_name, name))
+            return declaration.contract;
+        if (core_string_eq(n00bb_name_leaf(declaration.qualified_name), name))
+            leaf_match = leaf_match ? th_poison(types)
+                                    : declaration.contract;
+    }
+    return leaf_match && th_kind_of(leaf_match) == TH_TRAIT
+        ? leaf_match : nullptr;
+}
+
+size_t
+n00bb_trait_method_ordinal(th_type *contract, core_string_t method)
+{
+    size_t count = contract ? th_trait_len(contract) : 0;
+    for (size_t i = 0; i < count; i++) {
+        const th_member *member = th_trait_method(contract, i);
+        if (member && member->name.data
+            && core_string_eq(member->name, method)) return i;
+    }
+    return count;
 }

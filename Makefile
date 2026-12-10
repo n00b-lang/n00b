@@ -5,7 +5,8 @@ CONFIG := $(BUILD)/config.mk
 
 .DEFAULT_GOAL := all
 
-$(CONFIG): tools/configure.sh compiler/deps/LINENOISE_REVISION compiler/deps/LINENOISE_SHA256
+$(CONFIG): tools/configure.sh compiler/deps/LINENOISE_REVISION compiler/deps/LINENOISE_SHA256 \
+    compiler/deps/MIR_REVISION compiler/deps/MIR_SHA256
 	@mkdir -p $(BUILD)
 	@printf '*\n' > $(BUILD)/.gitignore
 	@tools/configure.sh $@
@@ -76,7 +77,7 @@ include tests/tests.mk
 .PHONY: all clean compdb FORCE
 FORCE:
 
-all: $(N00B) $(RUNTIME_LIB) $(RUNTIME_BITCODE) $(HOST_RUNTIME_LIB) $(COMPTIME_RUNTIME) $(CROSS_RUNTIMES) compdb
+all: $(N00B) $(RUNTIME_LIB) $(RUNTIME_BITCODE) $(HOST_RUNTIME_LIB) $(COMPTIME_RUNTIME) $(CROSS_RUNTIMES) $(JIT_RUNTIME_LIB) compdb
 
 compdb: $(BUILD)/compile_commands.json
 
@@ -87,7 +88,7 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: install uninstall regen-unicode
-install: $(N00B) $(RUNTIME_LIB) $(RUNTIME_BITCODE) $(HOST_RUNTIME_LIB) $(COMPTIME_RUNTIME) $(CROSS_RUNTIMES)
+install: $(N00B) $(RUNTIME_LIB) $(RUNTIME_BITCODE) $(HOST_RUNTIME_LIB) $(COMPTIME_RUNTIME) $(CROSS_RUNTIMES) $(JIT_RUNTIME_LIB)
 	@tools/install.sh --build $(BUILD) $(if $(PREFIX),--prefix $(PREFIX)) $(INSTALL_FLAGS)
 
 uninstall:

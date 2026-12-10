@@ -209,6 +209,40 @@ if [ -z "$HOST_WINDOWS" ]; then
             "linenoise.h from that revision into $LINENOISE_DIR"
 fi
 
+mir_verified() {
+    (cd "$1" && shasum -a 256 -c --status "$SOURCE/compiler/deps/MIR_SHA256") 2>/dev/null
+}
+
+download_mir() {
+    local staging="$MIR_DIR.download" archive
+    rm -rf "$staging" && mkdir -p "$staging" || return 1
+    say "downloading MIR $MIR_REVISION into $MIR_DIR"
+    archive="$staging/mir.tar.gz"
+    curl -fsSL "https://codeload.github.com/vnmakarov/mir/tar.gz/$MIR_REVISION" \
+        -o "$archive" &&
+        tar -xzf "$archive" -C "$staging" --strip-components=1 &&
+        rm -f "$archive" || { rm -rf "$staging"; return 1; }
+    mir_verified "$staging" || {
+        say "the downloaded MIR does not match compiler/deps/MIR_SHA256"
+        rm -rf "$staging"
+        return 1
+    }
+    rm -rf "$MIR_DIR" && mv "$staging" "$MIR_DIR"
+}
+
+MIR_REVISION="$(tr -d '[:space:]' < "$SOURCE/compiler/deps/MIR_REVISION")"
+if [ -n "${MIR_DIR:-}" ]; then
+    mir_verified "$MIR_DIR" ||
+        die "MIR_DIR=$MIR_DIR does not hold MIR $MIR_REVISION" \
+            "check out that revision there, or unset MIR_DIR to download it"
+elif [ -z "$HOST_WINDOWS" ]; then
+    MIR_DIR="$HOME/.cache/n00b/mir/$MIR_REVISION"
+    mir_verified "$MIR_DIR" || download_mir ||
+        die "could not download MIR $MIR_REVISION, which the REPL uses as its JIT" \
+            "check your network connection and run make again, or set MIR_DIR to a" \
+            "checkout of that revision"
+fi
+
 LLVM_COMPONENTS="core bitwriter bitreader linker passes x86 aarch64"
 
 static_archive() {
@@ -295,6 +329,7 @@ CARGO := $CARGO
 SDKROOT := $SDK
 SOURCE_ROOT := $SOURCE
 LINENOISE_DIR := $LINENOISE_DIR
+MIR_DIR := ${MIR_DIR:-}
 EOF
 mv "$OUT.tmp" "$OUT"
 say "using LLVM $("$LLVM" --version) from $PREFIX_DIR, linked $LLVM_LINKAGE"

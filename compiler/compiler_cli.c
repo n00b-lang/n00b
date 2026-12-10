@@ -116,7 +116,9 @@
     DEV_FLAG("--report-specialization-gaps", NO_ALIAS, BOOL, false, \
              "list generic functions the program still reaches unspecialized"), \
     DEV_FLAG("--gc-conservative-stacks", NO_ALIAS, BOOL, false, \
-             "scan all stacks conservatively")
+             "scan all stacks conservatively"), \
+    DEV_FLAG("--dev-mir-report", NO_ALIAS, BOOL, false, \
+             "with --backend mir, summarize what MIR cannot lower yet")
 
 static const parse_cmdr_flag_t GLOBAL_FLAGS[] = {
     FLAG("--help", CORE_STRING_STATIC("-h"), BOOL, false, "show help"),
@@ -148,6 +150,10 @@ static const parse_cmdr_flag_t GLOBAL_FLAGS[] = {
     KEYED_FLAG("--release", NO_ALIAS, BOOL, false,
                "disable debug assertions and optimize at LLVM O3",
                SETS(BUILD_RELEASE, true)),
+    KEYED_FLAG("--backend", NO_ALIAS, WORD, true,
+               "code generator: auto, llvm (writes executables) or mir "
+               "(compiles in memory and runs in-process)",
+               SETS(BUILD_BACKEND, true)),
     KEYED_FLAG("--target", NO_ALIAS, WORD, true,
                "platform to build for: host, arm64-macos, x86_64-linux, "
                "arm64-linux or x86_64-windows",

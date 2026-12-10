@@ -7,6 +7,9 @@ N00BB_SETTING(BUILD_TARGET, "build", "target", CHOICE, "host",
         "host arm64-macos x86_64-linux arm64-linux x86_64-windows"))
 N00BB_SETTING(BUILD_NATIVE, "build", "native", BOOL, NATIVE_DEFAULT)
 N00BB_SETTING(BUILD_LTO, "build", "lto", BOOL, "false")
+N00BB_SETTING(BUILD_BACKEND, "build", "backend", CHOICE, "auto",
+    ENVIRONMENT("N00B_BACKEND"),
+    .choices = CORE_STRING_STATIC("auto llvm mir"))
 N00BB_SETTING(BUILD_ATOMIC128, "build", "atomic128", BOOL, "true")
 N00BB_SETTING(BUILD_COMPTIME_TIMEOUT, "build", "comptime_timeout", INT, "60",
     RANGE(0, 86400))
