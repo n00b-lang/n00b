@@ -1,5 +1,7 @@
 #include "lower_internal.h"
 
+#include "compiler_wrap.h"
+
 static ir_lower_result_t
 n00bb_emit_comparison_test(ir_lower_context_t *context, ir_value_t *value,
                            parse_sym_entry_t *member, ir_span_t span);
@@ -1069,6 +1071,18 @@ n00bb_lower_cast(ir_lower_context_t *context, parse_visit_t *visit,
     bool unsafe_cast = parse_tree_leaf_is(core_tree_child(visit->node, 0),
                                           CORE_STRING_STATIC("unsafe_cast"));
     n00bb_lower_context_t *lower = context->user;
+    th_type *inner = n00bb_wrap_layer_inner(
+        ir_module_types(context->module), operands[0]->type);
+    if (inner
+        && th_hash(ir_module_types(context->module), th_resolve(inner))
+               == th_hash(ir_module_types(context->module),
+                          th_resolve(target))) {
+        ir_value_t *view = n00bb_wrap_inner_view(context, operands[0], span);
+        if (!view)
+            return lower_internal(context, span,
+                "could not view the wrapped object as its inner type");
+        return (ir_lower_result_t){IR_LOWER_VALUE, view};
+    }
     ir_instr_t *cast = ir_lower_emit_instruction(context, IR_OP_CAST, span);
     n00bb_rewrite_later(context, cast);
     if (!cast || !ir_lower_set_temp_dest(context, cast,

@@ -46,7 +46,8 @@ cache_clause_function(n00bb_tu_state_t *state, th_type *layer,
 }
 
 static const n00bb_wrap_clause_t *
-find_init_clause(const n00bb_wrap_declaration_t *wrapper)
+find_init_clause(core_translation_unit_t *unit,
+                 const n00bb_wrap_declaration_t *wrapper, th_type *inner)
 {
     if (!wrapper) return nullptr;
     for (size_t c = 0; c < wrapper->clause_count; c++) {
@@ -55,7 +56,9 @@ find_init_clause(const n00bb_wrap_declaration_t *wrapper)
             || !clause->target) continue;
         core_string_t target = first_token_text(clause->target);
         if (core_string_eq(target, CORE_STRING_STATIC("__init")))
-            return clause;
+            return n00bb_wrap_clause_matches_inner(unit, wrapper, clause,
+                                                   inner)
+                ? clause : nullptr;
     }
     return nullptr;
 }
@@ -234,6 +237,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         return nullptr;
     }
 
+    th_type *declared_receiver_type = collected.receiver->type;
     collected.receiver->type = layer;
     core_list_push(parameters, collected.receiver);
     for (size_t i = 0; i < collected.positional.len; i++)
@@ -326,9 +330,12 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     }
 
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "$wrap_%.*s_%.*s_%u",
+    uint64_t inner_hash = inner
+        ? th_hash(state->types, th_resolve(inner)) : 0;
+    core_buffer_printf(&name, "$wrap_%.*s_%.*s_%u_%llx",
         (int)wrapper->symbol->name.u8_bytes, wrapper->symbol->name.data,
-        (int)tag.u8_bytes, tag.data, clause->ordinal);
+        (int)tag.u8_bytes, tag.data, clause->ordinal,
+        (unsigned long long)inner_hash);
     ir_func_t *function = ir_func_add(module, core_buffer_string(&name),
                                       signature, IR_LINK_INTERNAL);
     core_buffer_release(&name);
@@ -365,6 +372,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     ok = lower_ir_body(lowerer, grammar, unit, &symbol, clause->body,
         function, &parameters, nullptr, nullptr, false, ir_context, units,
         nullptr, nullptr);
+    collected.receiver->type = declared_receiver_type;
     core_list_free(parameters);
     if (!ok) {
         return nullptr;
@@ -690,6 +698,78 @@ wrap_predicate_eval(parse_grammar_t *grammar, parse_tree_t *node,
     return true;
 }
 
+static bool
+receiver_matches_inner(n00bb_tu_state_t *state,
+                       const n00bb_wrap_declaration_t *wrapper,
+                       const n00bb_wrap_clause_t *clause, th_type *inner)
+{
+    if (!state || !state->types || !wrapper || !clause || !inner) return false;
+    wrap_clause_params_t collected = {
+        .receiver = nullptr,
+        .positional = core_list_new(wrap_clause_param_t),
+        .keyword = core_list_new(wrap_clause_param_t),
+    };
+    bool gathered = collect_clause_bindings(state->grammar, clause->signature,
+                                            &collected);
+    th_type *declared = gathered && collected.receiver
+        ? collected.receiver->type : nullptr;
+    core_list_free(collected.positional);
+    core_list_free(collected.keyword);
+    if (!declared) return true;
+    th_ctx *types = state->types;
+    if (th_hash(types, th_resolve(declared))
+        == th_hash(types, th_resolve(wrapper->symbol->type)))
+        return true;
+    if (th_hash(types, th_resolve(declared))
+        == th_hash(types, th_resolve(inner)))
+        return true;
+    th_type *resolved = th_resolve(declared);
+    parse_sym_entry_t *owner = parse_tree_sym(clause->node);
+    core_list_t(th_trait_requirement) *bounds = owner
+        ? parse_sym_binding(owner, N00BB_TYPE_BOUNDS_KEY) : nullptr;
+    for (size_t i = 0; bounds && i < bounds->len; i++) {
+        th_trait_requirement *req = &bounds->data[i];
+        if (req->kind == TH_CON_IMPLEMENTS
+            && th_hash(types, th_resolve(req->subject))
+                   == th_hash(types, th_resolve(declared))
+            && !th_env_implements(types, inner, req->iface))
+            return false;
+    }
+    if (th_kind_of(resolved) == TH_TRAIT) {
+        core_string_t trait = {0};
+        return th_trait_name(resolved, &trait)
+            && th_env_implements(types, inner, trait);
+    }
+    return th_env_type_pattern_accepts(types, declared, inner);
+}
+
+bool
+n00bb_wrap_clause_matches_inner(core_translation_unit_t *unit,
+                                const n00bb_wrap_declaration_t *wrapper,
+                                const n00bb_wrap_clause_t *clause,
+                                th_type *inner)
+{
+    return receiver_matches_inner(tu_state(unit), wrapper, clause, inner);
+}
+
+const n00bb_wrap_clause_t *
+n00bb_wrap_find_clause_for_inner(core_translation_unit_t *unit,
+                                 const n00bb_wrap_declaration_t *wrapper,
+                                 th_type *inner, core_string_t target)
+{
+    if (!wrapper || !target.u8_bytes) return nullptr;
+    for (size_t c = 0; c < wrapper->clause_count; c++) {
+        const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
+            || !clause->target
+            || !core_string_eq(first_token_text(clause->target), target)
+            || !receiver_matches_inner(tu_state(unit), wrapper, clause, inner))
+            continue;
+        return clause;
+    }
+    return nullptr;
+}
+
 const n00bb_wrap_clause_t *
 n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
                          core_translation_unit_t *unit,
@@ -697,13 +777,15 @@ n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
                          th_type *inner, core_string_t method)
 {
     if (!wrapper || !method.u8_bytes) return nullptr;
-    const n00bb_wrap_clause_t *named = n00bb_wrap_find_clause(wrapper, method);
+    const n00bb_wrap_clause_t *named =
+        n00bb_wrap_find_clause_for_inner(unit, wrapper, inner, method);
     if (named) return named;
     n00bb_tu_state_t *state = tu_state(unit);
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || clause->target || !clause->predicate || !clause->body)
+            || clause->target || !clause->predicate || !clause->body
+            || !receiver_matches_inner(state, wrapper, clause, inner))
             continue;
         bool satisfied = false;
         if (wrap_predicate_eval(state->grammar, clause->predicate, analysis,
@@ -735,7 +817,9 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->body) continue;
+            || !clause->body
+            || !receiver_matches_inner(state, wrapper, clause, inner))
+            continue;
         if (!clause->target) {
             if (!clause->predicate) continue;
             if (!inner_ops.len && inner)
@@ -785,7 +869,8 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "could not allocate the wrapped object");
 
-    const n00bb_wrap_clause_t *clause = find_init_clause(wrapper);
+    const n00bb_wrap_clause_t *clause = find_init_clause(unit, wrapper,
+        n00bb_wrap_layer_inner(state->types, layer));
     if (!clause)
         return (ir_lower_result_t){IR_LOWER_VALUE, object};
 
@@ -856,6 +941,37 @@ layer_inner_type(th_type *layer)
     return arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
 }
 
+ir_value_t *
+n00bb_wrap_inner_view(ir_lower_context_t *context, ir_value_t *source,
+                      ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    core_translation_unit_t *unit = lower ? lower->unit : nullptr;
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    th_type *inner = source ? layer_inner_type(source->type) : nullptr;
+    th_type *shape = state && inner
+        ? n00bb_record_shape(state, inner) : nullptr;
+    ir_value_t *reference = source
+        ? n00bb_reference_view(context, source, span) : nullptr;
+    th_type *inner_ref = reference && shape
+        ? n00bb_indirect_type(ir_module_types(context->module), shape)
+        : nullptr;
+    ir_instr_t *cast = reference && inner_ref
+        ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
+    bool ok = cast
+        && ir_lower_set_temp_dest(context, cast,
+               CORE_STRING_STATIC("__wrap_inner_"), inner_ref)
+        && ir_instr_operand_value(cast, reference);
+    ir_instr_t *view = ok
+        ? ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, span)
+        : nullptr;
+    ok = view
+        && ir_lower_set_temp_dest(context, view,
+               CORE_STRING_STATIC("__wrap_inner_obj_"), inner)
+        && ir_instr_operand_value(view, cast->dest);
+    return ok ? view->dest : nullptr;
+}
+
 static bool
 constructor_proceed_leaves_required_params(parse_grammar_t *grammar,
                                            n00bb_tu_state_t *state,
@@ -900,27 +1016,7 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             "proceed has no inner layer to initialize");
 
     th_ctx *types = ir_module_types(context->module);
-    th_type *inner_shape = n00bb_record_shape(tu_state(unit), inner);
-    ir_value_t *self_ref = n00bb_reference_view(context, self, span);
-    th_type *inner_ref = self_ref && inner_shape
-        ? n00bb_indirect_type(types, inner_shape) : nullptr;
-    ir_instr_t *cast = self_ref && inner_ref
-        ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
-    bool ok = cast
-        && ir_lower_set_temp_dest(context, cast,
-               CORE_STRING_STATIC("__wrap_inner_"), inner_ref)
-        && ir_instr_operand_value(cast, self_ref);
-    if (!ok)
-        return lower_internal(context, span,
-            "could not reinterpret the inner storage for proceed");
-
-    ir_instr_t *view = ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST,
-                                                 span);
-    ok = view
-        && ir_lower_set_temp_dest(context, view,
-               CORE_STRING_STATIC("__wrap_inner_obj_"), inner)
-        && ir_instr_operand_value(view, cast->dest);
-    ir_value_t *inner_obj = ok ? view->dest : nullptr;
+    ir_value_t *inner_obj = n00bb_wrap_inner_view(context, self, span);
     if (!inner_obj)
         return lower_internal(context, span,
             "could not read the inner object for proceed");

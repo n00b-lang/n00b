@@ -339,6 +339,20 @@ semantic_annotation_node(void *context, core_translation_unit_t *unit,
     parse_grammar_t *grammar = annotation_context->grammar;
     n00bb_tu_state_t *state = tu_state(unit);
     if (!state || !node) return;
+    if (entering && NT_IS(grammar, node, "wrapper-clause")
+        && !parse_tree_sym(node)) {
+        parse_sym_entry_t *owner = core_arena_alloc(&state->semantic_values,
+                                                    sizeof(*owner));
+        if (!owner) return;
+        *owner = (parse_sym_entry_t){
+            .name = CORE_STRING_STATIC("wrap"),
+            .kind = PARSE_SYM_FUNCTION,
+            .decl_node = node,
+            .member_scope = parse_symtab_scope_for_node(
+                state->annotations->symtab, node),
+        };
+        parse_tree_set_sym(node, owner);
+    }
     if (step == SEMANTIC_PREPARE_ENTER || step == SEMANTIC_AFTER_EXIT)
         record_control_shape(grammar, state, node,
                              step == SEMANTIC_PREPARE_ENTER);

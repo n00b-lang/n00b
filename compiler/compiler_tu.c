@@ -2982,6 +2982,7 @@ typevar_owner(parse_grammar_t *grammar, parse_tree_t *node)
 {
     parse_tree_t *owner_node = node;
     while (owner_node && !NT_IS(grammar, owner_node, "func-def")
+           && !NT_IS(grammar, owner_node, "wrapper-clause")
            && !NT_IS(grammar, owner_node, "trait-decl")
            && !NT_IS(grammar, owner_node, "callback-decl")
            && !field_record_declaration(grammar, owner_node)

@@ -44,6 +44,14 @@ const n00bb_wrap_declaration_t *n00bb_wrap_layer_declaration(
 const n00bb_wrap_clause_t *n00bb_wrap_find_clause(
     const n00bb_wrap_declaration_t *wrapper, core_string_t target);
 
+const n00bb_wrap_clause_t *n00bb_wrap_find_clause_for_inner(
+    core_translation_unit_t *unit, const n00bb_wrap_declaration_t *wrapper,
+    th_type *inner, core_string_t target);
+
+bool n00bb_wrap_clause_matches_inner(core_translation_unit_t *unit,
+    const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause, th_type *inner);
+
 struct n00bb_link_analysis_t;
 const n00bb_wrap_clause_t *n00bb_wrap_select_clause(
     struct n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
@@ -87,6 +95,9 @@ bool n00bb_wrap_lower_func_clauses(struct ir_lowerer_t *lowerer,
     th_type *layer, const n00bb_wrap_declaration_t *wrapper);
 
 #include "ir/builder.h"
+
+ir_value_t *n00bb_wrap_inner_view(ir_lower_context_t *context,
+    ir_value_t *source, ir_span_t span);
 
 ir_lower_result_t n00bb_wrap_construct_layer(
     ir_lower_context_t *context, parse_visit_t *visit,
