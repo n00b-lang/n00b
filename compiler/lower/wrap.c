@@ -3,6 +3,10 @@
 #include "compiler_effects.h"
 #include "compiler_wrap.h"
 
+static th_type *layer_inner_type(th_type *layer);
+static th_type *inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
+                                   core_string_t method);
+
 static uintptr_t
 clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal,
                     core_string_t method)
@@ -100,6 +104,19 @@ binding_is_ignored(parse_grammar_t *grammar, parse_tree_t *binding)
 }
 
 static bool
+clause_forwards_positional(parse_grammar_t *grammar,
+                           const n00bb_wrap_clause_t *clause,
+                           n00bb_tu_state_t *state)
+{
+    if (!clause->signature) return false;
+    parse_tree_t *positional = child_nt(grammar, clause->signature,
+        CORE_STRING_STATIC("wrapper-positional"));
+    if (!positional) return false;
+    core_string_t text = source_text_of(state->unit, positional);
+    return core_string_ends_with(text, CORE_STRING_STATIC("..."));
+}
+
+static bool
 collect_clause_bindings(parse_grammar_t *grammar, parse_tree_t *node,
                         wrap_clause_params_t *out)
 {
@@ -170,6 +187,38 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     core_list_push(parameters, collected.receiver);
     for (size_t i = 0; i < collected.positional.len; i++)
         core_list_push(parameters, collected.positional.data[i].symbol);
+
+    th_type *inner = layer_inner_type(layer);
+    th_type *inner_op = nullptr;
+    size_t forwarded = 0;
+    if (!core_string_eq(tag, CORE_STRING_STATIC("__init"))
+        && clause_forwards_positional(grammar, clause, state) && inner)
+        inner_op = inner_op_signature(state, inner, tag);
+    size_t inner_positional = 0;
+    if (inner_op && th_kind_of(th_resolve(inner_op)) == TH_FUNCTION)
+        inner_positional = th_func_nparams(th_resolve(inner_op));
+    inner_positional = inner_positional ? inner_positional - 1 : 0;
+    parse_sym_entry_t *fwd_symbols = inner_positional
+        ? core_alloc_array(parse_sym_entry_t, inner_positional) : nullptr;
+    if (inner_positional && !fwd_symbols) ok = false;
+    for (size_t i = 0; ok && i < inner_positional; i++) {
+        const th_param *formal = th_func_param(th_resolve(inner_op), i + 1);
+        if (!formal || !formal->type) { ok = false; break; }
+        core_buffer_t pname = {0};
+        core_buffer_printf(&pname, "__fwd_%zu", i);
+        fwd_symbols[i] = (parse_sym_entry_t){
+            .name = store_semantic_string(state, core_buffer_string(&pname)),
+            .kind = PARSE_SYM_PARAM,
+            .type = formal->type,
+            .has_mode = true,
+            .mode = formal->mode,
+            .mutability = PARSE_SYM_IMMUTABLE,
+            .storage_duration = PARSE_SYM_STORAGE_UNSPECIFIED,
+        };
+        core_buffer_release(&pname);
+        core_list_push(parameters, &fwd_symbols[i]);
+        forwarded++;
+    }
     for (size_t i = 0; i < collected.keyword.len; i++) {
         wrap_clause_param_t *parameter = &collected.keyword.data[i];
         parameter->symbol->is_optional = true;
@@ -179,7 +228,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     th_type *nil_type = n00bb_ir_builtin_type(module, CORE_STRING_STATIC("nil"));
     th_type *ret_type = ret ? ret : nil_type;
     th_type *error_type = error ? error : nil_type;
-    size_t np = 1 + collected.positional.len + collected.keyword.len;
+    size_t np = 1 + collected.positional.len + forwarded
+        + collected.keyword.len;
     th_param *params = core_alloc_array(th_param, np);
     params[0] = (th_param){.mode = TH_IN, .type = layer};
     size_t at = 1;
@@ -189,6 +239,12 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         else params[at++] = (th_param){
             .mode = parameter->symbol->has_mode
                 ? parameter->symbol->mode : TH_IN, .type = parameter->type};
+    }
+    for (size_t i = 0; ok && i < forwarded; i++) {
+        const th_param *formal = th_func_param(th_resolve(inner_op), i + 1);
+        if (!formal || !formal->type) ok = false;
+        else params[at++] = (th_param){
+            .mode = formal->mode, .type = formal->type};
     }
     for (size_t i = 0; ok && i < collected.keyword.len; i++) {
         wrap_clause_param_t *parameter = &collected.keyword.data[i];
@@ -777,9 +833,24 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     th_type *ret = is_init
         ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
         : ir_call_outcome_type(context->module, signature);
-    ir_value_t *proceed_result = ret
-        ? n00bb_dispatch(context, target, &inner_obj, 1, ret, span)
+    size_t n_operands = 1;
+    if (!is_init)
+        for (size_t p = 1; p < context->function->n_params; p++) {
+            if (ir_func_parameter_is_optional(context->function, (uint32_t)p))
+                break;
+            n_operands++;
+        }
+    ir_value_t **operands = core_alloc_array(ir_value_t *, n_operands);
+    operands[0] = inner_obj;
+    bool operands_ok = operands != nullptr;
+    for (size_t p = 1; operands_ok && p < n_operands; p++) {
+        operands[p] = ir_func_param_value(context->function, (uint32_t)p);
+        operands_ok = operands[p] != nullptr;
+    }
+    ir_value_t *proceed_result = ret && operands_ok
+        ? n00bb_dispatch(context, target, operands, n_operands, ret, span)
         : nullptr;
+    core_free(operands);
     if (!proceed_result)
         return lower_internal(context, span,
             "could not lower proceed to the next layer");
