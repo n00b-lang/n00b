@@ -439,3 +439,10 @@ N00B_DIAG(WRAP_ADDED_KEYWORD_NEEDS_DEFAULT, "N00B-T0609", ERROR,
     "A parameter a wrapper adds with `+` after `**` is a keyword parameter.\n"
     "Keyword parameters are optional at the call site, so the wrapper must\n"
     "give each one a default it uses when the caller leaves it out.")
+
+N00B_DIAG(WRAP_CONSTRUCTOR_PROCEED_MISMATCH, "N00B-T0610", ERROR,
+    "a wrapper constructor cannot proceed after erasing its `+` arguments",
+    "`proceed` erases the arguments the current wrapper layer adds with `+`\n"
+    "before calling the next constructor. The remaining call must still match\n"
+    "that constructor. Supply its required arguments from outside the erased\n"
+    "set, give them defaults, or change the next constructor's signature.")

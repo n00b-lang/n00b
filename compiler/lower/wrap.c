@@ -856,6 +856,33 @@ layer_inner_type(th_type *layer)
     return arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
 }
 
+static bool
+constructor_proceed_leaves_required_params(parse_grammar_t *grammar,
+                                           n00bb_tu_state_t *state,
+                                           th_type *inner)
+{
+    parse_sym_entry_t *init = inner_op_symbol(state, inner,
+        CORE_STRING_STATIC("__init"));
+    if (!init || !init->decl_node) return false;
+    parse_tree_t *signature = child_nt(grammar, init->decl_node,
+        CORE_STRING_STATIC("func-type-signature"));
+    parse_tree_t *param_decl = signature
+        ? child_nt(grammar, signature, CORE_STRING_STATIC("param-decl"))
+        : child_nt(grammar, init->decl_node, CORE_STRING_STATIC("param-decl"));
+    core_list_t(parse_sym_entry_ptr_t) params =
+        core_list_new(parse_sym_entry_ptr_t);
+    if (param_decl)
+        collect_ir_parameters(grammar, param_decl, &params, nullptr);
+    bool required = false;
+    for (size_t i = 1; i < params.len; i++)
+        if (params.data[i] && !params.data[i]->is_optional) {
+            required = true;
+            break;
+        }
+    core_list_free(params);
+    return required;
+}
+
 ir_lower_result_t
 n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                          ir_span_t span)
@@ -902,6 +929,18 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     core_string_t target = target_annot && target_annot->kind == IR_ANNOT_STR
         ? target_annot->s : CORE_STRING_STATIC("__init");
     bool is_init = core_string_eq(target, CORE_STRING_STATIC("__init"));
+    if (is_init
+        && constructor_proceed_leaves_required_params(visit->grammar,
+                                                      tu_state(unit), inner)) {
+        ir_lower_result_t failure = lower_report(context,
+            N00B_DIAG_WRAP_CONSTRUCTOR_PROCEED_MISMATCH, span,
+            N00B_TEXT_ERASING_ADDED_CONSTRUCTOR_ARGUMENTS, N00BB_NO_ARGS);
+        ir_instr_t *nil = ir_lower_emit_instruction(context, IR_OP_NIL, span);
+        if (nil && ir_lower_set_temp_dest(context, nil,
+                CORE_STRING_STATIC("__n00bb_"), th_nil(types)))
+            return (ir_lower_result_t){IR_LOWER_VALUE, nil->dest};
+        return failure;
+    }
     th_type *signature = th_resolve(context->function->type);
     th_type *ret = is_init
         ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
