@@ -97,6 +97,54 @@ binding_symbol(parse_grammar_t *grammar, parse_tree_t *binding)
     return nullptr;
 }
 
+static parse_tree_t *
+find_override_binding(parse_grammar_t *grammar,
+                      const n00bb_wrap_clause_t *clause, core_string_t name)
+{
+    if (!clause->signature || !name.u8_bytes) return nullptr;
+    core_list_t(parse_tree_ptr_t) bindings = core_list_new(parse_tree_ptr_t);
+    collect_nt_nodes(grammar, clause->signature,
+                     CORE_STRING_STATIC("wrapper-key-binding"), &bindings);
+    parse_tree_t *found = nullptr;
+    for (size_t i = 0; i < bindings.len && !found; i++) {
+        parse_tree_t *binding = bindings.data[i];
+        if (binding_is_added(grammar, binding)) continue;
+        parse_tree_t *param = child_nt(grammar, binding,
+            CORE_STRING_STATIC("wrapper-key-param"));
+        if (!param || !child_nt(grammar, param, CORE_STRING_STATIC("expression")))
+            continue;
+        parse_sym_entry_t *symbol = binding_symbol(grammar, param);
+        if (symbol && core_string_eq(symbol->name, name))
+            found = param;
+    }
+    core_list_free(bindings);
+    return found;
+}
+
+static parse_tree_t *
+find_stacked_override_binding(parse_grammar_t *grammar,
+                              n00bb_tu_state_t *state,
+                              const n00bb_wrap_clause_t *clause,
+                              th_type *inner, core_string_t method,
+                              core_string_t name)
+{
+    parse_tree_t *found = find_override_binding(grammar, clause, name);
+    if (found) return found;
+    for (size_t depth = 0; inner && depth < 64; depth++) {
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(state->unit, inner);
+        if (!wrapper) break;
+        const n00bb_wrap_clause_t *inner_clause =
+            n00bb_wrap_find_clause(wrapper, method);
+        if (inner_clause) {
+            found = find_override_binding(grammar, inner_clause, name);
+            if (found) return found;
+        }
+        inner = n00bb_wrap_layer_inner(state->types, inner);
+    }
+    return nullptr;
+}
+
 static bool
 binding_is_ignored(parse_grammar_t *grammar, parse_tree_t *binding)
 {
@@ -216,6 +264,17 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     for (size_t i = 0; ok && i < inner_positional; i++) {
         parse_sym_entry_t *formal = inner_params.data[i + 1];
         if (!formal || !formal->type) { ok = false; break; }
+        parse_tree_t *override_node = formal->is_optional
+            ? find_stacked_override_binding(grammar, state, clause, inner,
+                                            tag, formal->name)
+            : nullptr;
+        if (override_node) {
+            parse_sym_entry_t *overridden = core_alloc(parse_sym_entry_t);
+            if (!overridden) { ok = false; break; }
+            *overridden = *formal;
+            overridden->decl_node = override_node;
+            formal = overridden;
+        }
         core_list_push(parameters, formal);
         forwarded++;
     }
@@ -342,12 +401,24 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         wrapper, clause, layer, ret, error, tag);
 }
 
+static th_type *
+base_inner_type(n00bb_tu_state_t *state, th_type *inner)
+{
+    for (size_t depth = 0; inner && depth < 64; depth++) {
+        th_type *next = n00bb_wrap_layer_inner(state->types, inner);
+        if (!next) break;
+        inner = next;
+    }
+    return inner;
+}
+
 static parse_sym_entry_t *
 inner_op_symbol(n00bb_tu_state_t *state, th_type *inner,
                 core_string_t method)
 {
     th_ctx *types = state ? state->types : nullptr;
     if (!types || !inner || !method.u8_bytes) return nullptr;
+    inner = base_inner_type(state, inner);
     core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
     parse_sym_entry_t *found = nullptr;
     for (size_t s = 0; s < scopes.len && !found; s++) {
@@ -385,6 +456,7 @@ inner_op_symbols(n00bb_tu_state_t *state, th_type *inner,
 {
     th_ctx *types = state ? state->types : nullptr;
     if (!types || !inner) return;
+    inner = base_inner_type(state, inner);
     core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
     for (size_t s = 0; s < scopes.len; s++) {
         for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
@@ -834,43 +906,30 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     th_type *ret = is_init
         ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
         : ir_call_outcome_type(context->module, signature);
-    n00bb_tu_state_t *state = tu_state(unit);
-    core_list_t(parse_sym_entry_ptr_t) forwarded_params =
-        core_list_new(parse_sym_entry_ptr_t);
-    if (!is_init) {
-        parse_sym_entry_t *op_symbol = inner_op_symbol(state, inner, target);
-        if (op_symbol && op_symbol->decl_node) {
-            parse_tree_t *sig_node = child_nt(visit->grammar,
-                op_symbol->decl_node,
-                CORE_STRING_STATIC("func-type-signature"));
-            parse_tree_t *param_decl = sig_node
-                ? child_nt(visit->grammar, sig_node,
-                           CORE_STRING_STATIC("param-decl"))
-                : child_nt(visit->grammar, op_symbol->decl_node,
-                           CORE_STRING_STATIC("param-decl"));
-            if (param_decl)
-                collect_ir_parameters(visit->grammar, param_decl,
-                                      &forwarded_params, nullptr);
-        }
-    }
-    size_t forwarded_count = forwarded_params.len > 1
-        ? forwarded_params.len - 1 : 0;
     size_t n_operands = is_init ? 1 : context->function->n_params;
     ir_value_t **operands = core_alloc_array(ir_value_t *, n_operands);
     operands[0] = inner_obj;
     bool operands_ok = operands != nullptr;
     for (size_t p = 1; operands_ok && p < n_operands; p++) {
-        operands[p] = nullptr;
-        if (p - 1 < forwarded_count) {
-            parse_sym_entry_t *formal = forwarded_params.data[p];
-            if (formal)
-                operands[p] = ir_lower_bound_value(context, formal);
+        operands[p] = ir_func_param_value(context->function, (uint32_t)p);
+        if (ir_func_parameter_is_optional(context->function, (uint32_t)p)) {
+            for (size_t d = 0; d < lower->default_params.len; d++) {
+                n00bb_default_param_t *parameter = &lower->default_params.data[d];
+                parse_sym_entry_t *symbol = parameter->symbol;
+                if (!symbol || !context->function->params[p]
+                    || !core_string_eq(symbol->name,
+                                       context->function->params[p]->name))
+                    continue;
+                ir_value_t *resolved = ir_lower_bound_value(context, symbol);
+                if (!resolved && parameter->local)
+                    resolved = ir_local_value(context->function,
+                                              parameter->local);
+                if (resolved) operands[p] = resolved;
+                break;
+            }
         }
-        if (!operands[p])
-            operands[p] = ir_func_param_value(context->function, (uint32_t)p);
         operands_ok = operands[p] != nullptr;
     }
-    core_list_free(forwarded_params);
     ir_value_t *proceed_result = ret && operands_ok
         ? n00bb_dispatch(context, target, operands, n_operands, ret, span)
         : nullptr;
