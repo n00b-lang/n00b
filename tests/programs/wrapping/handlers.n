@@ -1,0 +1,42 @@
+object Item { value: uint }
+func get(self: Item) -> uint fail: string {
+    if self.value == 0 {
+        fail "zero"
+    }
+    return self.value
+}
+func answer(self: Item) -> uint {
+    return 42
+}
+
+wrapper Reliable {
+    wrap func __init(self: Reliable, ...) { }
+    wrap func get(self: Reliable, ...) {
+        proceed!
+        return result + 1
+    }
+}
+func fetch(x: Reliable[Item]) -> uint fail: string {
+    return x.get()!
+}
+
+func main() {
+    let x = new[Reliable[Item]]()
+    x.value = 5
+    require x.answer() == 42
+
+    try {
+        require fetch(x)! == 6
+    } fail (e) {
+        require false
+    }
+
+    let y = new[Reliable[Item]]()
+    try {
+        _ = fetch(y)!
+        require false
+    } fail (e) {
+        require e == "zero"
+    }
+    _ = __fd_write(2, "ok")
+}

@@ -1,0 +1,4 @@
+tests/diagnostics/lower/wrap_constructor.n:1:16: warning N00B-N0022: field `value` of `Inner` is never used
+tests/diagnostics/lower/wrap_constructor.n:2:6: warning N00B-N0019: function `__init` is never called
+  help: call it or delete it
+tests/diagnostics/lower/wrap_constructor.n:7:9: error N00B-T0610: erasing this layer's `+` arguments leaves a call that does not match the next constructor

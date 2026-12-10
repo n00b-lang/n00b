@@ -1,0 +1,21 @@
+object Item { value: uint }
+func get(self: Item) -> uint { return self.value }
+func set(self: Item) { self.value = 5 }
+
+wrapper Bad_Uint {
+    wrap func get(self: Bad_Uint, ...) {
+        return proceed
+    }
+}
+wrapper Bad_Nil {
+    wrap func set(self: Bad_Nil, ...) {
+        return proceed!
+    }
+}
+
+func main() {
+    let x = new[Bad_Uint[Item]]()
+    _ = x.get()
+    let y = new[Bad_Nil[Item]]()
+    y.set()
+}

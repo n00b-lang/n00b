@@ -1,0 +1,12 @@
+object Inner { value: uint }
+func __init(self: Inner, required: uint) {
+    self.value = required
+}
+wrapper Bad {
+    wrap func __init(self: Bad, ..., ** +extra: uint = 7) {
+        proceed
+    }
+}
+func main() {
+    let x = new[Bad[Inner]]()
+}

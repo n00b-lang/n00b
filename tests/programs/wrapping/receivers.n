@@ -1,0 +1,58 @@
+trait Uint_Reader { func get(self: 'C) -> uint }
+
+object Item { value: uint }
+object Other { value: uint }
+func get(self: Item) -> uint { return self.value }
+func get(self: Other) -> string { return "other" }
+
+wrapper Plus {
+    wrap func __init(self: Plus, ...) { }
+    wrap func get(self: Item, ...) {
+        proceed
+        return result + 1
+    }
+}
+wrapper Trait_Plus {
+    wrap func __init(self: Trait_Plus, ...) { }
+    wrap func get(self: Uint_Reader, ...) {
+        proceed
+        return result + 1
+    }
+}
+wrapper Read {
+    wrap func __init(self: Read, ...) { }
+    wrap func get(self: Read, ...) {
+        let inner = cast[Item] self
+        return inner.value
+    }
+}
+wrapper Mark {
+    tag: uint
+    wrap func __init(self: Item, ...) {
+        self.tag = 1
+    }
+}
+
+func main() {
+    let a = new[Plus[Item]]()
+    a.value = 5
+    require a.get() == 6
+    let b = new[Plus[Other]]()
+    require b.get() == "other"
+
+    let c = new[Trait_Plus[Item]]()
+    c.value = 6
+    require c.get() == 7
+    let d = new[Trait_Plus[Other]]()
+    require d.get() == "other"
+
+    let e = new[Read[Item]]()
+    e.value = 8
+    require e.get() == 8
+
+    let f = new[Mark[Item]]()
+    require f.tag == 1
+    let g = new[Mark[Other]]()
+    require g.tag == 0
+    _ = __fd_write(2, "ok")
+}

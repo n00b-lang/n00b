@@ -14,13 +14,12 @@ static uintptr_t
 clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal,
                     core_string_t method)
 {
-    th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
-    uint64_t inner_hash = inner
-        ? th_hash(state->types, th_resolve(inner)) : 0;
+    uint64_t layer_hash = layer
+        ? th_hash(state->types, th_resolve(layer)) : 0;
     uint64_t method_hash = 0;
     for (size_t i = 0; i < method.u8_bytes; i++)
         method_hash = method_hash * 131u + method.data[i];
-    return ((uintptr_t)inner_hash << 8) ^ ((uintptr_t)ordinal << 1)
+    return ((uintptr_t)layer_hash << 8) ^ ((uintptr_t)ordinal << 1)
         ^ ((uintptr_t)method_hash << 20) ^ 0x9e37;
 }
 

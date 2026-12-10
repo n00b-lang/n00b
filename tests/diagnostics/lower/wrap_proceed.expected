@@ -1,0 +1,2 @@
+tests/diagnostics/lower/wrap_proceed.n:7:9: error N00B-T0611: `proceed` does not produce a value; use `result` after proceeding
+tests/diagnostics/lower/wrap_proceed.n:12:9: error N00B-T0611: `proceed` does not produce a value; use `result` after proceeding
