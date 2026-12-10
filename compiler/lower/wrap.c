@@ -2,12 +2,21 @@
 
 #include "compiler_wrap.h"
 
+static uintptr_t
+clause_function_key(n00bb_tu_state_t *state, th_type *layer, uint32_t ordinal)
+{
+    th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
+    uint64_t inner_hash = inner
+        ? th_hash(state->types, th_resolve(inner)) : 0;
+    return ((uintptr_t)inner_hash << 8) ^ ((uintptr_t)ordinal << 1) ^ 0x9e37;
+}
+
 static ir_func_t *
 cached_clause_function(n00bb_tu_state_t *state, th_type *layer,
                        uint32_t ordinal)
 {
     if (!state->wrap_clause_functions.buckets) return nullptr;
-    uintptr_t key = (uintptr_t)layer ^ ((uintptr_t)ordinal << 1);
+    uintptr_t key = clause_function_key(state, layer, ordinal);
     return core_dict_get(&state->wrap_clause_functions, (void *)key, nullptr);
 }
 
@@ -17,7 +26,7 @@ cache_clause_function(n00bb_tu_state_t *state, th_type *layer,
 {
     if (!state->wrap_clause_functions.buckets)
         core_dict_init(&state->wrap_clause_functions, nullptr, nullptr);
-    uintptr_t key = (uintptr_t)layer ^ ((uintptr_t)ordinal << 1);
+    uintptr_t key = clause_function_key(state, layer, ordinal);
     core_dict_put(&state->wrap_clause_functions, (void *)key, function);
     return true;
 }
@@ -267,6 +276,35 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         first_token_text(clause->target));
 }
 
+static th_type *
+inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
+                   core_string_t method)
+{
+    th_ctx *types = state ? state->types : nullptr;
+    if (!types || !inner || !method.u8_bytes) return nullptr;
+    core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
+    th_type *found = nullptr;
+    for (size_t s = 0; s < scopes.len && !found; s++) {
+        for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
+             symbol; symbol = symbol->next_in_scope) {
+            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
+                || !core_string_eq(symbol->name, method)) continue;
+            th_type *signature = th_resolve(symbol->type);
+            const th_param *self = th_kind_of(signature) == TH_FUNCTION
+                && th_func_nparams(signature)
+                ? th_func_param(signature, 0) : nullptr;
+            if (self && self->type
+                && th_hash(types, th_resolve(self->type))
+                       == th_hash(types, th_resolve(inner))) {
+                found = signature;
+                break;
+            }
+        }
+    }
+    core_list_free(scopes);
+    return found;
+}
+
 bool
 n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                                core_translation_unit_t *unit,
@@ -282,16 +320,20 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         ? n00bb_ir_builtin_type(unit_module(state), CORE_STRING_STATIC("nil"))
         : nullptr;
     if (!var || !nil) return false;
+    th_type *inner = n00bb_wrap_layer_inner(types, layer);
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
             || !clause->target || !clause->body) continue;
-        if (core_string_eq(first_token_text(clause->target),
-                CORE_STRING_STATIC("__init")))
+        core_string_t target = first_token_text(clause->target);
+        if (core_string_eq(target, CORE_STRING_STATIC("__init")))
             continue;
-        if (!n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
-                wrapper, clause, layer, var, nil,
-                first_token_text(clause->target)))
+        th_type *op = inner_op_signature(state, inner, target);
+        th_type *ret = op ? th_func_ret(op) : var;
+        th_type *error = op ? th_func_error(op) : nil;
+        if (!ret || !error
+            || !n00bb_wrap_lower_clause(lowerer, grammar, unit, units,
+                    ir_context, wrapper, clause, layer, ret, error, target))
             return false;
     }
     return true;
@@ -431,9 +473,10 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     core_string_t target = target_annot && target_annot->kind == IR_ANNOT_STR
         ? target_annot->s : CORE_STRING_STATIC("__init");
     bool is_init = core_string_eq(target, CORE_STRING_STATIC("__init"));
+    th_type *signature = th_resolve(context->function->type);
     th_type *ret = is_init
         ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
-        : th_func_ret(th_resolve(context->function->type));
+        : ir_call_outcome_type(context->module, signature);
     ir_value_t *proceed_result = ret
         ? n00bb_dispatch(context, target, &inner_obj, 1, ret, span)
         : nullptr;
@@ -441,6 +484,11 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "could not lower proceed to the next layer");
     if (!is_init) {
+        ir_value_t *success = proceed_result;
+        if (ir_type_is_call_outcome(ret)
+            && !n00bb_unwrap_call_outcome(context, visit, proceed_result,
+                                          span, &success, false))
+            return (ir_lower_result_t){.status = IR_LOWER_FAILED};
         n00bb_lower_context_t *lower_data = context->user;
         parse_sym_entry_t *result_symbol = lower_data
                 && lower_data->function_symbol
@@ -448,9 +496,8 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             : nullptr;
         ir_local_t *result_local = result_symbol
             ? ir_lower_bound_local(context, result_symbol) : nullptr;
-        if (!result_local
-            || !n00bb_emit_local_write(context, result_local, proceed_result,
-                                       span))
+        if (success && result_local
+            && !n00bb_emit_local_write(context, result_local, success, span))
             return lower_internal(context, span,
                 "could not store proceed's result");
     }
