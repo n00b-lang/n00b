@@ -993,12 +993,18 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             && !n00bb_emit_local_write(context, result_local, success, span))
             return lower_internal(context, span,
                 "could not store proceed's result");
+        if (success) proceed_result = success;
     }
-    if (proceed_result->kind == IR_VAL_INSTR && proceed_result->def)
+    if (proceed_result->kind == IR_VAL_INSTR && proceed_result->def) {
         ir_annot_set(ir_module_ctx(context->module),
             &proceed_result->def->annots,
             (ir_annot_t){.key = CORE_STRING_STATIC("ir.result_discarded"),
                          .kind = IR_ANNOT_BOOL, .b = true});
+        ir_annot_set(ir_module_ctx(context->module),
+            &proceed_result->def->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
+    }
     ir_lower_set_node_value(context, visit->node, proceed_result);
     return (ir_lower_result_t){IR_LOWER_VALUE, proceed_result};
 }

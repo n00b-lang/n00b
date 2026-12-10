@@ -996,7 +996,6 @@ static bool lower_tree_discard_post(parse_visit_t *visit)
     th_type *type = found && value ? value->type : nullptr;
     if (!expression || lower_literal_handler_call(expression)) return true;
     if (found && value && value->kind == IR_VAL_INSTR && value->def
-        && (value->def->op == IR_OP_DISPATCH || value->def->op == IR_OP_CALL)
         && ir_annot_get(&value->def->annots,
                CORE_STRING_STATIC("ir.result_discarded")))
         return true;

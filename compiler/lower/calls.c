@@ -2060,6 +2060,14 @@ n00bb_unwrap_call_outcome(ir_lower_context_t *context, parse_visit_t *visit,
     bool complete = outcome
         && th_named_info(outcome->type, nullptr, &variant, nullptr)
         && variant && definition && th_kind_of(definition) == TH_RECORD;
+    bool wrap_proceed = outcome && outcome->kind == IR_VAL_INSTR
+        && outcome->def
+        && ir_annot_get(&outcome->def->annots,
+                        CORE_STRING_STATIC("n00bb.wrap.proceed"));
+    if (wrap_proceed) {
+        if (success) *success = outcome;
+        return true;
+    }
     const ir_func_t *target = !complete && outcome
         ? ir_call_function(outcome->def) : nullptr;
     if (target

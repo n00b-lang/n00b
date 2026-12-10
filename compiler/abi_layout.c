@@ -565,6 +565,30 @@ compare_layout_runs(const void *left, const void *right)
     return 0;
 }
 
+static size_t
+wrap_inner_region_members(ir_module_t *module, th_type *type)
+{
+    th_ctx *types = module ? ir_module_types(module) : nullptr;
+    type = type ? th_resolve(type) : nullptr;
+    core_string_t name = {0};
+    if (!types || !type || !th_named_info(type, &name, nullptr, nullptr)
+        || !core_string_eq(name, CORE_STRING_STATIC("__wrap_Layer.__fields"))
+        || th_named_nargs(type) != 1)
+        return 0;
+    const th_arg *arg = th_named_arg(type, 0);
+    th_type *inner = arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
+    th_type *definition = inner
+        ? th_type_definition(types, inner) : nullptr;
+    definition = definition ? th_resolve(definition) : nullptr;
+    if (definition && th_kind_of(definition) == TH_INDIRECTION) {
+        th_type *shape = th_resolve(th_ind_referent(definition));
+        definition = shape ? th_type_definition(types, shape) : nullptr;
+        definition = definition ? th_resolve(definition) : nullptr;
+    }
+    return definition && th_kind_of(definition) == TH_RECORD
+        ? th_record_len(definition) : 0;
+}
+
 static bool
 publish_record_layout(
     ir_module_t *module, th_type *type, const core_target_desc_t *target,
@@ -608,6 +632,7 @@ publish_record_layout(
     bool ok = !count || (fields && placements && children && inline_strides
                          && final_members);
     size_t occupied_count = 0, reserved_count = 0;
+    size_t wrap_inner_members = wrap_inner_region_members(module, type);
     for (size_t i = 0; ok && i < count; i++) {
         bool inline_array = members[i].inline_element_count != 0;
         th_type *storage_type = inline_array
@@ -704,6 +729,7 @@ publish_record_layout(
                                      : (uint64_t)child->alignment_bytes * 8,
             .c_compatible = members[i].c_compatible,
             .union_group = members[i].union_group,
+            .region_id = wrap_inner_members && i >= wrap_inner_members ? 1 : 0,
         };
     }
 

@@ -1,0 +1,98 @@
+import sys.locks
+import sys.threads
+
+record Read_Request {
+    lock: Ref[sys.locks.Rw_Lock]
+}
+func reading(lock: Ref[sys.locks.Rw_Lock]) -> Read_Request {
+    return (lock = lock)
+}
+func __enter(self: Read_Request) {
+    sys.locks.rw_read_lock(self.lock)
+}
+func __exit(self: Read_Request, value: nil, failure: 'E? = nil) {
+    sys.locks.rw_unlock(self.lock)
+}
+
+record Write_Request {
+    lock: Ref[sys.locks.Rw_Lock]
+}
+func writing(lock: Ref[sys.locks.Rw_Lock]) -> Write_Request {
+    return (lock = lock)
+}
+func __enter(self: Write_Request) {
+    sys.locks.rw_write_lock(self.lock)
+}
+func __exit(self: Write_Request, value: nil, failure: 'E? = nil) {
+    sys.locks.rw_unlock(self.lock)
+}
+
+object Counter {
+    value: uint
+}
+func increment(self: Counter, by: uint = 1) -> uint {
+    self.value += by
+    return self.value
+}
+func get(self: Counter) -> uint {
+    return self.value
+}
+func answer(self: Counter) -> uint {
+    return 42
+}
+func fail_after_write(self: Counter) -> uint fail: string {
+    self.value += 1
+    fail "stop"
+}
+
+wrapper Lock {
+    private gate: sys.locks.Rw_Lock
+    wrap func __init(self: Lock, ...) {
+        sys.locks.rw_lock_init(ref self.gate)
+    }
+    wrap func(self: Lock, ...) where may_write(self) {
+        with writing(ref self.gate) {
+            proceed!
+            return result
+        }
+    }
+    wrap func(self: Lock, ...) where may_read(self) and !may_write(self) {
+        with reading(ref self.gate) {
+            proceed!
+            return result
+        }
+    }
+}
+
+var shared: Lock[Counter] = new[Lock[Counter]]()
+var workers_done: Atomic[uint] = 0
+
+func worker() {
+    var round: uint = 0
+    while round < 250 {
+        _ = shared.increment()
+        round += 1
+    }
+    __atomic_fetch_add(ref workers_done, 1)
+}
+
+func main() {
+    require shared.increment(by = 4) == 4
+    require shared.get() == 4
+    require shared.answer() == 42
+    try {
+        _ = shared.fail_after_write()!
+        require false
+    } fail (e) {
+        require e == "stop"
+    }
+    require shared.get() == 5
+
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+    while __atomic_load(ref workers_done) < 2 {
+        sys.threads.thread_yield()
+    }
+    require shared.get() == 505
+    _ = __fd_write(2, "ok")
+}
