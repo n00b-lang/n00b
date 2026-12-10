@@ -1,7 +1,7 @@
 RUNTIME_SRCS := runtime/runtime_abi.c runtime/runtime_allocate.c \
     runtime/runtime_abi_io.c runtime/runtime_panic.c runtime/runtime_dwarf.c \
     runtime/runtime_ffi.c runtime/runtime_unwind.c runtime/runtime_abi_storage.c \
-    runtime/native_frame_runtime.c runtime/builtin_os.c runtime/builtin_os_stw.c \
+    runtime/runtime_gc_callbacks.c runtime/native_frame_runtime.c runtime/builtin_os.c runtime/builtin_os_stw.c \
     runtime/builtin_os_blocking.c runtime/runtime_comptime.c \
     runtime/runtime_comptime_stub.c runtime/runtime_main.c \
     runtime/builtin_abi.c abi/abi_directory.c abi/abi_string.c

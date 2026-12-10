@@ -327,6 +327,8 @@ axiom	__abi_function	existing
 axiom	__abi_layout	existing
 axiom	__abi_module	existing
 axiom	__abi_named_type	existing
+axiom	__gc_allocator_finished	the runtime bridge invokes a registered allocator trace-completion callback through its ABI function index
+axiom	__gc_allocator_seen	the runtime bridge invokes a registered allocator per-object trace callback through its ABI function index
 axiom	__abi_native_frame	existing
 axiom	__abi_native_frame_count	existing
 axiom	__abi_native_frame_root	existing

@@ -852,6 +852,34 @@ register_builtin_gc_symbols(parse_symtab_t *symtab, th_ctx *types,
     if (!register_native_signature(symtab, types, nil_type, invoke,
             builtin_native_name(invoke), invoke_signature))
         return false;
+    th_type *u32_type = th_name(types, CORE_STRING_STATIC("u32"));
+    th_type *uint_type = th_name(types, CORE_STRING_STATIC("uint"));
+    th_type *typespec_type = th_name(types, CORE_STRING_STATIC("typespec"));
+    th_param seen_parameters[] = {
+        {.mode = TH_IN, .type = u32_type},
+        {.mode = TH_IN, .type = payload_type},
+        {.mode = TH_IN, .type = uint_type},
+        {.mode = TH_IN, .type = typespec_type},
+        {.mode = TH_IN, .type = uint_type},
+    };
+    th_type *seen_signature = payload_type && u32_type && uint_type
+        && typespec_type
+        ? th_func_with_error(types, nil_type, nil_type, seen_parameters, 5,
+            nullptr, nullptr, 0) : nullptr;
+    core_string_t seen = CORE_STRING_STATIC("__gc_allocator_seen");
+    if (!register_native_signature(symtab, types, nil_type, seen,
+            builtin_native_name(seen), seen_signature))
+        return false;
+    th_param finished_parameters[] = {
+        {.mode = TH_IN, .type = u32_type},
+    };
+    th_type *finished_signature = u32_type
+        ? th_func_with_error(types, nil_type, nil_type, finished_parameters, 1,
+            nullptr, nullptr, 0) : nullptr;
+    core_string_t finished = CORE_STRING_STATIC("__gc_allocator_finished");
+    if (!register_native_signature(symtab, types, nil_type, finished,
+            builtin_native_name(finished), finished_signature))
+        return false;
     th_type *address_result = payload_type
         ? th_option(types, payload_type) : nullptr;
     builtin_fn_t address = builtin_fn(types, nil_type, address_result

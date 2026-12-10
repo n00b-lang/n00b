@@ -1,4 +1,5 @@
 import internal.abi
+import internal.gc.alloc
 import internal.gc.core
 import internal.gc.handshake
 import internal.gc.heap
@@ -56,6 +57,11 @@ inline func is_marked(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) -> b
 
 inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]?) {
     if payload != nil {
+        var callbacks: Ref[internal.gc.alloc.Allocator_Callbacks]? = nil
+        let owner: uint = internal.gc.core.allocator_page_owner(payload)
+        if owner != 0 {
+            callbacks = internal.gc.alloc.allocator_callbacks_for(owner)
+        }
         let header:        Ref[internal.gc.core.Object_Header] = internal.gc.core.header_of(payload)
         let granule_bytes: uint                          = internal.gc.core.granule_bytes
         let extent:        uint                          = internal.gc.core.object_bytes(header)
@@ -90,6 +96,12 @@ inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]
         marker.__value.marked += 1
         marker.__value.objects += 1
         marker.__value.bytes += bytes
+        if callbacks != nil {
+            let callback_row: Ref[internal.gc.alloc.Allocator_Callbacks] = callbacks
+            __gc_allocator_seen(
+                callback_row.__value.seen.handler_function_index, payload,
+                extent, cast[typespec](header.__value.type_index), 1)
+        }
         let row: Ref[internal.abi.Type_Record]? = internal.abi.type_at(header.__value.type_index)
         if row != nil {
             if row.__value.tracing_index != 0 {

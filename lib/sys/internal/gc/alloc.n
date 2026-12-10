@@ -92,6 +92,87 @@ func barrier_pointer_runtime(value: Ref[byte]?) {
     }
 }
 
+callback Gc_Seen {
+    call(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
+    handler(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
+}
+
+callback Gc_Finished {
+    call() -> nil
+    handler() -> nil
+}
+
+record Allocator_Callbacks layout(c) {
+    owner:       uint
+    reserved:    u32
+    seen:        internal.abi.Callback_Value
+    finished:    internal.abi.Callback_Value
+}
+
+var allocator_callbacks: Ref[byte]? = nil
+var allocator_callback_count: uint = 0
+var allocator_callback_capacity: uint = 0
+
+func allocator_callback_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Callbacks)
+}
+
+func allocator_callback_at(index: uint) -> Ref[Allocator_Callbacks] {
+    let row: Ref[internal.abi.Type_Record] = allocator_callback_record()
+    let base: Ref[byte]? = allocator_callbacks
+    require base != nil
+    return unsafe_cast[Ref[Allocator_Callbacks]] __gc_byte_offset(
+        base, index * internal.abi.size_bytes(row))
+}
+
+func allocator_callbacks_for(owner: uint) -> Ref[Allocator_Callbacks]? {
+    var index: uint = 0
+    while index < allocator_callback_count {
+        let callbacks: Ref[Allocator_Callbacks] = allocator_callback_at(index)
+        if callbacks.__value.owner == owner {
+            return callbacks
+        }
+        index += 1
+    }
+    return nil
+}
+
+func allocator_callbacks_register(owner: uint,
+                                  seen: Gc_Seen,
+                                  finished: Gc_Finished) -> bool {
+    let seen_value: internal.abi.Callback_Value =
+        (unsafe_cast[Ref[internal.abi.Callback_Value]] ref seen).__value
+    let finished_value: internal.abi.Callback_Value =
+        (unsafe_cast[Ref[internal.abi.Callback_Value]] ref finished).__value
+    if owner == 0 or seen_value.handler_function_index == 0 or
+        finished_value.handler_function_index == 0 {
+        return false
+    }
+    let row: Ref[internal.abi.Type_Record] = allocator_callback_record()
+    let existing: Ref[Allocator_Callbacks]? = allocator_callbacks_for(owner)
+    if existing != nil {
+        let callbacks: Ref[Allocator_Callbacks] = existing
+        require callbacks.__value.seen.handler_function_index ==
+            seen_value.handler_function_index
+        require callbacks.__value.finished.handler_function_index ==
+            finished_value.handler_function_index
+        return true
+    }
+    if !internal.gc.heap.grow_array(ref allocator_callbacks,
+        ref allocator_callback_capacity, internal.abi.size_bytes(row),
+        internal.abi.alignment_bytes(row), allocator_callback_count,
+        allocator_callback_count + 1) {
+        return false
+    }
+    let callbacks: Ref[Allocator_Callbacks] = allocator_callback_at(
+        allocator_callback_count)
+    callbacks.__value.owner = owner
+    callbacks.__value.seen = seen_value
+    callbacks.__value.finished = finished_value
+    allocator_callback_count += 1
+    return true
+}
+
 func allocator_page_acquire(owner: uint) -> Ref[byte]? {
     if owner == 0 {
         return nil
@@ -121,13 +202,7 @@ func allocator_page_acquire(owner: uint) -> Ref[byte]? {
 }
 
 func allocator_page_owner(address: Ref[byte]) -> uint {
-    let block: Ref[internal.gc.core.Block_Metadata] =
-        internal.gc.core.block_of_bytes(address)
-    if block.__value.magic != internal.gc.core.block_magic or
-        block.__value.state != cast[u8](internal.gc.core.Block_State.allocator) {
-        return 0
-    }
-    return block.__value.allocator
+    return internal.gc.core.allocator_page_owner(address)
 }
 
 func block_release(heap: Ref[internal.gc.core.Heap], blk: Ref[internal.gc.core.Block_Metadata]) {
