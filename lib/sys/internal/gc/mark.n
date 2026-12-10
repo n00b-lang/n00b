@@ -100,7 +100,8 @@ inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]
             let callback_row: Ref[internal.gc.alloc.Allocator_Callbacks] = callbacks
             __gc_allocator_seen(
                 callback_row.__value.seen.handler_function_index, payload,
-                extent, cast[typespec](header.__value.type_index), 1)
+                internal.gc.core.meta_payload_bytes(header.__value.meta),
+                cast[typespec](header.__value.type_index), 1)
         }
         let row: Ref[internal.abi.Type_Record]? = internal.abi.type_at(header.__value.type_index)
         if row != nil {

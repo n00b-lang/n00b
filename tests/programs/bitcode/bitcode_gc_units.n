@@ -2800,10 +2800,18 @@ gc_boxed_reference_dispatch()
 gc_destroy_blocked_finalizer()
 gc_option_tag()
 
+var gc_allocator_seen_count: Atomic[uint] = 0
 var gc_allocator_finished_count: Atomic[uint] = 0
+var gc_allocator_live: Ref[byte]? = nil
 
-func gc_allocator_seen_callback(_storage: Ref[byte], _size: uint,
-                                _kind: typespec, _count: uint) { }
+func gc_allocator_seen_callback(storage: Ref[byte], size: uint,
+                                kind: typespec, count: uint) {
+    require gc_allocator_live != nil
+    require __abi_ref_address(storage) == __abi_ref_address(gc_allocator_live)
+    require size == 8
+    require count == 1
+    _ = __atomic_fetch_add(ref gc_allocator_seen_count, 1)
+}
 
 func gc_allocator_finished_callback() {
     _ = __atomic_fetch_add(ref gc_allocator_finished_count, 1)
@@ -2824,9 +2832,16 @@ func gc_allocator_page_route() {
         ref gc_allocator_finished_callback)
     require sys.gc.alloc.allocator_callbacks_register(0x11223344,
         seen_callback, finished_callback)
+    let slot: Ref[Ref[byte]?] = ref gc_allocator_live
+    let probe: u64 = 0
+    let allocated: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
+        0x11223344, cast[u32](typeof(probe)), 8, 8, slot)
+    require allocated != nil
+    require sys.gc.alloc.allocator_page_owner(allocated) == 0x11223344
     let mutator: Ref[sys.gc.core.Mutator]? = sys.gc.alloc.mutator_for_native()
     require mutator != nil
     sys.gc.collect.collect(mutator.__value.heap)
+    require __atomic_load(ref gc_allocator_seen_count) == 1
     require __atomic_load(ref gc_allocator_finished_count) == 1
 }
 gc_allocator_page_route()
