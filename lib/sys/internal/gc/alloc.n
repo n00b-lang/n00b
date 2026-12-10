@@ -92,6 +92,44 @@ func barrier_pointer_runtime(value: Ref[byte]?) {
     }
 }
 
+func allocator_page_acquire(owner: uint) -> Ref[byte]? {
+    if owner == 0 {
+        return nil
+    }
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil {
+        return nil
+    }
+    let heap: Ref[internal.gc.core.Heap] = active.__value.heap
+    let mapping: Ref[byte]? = internal.memory.map_zeroed(
+        internal.gc.core.block_bytes, internal.gc.core.block_bytes)
+    if mapping == nil {
+        return nil
+    }
+    let base: Ref[byte] = mapping
+    let end:  Ref[byte] = __gc_byte_offset(base, internal.gc.core.block_bytes)
+    if !internal.gc.registry.region_add(heap, base, end) {
+        internal.memory.unmap(base, internal.gc.core.block_bytes)
+        return nil
+    }
+    let block: Ref[internal.gc.core.Block_Metadata] =
+        internal.gc.core.block_metadata_at(base)
+    internal.gc.core.block_init(heap, block)
+    block.__value.state = cast[u8](internal.gc.core.Block_State.allocator)
+    block.__value.allocator = owner
+    return base
+}
+
+func allocator_page_owner(address: Ref[byte]) -> uint {
+    let block: Ref[internal.gc.core.Block_Metadata] =
+        internal.gc.core.block_of_bytes(address)
+    if block.__value.magic != internal.gc.core.block_magic or
+        block.__value.state != cast[u8](internal.gc.core.Block_State.allocator) {
+        return 0
+    }
+    return block.__value.allocator
+}
+
 func block_release(heap: Ref[internal.gc.core.Heap], blk: Ref[internal.gc.core.Block_Metadata]) {
     let previous: Ref[internal.gc.core.Block_Metadata]? = blk.__value.all_prev
     if previous != nil {

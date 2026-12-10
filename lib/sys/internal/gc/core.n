@@ -49,7 +49,7 @@ record Array_Backing {
 }
 
 
-enum Block_State     { owned, retired, free, recyclable, full }
+enum Block_State     { owned, retired, free, recyclable, full, allocator }
 enum Phase           { idle, marking, sweeping }
 enum Handshake_State { idle, requested, busy, claimed, done }
 enum Handshake_Kind  { on, scan, sweep }
@@ -72,6 +72,7 @@ record Block_Metadata layout(c) {
     in_final:    Atomic[bool]
     final_next:  Ref[Block_Metadata]?
     owner:       Ref[Mutator]?
+    allocator:   uint
     next:        Ref[Block_Metadata]?
     all_next:    Ref[Block_Metadata]?
     all_prev:    Ref[Block_Metadata]?
@@ -891,6 +892,8 @@ func block_init(heap: Ref[Heap], blk: Ref[Block_Metadata]) {
         __gc_memset(payload, 0xdb, block_bytes - first_payload)
     }
 
+    blk.__value.owner = nil
+    blk.__value.allocator = 0
     blk.__value.all_prev = nil
     blk.__value.all_next = heap.__value.all_blocks
 
