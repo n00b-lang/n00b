@@ -1,6 +1,8 @@
 #include "lower_internal.h"
 #include "sequence_transfer.h"
 
+#include "compiler_wrap.h"
+
 static ir_value_t *
 n00bb_intrinsic_placeholder(ir_lower_context_t *context,
                             parse_sym_entry_t *symbol, th_type *callable,
@@ -933,6 +935,22 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     }
     parse_sym_entry_t *has_type = symbol ? canonical_symbol(symbol)
                                          : nullptr;
+    if (has_type && core_string_eq(has_type->name,
+            CORE_STRING_STATIC("__finalize"))) {
+        ir_func_t *caller = lower && lower->function_symbol
+            ? lower->function_symbol->user_data : nullptr;
+        if (!caller && lower && lower->function_symbol)
+            caller = link_ir_function_for_symbol(
+                tu_state(lower->unit)->link_analysis,
+                lower->function_symbol);
+        bool builtin_memory_manager = lower && lower->unit
+            && core_string_starts_with(lower->unit->module.identifier,
+                CORE_STRING_STATIC("builtin."));
+        if (!builtin_memory_manager
+            && !n00bb_wrap_memory_manager_hook(caller))
+            return lower_report(context, N00B_DIAG_WRAP_FINALIZE_CALL, span,
+                N00B_TEXT_CALL_FINALIZE_FROM_MEMORY_MANAGER, N00BB_NO_ARGS);
+    }
     bool has_type_call = has_type && has_type->owner_unit
         && core_string_eq(has_type->name, CORE_STRING_STATIC("has_type"))
         && core_string_eq(has_type->owner_unit->module.identifier,

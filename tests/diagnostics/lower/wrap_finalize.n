@@ -1,0 +1,8 @@
+object Item { }
+
+func __finalize(consume self: Ref[Item]) { }
+
+func main() {
+    let x = new[Item]()
+    __finalize(ref x)
+}

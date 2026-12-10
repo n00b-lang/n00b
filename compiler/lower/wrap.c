@@ -392,6 +392,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         .name = function->name,
         .kind = PARSE_SYM_FUNCTION,
         .type = function->type,
+        .user_data = function,
     };
     if (storage_hook)
         ir_annot_set(ir_module_ctx(module), &function->annots,
@@ -1169,6 +1170,30 @@ n00bb_wrap_emit_release(ir_lower_context_t *context, ir_func_t *release,
         && ir_instr_operand_value(call, count)
         && ir_instr_set_call_signature(call, release->type)
         && n00bb_bind_call_target(context->function, call, release, true);
+}
+
+bool
+n00bb_wrap_function_target(const ir_func_t *function,
+                           core_string_t target)
+{
+    ir_annot_t *annot = function
+        ? ir_annot_get(&((ir_func_t *)function)->annots,
+            CORE_STRING_STATIC("n00bb.wrap.target")) : nullptr;
+    return annot && annot->kind == IR_ANNOT_STR
+        && core_string_eq(annot->s, target);
+}
+
+bool
+n00bb_wrap_memory_manager_hook(const ir_func_t *function)
+{
+    return n00bb_wrap_function_target(function,
+        CORE_STRING_STATIC("__allocate"))
+        || n00bb_wrap_function_target(function,
+            CORE_STRING_STATIC("__release"))
+        || n00bb_wrap_function_target(function,
+            CORE_STRING_STATIC("__gc_seen"))
+        || n00bb_wrap_function_target(function,
+            CORE_STRING_STATIC("__gc_finished"));
 }
 
 ir_func_t *

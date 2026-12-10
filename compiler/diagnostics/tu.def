@@ -452,3 +452,9 @@ N00B_DIAG(WRAP_PROCEED_VALUE, "N00B-T0611", ERROR,
     "`proceed` invokes the next layer and assigns the implicit `result`; it\n"
     "does not produce a value to return. Write `proceed` on its own line,\n"
     "then use `result` explicitly when the wrapped operation returns a value.")
+
+N00B_DIAG(WRAP_FINALIZE_CALL, "N00B-T0613", ERROR,
+    "user code calls `__finalize` directly",
+    "`__finalize` is part of the memory manager's ownership protocol. The GC,\n"
+    "frame cleanup, and wrapper allocator callbacks invoke it at controlled\n"
+    "points. User code must not invoke it directly.")
