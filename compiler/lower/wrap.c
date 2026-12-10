@@ -217,6 +217,46 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "proceed has no inner layer to initialize");
 
-    return lower_internal(context, span,
-        "proceed is not implemented yet");
+    th_ctx *types = ir_module_types(context->module);
+    ir_value_t *self_ref = n00bb_reference_view(context, self, span);
+    th_type *inner_ref = self_ref ? n00bb_indirect_type(types, inner)
+                                  : nullptr;
+    ir_instr_t *cast = self_ref && inner_ref
+        ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
+    bool ok = cast
+        && ir_lower_set_temp_dest(context, cast,
+               CORE_STRING_STATIC("__wrap_inner_"), inner_ref)
+        && ir_instr_operand_value(cast, self_ref);
+    if (!ok)
+        return lower_internal(context, span,
+            "could not reinterpret the inner storage for proceed");
+
+    ir_value_t *inner_obj = n00bb_emit_indirect_read(context, cast->dest,
+        inner, span);
+    if (!inner_obj)
+        return lower_internal(context, span,
+            "could not read the inner object for proceed");
+    th_type *nil = n00bb_ir_builtin_type(context->module,
+        CORE_STRING_STATIC("nil"));
+    th_type *outcome = nil
+        ? ir_call_outcome_type(context->module,
+            th_func_with_error(types, nil, th_var(types), nullptr, 0,
+                               nullptr, nullptr, 0))
+        : nullptr;
+    th_type *result_type = outcome && th_is_closed(types, outcome)
+        ? outcome : nil;
+    ir_value_t *proceed_result = result_type
+        ? n00bb_dispatch(context, CORE_STRING_STATIC("__init"), &inner_obj, 1,
+                         result_type, span)
+        : nullptr;
+    if (!proceed_result)
+        return lower_internal(context, span,
+            "could not lower proceed to the next layer");
+    if (proceed_result->kind == IR_VAL_INSTR && proceed_result->def)
+        ir_annot_set(ir_module_ctx(context->module),
+            &proceed_result->def->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("ir.result_discarded"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
+    ir_lower_set_node_value(context, visit->node, proceed_result);
+    return (ir_lower_result_t){IR_LOWER_VALUE, proceed_result};
 }

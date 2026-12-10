@@ -995,6 +995,11 @@ static bool lower_tree_discard_post(parse_visit_t *visit)
         ? core_dict_get(&state->values, expression, &found) : nullptr;
     th_type *type = found && value ? value->type : nullptr;
     if (!expression || lower_literal_handler_call(expression)) return true;
+    if (found && value && value->kind == IR_VAL_INSTR && value->def
+        && value->def->op == IR_OP_DISPATCH
+        && ir_annot_get(&value->def->annots,
+               CORE_STRING_STATIC("ir.result_discarded")))
+        return true;
     if (parse_tree_is_call(expression)) {
         ir_instr_t *call  = found && value && value->kind == IR_VAL_INSTR
                               ? value->def : nullptr;
