@@ -1551,7 +1551,8 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         if (has_catchall && inner && in->n_operands) {
             core_buffer_t evidence = {0};
             core_buffer_printf(&evidence, "%llx %.*s",
-                (unsigned long long)th_hash(types, th_resolve(inner)),
+                (unsigned long long)th_hash(types,
+                                            th_resolve(target->wrap_layer)),
                 (int)in->operands[0].name.u8_bytes, in->operands[0].name.data);
             ir_annot_set(ir_module_ctx(context->module), &in->annots,
                 (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.candidate"),

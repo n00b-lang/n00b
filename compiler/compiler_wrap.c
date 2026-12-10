@@ -349,11 +349,16 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
     core_free(members);
     if (!record) return nullptr;
 
+    th_arg *identity = core_alloc_array(th_arg, 2);
+    if (!identity) return nullptr;
+    identity[0] = (th_arg){.kind = TH_ARG_TYPE, .type = inner};
+    identity[1] = (th_arg){.kind = TH_ARG_TYPE,
+                           .type = wrapper->symbol->type};
     th_type *shape = th_apply(state->types,
-        CORE_STRING_STATIC("__wrap_Layer.__fields"),
-        &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1);
+        CORE_STRING_STATIC("__wrap_Layer.__fields"), identity, 2);
     th_type *layer = th_apply(state->types, N00BB_WRAP_LAYER_NAME,
-        &(th_arg){.kind = TH_ARG_TYPE, .type = inner}, 1);
+                              identity, 2);
+    core_free(identity);
     if (!shape || !layer
         || !th_type_define(state->types, shape, record)
         || !th_type_define(state->types, layer,

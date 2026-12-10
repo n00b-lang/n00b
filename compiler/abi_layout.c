@@ -573,7 +573,7 @@ wrap_inner_region_members(ir_module_t *module, th_type *type)
     core_string_t name = {0};
     if (!types || !type || !th_named_info(type, &name, nullptr, nullptr)
         || !core_string_eq(name, CORE_STRING_STATIC("__wrap_Layer.__fields"))
-        || th_named_nargs(type) != 1)
+        || th_named_nargs(type) < 1)
         return 0;
     const th_arg *arg = th_named_arg(type, 0);
     th_type *inner = arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;

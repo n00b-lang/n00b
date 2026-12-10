@@ -492,9 +492,27 @@ static uint8_t
 inner_op_self_role(n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
                    th_type *inner, core_string_t method)
 {
-    parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
-    ir_func_t *op = symbol
-        ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
+    ir_func_t *op = nullptr;
+    for (size_t depth = 0; inner && depth < 64; depth++) {
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(state->unit, inner);
+        if (!wrapper) {
+            parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
+            op = symbol
+                ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
+            break;
+        }
+        th_type *next = n00bb_wrap_layer_inner(state->types, inner);
+        const n00bb_wrap_clause_t *clause = next
+            ? n00bb_wrap_select_clause(analysis, state->unit, wrapper, next,
+                                       method)
+            : nullptr;
+        if (clause) {
+            op = cached_clause_function(state, inner, clause->ordinal, method);
+            break;
+        }
+        inner = next;
+    }
     if (!op || !op->n_blocks)
         return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
     ir_summaries_t *summaries = analysis->summaries;
@@ -504,14 +522,13 @@ inner_op_self_role(n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
 }
 
 static th_type *
-layer_for_inner_hash(n00bb_tu_state_t *state, uint64_t inner_hash)
+layer_for_hash(n00bb_tu_state_t *state, uint64_t layer_hash)
 {
     if (!state || !state->wrap_layer_types.buckets) return nullptr;
     th_type *found = nullptr;
     core_dict_foreach(&state->wrap_layer_types, entry) {
         th_type *layer = entry->value;
-        th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
-        if (inner && th_hash(state->types, th_resolve(inner)) == inner_hash) {
+        if (layer && th_hash(state->types, th_resolve(layer)) == layer_hash) {
             found = layer;
             break;
         }
@@ -557,7 +574,7 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
         ? (core_string_t){.data = evidence.data + at + 1,
                           .u8_bytes = evidence.u8_bytes - at - 1}
         : (core_string_t){0};
-    th_type *layer = layer_for_inner_hash(state, inner_hash);
+    th_type *layer = layer_for_hash(state, inner_hash);
     const n00bb_wrap_declaration_t *wrapper = layer
         ? n00bb_wrap_layer_declaration(unit, layer) : nullptr;
     th_type *inner = layer
@@ -935,7 +952,7 @@ layer_inner_type(th_type *layer)
 {
     layer = layer ? th_resolve(layer) : nullptr;
     if (!layer || th_kind_of(layer) != TH_NAMED
-        || th_named_nargs(layer) != 1)
+        || th_named_nargs(layer) < 1)
         return nullptr;
     const th_arg *arg = th_named_arg(layer, 0);
     return arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
