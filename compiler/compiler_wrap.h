@@ -44,6 +44,11 @@ const n00bb_wrap_declaration_t *n00bb_wrap_self_type(
 const n00bb_wrap_declaration_t *n00bb_wrap_layer_declaration(
     core_translation_unit_t *unit, th_type *layer);
 
+const n00bb_wrap_clause_t *n00bb_wrap_find_clause(
+    const n00bb_wrap_declaration_t *wrapper, core_string_t target);
+
+th_type *n00bb_wrap_layer_inner(th_ctx *types, th_type *layer);
+
 bool n00bb_wrap_is_layer_type(th_ctx *types, th_type *type);
 
 bool n00bb_wrap_collect(parse_grammar_t *grammar,
@@ -62,6 +67,13 @@ struct ir_func_t *n00bb_wrap_lower_init_clause(struct ir_lowerer_t *lowerer,
     core_list_t(core_translation_unit_ptr_t) *units, struct ir_ctx_t *ir_context,
     const n00bb_wrap_declaration_t *wrapper,
     const n00bb_wrap_clause_t *clause, th_type *layer);
+
+struct ir_func_t *n00bb_wrap_lower_func_clause(struct ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, core_translation_unit_t *unit,
+    core_list_t(core_translation_unit_ptr_t) *units, struct ir_ctx_t *ir_context,
+    const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause, th_type *layer,
+    th_type *ret, th_type *error);
 
 #include "ir/builder.h"
 

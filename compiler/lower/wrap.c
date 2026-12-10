@@ -117,13 +117,14 @@ collect_clause_bindings(parse_grammar_t *grammar, parse_tree_t *node,
     return true;
 }
 
-ir_func_t *
-n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
-                              core_translation_unit_t *unit,
-                              core_list_t(core_translation_unit_ptr_t) *units,
-                              ir_ctx_t *ir_context,
-                              const n00bb_wrap_declaration_t *wrapper,
-                              const n00bb_wrap_clause_t *clause, th_type *layer)
+static ir_func_t *
+n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                         core_translation_unit_t *unit,
+                         core_list_t(core_translation_unit_ptr_t) *units,
+                         ir_ctx_t *ir_context,
+                         const n00bb_wrap_declaration_t *wrapper,
+                         const n00bb_wrap_clause_t *clause, th_type *layer,
+                         th_type *ret, th_type *error, core_string_t tag)
 {
     n00bb_tu_state_t *state = tu_state(unit);
     ir_module_t *module = unit_module(state);
@@ -159,6 +160,8 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     }
 
     th_type *nil_type = n00bb_ir_builtin_type(module, CORE_STRING_STATIC("nil"));
+    th_type *ret_type = ret ? ret : nil_type;
+    th_type *error_type = error ? error : nil_type;
     size_t np = 1 + collected.positional.len + collected.keyword.len;
     th_param *params = core_alloc_array(th_param, np);
     params[0] = (th_param){.mode = TH_IN, .type = layer};
@@ -177,10 +180,11 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             .mode = parameter->symbol->has_mode
                 ? parameter->symbol->mode : TH_IN, .type = parameter->type};
     }
-    th_type *signature = ok && nil_type
-        ? th_func_with_error(state->types, nil_type, nil_type, params, np,
+    th_type *signature = ok && ret_type && error_type
+        ? th_func_with_error(state->types, ret_type, error_type, params, np,
                              nullptr, nullptr, 0)
         : nullptr;
+    if (core_string_eq(tag, CORE_STRING_STATIC("get")))
     core_free(params);
     core_list_free(collected.positional);
     core_list_free(collected.keyword);
@@ -190,9 +194,9 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     }
 
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "$wrap_%.*s_init_%u",
+    core_buffer_printf(&name, "$wrap_%.*s_%.*s_%u",
         (int)wrapper->symbol->name.u8_bytes, wrapper->symbol->name.data,
-        clause->ordinal);
+        (int)tag.u8_bytes, tag.data, clause->ordinal);
     ir_func_t *function = ir_func_add(module, core_buffer_string(&name),
                                       signature, IR_LINK_INTERNAL);
     core_buffer_release(&name);
@@ -200,6 +204,10 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         core_list_free(parameters);
         return nullptr;
     }
+    ir_annot_set(ir_module_ctx(module), &function->annots,
+        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.target"),
+                     .kind = IR_ANNOT_STR,
+                     .s = first_token_text(clause->target)});
     for (size_t i = 1; i < parameters.len; i++)
         if (parameters.data[i]->is_optional
             && !ir_func_set_parameter_optional(function, (uint32_t)i, true)) {
@@ -212,13 +220,51 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         .kind = PARSE_SYM_FUNCTION,
         .type = function->type,
     };
+    parse_symtab_t *symtab = state->annotations
+        ? state->annotations->symtab : nullptr;
+    parse_scope_t *clause_scope = symtab
+        ? parse_symtab_scope_for_node(symtab, clause->node) : nullptr;
+    parse_sym_entry_t *result_symbol = clause_scope
+        ? parse_symtab_lookup_in(clause_scope, CORE_STRING_STATIC("result"))
+        : nullptr;
+    if (result_symbol)
+        parse_sym_set_binding(&symbol, N00BB_RESULT_KEY, result_symbol);
     ok = lower_ir_body(lowerer, grammar, unit, &symbol, clause->body,
         function, &parameters, nullptr, nullptr, false, ir_context, units,
         nullptr, nullptr);
     core_list_free(parameters);
-    if (!ok) return nullptr;
+    if (!ok) {
+        return nullptr;
+    }
     cache_clause_function(state, layer, clause->ordinal, function);
     return function;
+}
+
+ir_func_t *
+n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                              core_translation_unit_t *unit,
+                              core_list_t(core_translation_unit_ptr_t) *units,
+                              ir_ctx_t *ir_context,
+                              const n00bb_wrap_declaration_t *wrapper,
+                              const n00bb_wrap_clause_t *clause, th_type *layer)
+{
+    return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
+        wrapper, clause, layer, nullptr, nullptr,
+        CORE_STRING_STATIC("init"));
+}
+
+ir_func_t *
+n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                              core_translation_unit_t *unit,
+                              core_list_t(core_translation_unit_ptr_t) *units,
+                              ir_ctx_t *ir_context,
+                              const n00bb_wrap_declaration_t *wrapper,
+                              const n00bb_wrap_clause_t *clause, th_type *layer,
+                              th_type *ret, th_type *error)
+{
+    return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
+        wrapper, clause, layer, ret, error,
+        first_token_text(clause->target));
 }
 
 ir_lower_result_t
@@ -344,22 +390,34 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
     if (!inner_obj)
         return lower_internal(context, span,
             "could not read the inner object for proceed");
-    th_type *nil = n00bb_ir_builtin_type(context->module,
-        CORE_STRING_STATIC("nil"));
-    th_type *outcome = nil
-        ? ir_call_outcome_type(context->module,
-            th_func_with_error(types, nil, th_var(types), nullptr, 0,
-                               nullptr, nullptr, 0))
-        : nullptr;
-    th_type *result_type = outcome && th_is_closed(types, outcome)
-        ? outcome : nil;
-    ir_value_t *proceed_result = result_type
-        ? n00bb_dispatch(context, CORE_STRING_STATIC("__init"), &inner_obj, 1,
-                         result_type, span)
+    ir_annot_t *target_annot = ir_annot_get(&context->function->annots,
+        CORE_STRING_STATIC("n00bb.wrap.target"));
+    core_string_t target = target_annot && target_annot->kind == IR_ANNOT_STR
+        ? target_annot->s : CORE_STRING_STATIC("__init");
+    bool is_init = core_string_eq(target, CORE_STRING_STATIC("__init"));
+    th_type *ret = is_init
+        ? n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil"))
+        : th_func_ret(th_resolve(context->function->type));
+    ir_value_t *proceed_result = ret
+        ? n00bb_dispatch(context, target, &inner_obj, 1, ret, span)
         : nullptr;
     if (!proceed_result)
         return lower_internal(context, span,
             "could not lower proceed to the next layer");
+    if (!is_init) {
+        n00bb_lower_context_t *lower_data = context->user;
+        parse_sym_entry_t *result_symbol = lower_data
+                && lower_data->function_symbol
+            ? parse_sym_binding(lower_data->function_symbol, N00BB_RESULT_KEY)
+            : nullptr;
+        ir_local_t *result_local = result_symbol
+            ? ir_lower_bound_local(context, result_symbol) : nullptr;
+        if (!result_local
+            || !n00bb_emit_local_write(context, result_local, proceed_result,
+                                       span))
+            return lower_internal(context, span,
+                "could not store proceed's result");
+    }
     if (proceed_result->kind == IR_VAL_INSTR && proceed_result->def)
         ir_annot_set(ir_module_ctx(context->module),
             &proceed_result->def->annots,

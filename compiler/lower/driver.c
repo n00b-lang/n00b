@@ -460,7 +460,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
         ok = typing.recovered && explained_by_errors(&units);
     ok = ok && reintern_unit_types(&units);
     double rewrite_start = profile ? n00bb_profile_seconds() : 0;
-    if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing))
+    if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing, lowerer))
         ok = explained_by_errors(&units);
     ok = ok && reintern_unit_types(&units)
         && n00bb_generate_dispatch_adapters(analysis);

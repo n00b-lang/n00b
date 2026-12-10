@@ -34,6 +34,8 @@ typedef struct {
     parse_sym_entry_t *function;
     parse_sym_entry_t *rival;
     core_string_t trait;
+    const void *wrap_clause;
+    th_type *wrap_layer;
 } n00bb_dispatch_target_t;
 
 bool n00bb_reference_dispatch(core_string_t method, bool *writable);

@@ -6,6 +6,7 @@
 #include "compiler_types.h"
 #include "compiler_wrap.h"
 #include "flagset_value.h"
+#include "lower/lower_internal.h"
 #include "storage_selection.h"
 #include "ir/analyses.h"
 #include "ir/pass.h"
@@ -1503,6 +1504,32 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                           const n00bb_dispatch_target_t *target)
 {
     parse_sym_entry_t *symbol = n00bb_rewrite_target_symbol(rewrite, target);
+    if (target->wrap_clause) {
+        const n00bb_wrap_clause_t *clause = target->wrap_clause;
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(rewrite->unit, target->wrap_layer);
+        th_type *ret = th_func_ret(th_resolve(target->signature));
+        th_type *error = th_func_error(th_resolve(target->signature));
+        ir_func_t *handler = wrapper
+            ? n00bb_wrap_lower_func_clause(rewrite->lower->lowerer,
+                  rewrite->grammar, rewrite->unit, rewrite->lower->units,
+                  rewrite->ir_context, wrapper, clause, target->wrap_layer,
+                  ret, error)
+            : nullptr;
+        ir_value_t *handler_addr = handler
+            ? ir_func_address(rewrite->context.module, handler) : nullptr;
+        if (!handler_addr) {
+            return false;
+        }
+        in->op = IR_OP_CALL;
+        in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                         .value = handler_addr};
+        ir_instr_use_added(in, 0);
+        bool routed = ir_instr_set_call_signature(in, handler->type)
+            && n00bb_bind_call_target(rewrite->context.function, in, handler,
+                                      true);
+        return routed;
+    }
     core_string_t option_builtin = n00bb_rewrite_option_builtin_name(target,
                                                                      symbol);
     if (option_builtin.data)
@@ -2868,6 +2895,7 @@ typedef struct {
     n00bb_link_analysis_t *analysis;
     parse_grammar_t *grammar;
     n00bb_typing_t *typing;
+    ir_lowerer_t *lowerer;
     core_dict_t by_function;
     core_dict_t sources;
     n00bb_comparison_t comparison;
@@ -2898,6 +2926,7 @@ n00bb_rewrite_for_function(n00bb_rewriter_t *rewriter, ir_func_t *function)
     }
     rewrite->pdg = ir_group_pdg_func(rewriter->typing->group, function);
     rewrite->retyped = &rewriter->retyped;
+    if (rewrite->lower) rewrite->lower->lowerer = rewriter->lowerer;
     rewrite->sources = &rewriter->sources;
     rewrite->comparison = &rewriter->comparison;
     rewrite->dispatch = rewriter->typing->dispatch;
@@ -3305,12 +3334,14 @@ n00bb_makes_object(const ir_func_t *function)
 
 bool
 n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
-                       parse_grammar_t *grammar, n00bb_typing_t *typing)
+                       parse_grammar_t *grammar, n00bb_typing_t *typing,
+                       ir_lowerer_t *lowerer)
 {
     n00bb_rewriter_t rewriter = {
         .analysis = analysis,
         .grammar = grammar,
         .typing = typing,
+        .lowerer = lowerer,
         .rewrites = core_list_new(n00bb_rewrite_ptr_t),
         .retyped = core_list_new(n00bb_ir_instr_ptr_t),
         .demotions = core_list_new(n00bb_ir_instr_ptr_t),

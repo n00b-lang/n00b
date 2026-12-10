@@ -614,6 +614,7 @@ key	n00bb.trait.requirements	existing
 key	n00bb.try-error	existing
 key	n00bb.tuple-index	existing
 key	n00bb.wrap.declaration	the wrapper type symbol is the natural owner of its collected wrap-clause declaration
+key	n00bb.wrap.target	a lowered wrap-clause function records the name of the operation it intercepts so proceed dispatches it
 key	n00bb.type-bounds	existing
 key	n00bb.type_index.static	existing
 key	n00bb.typecase-subject	existing

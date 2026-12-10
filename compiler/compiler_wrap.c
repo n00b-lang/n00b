@@ -388,3 +388,34 @@ n00bb_wrap_layer_declaration(core_translation_unit_t *unit, th_type *layer)
     if (!state->wrap_layers.buckets) return nullptr;
     return core_dict_get(&state->wrap_layers, layer, nullptr);
 }
+
+const n00bb_wrap_clause_t *
+n00bb_wrap_find_clause(const n00bb_wrap_declaration_t *wrapper,
+                       core_string_t target)
+{
+    if (!wrapper || !target.u8_bytes) return nullptr;
+    for (size_t c = 0; c < wrapper->clause_count; c++) {
+        const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
+            || !clause->target) continue;
+        if (core_string_eq(first_token_text(clause->target), target))
+            return clause;
+    }
+    return nullptr;
+}
+
+th_type *
+n00bb_wrap_layer_inner(th_ctx *types, th_type *layer)
+{
+    (void)types;
+    layer = layer ? th_resolve(layer) : nullptr;
+    if (!layer || th_kind_of(layer) == TH_INDIRECTION)
+        layer = layer ? th_resolve(th_ind_referent(layer)) : nullptr;
+    if (!layer || th_kind_of(layer) != TH_NAMED) return nullptr;
+    core_string_t name = {0};
+    th_named_info(layer, &name, nullptr, nullptr);
+    if (!core_string_ends_with(name, N00BB_WRAP_LAYER_NAME))
+        return nullptr;
+    const th_arg *arg = th_named_arg(layer, 0);
+    return arg && arg->kind == TH_ARG_TYPE ? arg->type : nullptr;
+}

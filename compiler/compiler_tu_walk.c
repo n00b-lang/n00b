@@ -176,6 +176,24 @@ declare_result_variable(n00bb_tu_state_t *state, parse_tree_t *function)
     (void)parse_sym_set_binding(owner, N00BB_RESULT_KEY, result);
 }
 
+static void
+declare_clause_result_variable(n00bb_tu_state_t *state, parse_tree_t *clause)
+{
+    parse_symtab_t *symtab = state->annotations->symtab;
+    parse_scope_t *scope = parse_symtab_scope_for_node(symtab, clause);
+    parse_scope_t *previous = parse_symtab_current_scope(symtab,
+                                                         CORE_STRING_STATIC(""));
+    if (!scope || !previous) return;
+    parse_symtab_enter_scope(symtab, CORE_STRING_STATIC(""), scope);
+    parse_sym_entry_t *result = parse_symtab_add(symtab,
+        CORE_STRING_STATIC(""), CORE_STRING_STATIC("result"),
+        PARSE_SYM_VARIABLE, nullptr);
+    parse_symtab_enter_scope(symtab, CORE_STRING_STATIC(""), previous);
+    if (!result) return;
+    result->mutability = PARSE_SYM_MUTABLE;
+    result->storage_duration = PARSE_SYM_STORAGE_AUTOMATIC;
+}
+
 static bool
 value_owner_node(parse_grammar_t *grammar, parse_tree_t *node)
 {
@@ -584,6 +602,9 @@ semantic_annotation_node(void *context, core_translation_unit_t *unit,
     if (entering && NT_IS(grammar, node, "body") && parent
         && NT_IS(grammar, parent, "func-def"))
         declare_result_variable(state, parent);
+    if (entering && NT_IS(grammar, node, "body") && parent
+        && NT_IS(grammar, parent, "wrapper-clause"))
+        declare_clause_result_variable(state, parent);
     if (entering && (NT_IS(grammar, node, "fail-stmt")
                      || NT_IS(grammar, node, "with-stmt")
                      || NT_IS(grammar, node, "with-value-expr")
