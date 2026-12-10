@@ -3036,6 +3036,12 @@ n00bb_lower_return(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "return statement received an invalid value");
     ir_value_t *value = operand_count ? operands[0] : nullptr;
+    if (value && value->kind == IR_VAL_INSTR && value->def
+        && ir_annot_get(&value->def->annots,
+                        CORE_STRING_STATIC("n00bb.wrap.proceed")))
+        return lower_report(context, N00B_DIAG_WRAP_PROCEED_VALUE, span,
+                            N00B_TEXT_PROCEED_DOES_NOT_PRODUCE_A_VALUE,
+                            N00BB_NO_ARGS);
     if (!n00bb_emit_success_return(context, value, span))
         return lower_internal(context, span,
             "could not emit the function success result");

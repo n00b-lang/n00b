@@ -1550,3 +1550,4 @@ N00B_TEXT(WRAPPER_TYPES_ARE_CONCRETE_BUT, "wrapper types are concrete, but not i
 N00B_TEXT(WRAP_IT_WITH_NEW, "construct it as `new[{0}[...]]`, naming the wrapped type")
 N00B_TEXT(A_WRAPPER_ADDED_KEYWORD_PARAMETER, "a keyword parameter a wrapper adds with `+` needs a default, such as `{0} = ...`")
 N00B_TEXT(ERASING_ADDED_CONSTRUCTOR_ARGUMENTS, "erasing this layer's `+` arguments leaves a call that does not match the next constructor")
+N00B_TEXT(PROCEED_DOES_NOT_PRODUCE_A_VALUE, "`proceed` does not produce a value; use `result` after proceeding")

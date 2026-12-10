@@ -446,3 +446,9 @@ N00B_DIAG(WRAP_CONSTRUCTOR_PROCEED_MISMATCH, "N00B-T0610", ERROR,
     "before calling the next constructor. The remaining call must still match\n"
     "that constructor. Supply its required arguments from outside the erased\n"
     "set, give them defaults, or change the next constructor's signature.")
+
+N00B_DIAG(WRAP_PROCEED_VALUE, "N00B-T0611", ERROR,
+    "a wrap clause returns `proceed` as a value",
+    "`proceed` invokes the next layer and assigns the implicit `result`; it\n"
+    "does not produce a value to return. Write `proceed` on its own line,\n"
+    "then use `result` explicitly when the wrapped operation returns a value.")
