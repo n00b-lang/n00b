@@ -103,6 +103,7 @@ record Allocator_Allocation layout(c) {
 record Allocator_Page layout(c) {
     owner: uint
     reserved: u32
+    live: uint
     bump:  internal.gc.core.Bump
     allocations: Ref[byte]?
     allocation_count: uint
@@ -309,9 +310,10 @@ func allocator_page_owner(address: Ref[byte]) -> uint {
     return internal.gc.core.allocator_page_owner(address)
 }
 
-func allocator_page_allocate(owner: uint, type_index: u32, byte_size: u64,
+func allocator_page_allocate(owner: uint, kind: typespec, byte_size: u64,
                              alignment: u32,
                              slot: Ref[Ref[byte]?]) -> Ref[byte]? {
+    let type_index: u32 = cast[u32](kind)
     let active: Ref[internal.gc.core.Mutator]? = active_mutator()
     var found: Ref[Allocator_Page]? = nil
     if active != nil {
@@ -346,6 +348,7 @@ func allocator_page_allocate(owner: uint, type_index: u32, byte_size: u64,
     entry.__value.size = cast[uint](byte_size)
     entry.__value.kind = type_index
     entry.__value.seen = false
+    page.__value.live += 1
     page.__value.allocation_count += 1
     return allocated
 }
@@ -366,6 +369,42 @@ func allocator_note_seen(owner: uint, payload: Ref[byte]) {
         }
         index += 1
     }
+}
+
+func allocator_compact(page: Ref[Allocator_Page]) {
+    var write: uint = 0
+    var read: uint = 0
+    while read < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            read)
+        if entry.__value.size != 0 {
+            if write != read {
+                let target: Ref[Allocator_Allocation] =
+                    allocator_allocation_at(page, write)
+                target.__value = entry.__value
+            }
+            write += 1
+        }
+        read += 1
+    }
+    page.__value.allocation_count = write
+}
+
+func allocator_reset_page(page: Ref[Allocator_Page]) {
+    var bump: Ref[internal.gc.core.Bump] = ref page.__value.bump
+    let block: Ref[internal.gc.core.Block_Metadata]? = bump.__value.blk
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil or block == nil {
+        return
+    }
+    internal.gc.core.bump_attach(active, bump, block)
+    bump.__value.cursor = __gc_byte_offset(
+        internal.gc.core.block_base(block),
+        internal.gc.core.header_lines() * internal.gc.core.line_bytes)
+    bump.__value.limit = __gc_byte_offset(
+        internal.gc.core.block_base(block), internal.gc.core.block_bytes)
+    page.__value.allocation_count = 0
+    page.__value.live = 0
 }
 
 func allocator_finish(owner: uint) {
@@ -397,9 +436,14 @@ func allocator_finish(owner: uint) {
             __atomic_fetch_and(internal.gc.core.block_start_word(block, word),
                 ~mask)
             entry.__value.size = 0
+            page.__value.live -= 1
         }
         entry.__value.seen = false
         index += 1
+    }
+    allocator_compact(page)
+    if page.__value.live == 0 {
+        allocator_reset_page(page)
     }
 }
 

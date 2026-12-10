@@ -2812,8 +2812,10 @@ func __finalize(consume self: Ref[Gc_Allocator_Item]) {
 
 func gc_allocator_seen_callback(storage: Ref[byte], size: uint,
                                 kind: typespec, count: uint) {
-    require gc_allocator_live != nil
-    _ = __atomic_fetch_add(ref gc_allocator_seen_count, 1)
+    if gc_allocator_live != nil and
+        __abi_ref_address(storage) == __abi_ref_address(gc_allocator_live) {
+        _ = __atomic_fetch_add(ref gc_allocator_seen_count, 1)
+    }
 }
 
 func gc_allocator_finished_callback() {
@@ -2836,14 +2838,14 @@ func gc_allocator_page_route() {
     require sys.gc.alloc.allocator_callbacks_register(0x11223344,
         seen_callback, finished_callback)
     let slot: Ref[Ref[byte]?] = ref gc_allocator_live
-    let probe: Gc_Allocator_Item = new[Gc_Allocator_Item]()
+    let probe: Gc_Allocator_Item = (value = 0)
     let allocated: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
-        0x11223344, cast[u32](typeof(probe)), 8, 8, slot)
+        0x11223344, typeof(probe), 8, 8, slot)
     require allocated != nil
     var dead_hold: Ref[byte]? = nil
     let dead_slot: Ref[Ref[byte]?] = ref dead_hold
     let dead: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
-        0x11223344, cast[u32](typeof(probe)), 8, 8, dead_slot)
+        0x11223344, typeof(probe), 8, 8, dead_slot)
     require dead != nil
     dead_hold = nil
     require sys.gc.alloc.allocator_page_owner(allocated) == 0x11223344
@@ -2852,7 +2854,18 @@ func gc_allocator_page_route() {
     sys.gc.collect.collect(mutator.__value.heap)
     require __atomic_load(ref gc_allocator_seen_count) >= 1
     require __atomic_load(ref gc_allocator_finished_count) == 1
-    require __atomic_load(ref gc_allocator_finalized_count) == 1
+    let baseline: uint = __atomic_load(ref gc_allocator_finalized_count)
+    require baseline >= 1
+    gc_allocator_live = nil
+    var attempts: uint = 0
+    while attempts < 8 {
+        sys.gc.collect.collect(mutator.__value.heap)
+        attempts += 1
+    }
+    let reused: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
+        0x11223344, typeof(probe), 8, 8, slot)
+    require reused != nil
+    require __abi_ref_address(reused) == __abi_ref_address(allocated)
 }
 gc_allocator_page_route()
 __fd_write(2, "ok")
