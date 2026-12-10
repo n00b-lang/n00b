@@ -37,6 +37,29 @@ find_init_clause(const n00bb_wrap_declaration_t *wrapper)
     return nullptr;
 }
 
+typedef struct {
+    parse_sym_entry_t *symbol;
+    parse_tree_t      *binding;
+    core_string_t      name;
+    th_type           *type;
+} wrap_clause_param_t;
+
+core_list_decl(wrap_clause_param_t);
+
+typedef struct {
+    parse_sym_entry_t *receiver;
+    core_list_t(wrap_clause_param_t) positional;
+    core_list_t(wrap_clause_param_t) keyword;
+} wrap_clause_params_t;
+
+static bool
+binding_is_added(parse_grammar_t *grammar, parse_tree_t *binding)
+{
+    (void)grammar;
+    return binding && !core_tree_is_leaf(binding)
+        && core_string_eq(first_token_text(binding), CORE_STRING_STATIC("+"));
+}
+
 static parse_sym_entry_t *
 binding_symbol(parse_grammar_t *grammar, parse_tree_t *binding)
 {
@@ -52,19 +75,45 @@ binding_symbol(parse_grammar_t *grammar, parse_tree_t *binding)
 }
 
 static bool
-collect_clause_parameters(parse_grammar_t *grammar, parse_tree_t *node,
-                          core_list_t(parse_sym_entry_ptr_t) *parameters)
+binding_is_ignored(parse_grammar_t *grammar, parse_tree_t *binding)
+{
+    (void)grammar;
+    return binding && !core_tree_is_leaf(binding)
+        && core_string_eq(first_token_text(binding),
+            CORE_STRING_STATIC("_"));
+}
+
+static bool
+collect_clause_bindings(parse_grammar_t *grammar, parse_tree_t *node,
+                        wrap_clause_params_t *out)
 {
     if (!node || core_tree_is_leaf(node)) return true;
-    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-pos-binding"))
-        || nt_is(grammar, node, CORE_STRING_STATIC("wrapper-key-binding"))) {
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-pos-binding"))) {
+        if (binding_is_ignored(grammar, node)) return true;
         parse_sym_entry_t *symbol = binding_symbol(grammar, node);
-        if (symbol) core_list_push(*parameters, symbol);
+        if (!symbol) return true;
+        if (!binding_is_added(grammar, node)) {
+            if (!out->receiver) out->receiver = symbol;
+            return true;
+        }
+        core_list_push(out->positional, ((wrap_clause_param_t){
+            .symbol = symbol, .binding = node,
+            .name = CORE_STRING_STATIC(""),
+            .type = symbol->type}));
+        return true;
+    }
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-key-binding"))) {
+        if (!binding_is_added(grammar, node)) return true;
+        parse_sym_entry_t *symbol = binding_symbol(grammar, node);
+        if (symbol)
+            core_list_push(out->keyword, ((wrap_clause_param_t){
+                .symbol = symbol, .binding = node, .name = symbol->name,
+                .type = symbol->type}));
         return true;
     }
     for (size_t i = 0; i < core_tree_num_children(node); i++)
-        if (!collect_clause_parameters(grammar, core_tree_child(node, i),
-                parameters)) return false;
+        if (!collect_clause_bindings(grammar, core_tree_child(node, i),
+                out)) return false;
     return true;
 }
 
@@ -85,29 +134,56 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
 
     core_list_t(parse_sym_entry_ptr_t) parameters =
         core_list_new(parse_sym_entry_ptr_t);
-    bool ok = collect_clause_parameters(grammar, clause->signature,
-                                        &parameters);
-    if (!ok || !parameters.len) {
+    wrap_clause_params_t collected = {
+        .receiver = nullptr,
+        .positional = core_list_new(wrap_clause_param_t),
+        .keyword = core_list_new(wrap_clause_param_t),
+    };
+    bool ok = collect_clause_bindings(grammar, clause->signature,
+                                      &collected);
+    if (!ok || !collected.receiver) {
+        core_list_free(collected.positional);
+        core_list_free(collected.keyword);
         core_list_free(parameters);
         return nullptr;
     }
 
+    collected.receiver->type = layer;
+    core_list_push(parameters, collected.receiver);
+    for (size_t i = 0; i < collected.positional.len; i++)
+        core_list_push(parameters, collected.positional.data[i].symbol);
+    for (size_t i = 0; i < collected.keyword.len; i++) {
+        wrap_clause_param_t *parameter = &collected.keyword.data[i];
+        parameter->symbol->is_optional = true;
+        core_list_push(parameters, parameter->symbol);
+    }
+
     th_type *nil_type = n00bb_ir_builtin_type(module, CORE_STRING_STATIC("nil"));
-    size_t count = parameters.len;
-    parameters.data[0]->type = layer;
-    th_param *params = core_alloc_array(th_param, count);
-    for (size_t i = 0; ok && i < count; i++) {
-        parse_sym_entry_t *symbol = parameters.data[i];
-        th_type *type = i == 0 ? layer : symbol->type;
-        if (!type) ok = false;
-        else params[i] = (th_param){.mode = symbol->has_mode
-                ? symbol->mode : TH_IN, .type = type};
+    size_t np = 1 + collected.positional.len + collected.keyword.len;
+    th_param *params = core_alloc_array(th_param, np);
+    params[0] = (th_param){.mode = TH_IN, .type = layer};
+    size_t at = 1;
+    for (size_t i = 0; ok && i < collected.positional.len; i++) {
+        wrap_clause_param_t *parameter = &collected.positional.data[i];
+        if (!parameter->type) ok = false;
+        else params[at++] = (th_param){
+            .mode = parameter->symbol->has_mode
+                ? parameter->symbol->mode : TH_IN, .type = parameter->type};
+    }
+    for (size_t i = 0; ok && i < collected.keyword.len; i++) {
+        wrap_clause_param_t *parameter = &collected.keyword.data[i];
+        if (!parameter->type) ok = false;
+        else params[at++] = (th_param){
+            .mode = parameter->symbol->has_mode
+                ? parameter->symbol->mode : TH_IN, .type = parameter->type};
     }
     th_type *signature = ok && nil_type
-        ? th_func_with_error(state->types, nil_type, nil_type, params, count,
+        ? th_func_with_error(state->types, nil_type, nil_type, params, np,
                              nullptr, nullptr, 0)
         : nullptr;
     core_free(params);
+    core_list_free(collected.positional);
+    core_list_free(collected.keyword);
     if (!signature) {
         core_list_free(parameters);
         return nullptr;
@@ -187,10 +263,17 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                    CORE_STRING_STATIC("nil")))
         && ir_instr_operand_value(call, callee)
         && ir_instr_operand_value(call, object);
+    size_t added_positional = 0;
+    for (size_t i = 1; i < th_func_nparams(init->type); i++) {
+        if (!ir_func_parameter_is_optional(init, (uint32_t)i))
+            added_positional++;
+    }
     for (size_t i = 0; ok && i < positional.len; i++) {
         ir_value_t *value = ir_lower_node_value(context, positional.data[i]);
         ok = value && ir_instr_operand_value(call, value);
     }
+    for (size_t i = positional.len; ok && i < added_positional; i++)
+        ok = ir_instr_operand_missing(call);
     for (size_t i = 0; ok && i < keywords.len; i++) {
         parse_tree_t *expression = child_nt(visit->grammar, keywords.data[i],
             CORE_STRING_STATIC("expression"));

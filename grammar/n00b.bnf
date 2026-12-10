@@ -841,10 +841,11 @@
 <wrapper-keyword> ::= <wrapper-key-binding> (%"," <wrapper-key-binding>)* (%"," %"...")?
 <wrapper-keyword> ::= %"..."
 <wrapper-pos-binding> ::= %"+"? <pos-param> | %"+"? <default-param> | %"_"
-<wrapper-key-binding> ::= %"+"? %IDENTIFIER
-<wrapper-key-binding> ::= %"+"? %IDENTIFIER %":" <type-spec>
-<wrapper-key-binding> ::= %"+"? %IDENTIFIER %":" <type-spec> <assign-op> <expression>
-<wrapper-key-binding> ::= %"+"? %IDENTIFIER <assign-op> <expression>
+<wrapper-key-binding> ::= %"+"? <wrapper-key-param>
+<wrapper-key-param> @declares($0, "param") @direction($0, "in") @pass_by("in") ::= %IDENTIFIER
+<wrapper-key-param> @declares($0, "param") @direction($0, "in") @pass_by("in") ::= %IDENTIFIER %":" <type-spec>
+<wrapper-key-param> @declares($0, "param") @direction($0, "in") @pass_by("in") ::= %IDENTIFIER %":" <type-spec> <assign-op> <expression>
+<wrapper-key-param> @declares($0, "param") @direction($0, "in") @pass_by("in") ::= %IDENTIFIER <assign-op> <expression>
 
 <wrapper-predicate> ::= %"where" <expression>
 <wrapper-scope> ::= %"scope" %IDENTIFIER

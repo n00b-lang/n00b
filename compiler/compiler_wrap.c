@@ -58,6 +58,65 @@ clause_word(parse_grammar_t *grammar, parse_tree_t *node, core_string_t nt)
     return child ? first_token_text(child) : (core_string_t){0};
 }
 
+static core_string_t
+added_keyword_name(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    (void)grammar;
+    if (!node) return (core_string_t){0};
+    if (core_tree_is_leaf(node)) {
+        core_string_t text = parse_tree_leaf_text(node);
+        return core_string_eq(text, CORE_STRING_STATIC("+"))
+            ? (core_string_t){0} : text;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        core_string_t found = added_keyword_name(grammar,
+            core_tree_child(node, i));
+        if (found.u8_bytes) return found;
+    }
+    return (core_string_t){0};
+}
+
+static bool
+tree_has_child_nt(parse_grammar_t *grammar, parse_tree_t *node,
+                  core_string_t nt)
+{
+    if (!node || core_tree_is_leaf(node)) return false;
+    if (nt_is(grammar, node, nt)) return true;
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (tree_has_child_nt(grammar, core_tree_child(node, i), nt))
+            return true;
+    return false;
+}
+
+static bool
+validate_added_keywords(parse_grammar_t *grammar,
+                        core_translation_unit_t *unit, parse_tree_t *node)
+{
+    if (!node || core_tree_is_leaf(node)) return true;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-key-binding"))) {
+        bool added = core_string_eq(first_token_text(node),
+            CORE_STRING_STATIC("+"));
+        bool has_default = tree_has_child_nt(grammar, node,
+            CORE_STRING_STATIC("assign-op"));
+        if (added && !has_default) {
+            core_diagnostics_t *diagnostics =
+                core_translation_unit_diagnostics(unit);
+            core_string_t name = added_keyword_name(grammar, node);
+            return diagnostics
+                && n00bb_report(diagnostics, unit,
+                    N00B_DIAG_WRAP_ADDED_KEYWORD_NEEDS_DEFAULT,
+                    link_source_location(node),
+                    N00B_TEXT_A_WRAPPER_ADDED_KEYWORD_PARAMETER,
+                    N00BB_ARGS(ARG_TEXT(name)));
+        }
+        return true;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (!validate_added_keywords(grammar, unit,
+                core_tree_child(node, i))) return false;
+    return true;
+}
+
 static bool
 collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
                parse_tree_t *node, uint32_t ordinal, n00bb_wrap_clause_t *out)
@@ -95,6 +154,10 @@ collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
     if (out->scope.u8_bytes && out->attachment != N00BB_WRAP_ATTACHMENT_CALL)
         return wrap_error(unit, node, N00B_DIAG_WRAP_SCOPE_ON_FUNCTION,
             N00B_TEXT_SCOPE_IS_VALID_ONLY_ON);
+
+    if (out->signature
+        && !validate_added_keywords(grammar, unit, out->signature))
+        return false;
 
     return true;
 }
