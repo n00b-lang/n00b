@@ -267,6 +267,36 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         first_token_text(clause->target));
 }
 
+bool
+n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                               core_translation_unit_t *unit,
+                               core_list_t(core_translation_unit_ptr_t) *units,
+                               ir_ctx_t *ir_context, th_type *layer,
+                               const n00bb_wrap_declaration_t *wrapper)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    th_ctx *types = state ? state->types : nullptr;
+    if (!types || !wrapper) return false;
+    th_type *var = th_var(types);
+    th_type *nil = var
+        ? n00bb_ir_builtin_type(unit_module(state), CORE_STRING_STATIC("nil"))
+        : nullptr;
+    if (!var || !nil) return false;
+    for (size_t c = 0; c < wrapper->clause_count; c++) {
+        const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
+            || !clause->target || !clause->body) continue;
+        if (core_string_eq(first_token_text(clause->target),
+                CORE_STRING_STATIC("__init")))
+            continue;
+        if (!n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
+                wrapper, clause, layer, var, nil,
+                first_token_text(clause->target)))
+            return false;
+    }
+    return true;
+}
+
 ir_lower_result_t
 n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                            th_type *layer, ir_span_t span)

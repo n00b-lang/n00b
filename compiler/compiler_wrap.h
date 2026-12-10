@@ -75,6 +75,11 @@ struct ir_func_t *n00bb_wrap_lower_func_clause(struct ir_lowerer_t *lowerer,
     const n00bb_wrap_clause_t *clause, th_type *layer,
     th_type *ret, th_type *error);
 
+bool n00bb_wrap_lower_func_clauses(struct ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, core_translation_unit_t *unit,
+    core_list_t(core_translation_unit_ptr_t) *units, struct ir_ctx_t *ir_context,
+    th_type *layer, const n00bb_wrap_declaration_t *wrapper);
+
 #include "ir/builder.h"
 
 ir_lower_result_t n00bb_wrap_construct_layer(
