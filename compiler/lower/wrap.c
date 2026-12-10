@@ -975,8 +975,10 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
 
     th_type *reference = n00bb_reference_definition(
         ir_module_types(context->module), layer);
+    th_type *raw_reference = th_ind(ir_module_types(context->module), 0,
+        th_name(ir_module_types(context->module), CORE_STRING_STATIC("byte")));
     th_type *shape = n00bb_record_shape(state, layer);
-    if (!reference || !shape)
+    if (!reference || !raw_reference || !shape)
         return lower_internal(context, span,
             "could not describe the wrapped allocation request");
 
@@ -986,22 +988,28 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
     if (allocate)
         allocator = n00bb_wrap_lower_func_clause(lower->lowerer,
             visit->grammar, unit, lower->units, lower->ir_context, wrapper,
-            allocate, layer, reference,
+            allocate, layer, raw_reference,
             n00bb_ir_builtin_type(context->module, CORE_STRING_STATIC("nil")),
             CORE_STRING_STATIC("__allocate"));
     if (!allocator)
         allocator = n00bb_wrap_default_allocate(context, layer, span);
     ir_value_t *storage = nullptr;
-    if (!allocator || !emit_storage_call(context, allocator, layer, reference,
+    if (!allocator || !emit_storage_call(context, allocator, layer, raw_reference,
                                          shape, span, &storage))
         return lower_internal(context, span,
             "could not allocate the wrapped object");
-    ir_instr_t *conversion = ir_lower_emit_instruction(context,
-        IR_OP_NOMINAL_CAST, span);
+    ir_instr_t *storage_view = storage
+        ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
+    ir_instr_t *conversion = storage_view
+        && ir_lower_set_temp_dest(context, storage_view,
+               CORE_STRING_STATIC("__wrap_storage_view_"), reference)
+        && ir_instr_operand_value(storage_view, storage)
+        ? ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, span)
+        : nullptr;
     ir_value_t *object = conversion
         && ir_lower_set_temp_dest(context, conversion,
                CORE_STRING_STATIC("__n00bb_"), layer)
-        && ir_instr_operand_value(conversion, storage)
+        && ir_instr_operand_value(conversion, storage_view->dest)
         ? conversion->dest : nullptr;
     if (!object)
         return lower_internal(context, span,
@@ -1081,16 +1089,19 @@ n00bb_wrap_default_allocate(ir_lower_context_t *context, th_type *type,
         reference = n00bb_reference_definition(types, layer);
     th_type *size_type = types
         ? th_name(types, CORE_STRING_STATIC("uint")) : nullptr;
+    th_type *raw_reference = types ? th_ind(types, 0,
+        th_name(types, CORE_STRING_STATIC("byte"))) : nullptr;
     th_type *type_type = types
         ? th_name(types, CORE_STRING_STATIC("typespec")) : nullptr;
-    if (!module || !types || !shape || !reference || !size_type || !type_type)
+    if (!module || !types || !shape || !reference || !raw_reference
+        || !size_type || !type_type)
         return nullptr;
     th_param params[] = {
         {.mode = TH_IN, .type = size_type},
         {.mode = TH_IN, .type = type_type},
         {.mode = TH_IN, .type = size_type},
     };
-    th_type *signature = th_func_with_error(types, reference,
+    th_type *signature = th_func_with_error(types, raw_reference,
         th_name(types, CORE_STRING_STATIC("nil")), params, 3, nullptr,
         nullptr, 0);
     core_buffer_t name = {0};
@@ -1133,12 +1144,17 @@ n00bb_wrap_default_allocate(ir_lower_context_t *context, th_type *type,
     };
     ir_instr_t *allocation = ir_lower_emit_instruction(&body, IR_OP_ALLOC,
                                                        span);
-    bool ok = allocation
+    ir_instr_t *raw = allocation
+        ? ir_lower_emit_instruction(&body, IR_OP_BITCAST, span) : nullptr;
+    bool ok = allocation && raw
         && ir_lower_set_temp_dest(&body, allocation,
                CORE_STRING_STATIC("__n00bb_object_"), reference)
         && ir_instr_operand_type(allocation, shape)
         && ir_instr_set_fresh(allocation)
-        && n00bb_emit_success_return(&body, allocation->dest, span);
+        && ir_lower_set_temp_dest(&body, raw,
+               CORE_STRING_STATIC("__wrap_raw_storage_"), raw_reference)
+        && ir_instr_operand_value(raw, allocation->dest)
+        && n00bb_emit_success_return(&body, raw->dest, span);
     if (!ok) return nullptr;
     context->next_value_id = body.next_value_id;
     return function;
@@ -1256,7 +1272,8 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         ir_func_t *fallback = n00bb_wrap_default_allocate(context, layer,
                                                           span);
         ir_value_t *storage = nullptr;
-        th_type *reference = n00bb_reference_definition(types, layer);
+        th_type *reference = th_ind(types, 0,
+            th_name(types, CORE_STRING_STATIC("byte")));
         th_type *shape = n00bb_record_shape(tu_state(unit), layer);
         if (!fallback || !reference || !shape
             || !emit_storage_call(context, fallback, layer, reference, shape,

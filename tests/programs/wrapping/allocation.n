@@ -1,0 +1,37 @@
+var raw_allocations: uint = 0
+var proceed_allocations: uint = 0
+
+object Item { value: uint }
+
+wrapper Raw {
+    wrap func __init(self: Raw, ...) { }
+    wrap func __allocate(size: uint, kind: typespec, count: uint) {
+        require size == 8
+        require count == 1
+        raw_allocations += 1
+        return __gc_allocate_bytes(kind, size * count)
+    }
+}
+
+wrapper Proceed {
+    wrap func __init(self: Proceed, ...) { }
+    wrap func __allocate(_size: uint, _kind: typespec, _count: uint) {
+        proceed_allocations += 1
+        return proceed
+    }
+}
+
+func main() {
+    let x = new[Raw[Item]]()
+    let y = new[Raw[Item]]()
+    x.value = 5
+    y.value = 9
+    require x.value == 5
+    require y.value == 9
+    require raw_allocations == 2
+    let z = new[Proceed[Item]]()
+    z.value = 11
+    require z.value == 11
+    require proceed_allocations == 1
+    _ = __fd_write(2, "ok")
+}
