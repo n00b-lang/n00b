@@ -47,6 +47,15 @@ const n00bb_wrap_declaration_t *n00bb_wrap_layer_declaration(
 const n00bb_wrap_clause_t *n00bb_wrap_find_clause(
     const n00bb_wrap_declaration_t *wrapper, core_string_t target);
 
+struct n00bb_link_analysis_t;
+const n00bb_wrap_clause_t *n00bb_wrap_select_clause(
+    struct n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
+    const n00bb_wrap_declaration_t *wrapper, th_type *inner,
+    core_string_t method);
+
+bool n00bb_wrap_prepare_effect_summaries(
+    struct n00bb_link_analysis_t *analysis);
+
 th_type *n00bb_wrap_layer_inner(th_ctx *types, th_type *layer);
 
 bool n00bb_wrap_is_layer_type(th_ctx *types, th_type *type);

@@ -1,5 +1,6 @@
 #include "lower_internal.h"
 
+#include "compiler_effects.h"
 #include "compiler_wrap.h"
 
 static uintptr_t
@@ -193,7 +194,6 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         ? th_func_with_error(state->types, ret_type, error_type, params, np,
                              nullptr, nullptr, 0)
         : nullptr;
-    if (core_string_eq(tag, CORE_STRING_STATIC("get")))
     core_free(params);
     core_list_free(collected.positional);
     core_list_free(collected.keyword);
@@ -276,14 +276,14 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         first_token_text(clause->target));
 }
 
-static th_type *
-inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
-                   core_string_t method)
+static parse_sym_entry_t *
+inner_op_symbol(n00bb_tu_state_t *state, th_type *inner,
+                core_string_t method)
 {
     th_ctx *types = state ? state->types : nullptr;
     if (!types || !inner || !method.u8_bytes) return nullptr;
     core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
-    th_type *found = nullptr;
+    parse_sym_entry_t *found = nullptr;
     for (size_t s = 0; s < scopes.len && !found; s++) {
         for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
              symbol; symbol = symbol->next_in_scope) {
@@ -296,13 +296,161 @@ inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
             if (self && self->type
                 && th_hash(types, th_resolve(self->type))
                        == th_hash(types, th_resolve(inner))) {
-                found = signature;
+                found = symbol;
                 break;
             }
         }
     }
     core_list_free(scopes);
     return found;
+}
+
+static th_type *
+inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
+                   core_string_t method)
+{
+    parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
+    return symbol ? th_resolve(symbol->type) : nullptr;
+}
+
+static uint8_t
+inner_op_self_role(n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
+                   th_type *inner, core_string_t method)
+{
+    parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
+    ir_func_t *op = symbol
+        ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
+    if (!op || !op->n_blocks)
+        return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
+    ir_summaries_t *summaries = analysis->wrap_summaries;
+    if (!summaries || !ir_summary_known(summaries, op))
+        return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
+    return n00bb_parameter_role(op, ir_summary_of(summaries, op), 0);
+}
+
+bool
+n00bb_wrap_prepare_effect_summaries(n00bb_link_analysis_t *analysis)
+{
+    if (analysis->wrap_summaries_ready) return true;
+    bool any_wrap = false;
+    for (size_t u = 0; u < analysis->units.len && !any_wrap; u++) {
+        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
+        any_wrap = state && state->wrap_layers.buckets;
+    }
+    analysis->wrap_summaries_ready = true;
+    if (!any_wrap) return true;
+    core_list_t(n00bb_ir_func_ptr_t) roots =
+        core_list_new(n00bb_ir_func_ptr_t);
+    n00bb_unit_bodies(analysis, &roots);
+    n00bb_push_summary_roots(analysis, &roots);
+    uint8_t prior_phase = analysis->summary_phase;
+    analysis->summary_phase = N00BB_PHASE_MAIN;
+    bind_summary_hooks(analysis, false);
+    ir_summaries_free(analysis->wrap_summaries);
+    analysis->wrap_summaries = ir_summaries_over(roots.data, roots.len,
+        &analysis->summary_hooks, nullptr);
+    analysis->summary_phase = prior_phase;
+    core_list_free(roots);
+    return analysis->wrap_summaries != nullptr;
+}
+
+static bool
+wrap_predicate_eval(parse_grammar_t *grammar, parse_tree_t *node,
+                    n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
+                    th_type *inner, core_string_t method, bool *value);
+
+static bool
+wrap_effect_query(parse_grammar_t *grammar, parse_tree_t *node,
+                  n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
+                  th_type *inner, core_string_t method, bool *value)
+{
+    parse_tree_t *word = child_nt(grammar, node,
+        CORE_STRING_STATIC("effect-query-word"));
+    parse_tree_t *name = child_nt(grammar, node,
+        CORE_STRING_STATIC("effect-query-name"));
+    core_string_t query = word ? source_text_of(state->unit, word)
+                               : (core_string_t){0};
+    core_string_t target = name ? source_text_of(state->unit, name)
+                                : (core_string_t){0};
+    if (!core_string_eq(target, CORE_STRING_STATIC("self"))) return false;
+    uint8_t role = inner_op_self_role(analysis, state, inner, method);
+    if (core_string_eq(query, CORE_STRING_STATIC("may_write"))) {
+        *value = (role & N00BB_ROLE_WRITES) != 0;
+        return true;
+    }
+    if (core_string_eq(query, CORE_STRING_STATIC("may_read"))) {
+        *value = (role & N00BB_ROLE_READS) != 0;
+        return true;
+    }
+    return false;
+}
+
+static bool
+wrap_predicate_eval(parse_grammar_t *grammar, parse_tree_t *node,
+                    n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
+                    th_type *inner, core_string_t method, bool *value)
+{
+    if (!node) return false;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("effect-query")))
+        return wrap_effect_query(grammar, node, analysis, state, inner,
+                                 method, value);
+    core_string_t word = first_token_text(node);
+    bool negated = core_string_eq(word, CORE_STRING_STATIC("!"))
+        || core_string_eq(word, CORE_STRING_STATIC("not"));
+    bool is_and = core_string_eq(word, CORE_STRING_STATIC("and"))
+        || core_string_eq(word, CORE_STRING_STATIC("&&"));
+    bool is_or = core_string_eq(word, CORE_STRING_STATIC("or"))
+        || core_string_eq(word, CORE_STRING_STATIC("||"));
+    if (!negated && !is_and && !is_or) {
+        if (core_tree_is_leaf(node)) return false;
+        for (size_t i = 0; i < core_tree_num_children(node); i++)
+            if (wrap_predicate_eval(grammar, core_tree_child(node, i),
+                                    analysis, state, inner, method, value))
+                return true;
+        return false;
+    }
+    bool combined = is_or ? false : true;
+    bool any = false;
+    if (!core_tree_is_leaf(node))
+        for (size_t i = 0; i < core_tree_num_children(node); i++) {
+            bool operand = false;
+            if (!wrap_predicate_eval(grammar, core_tree_child(node, i),
+                                     analysis, state, inner, method, &operand))
+                continue;
+            any = true;
+            if (negated) {
+                *value = !operand;
+                return true;
+            }
+            combined = is_and ? (combined && operand) : (combined || operand);
+        }
+    if (!any || negated) return false;
+    *value = combined;
+    return true;
+}
+
+const n00bb_wrap_clause_t *
+n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
+                         core_translation_unit_t *unit,
+                         const n00bb_wrap_declaration_t *wrapper,
+                         th_type *inner, core_string_t method)
+{
+    if (!wrapper || !method.u8_bytes) return nullptr;
+    const n00bb_wrap_clause_t *named = n00bb_wrap_find_clause(wrapper, method);
+    if (named) return named;
+    n00bb_tu_state_t *state = tu_state(unit);
+    for (size_t c = 0; c < wrapper->clause_count; c++) {
+        const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
+            || clause->target || !clause->predicate || !clause->body)
+            continue;
+        bool satisfied = false;
+        if (wrap_predicate_eval(state->grammar, clause->predicate, analysis,
+                                state, inner, method, &satisfied)
+            && satisfied)
+            return clause;
+    }
+    return nullptr;
 }
 
 bool

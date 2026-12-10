@@ -2179,8 +2179,8 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
             if (signature) {
                 *target = inner_target;
                 target->signature = signature;
-                target->wrap_clause = n00bb_wrap_find_clause(layer_wrapper,
-                                                             method);
+                target->wrap_clause = n00bb_wrap_select_clause(analysis,
+                    wrap_unit, layer_wrapper, inner, method);
                 target->wrap_layer = receiver;
                 return true;
             }
