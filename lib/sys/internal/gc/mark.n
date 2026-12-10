@@ -98,6 +98,7 @@ inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]
         marker.__value.bytes += bytes
         if callbacks != nil {
             let callback_row: Ref[internal.gc.alloc.Allocator_Callbacks] = callbacks
+            internal.gc.alloc.allocator_note_seen(owner, payload)
             __gc_allocator_seen(
                 callback_row.__value.seen.handler_function_index, payload,
                 internal.gc.core.meta_payload_bytes(header.__value.meta),

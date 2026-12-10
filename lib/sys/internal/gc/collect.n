@@ -659,6 +659,7 @@ func end_epoch_locked(heap: Ref[internal.gc.core.Heap]) {
     while callback_index < internal.gc.alloc.allocator_callback_count {
         let callbacks: Ref[internal.gc.alloc.Allocator_Callbacks] =
             internal.gc.alloc.allocator_callback_at(callback_index)
+        internal.gc.alloc.allocator_finish(callbacks.__value.owner)
         __gc_allocator_finished(
             callbacks.__value.finished.handler_function_index)
         callback_index += 1

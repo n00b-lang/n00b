@@ -93,10 +93,20 @@ func barrier_pointer_runtime(value: Ref[byte]?) {
     }
 }
 
+record Allocator_Allocation layout(c) {
+    payload: Ref[byte]
+    size:    uint
+    kind:    u32
+    seen:    bool
+}
+
 record Allocator_Page layout(c) {
     owner: uint
     reserved: u32
     bump:  internal.gc.core.Bump
+    allocations: Ref[byte]?
+    allocation_count: uint
+    allocation_capacity: uint
 }
 
 var allocator_pages: Ref[byte]? = nil
@@ -123,6 +133,16 @@ func allocator_grow_entries(storage: Ref[Ref[byte]?], capacity: Ref[uint],
 
 func allocator_page_record() -> Ref[internal.abi.Type_Record] {
     return internal.abi.record_of(Allocator_Page)
+}
+
+func allocator_allocation_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Allocation)
+}
+
+func allocator_allocation_at(page: Ref[Allocator_Page],
+                             index: uint) -> Ref[Allocator_Allocation] {
+    return unsafe_cast[Ref[Allocator_Allocation]] allocator_entry_at(
+        page.__value.allocations, allocator_allocation_record(), index)
 }
 
 func allocator_page_register(owner: uint,
@@ -306,10 +326,81 @@ func allocator_page_allocate(owner: uint, type_index: u32, byte_size: u64,
         return nil
     }
     let type_row: Ref[internal.abi.Type_Record] = row
-    return allocate_reserved(active, ref page.__value.bump, type_index,
-        cast[uint](byte_size), alignment,
+    let allocated: Ref[byte]? = allocate_reserved(active,
+        ref page.__value.bump, type_index, cast[uint](byte_size), alignment,
         type_row.__value.finalizer_function_index != 0, backing = nil,
         slot = slot)
+    if allocated == nil {
+        return nil
+    }
+    let allocation_row: Ref[internal.abi.Type_Record] =
+        allocator_allocation_record()
+    if !allocator_grow_entries(ref page.__value.allocations,
+        ref page.__value.allocation_capacity, allocation_row,
+        page.__value.allocation_count) {
+        return nil
+    }
+    let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+        page.__value.allocation_count)
+    entry.__value.payload = allocated
+    entry.__value.size = cast[uint](byte_size)
+    entry.__value.kind = type_index
+    entry.__value.seen = false
+    page.__value.allocation_count += 1
+    return allocated
+}
+
+func allocator_note_seen(owner: uint, payload: Ref[byte]) {
+    let found: Ref[Allocator_Page]? = allocator_page_for(owner)
+    if found == nil {
+        return
+    }
+    let page: Ref[Allocator_Page] = found
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        if entry.__value.payload == payload {
+            entry.__value.seen = true
+            return
+        }
+        index += 1
+    }
+}
+
+func allocator_finish(owner: uint) {
+    let found: Ref[Allocator_Page]? = allocator_page_for(owner)
+    if found == nil {
+        return
+    }
+    let page: Ref[Allocator_Page] = found
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        if entry.__value.size != 0 and !entry.__value.seen {
+            let row: Ref[internal.abi.Type_Record]? =
+                internal.abi.type_at(entry.__value.kind)
+            if row != nil and row.__value.finalizer_function_index != 0 {
+                __gc_invoke_finalizer(entry.__value.kind, entry.__value.payload)
+            }
+            let header: Ref[internal.gc.core.Object_Header] =
+                internal.gc.core.header_of(entry.__value.payload)
+            let block: Ref[internal.gc.core.Block_Metadata] =
+                internal.gc.core.block_of(header)
+            let address: uint = __abi_ref_address(header)
+            let base: uint = __abi_ref_address(block)
+            let granule: uint = (address - base) / internal.gc.core.granule_bytes
+            let word: uint = granule / internal.gc.core.word_bits
+            let mask: u64 = cast[u64](1) <<
+                (granule % internal.gc.core.word_bits)
+            __atomic_fetch_and(internal.gc.core.block_start_word(block, word),
+                ~mask)
+            entry.__value.size = 0
+        }
+        entry.__value.seen = false
+        index += 1
+    }
 }
 
 func block_release(heap: Ref[internal.gc.core.Heap], blk: Ref[internal.gc.core.Block_Metadata]) {
