@@ -314,6 +314,14 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
         return nullptr;
     inner = th_resolve(inner);
 
+    uintptr_t cache_key = (uintptr_t)wrapper->symbol ^ (uintptr_t)inner;
+    if (state->wrap_layer_types.buckets) {
+        bool found = false;
+        th_type *existing = core_dict_get(&state->wrap_layer_types,
+            (void *)cache_key, &found);
+        if (found) return existing;
+    }
+
     th_type *inner_shape = n00bb_record_shape(state, inner);
     inner_shape = inner_shape ? th_resolve(inner_shape) : nullptr;
     if (!inner_shape || th_kind_of(inner_shape) != TH_RECORD) return nullptr;
@@ -358,6 +366,9 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
     if (!state->wrap_layers.buckets)
         core_dict_init(&state->wrap_layers, nullptr, nullptr);
     core_dict_put(&state->wrap_layers, layer, (void *)wrapper);
+    if (!state->wrap_layer_types.buckets)
+        core_dict_init(&state->wrap_layer_types, nullptr, nullptr);
+    core_dict_put(&state->wrap_layer_types, (void *)cache_key, layer);
     return layer;
 }
 

@@ -200,6 +200,12 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         core_list_free(parameters);
         return nullptr;
     }
+    for (size_t i = 1; i < parameters.len; i++)
+        if (parameters.data[i]->is_optional
+            && !ir_func_set_parameter_optional(function, (uint32_t)i, true)) {
+            core_list_free(parameters);
+            return nullptr;
+        }
 
     parse_sym_entry_t symbol = {
         .name = function->name,
@@ -263,17 +269,10 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                    CORE_STRING_STATIC("nil")))
         && ir_instr_operand_value(call, callee)
         && ir_instr_operand_value(call, object);
-    size_t added_positional = 0;
-    for (size_t i = 1; i < th_func_nparams(init->type); i++) {
-        if (!ir_func_parameter_is_optional(init, (uint32_t)i))
-            added_positional++;
-    }
     for (size_t i = 0; ok && i < positional.len; i++) {
         ir_value_t *value = ir_lower_node_value(context, positional.data[i]);
         ok = value && ir_instr_operand_value(call, value);
     }
-    for (size_t i = positional.len; ok && i < added_positional; i++)
-        ok = ir_instr_operand_missing(call);
     for (size_t i = 0; ok && i < keywords.len; i++) {
         parse_tree_t *expression = child_nt(visit->grammar, keywords.data[i],
             CORE_STRING_STATIC("expression"));
@@ -284,7 +283,8 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
     }
     core_list_free(keywords);
     core_list_free(positional);
-    ok = ok && ir_instr_set_call_signature(call, init->type);
+    ok = ok && ir_instr_set_call_signature(call, init->type)
+        && n00bb_place_named_arguments(call, init);
     if (!ok)
         return lower_internal(context, span,
             "could not emit the wrapper constructor call");

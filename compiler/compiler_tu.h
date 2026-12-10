@@ -559,6 +559,7 @@ typedef struct {
     core_dict_t shared_state_types;
     core_dict_t declarations_typed_ahead;
     core_dict_t wrap_layers;
+    core_dict_t wrap_layer_types;
     core_dict_t wrap_clause_functions;
     core_link_unit_t *link;
     n00bb_link_analysis_t *link_analysis;
