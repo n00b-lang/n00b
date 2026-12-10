@@ -2152,9 +2152,6 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
         const n00bb_wrap_declaration_t *layer_wrapper =
             n00bb_wrap_layer_declaration(wrap_unit, receiver);
         if (!layer_wrapper) continue;
-        const n00bb_wrap_clause_t *clause = n00bb_wrap_find_clause(
-            layer_wrapper, method);
-        if (!clause) break;
         th_type *inner = n00bb_wrap_layer_inner(types, receiver);
         n00bb_dispatch_target_t inner_target = {0};
         if (inner
@@ -2182,7 +2179,8 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
             if (signature) {
                 *target = inner_target;
                 target->signature = signature;
-                target->wrap_clause = clause;
+                target->wrap_clause = n00bb_wrap_find_clause(layer_wrapper,
+                                                             method);
                 target->wrap_layer = receiver;
                 return true;
             }

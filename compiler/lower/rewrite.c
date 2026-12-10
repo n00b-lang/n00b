@@ -1530,6 +1530,31 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                                       true);
         return routed;
     }
+    if (target->wrap_layer) {
+        ir_lower_context_t *context = &rewrite->context;
+        th_ctx *types = ir_module_types(context->module);
+        th_type *inner = n00bb_wrap_layer_inner(types, target->wrap_layer);
+        ir_value_t *receiver = in->n_operands > 1
+            ? ir_operand_value(&in->operands[1]) : nullptr;
+        ir_value_t *self_ref = receiver
+            ? n00bb_reference_view(context, receiver, in->span) : nullptr;
+        th_type *inner_ref = self_ref
+            ? n00bb_indirect_type(types, inner) : nullptr;
+        ir_instr_t *cast = self_ref && inner_ref
+            ? ir_lower_emit_instruction(context, IR_OP_BITCAST, in->span)
+            : nullptr;
+        bool ok = cast
+            && ir_lower_set_temp_dest(context, cast,
+                   CORE_STRING_STATIC("__wrap_delegate_"), inner_ref)
+            && ir_instr_operand_value(cast, self_ref);
+        ir_value_t *inner_obj = ok
+            ? n00bb_emit_indirect_read(context, cast->dest, inner, in->span)
+            : nullptr;
+        if (!inner_obj) return false;
+        in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                         .value = inner_obj};
+        ir_instr_use_added(in, 1);
+    }
     core_string_t option_builtin = n00bb_rewrite_option_builtin_name(target,
                                                                      symbol);
     if (option_builtin.data)
