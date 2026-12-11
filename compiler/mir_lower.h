@@ -30,6 +30,7 @@ typedef struct {
                           uint64_t *offset);
     const ir_final_layout_t *(*layout)(void *context, th_type *type);
     bool (*runtime_constants)(void *context, ir_module_t *module);
+    bool (*linked)(void *context, core_string_t symbol);
 } n00bb_mir_hooks_t;
 
 typedef struct n00bb_mir_lower_t n00bb_mir_lower_t;

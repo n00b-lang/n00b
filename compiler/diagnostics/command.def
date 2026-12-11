@@ -143,6 +143,14 @@ N00B_DIAG(PROCESS_START_FAILED, "N00B-C0040", ERROR,
     "The message names the program and the reason the operating system\n"
     "gave. If the program was built but cannot run, check that the cache\n"
     "directory is not mounted noexec, or set N00B_CACHE elsewhere.")
+N00B_DIAG(REPL_GLOBAL_RETYPED, "N00B-C0041", ERROR,
+    "a REPL line needs a global from an earlier line to have another type",
+    "The REPL runs each line once and keeps its globals as they are. In\n"
+    "the REPL a global declared as a whole number without a type is an\n"
+    "`int`, so `var a = 5` makes `a` an `int`. A later line that needs\n"
+    "another type, such as passing `a` to a `u8` parameter, is rejected,\n"
+    "because the earlier line has already run. Declare the global with\n"
+    "the type you want, like `var a: u8 = 5`, or start the REPL again.")
 N00B_DIAG(CONFIG_SYNTAX, "N00B-C0100", ERROR,
     "a configuration file cannot be read as settings",
     "n00b reads settings from ~/.config/n00b/config.cfg and from the\n"

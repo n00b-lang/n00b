@@ -2154,6 +2154,73 @@ read_type_indices(const n00bb_abi_object_view_t *view,
     return ok;
 }
 
+static bool
+generation_keeps_types(n00bb_abi_generation_t *generation,
+                       const n00bb_llvm_type_index_t *types, size_t count,
+                       core_diagnostics_t *diagnostics)
+{
+    size_t kept = generation->typehashes.len;
+    for (size_t i = 0; i < kept; i++)
+        if (i >= count || types[i].typehash != generation->typehashes.data[i]) {
+            n00bb_internal_error(diagnostics, nullptr,
+                (core_diag_location_t){}, "linking the next REPL generation",
+                "type %zu was renumbered (%zu types before, %zu now)",
+                i, kept, count);
+            return false;
+        }
+    for (size_t i = kept; i < count; i++)
+        core_list_push(generation->typehashes, types[i].typehash);
+    return true;
+}
+
+static core_string_t
+global_short_name(const ir_global_t *global)
+{
+    core_string_t module = ir_module_name(global->owner);
+    core_string_t name = global->name;
+    if (name.u8_bytes > module.u8_bytes + 1
+        && !memcmp(name.data, module.data, module.u8_bytes)
+        && name.data[module.u8_bytes] == '.')
+        name = core_string_slice(name, module.u8_bytes + 1,
+                                 name.u8_bytes - module.u8_bytes - 1);
+    return name;
+}
+
+static bool
+generation_keeps_globals(n00bb_abi_generation_t *generation,
+                         const n00bb_llvm_global_binding_t *globals,
+                         size_t count, core_diagnostics_t *diagnostics)
+{
+    size_t kept = generation->globals.len;
+    for (size_t i = 0; i < count; i++) {
+        const ir_global_t *global = globals[i].global;
+        th_ctx *types = ir_module_types(global->owner);
+        uint64_t hash = th_hash(types, global->type);
+        size_t at = 0;
+        while (at < kept && generation->globals.data[at].storage_key
+                                != globals[i].storage_key) at++;
+        if (at == kept) {
+            core_list_push(generation->globals, ((n00bb_abi_global_type_t){
+                .storage_key = globals[i].storage_key, .typehash = hash,
+                .type = core_string_dup(n00bb_print_type(types,
+                                                         global->type)),
+            }));
+            continue;
+        }
+        if (generation->globals.data[at].typehash == hash) continue;
+        core_string_t name = global_short_name(global);
+        core_string_t wanted = n00bb_print_type(types, global->type);
+        n00bb_report(diagnostics, nullptr, N00B_DIAG_REPL_GLOBAL_RETYPED,
+            (core_diag_location_t){}, N00B_TEXT_REPL_GLOBAL_RETYPED,
+            N00BB_ARGS(ARG_TEXT(name), ARG_TEXT(wanted),
+                       ARG_TEXT(generation->globals.data[at].type)));
+        n00bb_report_help(diagnostics, N00B_TEXT_REPL_GIVE_GLOBAL_A_TYPE,
+            N00BB_ARGS(ARG_TEXT(name), ARG_TEXT(wanted)));
+        return false;
+    }
+    return true;
+}
+
 bool
 n00bb_link_program(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                    core_translation_unit_t *const *order, size_t count,
@@ -2175,6 +2242,16 @@ n00bb_link_program(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             read_stage = "matching global bindings";
             ok = n00bb_linked_global_bindings(&view, analysis, order, count,
                 &out->globals, &out->global_count, diagnostics);
+        }
+        if (ok && analysis->abi_generation) {
+            read_stage = "keeping earlier global types";
+            ok = generation_keeps_globals(analysis->abi_generation,
+                out->globals, out->global_count, diagnostics);
+        }
+        if (ok && analysis->abi_generation) {
+            read_stage = "keeping earlier type numbers";
+            ok = generation_keeps_types(analysis->abi_generation,
+                out->type_indices, out->type_index_count, diagnostics);
         }
         if (ok) {
             read_stage = "matching finalizers";
@@ -3028,6 +3105,68 @@ n00bb_validate_linked_metadata(const uint8_t *metadata, size_t bytes,
     return n00b_abi_v1_validate_image(&image, context) == N00B_ABI_OK;
 }
 
+void
+n00bb_abi_generation_release(n00bb_abi_generation_t *generation)
+{
+    for (size_t i = 0; i < generation->modules.len; i++)
+        core_free(generation->modules.data[i].data);
+    for (size_t i = 0; i < generation->globals.len; i++)
+        core_free(generation->globals.data[i].type.data);
+    core_list_free(generation->modules);
+    core_list_free(generation->typehashes);
+    core_list_free(generation->globals);
+    *generation = (n00bb_abi_generation_t){0};
+}
+
+n00bb_abi_generation_t
+n00bb_abi_generation_copy(const n00bb_abi_generation_t *generation)
+{
+    n00bb_abi_generation_t copy = {
+        .modules = core_list_new(core_string_t),
+        .typehashes = core_list_new(uint64_t),
+        .globals = core_list_new(n00bb_abi_global_type_t),
+    };
+    for (size_t i = 0; i < generation->modules.len; i++)
+        core_list_push(copy.modules,
+                       core_string_dup(generation->modules.data[i]));
+    for (size_t i = 0; i < generation->typehashes.len; i++)
+        core_list_push(copy.typehashes, generation->typehashes.data[i]);
+    for (size_t i = 0; i < generation->globals.len; i++) {
+        n00bb_abi_global_type_t global = generation->globals.data[i];
+        global.type = core_string_dup(global.type);
+        core_list_push(copy.globals, global);
+    }
+    return copy;
+}
+
+static uint32_t
+generation_rank(const n00bb_abi_generation_t *generation, core_string_t module)
+{
+    for (size_t i = 0; generation && i < generation->modules.len; i++)
+        if (core_string_eq(generation->modules.data[i], module))
+            return (uint32_t)i + 1;
+    return 0;
+}
+
+static void
+generation_advance(n00bb_abi_generation_t *generation,
+                   const n00bb_abi_object_input_t *inputs, size_t count)
+{
+    uint32_t *ranks = core_alloc_array(uint32_t, count + 1);
+    uint32_t *order = core_alloc_array(uint32_t, count + 1);
+    for (size_t i = 0; i < count; i++) ranks[i] = inputs[i].rank;
+    n00bb_abi_rank_order(ranks, count, order);
+    for (size_t i = 0; i < generation->modules.len; i++)
+        core_free(generation->modules.data[i].data);
+    core_list_free(generation->modules);
+    generation->modules = core_list_new(core_string_t);
+    for (size_t i = 0; i < count; i++)
+        core_list_push(generation->modules,
+                       core_string_dup(inputs[order[i]].module));
+    core_free(order);
+    core_free(ranks);
+}
+
 static bool
 n00bb_link_abi_artifact(core_link_unit_t *link,
                         n00bb_link_analysis_t *analysis,
@@ -3064,6 +3203,7 @@ n00bb_link_abi_artifact(core_link_unit_t *link,
             .module = module,
             .object = artifact->object,
             .object_bytes = artifact->object_bytes,
+            .rank = generation_rank(analysis->abi_generation, module),
         };
     }
     uint8_t *object = nullptr;
@@ -3108,6 +3248,8 @@ n00bb_link_abi_artifact(core_link_unit_t *link,
         &object, &object_bytes, &failure_stage, &plan_failure,
         &rebase_failure);
     core_free(modules);
+    if (valid && final_image && analysis->abi_generation)
+        generation_advance(analysis->abi_generation, inputs, count);
     core_free(inputs);
     if (!valid) {
         core_buffer_t message = {0};

@@ -36,6 +36,7 @@
 typedef ir_module_t *ir_module_ptr_t;
 core_list_decl(ir_module_ptr_t);
 core_list_decl(n00b_jit_tls_key_t);
+core_list_decl(MIR_item_t);
 
 typedef struct {
     MIR_context_t ctx;
@@ -54,6 +55,8 @@ typedef struct {
     core_dict_t constant_modules;
     core_list_t(n00b_jit_tls_key_t) thread_keys;
     uint64_t thread_size;
+    n00bb_mir_session_t *session;
+    core_list_t(MIR_item_t) storage;
 } program_t;
 
 typedef struct {
@@ -71,6 +74,14 @@ borrowed(const char *text)
 }
 
 static void queue(program_t *program, ir_func_t *function);
+
+static n00bb_mir_session_t *
+earlier(const program_t *program)
+{
+    return program->session
+        && n00bb_mir_session_generation(program->session)
+        ? program->session : nullptr;
+}
 
 static ir_func_t *
 definition(void *context, ir_func_t *function)
@@ -150,15 +161,8 @@ native(void *context, core_string_t name, ir_func_t **function)
     }
     *function = function_named(program, name);
     if (*function) return N00BB_MIR_NATIVE_FUNCTION;
-    static const char *const glue[] = {
-        "n00b_gc_finalize", "n00bb_ref_address_boxed",
-        "n00bb_ref_address_mut_boxed",
-    };
     n00bb_ffi_symbol_t declared;
-    bool provided = n00bb_ffi_declared_symbol(name, &declared);
-    for (size_t i = 0; !provided && i < sizeof(glue) / sizeof(*glue); i++)
-        provided = core_string_eq(name, borrowed(glue[i]));
-    if (provided) {
+    if (n00bb_ffi_declared_symbol(name, &declared)) {
         for (size_t i = 0; i < program->provided.len; i++)
             if (core_string_eq(program->provided.data[i], name))
                 return N00BB_MIR_NATIVE_C;
@@ -171,6 +175,21 @@ native(void *context, core_string_t name, ir_func_t **function)
     if (!found) found = dlsym(RTLD_DEFAULT, symbol);
     core_free(symbol);
     return found ? N00BB_MIR_NATIVE_C : N00BB_MIR_NATIVE_UNKNOWN;
+}
+
+static bool
+linked(void *context, core_string_t symbol)
+{
+    program_t *program = context;
+    return earlier(program)
+        && n00bb_mir_session_defines(earlier(program), symbol);
+}
+
+static bool
+linked_before(program_t *program, n00bb_mir_lower_t *lower,
+              ir_func_t *function)
+{
+    return linked(program, n00bb_mir_function_symbol(lower, function));
 }
 
 static const ir_final_layout_t *
@@ -225,8 +244,11 @@ bound_threads(program_t *program, core_string_t *missing)
         if (ir_global_storage_duration(binding->global)
             != IR_STORAGE_DURATION_THREAD) continue;
         uint64_t offset = 0;
-        if (!n00bb_jit_image_thread_symbol(program->image,
-                                           binding->native_name, &offset)) {
+        if (earlier(program)
+            ? !n00bb_mir_session_thread_offset(earlier(program),
+                                               binding->storage_key, &offset)
+            : !n00bb_jit_image_thread_symbol(program->image,
+                                             binding->native_name, &offset)) {
             *missing = binding->native_name;
             return false;
         }
@@ -256,11 +278,6 @@ thread_offset(void *context, ir_global_t *global, uint64_t *offset)
     uint64_t stride = 0;
     if (global->is_extern || !layout
         || !ir_layout_final_stride_bits(layout, &stride)) return false;
-    uint64_t align = layout->alignment_bytes ? layout->alignment_bytes : 1;
-    *offset = (program->thread_size + align - 1) / align * align;
-    program->thread_size = *offset + (stride / 8 ? stride / 8 : 1);
-    core_dict_put(&program->thread_offsets, global,
-                  (void *)(uintptr_t)(*offset + 1));
     core_string_t module_name = ir_module_name(module);
     core_string_t name = global->name;
     if (name.u8_bytes > module_name.u8_bytes + 1
@@ -268,12 +285,23 @@ thread_offset(void *context, ir_global_t *global, uint64_t *offset)
         && name.data[module_name.u8_bytes] == '.')
         name = core_string_slice(name, module_name.u8_bytes + 1,
             name.u8_bytes - module_name.u8_bytes - 1);
-    core_list_push(program->thread_keys, ((n00b_jit_tls_key_t){
-        .key = n00b_abi_storage_key((const uint8_t *)module_name.data,
-            module_name.u8_bytes, (const uint8_t *)name.data,
-            name.u8_bytes),
-        .offset = *offset,
-    }));
+    uint64_t key = n00b_abi_storage_key((const uint8_t *)module_name.data,
+        module_name.u8_bytes, (const uint8_t *)name.data, name.u8_bytes);
+    if (earlier(program)) {
+        if (!n00bb_mir_session_thread_offset(earlier(program), key, offset))
+            return false;
+    }
+    else {
+        uint64_t align = layout->alignment_bytes ? layout->alignment_bytes
+                                                 : 1;
+        *offset = (program->thread_size + align - 1) / align * align;
+        program->thread_size = *offset + (stride / 8 ? stride / 8 : 1);
+        core_list_push(program->thread_keys, ((n00b_jit_tls_key_t){
+            .key = key, .offset = *offset,
+        }));
+    }
+    core_dict_put(&program->thread_offsets, global,
+                  (void *)(uintptr_t)(*offset + 1));
     return true;
 }
 
@@ -297,7 +325,8 @@ global_item(void *context, ir_global_t *global)
     bool initialized = global->has_static_initializer
         && (!global->static_initializer
             || global->static_initializer->kind != IR_GLOBAL_INIT_NIL);
-    if (global->is_extern || binding) {
+    if (global->is_extern || binding || (earlier(program) && !initialized
+            && n00bb_mir_session_stores(earlier(program), borrowed(symbol)))) {
         item = MIR_new_import(program->ctx, symbol);
     }
     else if (!initialized) {
@@ -308,6 +337,7 @@ global_item(void *context, ir_global_t *global)
         if (layout && ir_layout_final_stride_bits(layout, &stride))
             item = MIR_new_bss(program->ctx, symbol,
                                stride / 8 ? stride / 8 : 1);
+        if (item) core_list_push(program->storage, item);
     }
     core_free(symbol);
     core_dict_put(&program->globals, global, item);
@@ -386,6 +416,7 @@ print_report(const core_list_t(reason_count_t) *counts, size_t lowered,
 typedef struct {
     MIR_context_t ctx;
     size_t compiled;
+    n00bb_mir_session_t *session;
 } shim_compile_t;
 
 static int
@@ -399,6 +430,11 @@ compile_shim(void *context, core_string_t source,
              const core_string_t *includes, size_t include_count)
 {
     shim_compile_t *shims = context;
+    size_t name = source.u8_bytes;
+    while (name && source.data[name - 1] != '/') name--;
+    if (shims->session && !n00bb_mir_session_new_shim(shims->session,
+            core_string_slice(source, name, source.u8_bytes - name)))
+        return true;
     char *path = core_string_to_cstr(source);
     const char **directories = core_alloc_array(const char *,
                                                 include_count + 1);
@@ -425,7 +461,8 @@ compile_shims(program_t *program, core_diagnostics_t *diagnostics)
     if (!program->ffi) return true;
     n00bb_ffi_select(program->ffi, program->provided.data,
                      program->provided.len);
-    shim_compile_t shims = {.ctx = program->ctx};
+    shim_compile_t shims = {.ctx = program->ctx,
+                            .session = program->session};
     c2mir_init(program->ctx);
     bool ok = n00bb_ffi_visit_shims(program->ffi, compile_shim, &shims);
     c2mir_finish(program->ctx);
@@ -472,6 +509,8 @@ link_program(program_t *program, n00bb_mir_lower_t *lower,
         .thread_keys = program->thread_keys.data,
         .thread_key_count = program->thread_keys.len,
         .thread_size = program->thread_size,
+        .storage = program->storage.data,
+        .storage_count = program->storage.len,
     };
     bool ok = n00bb_program_initializers(analysis,
             analysis->initializer_order.data, count, names,
@@ -485,7 +524,8 @@ link_program(program_t *program, n00bb_mir_lower_t *lower,
     core_free(aliases);
     core_free(functions);
     if (!ok) {
-        MIR_finish(program->ctx);
+        if (program->session) n00bb_mir_session_discard(program->session);
+        else MIR_finish(program->ctx);
         n00bb_jit_image_free(program->image);
     }
     return linked;
@@ -529,7 +569,10 @@ n00bb_mir_build_program(core_link_unit_t *link,
         return false;
     }
     n00bb_jit_image_thread_template(program.image, &program.thread_size);
-    program.ctx = MIR_init();
+    program.session = jit ? n00bb_mir_session_open(jit) : nullptr;
+    program.ctx = program.session
+        ? n00bb_mir_session_context(program.session) : MIR_init();
+    program.storage = core_list_new(MIR_item_t);
     core_dict_init(&program.globals, nullptr, nullptr);
     core_dict_init(&program.queued, nullptr, nullptr);
     core_dict_init(&program.modules, nullptr, nullptr);
@@ -561,17 +604,22 @@ n00bb_mir_build_program(core_link_unit_t *link,
         .type_index = type_index, .function_named = function_named,
         .global_named = global_named, .native = native,
         .thread_offset = thread_offset, .layout = layout_anywhere,
-        .runtime_constants = runtime_constants,
+        .runtime_constants = runtime_constants, .linked = linked,
     };
     n00bb_mir_lower_t *lower = n00bb_mir_lower_new(program.ctx, &hooks);
-    MIR_new_module(program.ctx, "n00b");
+    char module_name[32] = "n00b";
+    if (earlier(&program))
+        snprintf(module_name, sizeof module_name, "n00b_%u",
+                 n00bb_mir_session_generation(program.session) + 1);
+    MIR_new_module(program.ctx, module_name);
     core_list_t(reason_count_t) counts = core_list_new(reason_count_t);
     size_t lowered = 0;
     core_string_t first = {0};
     for (size_t i = 0; i < program.functions.len; i++) {
         core_string_t reason = {0};
-        if (n00bb_mir_lower_check(lower, program.functions.data[i],
-                                  &reason)) {
+        if (linked_before(&program, lower, program.functions.data[i])
+            || n00bb_mir_lower_check(lower, program.functions.data[i],
+                                     &reason)) {
             lowered++;
             continue;
         }
@@ -581,8 +629,9 @@ n00bb_mir_build_program(core_link_unit_t *link,
     for (size_t i = 0; lowered == program.functions.len
          && i < program.functions.len; i++) {
         core_string_t reason = {0};
-        if (n00bb_mir_lower_function(lower, program.functions.data[i],
-                                     &reason)) continue;
+        if (linked_before(&program, lower, program.functions.data[i])
+            || n00bb_mir_lower_function(lower, program.functions.data[i],
+                                        &reason)) continue;
         lowered--;
         if (!first.data) first = core_string_dup(reason);
         count_reason(&counts, reason);
@@ -610,9 +659,11 @@ n00bb_mir_build_program(core_link_unit_t *link,
     core_free(first.data);
     n00bb_mir_lower_free(lower);
     if (!handed) {
-        MIR_finish(program.ctx);
+        if (program.session) n00bb_mir_session_discard(program.session);
+        else MIR_finish(program.ctx);
         n00bb_jit_image_free(program.image);
     }
+    core_list_free(program.storage);
     core_dict_free(&program.globals);
     core_dict_free(&program.queued);
     core_dict_free(&program.modules);
@@ -629,7 +680,21 @@ n00bb_mir_build_program(core_link_unit_t *link,
     return ok;
 }
 
+uint32_t
+n00bb_mir_generation(n00bb_jit_t *jit)
+{
+    n00bb_mir_session_t *session = jit ? n00bb_mir_session(jit) : nullptr;
+    return session ? n00bb_mir_session_generation(session) : 0;
+}
+
 #else
+
+uint32_t
+n00bb_mir_generation(n00bb_jit_t *jit)
+{
+    (void)jit;
+    return 0;
+}
 
 bool
 n00bb_mir_build_program(core_link_unit_t *link,

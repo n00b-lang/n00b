@@ -3,10 +3,12 @@
 
 #include "backend.h"
 #include "cache_location.h"
+#include "compiler_abi_driver.h"
 #include "compiler_jit.h"
 #include "config.h"
 #include "diagnostics.h"
 #include "driver.h"
+#include "mir_program.h"
 #include "n00bb_version.h"
 #include "toolchain_commands.h"
 
@@ -583,7 +585,7 @@ run_in_process(const n00bb_invocation_t *invocation)
     if (jit) {
         n00bb_compile_t *compile = n00bb_compile_open(build,
                                                       invocation->argv0,
-                                                      nullptr);
+                                                      nullptr, 0);
         n00bb_compile_set_backend(compile, n00bb_backend(N00BB_BACKEND_MIR),
                                   jit);
         n00bb_compile_lower(compile);
@@ -769,32 +771,173 @@ repl_edit_line(const char *prompt, core_string_t *line)
 #endif
 }
 
+typedef struct {
+    core_string_t module;
+    core_string_t text;
+} repl_module_t;
+
+typedef struct {
+    core_string_t name;
+    uint32_t module;
+} repl_name_t;
+
+core_list_decl(repl_module_t);
+core_list_decl(repl_name_t);
+
+typedef struct {
+    core_list_t(repl_module_t) modules;
+    core_list_t(repl_name_t) names;
+    uint32_t lines;
+    n00bb_abi_generation_t generation;
+    n00bb_jit_t *jit;
+    uint32_t numbered;
+} repl_session_t;
+
+static core_string_t
+repl_module_name(uint32_t number)
+{
+    char name[32];
+    snprintf(name, sizeof name, "n00b_repl_%u", number);
+    return core_string_from_cstr(name);
+}
+
+static bool
+repl_declares(core_list_t(core_string_t) declared, core_string_t name)
+{
+    for (size_t i = 0; i < declared.len; i++)
+        if (core_string_eq(declared.data[i], name)) return true;
+    return false;
+}
+
+static core_string_t
+repl_module_text(const repl_session_t *session,
+                 core_list_t(core_string_t) declared, core_string_t text)
+{
+    core_buffer_t *out = core_buffer_empty();
+    uint32_t previous = (uint32_t)session->modules.len;
+    for (uint32_t m = 0; m < previous; m++) {
+        bool brought = false;
+        for (size_t i = 0; i < session->names.len; i++) {
+            const repl_name_t *entry = &session->names.data[i];
+            if (entry->module != m || repl_declares(declared, entry->name))
+                continue;
+            if (!brought) {
+                if (out->byte_len) core_buffer_puts(out, "; ");
+                core_buffer_puts(out, "import ");
+                core_buffer_append_string(out, session->modules.data[m].module);
+                core_buffer_puts(out, " bring ");
+            }
+            else core_buffer_puts(out, ", ");
+            core_buffer_append_string(out, entry->name);
+            brought = true;
+        }
+        if (!brought && m + 1 == previous) {
+            if (out->byte_len) core_buffer_puts(out, "; ");
+            core_buffer_puts(out, "import ");
+            core_buffer_append_string(out, session->modules.data[m].module);
+        }
+    }
+    uint32_t padding = session->lines;
+    if (out->byte_len) {
+        core_buffer_puts(out, "\n");
+        padding--;
+    }
+    for (uint32_t i = 0; i < padding; i++) core_buffer_puts(out, "\n");
+    core_buffer_append_string(out, text);
+    return core_buffer_take_string(out);
+}
+
+static void
+repl_remember(repl_session_t *session, core_string_t module,
+              core_string_t text, core_list_t(core_string_t) declared,
+              uint32_t lines)
+{
+    uint32_t number = (uint32_t)session->modules.len;
+    core_list_push(session->modules, ((repl_module_t){module, text}));
+    for (size_t d = 0; d < declared.len; d++) {
+        size_t i = 0;
+        while (i < session->names.len
+               && !core_string_eq(session->names.data[i].name,
+                                  declared.data[d])) i++;
+        if (i < session->names.len) session->names.data[i].module = number;
+        else core_list_push(session->names, ((repl_name_t){
+            core_string_dup(declared.data[d]), number}));
+    }
+    session->lines += lines;
+}
+
+static void
+repl_session_release(repl_session_t *session)
+{
+    for (size_t i = 0; i < session->modules.len; i++) {
+        core_free(session->modules.data[i].module.data);
+        core_free(session->modules.data[i].text.data);
+    }
+    for (size_t i = 0; i < session->names.len; i++)
+        core_free(session->names.data[i].name.data);
+    core_list_free(session->modules);
+    core_list_free(session->names);
+    n00bb_abi_generation_release(&session->generation);
+    n00bb_jit_free(session->jit);
+}
+
 static bool
 repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
-                   core_string_t text, uint32_t quiet_lines,
-                   char *program_path, core_diagnostics_t *d)
+                   repl_session_t *session, core_string_t module,
+                   core_string_t text, n00bb_abi_generation_t *generation,
+                   char *program_path, bool *linked, core_diagnostics_t *d)
 {
-    n00bb_compile_source_t source = {
-        .module = CORE_STRING_STATIC("n00b_repl"),
-        .path = CORE_STRING_STATIC("<repl>"),
+    size_t count = session->modules.len + 2;
+    n00bb_compile_source_t *sources = core_alloc_array(n00bb_compile_source_t,
+                                                       count);
+    core_buffer_t root = {0};
+    core_buffer_puts(&root, "import ");
+    core_buffer_append_string(&root, module);
+    core_buffer_puts(&root, "\n");
+    sources[0] = (n00bb_compile_source_t){
+        .module = module,
+        .path = N00BB_REPL_PATH,
         .text = text,
-        .quiet_lines = quiet_lines,
+        .quiet_lines = session->lines,
+    };
+    for (size_t i = 0; i < session->modules.len; i++)
+        sources[i + 1] = (n00bb_compile_source_t){
+            .module = session->modules.data[i].module,
+            .path = N00BB_REPL_PATH,
+            .text = session->modules.data[i].text,
+        };
+    sources[count - 1] = (n00bb_compile_source_t){
+        .module = CORE_STRING_STATIC("n00b_repl"),
+        .path = N00BB_REPL_PATH,
+        .text = core_buffer_string(&root),
     };
     const n00bb_backend_t *backend =
         n00bb_backend_select(N00BB_BACKEND_FOR_REPL);
-    n00bb_jit_t *jit = backend->runs_in_process ? n00bb_jit_new(d) : nullptr;
-    if (backend->runs_in_process && !jit) return false;
-    n00bb_compile_t *compile = n00bb_compile_open(build, argv0, &source);
-    n00bb_compile_set_backend(compile, backend, jit);
-    n00bb_compile_lower(compile);
-    n00bb_compile_analyze(compile);
-    n00bb_compile_emit(compile);
-    bool failed = n00bb_compile_close(compile) != 0;
+    if (backend->runs_in_process && !session->jit)
+        session->jit = n00bb_jit_new(d);
+    n00bb_jit_t *jit = backend->runs_in_process ? session->jit : nullptr;
+    uint32_t before = n00bb_mir_generation(jit);
+    bool opened = !backend->runs_in_process || jit;
+    bool failed = true;
+    if (opened) {
+        n00bb_compile_t *compile = n00bb_compile_open(build, argv0, sources,
+                                                      count);
+        n00bb_compile_set_backend(compile, backend, jit);
+        if (jit) n00bb_compile_set_abi_generation(compile, generation);
+        n00bb_compile_lower(compile);
+        n00bb_compile_analyze(compile);
+        n00bb_compile_emit(compile);
+        failed = n00bb_compile_close(compile) != 0;
+    }
+    core_buffer_release(&root);
+    core_free(sources);
+    if (!opened) return false;
     if (jit) {
+        *linked = n00bb_mir_generation(jit) != before;
         char *arguments[] = {(char *)"n00b_repl", nullptr};
         int status = 0;
-        bool ran = !failed && n00bb_jit_run(jit, 1, arguments, &status, d);
-        n00bb_jit_free(jit);
+        bool ran = !failed && *linked
+            && n00bb_jit_run(jit, 1, arguments, &status, d);
         return ran && !status;
     }
     if (failed) return false;
@@ -811,6 +954,36 @@ repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
             N00BB_ARGS(ARG_NATIVE(program_path), ARG_ERRNO(ran)));
     else core_process_wait(child, &status);
     return !ran && status.exited && !status.code;
+}
+
+static bool
+repl_submit(parse_cmdr_result_t *build, core_string_t argv0,
+            parse_grammar_t *grammar, repl_session_t *session,
+            core_string_t text, uint32_t lines, char *program_path,
+            core_diagnostics_t *d)
+{
+    core_list_t(core_string_t) declared = core_list_new(core_string_t);
+    n00bb_source_declarations(grammar, text, &declared);
+    core_string_t module = repl_module_name(++session->numbered);
+    core_string_t full = repl_module_text(session, declared, text);
+    n00bb_abi_generation_t generation =
+        n00bb_abi_generation_copy(&session->generation);
+    bool linked = false;
+    bool ran = repl_build_and_run(build, argv0, session, module, full,
+                                  &generation, program_path, &linked, d);
+    if (ran || linked) {
+        repl_remember(session, module, full, declared, lines);
+        n00bb_abi_generation_release(&session->generation);
+        session->generation = generation;
+    }
+    else {
+        core_free(module.data);
+        core_free(full.data);
+        n00bb_abi_generation_release(&generation);
+    }
+    for (size_t i = 0; i < declared.len; i++) core_free(declared.data[i].data);
+    core_list_free(declared);
+    return ran;
 }
 
 static int
@@ -853,9 +1026,16 @@ repl_command(const n00bb_invocation_t *invocation)
 
     printf("starting repl\n");
     bool interactive = isatty(STDIN_FILENO);
-    core_buffer_t session = {0};
+    repl_session_t session = {
+        .modules = core_list_new(repl_module_t),
+        .names = core_list_new(repl_name_t),
+        .generation = {
+            .modules = core_list_new(core_string_t),
+            .typehashes = core_list_new(uint64_t),
+            .globals = core_list_new(n00bb_abi_global_type_t),
+        },
+    };
     core_buffer_t pending = {0};
-    uint32_t lines = 0;
     uint32_t pending_lines = 0;
     core_string_t line;
     int exit_status = 0;
@@ -896,14 +1076,9 @@ repl_command(const n00bb_invocation_t *invocation)
         }
         if (read) core_free(line.data);
         if (submit && pending_lines) {
-            size_t kept = session.byte_len;
-            if (kept) core_buffer_puts(&session, "\n");
-            core_buffer_append_string(&session, core_buffer_string(&pending));
-            if (repl_build_and_run(build, invocation->argv0,
-                                   core_buffer_string(&session), lines,
-                                   program_path, d))
-                lines += pending_lines;
-            else repl_truncate(&session, kept);
+            repl_submit(build, invocation->argv0, grammar, &session,
+                        core_buffer_string(&pending), pending_lines,
+                        program_path, d);
             repl_clear(&pending);
             pending_lines = 0;
         }
@@ -919,7 +1094,7 @@ repl_command(const n00bb_invocation_t *invocation)
     }
     core_buffer_release(&pending);
     parse_grammar_free(grammar);
-    core_buffer_release(&session);
+    repl_session_release(&session);
     parse_cmdr_result_free(build);
     core_free(words);
     core_free(program_path);

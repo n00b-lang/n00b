@@ -446,6 +446,7 @@ typedef struct n00bb_link_analysis_t {
     bool keep_summaries;
     n00bb_resolver_t *resolver;
     struct n00bb_cache_t *cache;
+    struct n00bb_abi_generation_t *abi_generation;
     core_list_t(n00bb_lowered_field_use_t) lowered_field_uses;
 } n00bb_link_analysis_t;
 

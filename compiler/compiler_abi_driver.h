@@ -6,6 +6,26 @@
 #include "lib/link_unit.h"
 #include "parse/commander.h"
 
+core_list_decl(uint64_t);
+
+typedef struct {
+    uint64_t storage_key;
+    uint64_t typehash;
+    core_string_t type;
+} n00bb_abi_global_type_t;
+
+core_list_decl(n00bb_abi_global_type_t);
+
+typedef struct n00bb_abi_generation_t {
+    core_list_t(core_string_t) modules;
+    core_list_t(uint64_t) typehashes;
+    core_list_t(n00bb_abi_global_type_t) globals;
+} n00bb_abi_generation_t;
+
+n00bb_abi_generation_t n00bb_abi_generation_copy(
+    const n00bb_abi_generation_t *generation);
+void n00bb_abi_generation_release(n00bb_abi_generation_t *generation);
+
 bool n00bb_emit_abi_artifacts(core_link_unit_t *link,
                               n00bb_link_analysis_t *analysis,
                               bool debug_enabled);

@@ -473,7 +473,25 @@ n00bb_abi_selected_objects_release(n00bb_abi_selected_objects_t *selected)
     for (size_t i = 0; i < selected->count; i++)
         n00bb_abi_object_close(&selected->views[i]);
     core_free(selected->views);
+    core_free(selected->order);
     *selected = (n00bb_abi_selected_objects_t){0};
+}
+
+void
+n00bb_abi_rank_order(const uint32_t *ranks, size_t count, uint32_t *order)
+{
+    size_t placed = 0;
+    for (size_t i = 0; i < count; i++)
+        if (ranks[i]) order[placed++] = (uint32_t)i;
+    for (size_t i = 1; i < placed; i++) {
+        uint32_t item = order[i];
+        size_t j = i;
+        for (; j && ranks[order[j - 1]] > ranks[item]; j--)
+            order[j] = order[j - 1];
+        order[j] = item;
+    }
+    for (size_t i = 0; i < count; i++)
+        if (!ranks[i]) order[placed++] = (uint32_t)i;
 }
 
 bool
@@ -494,6 +512,7 @@ n00bb_abi_select_objects(core_link_unit_t *link,
                                   count + candidate_count),
         .count = count,
     };
+    uint32_t *ranks = core_alloc_array(uint32_t, count + candidate_count + 1);
     const n00bb_abi_object_input_t **extra_candidates = core_alloc_array(
         const n00bb_abi_object_input_t *, candidate_count + 1);
     size_t extra_count = 0;
@@ -516,6 +535,7 @@ n00bb_abi_select_objects(core_link_unit_t *link,
             continue;
         }
         n00bb_abi_object_view_t *view = &selected.views[entry->index];
+        ranks[entry->index] = candidate->rank;
         core_translation_unit_t *unit = entry->value;
         valid = !view->directory
             && n00bb_abi_object_open(target, candidate->object,
@@ -529,8 +549,13 @@ n00bb_abi_select_objects(core_link_unit_t *link,
         valid = n00bb_abi_object_open(target, extra_candidates[i]->object,
             extra_candidates[i]->object_bytes,
             &selected.views[selected.count]);
-        if (valid) selected.count++;
+        if (valid) ranks[selected.count++] = extra_candidates[i]->rank;
     }
+    if (valid) {
+        selected.order = core_alloc_array(uint32_t, selected.count);
+        n00bb_abi_rank_order(ranks, selected.count, selected.order);
+    }
+    core_free(ranks);
     core_free(extra_candidates);
     core_indexed_table_free(modules);
     if (!valid) {
@@ -1948,7 +1973,8 @@ n00bb_abi_index_plan_build_detailed(
     bool valid = true;
     const abi_link_key_t *first_nil = nullptr;
     size_t next_key = 0;
-    for (size_t input = 0; valid && input < selected->count; input++) {
+    for (size_t step = 0; valid && step < selected->count; step++) {
+        size_t input = selected->order ? selected->order[step] : step;
         const n00bb_abi_object_view_t *view = &selected->views[input];
         for (size_t j = 0; valid && j < view->directory_count; j++) {
             const n00bb_abi_directory_entry_t *directory =

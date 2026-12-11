@@ -19,13 +19,20 @@ extern const section_bases_t n00b_abi_section_bases;
 extern const uint8_t *n00bb_abi_tls_address_current_thread(uint64_t key);
 
 static const uint8_t *
-section_address(uint32_t section, uint64_t offset)
+section_address_in(const section_bases_t *bases, uint32_t section,
+                   uint64_t offset)
 {
-    if (section >= n00b_abi_section_bases.count) return NULL;
-    const uint8_t *base = n00b_abi_section_bases.bases[section];
+    if (section >= bases->count) return NULL;
+    const uint8_t *base = bases->bases[section];
     uintptr_t address = (uintptr_t)base;
     if (!base || offset > UINTPTR_MAX - address) return NULL;
     return (const uint8_t *)(address + offset);
+}
+
+static const uint8_t *
+section_address(uint32_t section, uint64_t offset)
+{
+    return section_address_in(&n00b_abi_section_bases, section, offset);
 }
 
 const uint8_t *
@@ -37,12 +44,12 @@ n00b_builtin_abi_baked_node_address(uint32_t index)
 }
 
 static const uint8_t *
-thread_storage_address(const n00b_abi_storage_v1 *storage)
+thread_storage_address(const n00b_abi_snapshot_v1 *snapshot,
+                       const n00b_abi_storage_v1 *storage)
 {
-    const n00b_abi_snapshot_v1 *snapshot = n00b_abi_v1_current_snapshot();
-    const n00b_abi_symbol_v1 *symbol = n00b_builtin_abi_symbol(
+    const n00b_abi_symbol_v1 *symbol = n00b_abi_v1_symbol(snapshot,
         storage->symbol_index);
-    const n00b_abi_module_v1 *module = n00b_builtin_abi_module(
+    const n00b_abi_module_v1 *module = n00b_abi_v1_module(snapshot,
         storage->module_index);
     const uint8_t *module_name = NULL, *name = NULL;
     uint64_t module_bytes = 0, name_bytes = 0;
@@ -59,11 +66,26 @@ thread_storage_address(const n00b_abi_storage_v1 *storage)
 const uint8_t *
 n00b_builtin_abi_storage_address(uint32_t index)
 {
-    const n00b_abi_storage_v1 *storage = n00b_builtin_abi_storage(index);
+    const n00b_abi_snapshot_v1 *snapshot = n00b_abi_v1_current_snapshot();
+    const section_bases_t *bases = &n00b_abi_section_bases;
+#ifdef N00B_JIT_RUNTIME
+    for (uint64_t i = 0; i < n00b_jit_bridge.storage_generation_count; i++) {
+        const n00b_jit_storage_generation_t *older =
+            &n00b_jit_bridge.storage_generations[i];
+        if (index < n00b_abi_v1_table_count(older->snapshot,
+                                            N00B_ABI_TABLE_STORAGE)) {
+            snapshot = older->snapshot;
+            bases = older->section_bases;
+            break;
+        }
+    }
+#endif
+    const n00b_abi_storage_v1 *storage = n00b_abi_v1_storage(snapshot, index);
     if (!storage || !storage->symbol_index)
         return NULL;
     if (storage->segment_kind == N00B_ABI_STORAGE_TLS)
-        return thread_storage_address(storage);
+        return thread_storage_address(snapshot, storage);
     if (storage->segment_kind > N00B_ABI_STORAGE_TLS) return NULL;
-    return section_address(storage->segment_index, storage->byte_offset);
+    return section_address_in(bases, storage->segment_index,
+                              storage->byte_offset);
 }

@@ -778,6 +778,9 @@ uint32_t n00b_abi_v1_validate_image(
 uint32_t n00b_abi_v1_register_linked_image(
     const n00b_abi_image_descriptor_v1 *image,
     uint64_t *published_generation, n00b_abi_error_v1 *error);
+uint32_t n00b_abi_v1_extend_linked_image(
+    const n00b_abi_image_descriptor_v1 *image,
+    uint64_t *published_generation, n00b_abi_error_v1 *error);
 
 const n00b_abi_snapshot_v1 *n00b_abi_v1_current_snapshot(void);
 uint64_t n00b_abi_v1_generation(const n00b_abi_snapshot_v1 *snapshot);

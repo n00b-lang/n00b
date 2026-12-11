@@ -37,12 +37,17 @@ typedef struct {
     core_string_t module;
     const uint8_t *object;
     size_t object_bytes;
+    uint32_t rank;
 } n00bb_abi_object_input_t;
 
 typedef struct {
     n00bb_abi_object_view_t *views;
     size_t count;
+    uint32_t *order;
 } n00bb_abi_selected_objects_t;
+
+void n00bb_abi_rank_order(const uint32_t *ranks, size_t count,
+                          uint32_t *order);
 
 bool n00bb_abi_object_open(const core_target_desc_t *target,
                            const uint8_t *object, size_t object_bytes,

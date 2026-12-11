@@ -3997,6 +3997,54 @@ n00bb_source_status(parse_grammar_t *grammar, core_string_t text)
     return status;
 }
 
+bool
+n00bb_source_declarations(parse_grammar_t *grammar, core_string_t text,
+                          core_list_t(core_string_t) *names)
+{
+    parse_token_stream_t *tokens = scan_tokenize_owned(grammar, text);
+    if (!tokens) return false;
+    while (scan_stream_next(tokens)) {}
+    bool parsed = false;
+    parse_pwz_parser_t *parser = nullptr;
+    if (discard_ignored_layout(grammar, tokens)) {
+        scan_stream_rewind(tokens, scan_stream_token_count(tokens));
+        parse_nt_id_t start = parse_nonterm_id(parse_find_nonterm(
+            grammar, CORE_STRING_STATIC("module")));
+        parser = parse_pwz_new_for_start(grammar, start);
+        parse_pwz_set_disambiguator(parser,
+            n00bb_type_bracket_disambiguator, nullptr);
+        parsed = parse_pwz_parse(parser, tokens);
+    }
+    parse_tree_t *tree = parsed ? parse_pwz_get_tree(parser) : nullptr;
+    parse_annot_result_t *annotations = tree
+        ? parse_annot_result_new(nullptr) : nullptr;
+    parse_tree_walk_t *walk = annotations
+        ? parse_tree_walk_new(grammar, nullptr) : nullptr;
+    if (walk) {
+        parse_annot_register_declarations(walk, annotations);
+        parse_tree_walk_run(walk, tree);
+    }
+    bool ok = walk && !parse_tree_walk_failed(walk);
+    for (parse_scope_t *scope = ok ? annotations->symtab->all_scopes : nullptr;
+         scope; scope = scope->all_next) {
+        if (!core_string_eq(scope->scope_tag, CORE_STRING_STATIC("module")))
+            continue;
+        for (parse_sym_entry_t *symbol = scope->first_in_scope; symbol;
+             symbol = symbol->next_in_scope) {
+            bool seen = symbol->kind == PARSE_SYM_MODULE
+                || symbol->kind == PARSE_SYM_LABEL;
+            for (size_t n = 0; !seen && n < names->len; n++)
+                seen = core_string_eq(names->data[n], symbol->name);
+            if (!seen) core_list_push(*names, core_string_dup(symbol->name));
+        }
+    }
+    parse_tree_walk_free(walk);
+    if (annotations) parse_annot_result_free(annotations);
+    if (parser) parse_pwz_free(parser);
+    scan_token_stream_free(tokens);
+    return ok;
+}
+
 typedef struct {
     size_t at;
     size_t end;
@@ -5152,6 +5200,7 @@ struct n00bb_compile_t {
     bool located;
     const n00bb_backend_t *backend;
     n00bb_jit_t *jit;
+    n00bb_abi_generation_t *abi_generation;
 };
 
 static void
@@ -5206,8 +5255,9 @@ n00bb_grammar_open(core_diagnostics_t *d)
 
 n00bb_compile_t *
 n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
-                   const n00bb_compile_source_t *source)
+                   const n00bb_compile_source_t *sources, size_t source_count)
 {
+    const n00bb_compile_source_t *source = source_count ? sources : nullptr;
     n00bb_compile_t *c = core_alloc(n00bb_compile_t);
     *c = (n00bb_compile_t){.args = args, .argv0 = argv0};
     printed_errors = 0;
@@ -5250,13 +5300,14 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
     }
     else if (core_diagnostics_count(c->cli_diagnostics) > reported)
         c->scheduled = false;
-    else if (source && !n00bb_resolver_add_source(c->resolver, source->module,
-                                                  source->path, source->text)) {
-        n00bb_internal_error(c->cli_diagnostics, nullptr,
-            (core_diag_location_t){}, "registering an in-memory source",
-            "the module name is not valid or is already taken");
-        c->scheduled = false;
-    }
+    for (size_t i = 0; c->scheduled && c->resolver && i < source_count; i++)
+        if (!n00bb_resolver_add_source(c->resolver, sources[i].module,
+                                       sources[i].path, sources[i].text)) {
+            n00bb_internal_error(c->cli_diagnostics, nullptr,
+                (core_diag_location_t){}, "registering an in-memory source",
+                "the module name is not valid or is already taken");
+            c->scheduled = false;
+        }
     core_string_t command = c->command;
     c->lex_command = core_string_eq(command, CORE_STRING_STATIC("lex"));
     c->parse_command = core_string_eq(command, CORE_STRING_STATIC("parse"));
@@ -5491,6 +5542,13 @@ n00bb_compile_set_backend(n00bb_compile_t *c, const n00bb_backend_t *backend,
     c->jit = jit;
 }
 
+void
+n00bb_compile_set_abi_generation(n00bb_compile_t *c,
+                                 n00bb_abi_generation_t *generation)
+{
+    c->abi_generation = generation;
+}
+
 bool
 n00bb_compile_lower(n00bb_compile_t *c)
 {
@@ -5511,7 +5569,10 @@ n00bb_compile_lower(n00bb_compile_t *c)
         c->ir_context, c->types, (size_t)c->requested_jobs, &c->environment,
         &c->link, &c->link_analysis);
     n00bb_link_analysis_t *link_analysis = c->link_analysis;
-    if (link_analysis) link_analysis->cache = c->cache;
+    if (link_analysis) {
+        link_analysis->cache = c->cache;
+        link_analysis->abi_generation = c->abi_generation;
+    }
     if (parse_cmdr_flag_present(args, CORE_STRING_STATIC("--show-ffi"))
         && !show_module_literal(c->resolver, CORE_STRING_STATIC("ffi"),
                parse_cmdr_flag_str(args, CORE_STRING_STATIC("--show-ffi")))) {
@@ -5989,7 +6050,7 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
         n00bb_invocation_close(&invocation);
         return status;
     }
-    n00bb_compile_t *compile = n00bb_compile_open(args, argv0, nullptr);
+    n00bb_compile_t *compile = n00bb_compile_open(args, argv0, nullptr, 0);
     n00bb_compile_lower(compile);
     n00bb_compile_analyze(compile);
     n00bb_compile_emit(compile);

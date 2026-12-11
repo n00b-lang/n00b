@@ -937,5 +937,21 @@ main(int argc, char **argv)
         == N00B_ABI_UNRESOLVED
         && n00b_abi_v1_current_snapshot() == snapshot
         && n00b_abi_v1_generation(snapshot) == 1);
+    assert(n00b_abi_v1_extend_linked_image(&descriptor, &generation, &error)
+        == N00B_ABI_OK && generation == 2);
+    const n00b_abi_snapshot_v1 *extended = n00b_abi_v1_current_snapshot();
+    assert(extended != snapshot && n00b_abi_v1_generation(extended) == 2
+        && n00b_abi_v1_type(snapshot, 3)->typehash == 13
+        && n00b_abi_v1_find_typehash(extended, 13, &result) == 1
+        && result == 3);
+    const void *addresses[2] = {nullptr, &image};
+    assert(n00b_abi_v1_bind_runtime_function_addresses(addresses, 2) == 0
+        && n00b_abi_v1_bind_runtime_function_addresses(addresses, 2) == -1);
+    _Alignas(16) image_t renumbered = image;
+    renumbered.types[3].typehash = 99;
+    descriptor.metadata = &renumbered.header;
+    assert(n00b_abi_v1_extend_linked_image(&descriptor, &generation, &error)
+        == N00B_ABI_UNRESOLVED
+        && n00b_abi_v1_current_snapshot() == extended);
     return 0;
 }

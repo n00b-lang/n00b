@@ -12,16 +12,26 @@ typedef struct {
     uint64_t offset;
 } n00b_jit_tls_key_t;
 
+typedef struct {
+    const void *snapshot;
+    const n00b_jit_section_bases_t *section_bases;
+} n00b_jit_storage_generation_t;
+
 typedef struct n00b_jit_bridge {
     void *(*gc_allocate)(uint32_t type_index, uint64_t byte_size,
                          uint32_t alignment,
                          const void *instance_descriptor);
     void (*gc_enter_blocking_from)(void *caller);
+    void (*gc_finalize)(uint64_t type_index, void *object);
+    void *(*ref_address_boxed)(uint64_t type_index, void *reference);
+    void *(*ref_address_mut_boxed)(uint64_t type_index, void *reference);
     uint64_t tls_size;
     const uint8_t *tls_template;
     const n00b_jit_tls_key_t *tls_keys;
     uint64_t tls_key_count;
     const n00b_jit_section_bases_t *section_bases;
+    const n00b_jit_storage_generation_t *storage_generations;
+    uint64_t storage_generation_count;
 } n00b_jit_bridge_t;
 
 extern n00b_jit_bridge_t n00b_jit_bridge;

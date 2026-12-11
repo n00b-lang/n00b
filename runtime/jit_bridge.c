@@ -35,6 +35,24 @@ n00b_gc_enter_blocking_from(void *caller)
     n00b_jit_bridge.gc_enter_blocking_from(caller);
 }
 
+void
+n00b_gc_finalize(uint64_t type_index, void *object)
+{
+    n00b_jit_bridge.gc_finalize(type_index, object);
+}
+
+void *
+n00bb_ref_address_boxed(uint64_t type_index, void *reference)
+{
+    return n00b_jit_bridge.ref_address_boxed(type_index, reference);
+}
+
+void *
+n00bb_ref_address_mut_boxed(uint64_t type_index, void *reference)
+{
+    return n00b_jit_bridge.ref_address_mut_boxed(type_index, reference);
+}
+
 static __thread uint8_t *thread_block;
 
 uint8_t *

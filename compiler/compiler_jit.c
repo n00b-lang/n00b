@@ -29,6 +29,9 @@ struct n00bb_jit_t {
     void *runtime;
     n00bb_jit_entry_t entry;
     core_list_t(jit_resource_t) resources;
+    bool started;
+    struct sigaction handlers[NSIG];
+    stack_t alternate;
 };
 
 static jmp_buf *jit_exit_target;
@@ -123,6 +126,11 @@ n00bb_jit_run(n00bb_jit_t *jit, int argc, char **argv, int *status,
     for (int i = 1; i < NSIG; i++) sigaction(i, nullptr, &handlers[i]);
     stack_t alternate;
     sigaltstack(nullptr, &alternate);
+    if (jit->started) {
+        for (int i = 1; i < NSIG; i++)
+            sigaction(i, &jit->handlers[i], nullptr);
+        sigaltstack(&jit->alternate, nullptr);
+    }
     jmp_buf target;
     jit_exit_target = &target;
     fflush(stdout);
@@ -131,6 +139,9 @@ n00bb_jit_run(n00bb_jit_t *jit, int argc, char **argv, int *status,
     else *status = (int)jit_exit_code;
     jit_exit_target = nullptr;
     *hook = nullptr;
+    for (int i = 1; i < NSIG; i++) sigaction(i, nullptr, &jit->handlers[i]);
+    sigaltstack(nullptr, &jit->alternate);
+    jit->started = true;
     sigaltstack(&alternate, nullptr);
     for (int i = 1; i < NSIG; i++) sigaction(i, &handlers[i], nullptr);
     return true;

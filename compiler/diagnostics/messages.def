@@ -708,6 +708,8 @@ N00B_TEXT(THE_LINKER_FAILED_WITH_EXIT, "the linker `{0}` failed with exit status
 N00B_TEXT(CANNOT_START_THE_LINKER, "cannot start the linker `{0}`: {1}")
 N00B_TEXT(THE_N00B_RUNTIME_LIBRARY_IS, "the n00b runtime library `{0}` is not in `{1}`")
 N00B_TEXT(CANNOT_RUN_THE_BUILT_PROGRAM, "cannot run the built program `{0}`: {1}")
+N00B_TEXT(REPL_GLOBAL_RETYPED, "this line needs `{0}` to be `{1}`, but an earlier line already made it `{2}`")
+N00B_TEXT(REPL_GIVE_GLOBAL_A_TYPE, "declare `{0}` with the type it needs, for example `var {0}: {1} = ...`")
 N00B_TEXT(CONTRACT_DIR_SO_IT_IS, "`--contract-dir {0}` {1}, so it is skipped")
 N00B_TEXT(CONTRACT_DIRECTORY_FROM_SO_IT, "contract directory `{0}` from {1} {2}, so it is skipped")
 N00B_TEXT(ENTRY_SO_IT_IS_SKIPPED, "{0} entry `{1}` {2}, so it is skipped")

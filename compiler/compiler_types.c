@@ -5883,6 +5883,7 @@ typedef struct {
     th_type        *choices[8];
     size_t          choice_count;
     bool            choices_overflow;
+    bool            repl_global;
 } integer_evidence_t;
 
 core_list_decl(integer_evidence_t);
@@ -6468,6 +6469,72 @@ static void join_met_evidence(core_list_t(integer_evidence_t) *evidence,
     }
 }
 
+static void mark_repl_type(core_list_t(integer_evidence_t) *evidence,
+                           size_t *meets, th_type *type, int depth)
+{
+    type = type ? th_resolve(type) : nullptr;
+    if (!type || depth > 8) {
+        return;
+    }
+    for (size_t e = 0; e < evidence->len; e++) {
+        if (evidence->data[e].var == type) {
+            evidence->data[met_root(meets, e)].repl_global = true;
+        }
+    }
+
+    switch (th_kind_of(type)) {
+    case TH_NAMED:
+        for (size_t i = 0; i < th_named_nargs(type); i++) {
+            const th_arg *arg = th_named_arg(type, i);
+
+            if (arg && arg->kind == TH_ARG_TYPE) {
+                mark_repl_type(evidence, meets, arg->type, depth + 1);
+            }
+        }
+        break;
+    case TH_SEQUENCE:
+        mark_repl_type(evidence, meets, th_seq_elem(type), depth + 1);
+        break;
+    default:
+        mark_repl_type(evidence, meets, th_option_item(type), depth + 1);
+        break;
+    }
+}
+
+static void mark_repl_globals(core_list_t(integer_evidence_t) *evidence,
+                              size_t *meets,
+                              core_translation_unit_t *const *units,
+                              size_t unit_count)
+{
+    for (size_t u = 0; u < unit_count; u++) {
+        n00bb_tu_state_t *state  = tu_state(units[u]);
+        ir_module_t      *module = state ? state->ir_module : nullptr;
+
+        if (!module
+            || !core_string_eq(units[u]->source.path, N00BB_REPL_PATH)) {
+            continue;
+        }
+        for (size_t g = 0; g < ir_global_count(module); g++) {
+            ir_global_t *global = ir_global_at(module, g);
+
+            if (global && global->type) {
+                mark_repl_type(evidence, meets, global->type, 0);
+            }
+        }
+    }
+    for (size_t e = 0; e < evidence->len; e++) {
+        if (evidence->data[met_root(meets, e)].repl_global) {
+            evidence->data[e].repl_global = true;
+        }
+    }
+}
+
+static bool repl_int_fits(ir_abcd_range_t range)
+{
+    return range.unbounded_min || range.unbounded_max
+        || (range.seen.lo >= INT64_MIN && range.seen.hi <= INT64_MAX);
+}
+
 static bool materialize_integers(ty_solver_t *solver, th_ctx *types,
                                  const n00bb_dispatch_index_t *index,
                                  core_list_t(n00bb_ir_func_ptr_t) *functions,
@@ -6530,6 +6597,7 @@ static bool materialize_integers(ty_solver_t *solver, th_ctx *types,
     }
     core_dict_free(&view.open);
     join_met_evidence(&evidence, meets);
+    mark_repl_globals(&evidence, meets, units, unit_count);
     core_free(meets);
     for (size_t i = 0; i < evidence.len; i++) {
         integer_evidence_t *entry = &evidence.data[i];
@@ -6551,7 +6619,9 @@ static bool materialize_integers(ty_solver_t *solver, th_ctx *types,
         bool fits = entry->overload && !entry->overloads_differ
             && range.seen.lo >= entry->overload_bounds.lo
             && range.seen.hi <= entry->overload_bounds.hi;
-        th_type *chosen = chosen_integer(entry, range);
+        th_type *chosen = entry->repl_global && repl_int_fits(range)
+            ? th_name(types, CORE_STRING_STATIC("int"))
+            : chosen_integer(entry, range);
 
         ty_settle_open(solver, CORE_STRING_STATIC("Some_Integer"), entry->var,
                        chosen ? chosen

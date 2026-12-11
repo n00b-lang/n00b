@@ -2724,10 +2724,66 @@ n00b_abi_v1_validate_image(const n00b_abi_image_descriptor_v1 *image,
     return status;
 }
 
+static bool
+same_string(const n00b_abi_snapshot_v1 *prior, const n00b_abi_string_v1 *a,
+            const n00b_abi_snapshot_v1 *next, const n00b_abi_string_v1 *b)
+{
+    const uint8_t *left = nullptr, *right = nullptr;
+    uint64_t left_bytes = 0, right_bytes = 0;
+    return n00b_abi_v1_string_bytes(prior, a, &left, &left_bytes) == 1
+        && n00b_abi_v1_string_bytes(next, b, &right, &right_bytes) == 1
+        && left_bytes == right_bytes
+        && same_bytes(left, right, left_bytes);
+}
+
+static bool
+same_storage(const n00b_abi_snapshot_v1 *prior,
+             const n00b_abi_snapshot_v1 *next, uint32_t index)
+{
+    const n00b_abi_storage_v1 *old = n00b_abi_v1_storage(prior, index);
+    const n00b_abi_storage_v1 *now = n00b_abi_v1_storage(next, index);
+    if (!old || !now || old->type_index != now->type_index
+        || old->segment_kind != now->segment_kind
+        || !old->symbol_index != !now->symbol_index) return false;
+    const n00b_abi_module_v1 *old_module = n00b_abi_v1_module(prior,
+        old->module_index);
+    const n00b_abi_module_v1 *module = n00b_abi_v1_module(next,
+        now->module_index);
+    if (!old_module || !module || !same_string(prior, &old_module->full_path,
+                                               next, &module->full_path))
+        return false;
+    if (!old->symbol_index) return true;
+    const n00b_abi_symbol_v1 *old_symbol = n00b_abi_v1_symbol(prior,
+        old->symbol_index);
+    const n00b_abi_symbol_v1 *symbol = n00b_abi_v1_symbol(next,
+        now->symbol_index);
+    return old_symbol && symbol
+        && same_string(prior, &old_symbol->name, next, &symbol->name);
+}
+
+static bool
+snapshot_extends(const n00b_abi_snapshot_v1 *prior,
+                 const n00b_abi_snapshot_v1 *next)
+{
+    uint32_t types = n00b_abi_v1_table_count(prior, N00B_ABI_TABLE_TYPE);
+    uint32_t storage = n00b_abi_v1_table_count(prior, N00B_ABI_TABLE_STORAGE);
+    if (n00b_abi_v1_table_count(next, N00B_ABI_TABLE_TYPE) < types
+        || n00b_abi_v1_table_count(next, N00B_ABI_TABLE_STORAGE) < storage
+        || n00b_abi_v1_table_count(next, N00B_ABI_TABLE_FUNCTION)
+            < n00b_abi_v1_table_count(prior, N00B_ABI_TABLE_FUNCTION))
+        return false;
+    for (uint32_t i = 0; i < types; i++)
+        if (n00b_abi_v1_type(prior, i)->typehash
+            != n00b_abi_v1_type(next, i)->typehash) return false;
+    for (uint32_t i = 1; i < storage; i++)
+        if (!same_storage(prior, next, i)) return false;
+    return true;
+}
+
 static uint32_t
 register_image(const n00b_abi_image_descriptor_v1 *image,
-               bool validate_contents, uint64_t *published_generation,
-               n00b_abi_error_v1 *error)
+               bool validate_contents, bool extend,
+               uint64_t *published_generation, n00b_abi_error_v1 *error)
 {
     n00b_abi_snapshot_v1 *candidate = nullptr;
     uint32_t status = prepare_image(image, validate_contents, true,
@@ -2735,15 +2791,17 @@ register_image(const n00b_abi_image_descriptor_v1 *image,
     if (status != N00B_ABI_OK) return status;
     while (atomic_flag_test_and_set_explicit(&registration_lock,
                                             memory_order_acquire)) {}
-    if (atomic_load_explicit(&current_snapshot, memory_order_relaxed)) {
+    const n00b_abi_snapshot_v1 *prior = atomic_load_explicit(
+        &current_snapshot, memory_order_relaxed);
+    if (extend ? !prior || !snapshot_extends(prior, candidate) : prior != nullptr) {
         atomic_flag_clear_explicit(&registration_lock, memory_order_release);
         snapshot_candidate_free(candidate);
         return registration_error(error, N00B_ABI_UNRESOLVED, 0, 0, 0);
     }
-    candidate->generation = 1;
+    candidate->generation = prior ? prior->generation + 1 : 1;
     atomic_store_explicit(&current_snapshot, candidate, memory_order_release);
     atomic_flag_clear_explicit(&registration_lock, memory_order_release);
-    if (published_generation) *published_generation = 1;
+    if (published_generation) *published_generation = candidate->generation;
     if (error) *error = (n00b_abi_error_v1){0};
     return N00B_ABI_OK;
 }
@@ -2753,7 +2811,7 @@ n00b_abi_v1_register_image(const n00b_abi_image_descriptor_v1 *image,
                            uint64_t *published_generation,
                            n00b_abi_error_v1 *error)
 {
-    return register_image(image, true, published_generation, error);
+    return register_image(image, true, false, published_generation, error);
 }
 
 uint32_t
@@ -2761,7 +2819,15 @@ n00b_abi_v1_register_linked_image(const n00b_abi_image_descriptor_v1 *image,
                                   uint64_t *published_generation,
                                   n00b_abi_error_v1 *error)
 {
-    return register_image(image, false, published_generation, error);
+    return register_image(image, false, false, published_generation, error);
+}
+
+uint32_t
+n00b_abi_v1_extend_linked_image(const n00b_abi_image_descriptor_v1 *image,
+                                uint64_t *published_generation,
+                                n00b_abi_error_v1 *error)
+{
+    return register_image(image, false, true, published_generation, error);
 }
 
 const n00b_abi_snapshot_v1 *
@@ -2909,17 +2975,26 @@ TYPED_GETTER(baked_node, BAKED_NODE, baked_node)
 
 static _Atomic(const void *const *) runtime_function_addresses;
 static _Atomic(uint32_t) runtime_function_address_count;
+static _Atomic(uint64_t) runtime_function_generation;
 
 int32_t
 n00b_abi_v1_bind_runtime_function_addresses(const void *const *addresses,
                                             uint32_t count)
 {
-    if (!addresses || !count || !n00b_abi_v1_current_snapshot()) return -1;
-    if (atomic_load_explicit(&runtime_function_addresses,
-                             memory_order_acquire)) return -1;
-    atomic_store_explicit(&runtime_function_address_count, count,
-                          memory_order_relaxed);
+    uint64_t generation = n00b_abi_v1_generation(
+        n00b_abi_v1_current_snapshot());
+    if (!addresses || !count || !generation) return -1;
+    uint64_t bound = atomic_load_explicit(&runtime_function_generation,
+                                          memory_order_acquire);
+    if (bound >= generation
+        || count < atomic_load_explicit(&runtime_function_address_count,
+                                        memory_order_relaxed)
+        || !atomic_compare_exchange_strong_explicit(
+               &runtime_function_generation, &bound, generation,
+               memory_order_acq_rel, memory_order_acquire)) return -1;
     atomic_store_explicit(&runtime_function_addresses, addresses,
+                          memory_order_release);
+    atomic_store_explicit(&runtime_function_address_count, count,
                           memory_order_release);
     return 0;
 }
@@ -2939,10 +3014,10 @@ n00b_abi_v1_runtime_function_address(uint32_t function_index)
             snapshot, range_index);
         if (range && range->start) return range->start;
     }
+    uint32_t count = atomic_load_explicit(&runtime_function_address_count,
+                                          memory_order_acquire);
     const void *const *addresses = atomic_load_explicit(
         &runtime_function_addresses, memory_order_acquire);
-    uint32_t count = atomic_load_explicit(&runtime_function_address_count,
-                                          memory_order_relaxed);
     return addresses && function_index < count
         ? addresses[function_index] : nullptr;
 }

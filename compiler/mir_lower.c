@@ -4418,7 +4418,10 @@ callee_item(fn_t *s, ir_func_t *callee)
     MIR_item_t item = core_dict_get(&s->lower->items, callee, &found);
     if (found) return item;
     core_string_t symbol = n00bb_mir_function_symbol(s->lower, callee);
-    item = MIR_new_forward(s->ctx, keep_name(s->lower, symbol));
+    const char *name = keep_name(s->lower, symbol);
+    n00bb_mir_hooks_t *hooks = &s->lower->hooks;
+    item = hooks->linked && hooks->linked(hooks->context, symbol)
+        ? MIR_new_import(s->ctx, name) : MIR_new_forward(s->ctx, name);
     core_dict_put(&s->lower->items, callee, item);
     return item;
 }
@@ -7338,6 +7341,7 @@ core_string_t
 n00bb_mir_function_symbol(n00bb_mir_lower_t *lower,
                           const ir_func_t *function)
 {
+    function = definition_of(lower, (ir_func_t *)function);
     core_buffer_t symbol = {0};
     core_buffer_append_string(&symbol, ir_module_name(function->owner));
     core_buffer_putc(&symbol, '.');
