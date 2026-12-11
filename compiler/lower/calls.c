@@ -250,7 +250,7 @@ n00bb_intrinsic_placeholder(ir_lower_context_t *context,
     return ok ? call->dest : nullptr;
 }
 
-static bool
+bool
 n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
                         parse_tree_t *call, parse_tree_t *arguments,
                         ir_instr_t *dispatch)

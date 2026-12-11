@@ -1623,6 +1623,17 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
                                          .value = view->dest};
         ir_instr_use_added(in, 1);
+        if (!has_catchall && inner
+            && n00bb_wrap_is_layer_type(types, inner)) {
+            n00bb_dispatch_target_t inner_target = {0};
+            core_string_t delegated = in->n_operands
+                ? in->operands[0].name : (core_string_t){0};
+            if (n00bb_dispatch_target_for(rewrite->dispatch, inner, delegated,
+                                          in->n_operands - 1, &inner_target)
+                && (inner_target.wrap_clause || inner_target.wrap_layer))
+                return n00bb_rewrite_method_call(rewrite, in, &inner_target)
+                    && n00bb_rewrite_splice(rewrite, in);
+        }
         if (!n00bb_delegate_call_signature(rewrite, in, inner))
             return false;
     }
@@ -2439,7 +2450,8 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
                                &assign))
         return n00bb_rewrite_assign_call(rewrite, in, &assign);
     if (found && (target.kind == N00BB_TARGET_METHOD
-                  || target.kind == N00BB_TARGET_FUNCTION))
+                  || target.kind == N00BB_TARGET_FUNCTION
+                  || target.wrap_clause))
         return n00bb_rewrite_method_call(rewrite, in, &target);
     if (target.kind == N00BB_TARGET_ZEROED && in->n_operands > 2) {
         core_string_t type = n00bb_print_type(

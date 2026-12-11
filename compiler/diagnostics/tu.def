@@ -453,6 +453,13 @@ N00B_DIAG(WRAP_PROCEED_VALUE, "N00B-T0611", ERROR,
     "does not produce a value to return. Write `proceed` on its own line,\n"
     "then use `result` explicitly when the wrapped operation returns a value.")
 
+N00B_DIAG(WRAP_CONSTRUCTOR_PROCEED_REQUIRED, "N00B-T0612", ERROR,
+    "a wrapper constructor never proceeds but the inner type needs construction",
+    "The wrapped type declares an `__init` that must run for the object to be\n"
+    "valid, and this wrapper layer's constructor does not `proceed`, so it\n"
+    "never runs. Add `proceed` to the layer's constructor, or remove the\n"
+    "layer's constructor so construction delegates to the inner type.")
+
 N00B_DIAG(WRAP_FINALIZE_CALL, "N00B-T0613", ERROR,
     "user code calls `__finalize` directly",
     "`__finalize` is part of the memory manager's ownership protocol. The GC,\n"

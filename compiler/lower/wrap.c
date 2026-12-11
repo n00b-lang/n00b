@@ -926,8 +926,12 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             continue;
         }
         core_string_t target = first_token_text(clause->target);
-        if (core_string_eq(target, CORE_STRING_STATIC("__init")))
+        if (core_string_eq(target, CORE_STRING_STATIC("__init"))) {
+            if (!n00bb_wrap_lower_init_clause(lowerer, grammar, unit, units,
+                    ir_context, wrapper, clause, layer))
+                return false;
             continue;
+        }
         if (receiverless_memory_hook(target)) {
             th_type *ret = core_string_eq(target,
                 CORE_STRING_STATIC("__allocate"))
@@ -1013,6 +1017,76 @@ emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
     return ok;
 }
 
+static bool
+clause_body_proceeds(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    if (!node) return false;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("proceed-expr")))
+        return true;
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (clause_body_proceeds(grammar, core_tree_child(node, i)))
+            return true;
+    return false;
+}
+
+static bool
+wrap_inner_needs_construction(core_translation_unit_t *unit, th_type *inner)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    inner = inner ? th_resolve(inner) : nullptr;
+    if (!state || !inner) return false;
+    const n00bb_wrap_declaration_t *nested =
+        n00bb_wrap_layer_declaration(unit, inner);
+    if (nested) {
+        th_type *next = n00bb_wrap_layer_inner(state->types, inner);
+        const n00bb_wrap_clause_t *nested_init = next
+            ? find_init_clause(unit, nested, next) : nullptr;
+        if (nested_init
+            && child_nt(state->grammar, nested_init->body,
+                        CORE_STRING_STATIC("body-stmts")))
+            return true;
+        return next && wrap_inner_needs_construction(unit, next);
+    }
+    return n00bb_type_has_constructor(unit, inner);
+}
+
+static ir_lower_result_t
+wrap_delegate_construction(ir_lower_context_t *context, parse_visit_t *visit,
+                           ir_value_t *object, ir_span_t span)
+{
+    parse_grammar_t *grammar = visit->grammar;
+    parse_tree_t *args = child_nt(grammar, visit->node,
+                                  CORE_STRING_STATIC("call-args"));
+    core_list_t(n00bb_tree_ptr_t) positional = core_list_new(n00bb_tree_ptr_t);
+    collect_positional_nodes(visit->grammar,
+        child_nt(grammar, args, CORE_STRING_STATIC("positional-args")),
+        &positional);
+    ir_value_t *inner_obj = n00bb_wrap_inner_view(context, object, span);
+    ir_value_t **operands = core_alloc_array(ir_value_t *,
+                                             positional.len + 1);
+    bool ok = inner_obj && operands;
+    if (ok) operands[0] = inner_obj;
+    for (size_t i = 0; ok && i < positional.len; i++) {
+        operands[i + 1] = ir_lower_node_value(context, positional.data[i]);
+        ok = operands[i + 1] != nullptr;
+    }
+    th_type *nil = n00bb_ir_builtin_type(context->module,
+        CORE_STRING_STATIC("nil"));
+    ir_value_t *init = ok && nil
+        ? n00bb_dispatch(context, CORE_STRING_STATIC("__init"), operands,
+                         positional.len + 1, nil, span)
+        : nullptr;
+    ok = init
+        && n00bb_dispatch_keywords(context, grammar, visit->node, args,
+                                   init->def);
+    core_list_free(positional);
+    core_free(operands);
+    if (!ok)
+        return lower_internal(context, span,
+            "could not delegate construction to the inner type");
+    return (ir_lower_result_t){IR_LOWER_VALUE, object};
+}
+
 ir_lower_result_t
 n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                            th_type *layer, ir_span_t span)
@@ -1083,10 +1157,16 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "could not allocate the wrapped object");
 
+    th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
     const n00bb_wrap_clause_t *clause = find_init_clause(unit, wrapper,
-        n00bb_wrap_layer_inner(state->types, layer));
+                                                         inner);
     if (!clause)
-        return (ir_lower_result_t){IR_LOWER_VALUE, object};
+        return wrap_delegate_construction(context, visit, object, span);
+    if (!clause_body_proceeds(visit->grammar, clause->body)
+        && wrap_inner_needs_construction(unit, inner))
+        return lower_report(context,
+            N00B_DIAG_WRAP_CONSTRUCTOR_PROCEED_REQUIRED, span,
+            N00B_TEXT_INNER_CONSTRUCTOR_NEVER_RUNS, N00BB_NO_ARGS);
 
     ir_func_t *init = n00bb_wrap_lower_init_clause(lower->lowerer,
         visit->grammar, unit, lower->units, lower->ir_context, wrapper,
@@ -1115,6 +1195,43 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                    CORE_STRING_STATIC("nil")))
         && ir_instr_operand_value(call, callee)
         && ir_instr_operand_value(call, object);
+    size_t positional_capacity = 0;
+    for (uint32_t p = 1; init && p < init->n_params; p++)
+        if (!ir_func_parameter_is_optional(init, p))
+            positional_capacity++;
+    if (ok && init && positional.len > positional_capacity) {
+        core_string_t takes = n00bb_text(N00B_TEXT_POSITIONAL_ARGUMENT_COUNT,
+            N00BB_ARGS(ARG_NUMBER(positional_capacity)));
+        ir_lower_result_t reported = lower_report(context,
+            N00B_DIAG_CALL_TOO_MANY_ARGUMENTS,
+            positional.len ? lower_span_for_tree(context,
+                                 positional.data[positional_capacity])
+                           : span,
+            N00B_TEXT_FUNCTION_TAKES_BUT_CALL_PASSES,
+            N00BB_ARGS(ARG_TEXT(takes), ARG_NUMBER(positional.len),
+                       ARG_TEXT((core_string_t){0})));
+        core_free(takes.data);
+        core_list_free(keywords);
+        core_list_free(positional);
+        return reported;
+    }
+    for (size_t i = 0; ok && i < keywords.len; i++) {
+        core_string_t wanted = call_keyword_name(keywords.data[i]);
+        bool known = false;
+        for (uint32_t p = 0; !known && init && p < init->n_params; p++)
+            known = init->params[p]->name.data
+                && core_string_eq(init->params[p]->name, wanted);
+        if (!known) {
+            ir_lower_result_t reported = lower_report(context,
+                N00B_DIAG_CALL_UNKNOWN_NAMED_ARGUMENT,
+                lower_span_for_tree(context, keywords.data[i]),
+                N00B_TEXT_THIS_FUNCTION_HAS_NO_PARAMETER,
+                N00BB_ARGS(ARG_TEXT(wanted)));
+            core_list_free(keywords);
+            core_list_free(positional);
+            return reported;
+        }
+    }
     for (size_t i = 0; ok && i < positional.len; i++) {
         ir_value_t *value = ir_lower_node_value(context, positional.data[i]);
         ok = value && ir_instr_operand_value(call, value);

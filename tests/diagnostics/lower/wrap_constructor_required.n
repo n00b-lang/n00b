@@ -1,0 +1,10 @@
+object Needs_Init { storage: List[int] }
+func __init(self: Needs_Init) {
+    self.storage = [7]
+}
+wrapper Silent {
+    wrap func __init(self: Silent, ...) { }
+}
+func main() {
+    let x = new[Silent[Needs_Init]]()
+}
