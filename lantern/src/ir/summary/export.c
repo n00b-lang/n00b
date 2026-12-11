@@ -306,6 +306,17 @@ record_instr(pt_t *pt, ir_summary_t *summary, const ir_instr_t *in)
         if (whole_load(pt, in) && pt_elements(pt, base, &first))
             record_set(pt, summary, &first, IR_SPATH_READ, nullptr);
         break;
+    case IR_OP_VARIANT_TAG:
+    case IR_OP_VARIANT_PAYLOAD: {
+        pt_set_t held = (pt_set_t){0};
+        pt_read(pt, base, &held);
+        for (size_t i = 0; i < held.len; i++) {
+            pt_loc_t at = location_of(pt, &held.data[i]);
+            record_loc(pt, summary, &at, IR_SPATH_READ, nullptr);
+        }
+        core_list_free(held);
+        break;
+    }
     case IR_OP_CALL:
     case IR_OP_CALLBACK_INVOKE:
         record_call(pt, summary, in);
