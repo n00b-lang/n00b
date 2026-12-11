@@ -30,6 +30,8 @@ typedef struct {
 
 #define N00BB_WRAP_DECLARATION_KEY CORE_STRING_STATIC("n00bb.wrap.declaration")
 
+#define N00BB_WRAP_EMBED_INNER CORE_STRING_STATIC("__inner")
+
 #define N00BB_WRAP_LAYER_NAME CORE_STRING_STATIC("__wrap_Layer")
 
 const n00bb_wrap_declaration_t *n00bb_wrap_declaration(

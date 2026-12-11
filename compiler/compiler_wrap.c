@@ -325,24 +325,32 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
 
     th_type *inner_shape = n00bb_record_shape(state, inner);
     inner_shape = inner_shape ? th_resolve(inner_shape) : nullptr;
-    if (!inner_shape || th_kind_of(inner_shape) != TH_RECORD) return nullptr;
-    size_t inner_count = th_record_len(inner_shape);
+    bool embedded = !inner_shape || th_kind_of(inner_shape) != TH_RECORD;
+    size_t inner_count = embedded ? 1 : th_record_len(inner_shape);
 
     core_list_t(parse_sym_entry_ptr_t) fields;
     bool ok = resolve_wrapper_fields(grammar, unit, wrapper, &fields);
     if (!ok) { core_list_free(fields); return nullptr; }
 
-    for (size_t i = 0; i < fields.len; i++)
-        if (wrapper_field_conflict(inner_shape, fields.data[i]->name)) {
+    for (size_t i = 0; i < fields.len; i++) {
+        bool conflict = embedded
+            ? core_string_eq(fields.data[i]->name, N00BB_WRAP_EMBED_INNER)
+            : wrapper_field_conflict(inner_shape, fields.data[i]->name);
+        if (conflict) {
             core_list_free(fields);
             return nullptr;
         }
+    }
 
     size_t total = inner_count + fields.len;
     th_member *members = core_alloc_array(th_member, total ? total : 1);
     if (!members) { core_list_free(fields); return nullptr; }
-    for (size_t i = 0; i < inner_count; i++)
-        members[i] = *th_record_member(inner_shape, i);
+    if (embedded)
+        members[0] = (th_member){.name = N00BB_WRAP_EMBED_INNER,
+                                 .type = inner};
+    else
+        for (size_t i = 0; i < inner_count; i++)
+            members[i] = *th_record_member(inner_shape, i);
     for (size_t i = 0; i < fields.len; i++)
         members[inner_count + i] = (th_member){
             .name = fields.data[i]->name,

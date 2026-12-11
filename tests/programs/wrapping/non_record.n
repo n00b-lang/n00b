@@ -1,0 +1,86 @@
+variant Shape {
+    circle: int
+    square: int
+}
+func side(self: Shape) -> int {
+    switch self {
+        case circle { return 0 }
+        case square { return self.square }
+    }
+}
+func set_square(modify self: Shape, s: int) {
+    self = (square = s)
+}
+
+wrapper Observed {
+    seen: bool
+    wrap func __init(self: Observed, ...) {
+        proceed
+        self.seen = true
+    }
+    wrap func side(self: Observed, ...) {
+        proceed
+        return result * 10
+    }
+    wrap func describe(self: Observed, ...) {
+        let inner = cast[Shape] self
+        return inner.describe() + "+observed"
+    }
+}
+func describe(self: Shape) -> string { return "shape" }
+
+wrapper Tagged {
+    mark: bool
+    wrap func __init(self: Tagged, ...) {
+        proceed
+        self.mark = true
+    }
+    wrap func len(self: Tagged, ...) {
+        proceed
+        return result + 100
+    }
+}
+
+wrapper Counted {
+    hits: uint
+    wrap func __init(self: Counted, ...) {
+        proceed
+        self.hits = 1
+    }
+}
+
+wrapper Logged {
+    writes: uint
+    wrap func __init(self: Logged, ...) {
+        proceed
+        self.writes = 0
+    }
+    wrap func(self: Logged, ...) where may_write(self) or may_read(self) {
+        proceed
+        self.writes += 1
+        return result
+    }
+}
+
+func main() {
+    var shape = new[Observed[Shape]]()
+    require shape.seen
+    require shape.side() == 0
+    shape.set_square(7)
+    require shape.side() == 70
+    require shape.describe() == "shape+observed"
+
+    var text = new[Tagged[string]]()
+    require text.mark
+    require text.len() == 100
+
+    var number = new[Counted[int]]()
+    require number.hits == 1
+
+    var logged = new[Logged[Shape]]()
+    logged.set_square(5)
+    require logged.side() == 5
+    require logged.writes == 1
+
+    _ = __fd_write(2, "ok")
+}

@@ -1597,31 +1597,13 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                                  core_buffer_string(&evidence))});
             core_buffer_release(&evidence);
         }
-        th_type *inner_shape = inner
-            ? n00bb_record_shape(tu_state(rewrite->unit), inner) : nullptr;
         ir_value_t *receiver = in->n_operands > 1
             ? ir_operand_value(&in->operands[1]) : nullptr;
-        ir_value_t *self_ref = receiver
-            ? n00bb_reference_view(context, receiver, in->span) : nullptr;
-        th_type *inner_ref = self_ref && inner_shape
-            ? n00bb_indirect_type(types, inner_shape) : nullptr;
-        ir_instr_t *cast = self_ref && inner_ref
-            ? ir_lower_emit_instruction(context, IR_OP_BITCAST, in->span)
-            : nullptr;
-        bool ok = cast
-            && ir_lower_set_temp_dest(context, cast,
-                   CORE_STRING_STATIC("__wrap_delegate_"), inner_ref)
-            && ir_instr_operand_value(cast, self_ref);
-        ir_instr_t *view = ok
-            ? ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, in->span)
-            : nullptr;
-        ok = view
-            && ir_lower_set_temp_dest(context, view,
-                   CORE_STRING_STATIC("__wrap_delegate_obj_"), inner)
-            && ir_instr_operand_value(view, cast->dest);
-        if (!ok) return false;
+        ir_value_t *delegated = receiver
+            ? n00bb_wrap_inner_view(context, receiver, in->span) : nullptr;
+        if (!delegated) return false;
         in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
-                                         .value = view->dest};
+                                         .value = delegated};
         ir_instr_use_added(in, 1);
         if (!has_catchall && inner
             && n00bb_wrap_is_layer_type(types, inner)) {
@@ -1732,8 +1714,10 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ir_value_t *value = operand->value;
         ir_value_t *target = p == 0
             ? place ? place
-                    : n00bb_rewrite_temporary_place(rewrite, value, in->span)
+                    : n00bb_rewrite_place(rewrite, value, in->span)
             : n00bb_rewrite_place(rewrite, value, in->span);
+        if (p == 0 && !target)
+            target = n00bb_rewrite_temporary_place(rewrite, value, in->span);
         if (value && !target) {
             core_string_t name = describe_parameter_target(mode, symbol,
                 function->params[p]->name);

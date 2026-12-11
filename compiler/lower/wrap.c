@@ -601,13 +601,14 @@ candidate_layer_receiver(ir_instr_t *in)
     for (size_t depth = 0; receiver && receiver->kind == IR_VAL_INSTR
          && receiver->def && depth < 8; depth++) {
         ir_instr_t *def = receiver->def;
-        if (def->op != IR_OP_NOMINAL_CAST && def->op != IR_OP_BITCAST)
+        if (def->op != IR_OP_NOMINAL_CAST && def->op != IR_OP_BITCAST
+            && def->op != IR_OP_LOAD && def->op != IR_OP_FIELD)
             break;
         if (def->n_operands < 1) break;
         ir_value_t *next = ir_operand_value(&def->operands[0]);
         if (!next) break;
         receiver = next;
-        if (def->op == IR_OP_BITCAST) break;
+        if (def->op == IR_OP_BITCAST || def->op == IR_OP_FIELD) break;
     }
     return receiver;
 }
@@ -738,14 +739,28 @@ wrap_predicate_eval(parse_grammar_t *grammar, parse_tree_t *node,
     if (nt_is(grammar, node, CORE_STRING_STATIC("effect-query")))
         return wrap_effect_query(grammar, node, analysis, state, inner,
                                  method, value);
-    core_string_t word = first_token_text(node);
-    bool negated = core_string_eq(word, CORE_STRING_STATIC("!"))
-        || core_string_eq(word, CORE_STRING_STATIC("not"));
-    bool is_and = core_string_eq(word, CORE_STRING_STATIC("and"))
-        || core_string_eq(word, CORE_STRING_STATIC("&&"));
-    bool is_or = core_string_eq(word, CORE_STRING_STATIC("or"))
-        || core_string_eq(word, CORE_STRING_STATIC("||"));
-    if (!negated && !is_and && !is_or) {
+    parse_tree_t *not_op = nt_is(grammar, node,
+        CORE_STRING_STATIC("unary-expr"))
+        ? child_nt(grammar, node, CORE_STRING_STATIC("not-op")) : nullptr;
+    if (not_op) {
+        for (size_t i = 0; i < core_tree_num_children(node); i++) {
+            parse_tree_t *child = core_tree_child(node, i);
+            if (child == not_op || core_tree_is_leaf(child)) continue;
+            bool operand = false;
+            if (!wrap_predicate_eval(grammar, child, analysis, state, inner,
+                                     method, &operand))
+                return false;
+            *value = !operand;
+            return true;
+        }
+        return false;
+    }
+    bool is_and = nt_is(grammar, node, CORE_STRING_STATIC("and-expr"))
+        && child_nt(grammar, node, CORE_STRING_STATIC("and-op"));
+    bool is_or = !is_and
+        && nt_is(grammar, node, CORE_STRING_STATIC("or-expr"))
+        && child_nt(grammar, node, CORE_STRING_STATIC("or-op"));
+    if (!is_and && !is_or) {
         if (core_tree_is_leaf(node)) return false;
         for (size_t i = 0; i < core_tree_num_children(node); i++)
             if (wrap_predicate_eval(grammar, core_tree_child(node, i),
@@ -755,20 +770,15 @@ wrap_predicate_eval(parse_grammar_t *grammar, parse_tree_t *node,
     }
     bool combined = is_or ? false : true;
     bool any = false;
-    if (!core_tree_is_leaf(node))
-        for (size_t i = 0; i < core_tree_num_children(node); i++) {
-            bool operand = false;
-            if (!wrap_predicate_eval(grammar, core_tree_child(node, i),
-                                     analysis, state, inner, method, &operand))
-                continue;
-            any = true;
-            if (negated) {
-                *value = !operand;
-                return true;
-            }
-            combined = is_and ? (combined && operand) : (combined || operand);
-        }
-    if (!any || negated) return false;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        bool operand = false;
+        if (!wrap_predicate_eval(grammar, core_tree_child(node, i),
+                                 analysis, state, inner, method, &operand))
+            continue;
+        any = true;
+        combined = is_and ? (combined && operand) : (combined || operand);
+    }
+    if (!any) return false;
     *value = combined;
     return true;
 }
@@ -1497,6 +1507,19 @@ n00bb_wrap_inner_view(ir_lower_context_t *context, ir_value_t *source,
         ? n00bb_record_shape(state, inner) : nullptr;
     ir_value_t *reference = source
         ? n00bb_reference_view(context, source, span) : nullptr;
+    if (reference && !shape) {
+        ir_instr_t *field = ir_lower_emit_instruction(context, IR_OP_FIELD,
+                                                      span);
+        bool embedded_ok = field
+            && ir_lower_set_temp_dest(context, field,
+                   CORE_STRING_STATIC("__wrap_inner_"),
+                   th_ind(ir_module_types(context->module), 0, inner))
+            && ir_instr_operand_value(field, reference)
+            && ir_instr_operand_name(field, N00BB_WRAP_EMBED_INNER);
+        return embedded_ok
+            ? n00bb_emit_indirect_read(context, field->dest, inner, span)
+            : nullptr;
+    }
     th_type *inner_ref = reference && shape
         ? n00bb_indirect_type(ir_module_types(context->module), shape)
         : nullptr;
