@@ -620,6 +620,7 @@ key	n00bb.wrap.target	a lowered wrap-clause function records the name of the ope
 key	n00bb.wrap.candidate	a delegated wrap-layer call records its layer-type hash and method so the post-summaries effect-routing pass can find it and bind a catch-all clause
 key	n00bb.wrap.proceed	a proceed result lets the unwrap operator accept proceed! for an infallible inner operation while preserving normal failure propagation for a failable one
 key	n00bb.wrap.layer	a receiverless storage-hook function records the composed layer type it allocates
+key	n00bb.wrap.forwarded	a wrapper constructor handler records its forwarded inner-initializer parameter range so proceed passes those arguments while erasing the layer's own `+` arguments
 key	n00bb.wrap.release	a wrapped raw-storage call records its release hook for frame cleanup and escape-driven storage placement
 key	n00bb.type-bounds	existing
 key	n00bb.type_index.static	existing

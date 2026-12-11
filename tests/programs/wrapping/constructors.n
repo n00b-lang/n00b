@@ -29,6 +29,20 @@ wrapper Labeled {
     }
 }
 
+wrapper Proceeding {
+    tag: uint
+    wrap func __init(self: Proceeding, ..., ** + tag: uint = 7) {
+        proceed
+        self.tag = tag
+    }
+}
+
+object Seeded_List { items: List[int] }
+func __init(self: Seeded_List, first: int, rest: List[int] = []) {
+    self.items = [first]
+    for item in rest { self.items.append(item) }
+}
+
 func main() {
     let a = new[Stamped[Calc]]()
     a.base = 5
@@ -49,6 +63,19 @@ func main() {
     require d.name == 4
     require d.tag == 7
     require d.compute() == 17
+
+    let e = new[Labeled[Stamped[Calc]]](name = 9, tag = 2)
+    e.base = 5
+    require e.name == 9
+    require e.tag == 2
+    require e.compute() == 12
+
+    let f = new[Proceeding[Seeded_List]](tag = 3, first = 1, rest = [2])
+    require f.tag == 3
+    require f.items.len() == 2
+    let g = new[Proceeding[Seeded_List]](5)
+    require g.tag == 7
+    require g.items.len() == 1
 
     _ = __fd_write(2, "ok")
 }

@@ -2,11 +2,17 @@ object Inner { value: uint }
 func __init(self: Inner, required: uint) {
     self.value = required
 }
-wrapper Bad {
-    wrap func __init(self: Bad, ..., ** +extra: uint = 7) {
+wrapper Forwarding {
+    wrap func __init(self: Forwarding, ..., ** +extra: uint = 7) {
+        proceed
+    }
+}
+wrapper Erasing {
+    wrap func __init(self: Erasing, ** +extra: uint = 7) {
         proceed
     }
 }
 func main() {
-    let x = new[Bad[Inner]]()
+    let x = new[Forwarding[Inner]]()
+    let y = new[Erasing[Inner]]()
 }
