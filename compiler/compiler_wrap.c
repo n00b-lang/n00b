@@ -380,6 +380,57 @@ n00bb_wrap_layer_type(core_translation_unit_t *unit,
     return layer;
 }
 
+typedef struct {
+    const th_type *variable;
+    th_type *actual;
+} wrap_signature_binding_t;
+core_list_decl(wrap_signature_binding_t);
+
+static bool
+wrap_signature_binding_collect(void *context, th_type *variable,
+                               th_type *value)
+{
+    core_list_t(wrap_signature_binding_t) *bindings = context;
+    core_list_push(*bindings,
+                   ((wrap_signature_binding_t){variable, value}));
+    return true;
+}
+
+th_type *
+n00bb_wrap_close_inner_signature(th_ctx *types, th_type *signature,
+                                 th_type *inner)
+{
+    signature = signature ? th_resolve(signature) : nullptr;
+    inner = inner ? th_resolve(inner) : nullptr;
+    if (!types || !signature || !inner
+        || th_kind_of(signature) != TH_FUNCTION
+        || th_is_closed(types, signature))
+        return signature;
+    const th_param *self = th_func_nparams(signature)
+        ? th_func_param(signature, 0) : nullptr;
+    if (!self || !self->type) return signature;
+    core_list_t(wrap_signature_binding_t) bindings =
+        core_list_new(wrap_signature_binding_t);
+    bool matched = th_match_each(self->type, inner,
+                                 wrap_signature_binding_collect, &bindings);
+    th_type *closed = nullptr;
+    if (matched && bindings.len) {
+        const th_type **from = core_alloc_array(const th_type *, bindings.len);
+        th_type **to = core_alloc_array(th_type *, bindings.len);
+        for (size_t i = 0; i < bindings.len; i++) {
+            from[i] = bindings.data[i].variable;
+            to[i] = bindings.data[i].actual;
+        }
+        if (from && to)
+            closed = th_type_clone_replacing(types, signature, from, to,
+                                             bindings.len);
+        core_free(from);
+        core_free(to);
+    }
+    core_list_free(bindings);
+    return closed ? th_resolve(closed) : signature;
+}
+
 const n00bb_wrap_declaration_t *
 n00bb_wrap_layer_declaration(core_translation_unit_t *unit, th_type *layer)
 {

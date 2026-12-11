@@ -1500,6 +1500,42 @@ n00bb_emit_unset_variant(n00bb_rewrite_t *rewrite, ir_value_t *storage,
 }
 
 static bool
+n00bb_delegate_call_signature(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                              th_type *receiver)
+{
+    th_ctx *types = ir_module_types(rewrite->context.module);
+    th_type *shape = ir_instr_call_signature(in);
+    shape = shape ? th_resolve(shape) : nullptr;
+    if (!shape || th_kind_of(shape) != TH_FUNCTION) return true;
+    size_t np = th_func_nparams(shape);
+    if (!np) return true;
+    const th_param *self = th_func_param(shape, 0);
+    size_t nkw = th_func_nkw(shape);
+    th_param *params = core_alloc_array(th_param, np);
+    th_kwparam *keywords = nkw ? core_alloc_array(th_kwparam, nkw) : nullptr;
+    bool ok = self && params && (!nkw || keywords);
+    if (ok) params[0] = (th_param){.mode = self->mode, .type = receiver};
+    for (size_t p = 1; ok && p < np; p++) {
+        const th_param *formal = th_func_param(shape, p);
+        if (!formal) ok = false;
+        else params[p] = *formal;
+    }
+    for (size_t k = 0; ok && k < nkw; k++) {
+        const th_kwparam *kw = th_func_kw(shape, k);
+        if (!kw) ok = false;
+        else keywords[k] = *kw;
+    }
+    th_type *delegated = ok
+        ? th_func_with_error(types, th_func_ret(shape), th_func_error(shape),
+                             params, np, th_func_rest(shape), keywords, nkw)
+        : nullptr;
+    ok = delegated && ir_instr_set_call_signature(in, delegated);
+    core_free(params);
+    core_free(keywords);
+    return ok;
+}
+
+static bool
 n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                           const n00bb_dispatch_target_t *target)
 {
@@ -1587,6 +1623,8 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
                                          .value = view->dest};
         ir_instr_use_added(in, 1);
+        if (!n00bb_delegate_call_signature(rewrite, in, inner))
+            return false;
     }
     core_string_t option_builtin = n00bb_rewrite_option_builtin_name(target,
                                                                      symbol);

@@ -1,0 +1,40 @@
+object Calc { base: uint }
+func compute(self: Calc, scale: uint = 2) -> uint {
+    return self.base * scale
+}
+
+wrapper Stamped {
+    tag: uint
+    wrap func __init(self: Stamped, ..., ** + tag: uint = 7) {
+        self.tag = tag
+    }
+    wrap func compute(self: Stamped, ...) {
+        proceed
+        return result + self.tag
+    }
+}
+
+wrapper Seeded {
+    tag: uint
+    wrap func __init(self: Seeded, + seed: uint, ...) {
+        self.tag = seed * 2
+    }
+}
+
+func main() {
+    let a = new[Stamped[Calc]]()
+    a.base = 5
+    require a.tag == 7
+    require a.compute() == 17
+
+    let b = new[Stamped[Calc]](tag = 3)
+    b.base = 5
+    require b.tag == 3
+    require b.compute() == 13
+
+    let c = new[Seeded[Calc]](5)
+    c.base = 5
+    require c.tag == 10
+
+    _ = __fd_write(2, "ok")
+}

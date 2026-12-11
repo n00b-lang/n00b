@@ -1909,7 +1909,8 @@ static void dispatch_index_free(n00bb_dispatch_index_t *index)
     }
 }
 
-static bool same_constructor(th_type *a, th_type *b)
+bool
+n00bb_same_type_constructor(th_type *a, th_type *b)
 {
     core_string_t left  = {0};
     core_string_t right = {0};
@@ -2088,7 +2089,7 @@ static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
         if ((!accepts && !coerced) || bounds < 0) {
             continue;
         }
-        if (same_constructor(th_resolve(self->type), receiver)) {
+        if (n00bb_same_type_constructor(th_resolve(self->type), receiver)) {
             if (!matched) {
                 matched      = symbol;
                 matched_self = self->type;
@@ -2158,7 +2159,8 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
             && n00bb_dispatch_target_for(index, inner, method, arity,
                                          &inner_target)
             && inner_target.signature) {
-            th_type *shape = th_resolve(inner_target.signature);
+            th_type *shape = n00bb_wrap_close_inner_signature(types,
+                th_resolve(inner_target.signature), inner);
             size_t np = th_kind_of(shape) == TH_FUNCTION
                 ? th_func_nparams(shape) : 0;
             th_param *params = np ? core_alloc_array(th_param, np) : nullptr;
@@ -4426,7 +4428,7 @@ static size_t visible_initializers(const n00bb_dispatch_index_t *index,
 
         count += th_kind_of(signature) == TH_FUNCTION
               && th_func_nparams(signature)
-              && same_constructor(th_resolve(th_func_param(signature, 0)->type),
+              && n00bb_same_type_constructor(th_resolve(th_func_param(signature, 0)->type),
                                   th_resolve(receiver));
     }
 

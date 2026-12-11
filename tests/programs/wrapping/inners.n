@@ -1,0 +1,36 @@
+object Box { value: 'T }
+func get(self: Box['T]) -> 'T { return self.value }
+func put(self: Box['T], v: 'T) { self.value = v }
+
+wrapper Observed {
+    seen: bool
+    wrap func __init(self: Observed, ...) {
+        proceed
+        self.seen = true
+    }
+    wrap func get(self: Observed, ...) {
+        proceed
+        return result
+    }
+    wrap func len(self: Observed, ...) {
+        proceed
+        return result + 100
+    }
+}
+
+func main() {
+    var box = new[Observed[Box[int]]]()
+    box.put(41)
+    require box.get() == 41
+    require box.value == 41
+    require box.seen
+
+    var list = new[Observed[List[int]]]()
+    list.append(1)
+    list.append(2)
+    require list.len() == 102
+    require list[1] == 2
+    require list.seen
+
+    _ = __fd_write(2, "ok")
+}

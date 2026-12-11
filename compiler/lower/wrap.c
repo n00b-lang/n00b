@@ -279,7 +279,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     size_t forwarded = 0;
     if (!storage_hook && !core_string_eq(tag, CORE_STRING_STATIC("__init"))
         && clause_forwards_positional(grammar, clause, state) && inner)
-        inner_op = inner_op_signature(state, inner, tag);
+        inner_op = n00bb_wrap_close_inner_signature(state->types,
+            inner_op_signature(state, inner, tag), inner);
     core_list_t(parse_sym_entry_ptr_t) inner_params =
         core_list_new(parse_sym_entry_ptr_t);
     parse_sym_entry_t *inner_op_symbol_entry = inner_op
@@ -459,33 +460,44 @@ base_inner_type(n00bb_tu_state_t *state, th_type *inner)
     return inner;
 }
 
+static bool
+inner_op_matches(th_ctx *types, parse_sym_entry_t *symbol,
+                 core_string_t method, th_type *inner)
+{
+    if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
+        || !core_string_eq(symbol->name, method)) return false;
+    th_type *signature = th_resolve(symbol->type);
+    const th_param *self = th_kind_of(signature) == TH_FUNCTION
+        && th_func_nparams(signature)
+        ? th_func_param(signature, 0) : nullptr;
+    return self && self->type
+        && th_env_type_pattern_subsumes(self->type, inner)
+        && n00bb_same_type_constructor(th_resolve(self->type),
+                                       th_resolve(inner));
+}
+
 static parse_sym_entry_t *
 inner_op_symbol(n00bb_tu_state_t *state, th_type *inner,
                 core_string_t method)
 {
     th_ctx *types = state ? state->types : nullptr;
-    if (!types || !inner || !method.u8_bytes) return nullptr;
+    n00bb_link_analysis_t *analysis = state ? state->link_analysis : nullptr;
+    if (!types || !analysis || !inner || !method.u8_bytes) return nullptr;
     inner = base_inner_type(state, inner);
-    core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
     parse_sym_entry_t *found = nullptr;
-    for (size_t s = 0; s < scopes.len && !found; s++) {
-        for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
-             symbol; symbol = symbol->next_in_scope) {
-            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
-                || !core_string_eq(symbol->name, method)) continue;
-            th_type *signature = th_resolve(symbol->type);
-            const th_param *self = th_kind_of(signature) == TH_FUNCTION
-                && th_func_nparams(signature)
-                ? th_func_param(signature, 0) : nullptr;
-            if (self && self->type
-                && th_hash(types, th_resolve(self->type))
-                       == th_hash(types, th_resolve(inner))) {
-                found = symbol;
-                break;
-            }
+    for (size_t u = 0; !found && u < analysis->units.len; u++) {
+        core_list_t(parse_scope_ptr_t) scopes =
+            module_scopes(tu_state(analysis->units.data[u]));
+        for (size_t s = 0; s < scopes.len && !found; s++) {
+            for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
+                 symbol; symbol = symbol->next_in_scope)
+                if (inner_op_matches(types, symbol, method, inner)) {
+                    found = symbol;
+                    break;
+                }
         }
+        core_list_free(scopes);
     }
-    core_list_free(scopes);
     return found;
 }
 
@@ -502,29 +514,35 @@ inner_op_symbols(n00bb_tu_state_t *state, th_type *inner,
                  core_list_t(parse_sym_entry_ptr_t) *out)
 {
     th_ctx *types = state ? state->types : nullptr;
-    if (!types || !inner) return;
+    n00bb_link_analysis_t *analysis = state ? state->link_analysis : nullptr;
+    if (!types || !analysis || !inner) return;
     inner = base_inner_type(state, inner);
-    core_list_t(parse_scope_ptr_t) scopes = module_scopes(state);
-    for (size_t s = 0; s < scopes.len; s++) {
-        for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
-             symbol; symbol = symbol->next_in_scope) {
-            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
-                || n00bb_injected_member(symbol)
-                || core_string_starts_with(symbol->name,
-                                           CORE_STRING_STATIC("__"))
-                || core_string_eq(symbol->name, CORE_STRING_STATIC("__init")))
-                continue;
-            th_type *signature = th_resolve(symbol->type);
-            const th_param *self = th_kind_of(signature) == TH_FUNCTION
-                && th_func_nparams(signature)
-                ? th_func_param(signature, 0) : nullptr;
-            if (self && self->type
-                && th_hash(types, th_resolve(self->type))
-                       == th_hash(types, th_resolve(inner)))
-                core_list_push(*out, symbol);
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        core_list_t(parse_scope_ptr_t) scopes =
+            module_scopes(tu_state(analysis->units.data[u]));
+        for (size_t s = 0; s < scopes.len; s++) {
+            for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
+                 symbol; symbol = symbol->next_in_scope) {
+                if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
+                    || n00bb_injected_member(symbol)
+                    || core_string_starts_with(symbol->name,
+                                               CORE_STRING_STATIC("__"))
+                    || core_string_eq(symbol->name,
+                                      CORE_STRING_STATIC("__init")))
+                    continue;
+                th_type *signature = th_resolve(symbol->type);
+                const th_param *self = th_kind_of(signature) == TH_FUNCTION
+                    && th_func_nparams(signature)
+                    ? th_func_param(signature, 0) : nullptr;
+                if (self && self->type
+                    && th_env_type_pattern_subsumes(self->type, inner)
+                    && n00bb_same_type_constructor(th_resolve(self->type),
+                                                   th_resolve(inner)))
+                    core_list_push(*out, symbol);
+            }
         }
+        core_list_free(scopes);
     }
-    core_list_free(scopes);
 }
 
 static uint8_t
@@ -624,7 +642,8 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
     if (!clause || clause->target)
         return true;
     ir_func_t *handler = nullptr;
-    th_type *op = inner_op_signature(state, inner, method);
+    th_type *op = n00bb_wrap_close_inner_signature(state->types,
+        inner_op_signature(state, inner, method), inner);
     th_type *ret = op ? th_func_ret(op) : nullptr;
     th_type *error = op ? th_func_error(op) : nullptr;
     ir_lowerer_t *lowerer = nullptr;
@@ -876,11 +895,9 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     n00bb_tu_state_t *state = tu_state(unit);
     th_ctx *types = state ? state->types : nullptr;
     if (!types || !wrapper) return false;
-    th_type *var = th_var(types);
-    th_type *nil = var
-        ? n00bb_ir_builtin_type(unit_module(state), CORE_STRING_STATIC("nil"))
-        : nullptr;
-    if (!var || !nil) return false;
+    th_type *nil = n00bb_ir_builtin_type(unit_module(state),
+        CORE_STRING_STATIC("nil"));
+    if (!nil) return false;
     th_type *inner = n00bb_wrap_layer_inner(types, layer);
     core_list_t(parse_sym_entry_ptr_t) inner_ops =
         core_list_new(parse_sym_entry_ptr_t);
@@ -896,9 +913,10 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                 inner_op_symbols(state, inner, &inner_ops);
             for (size_t m = 0; m < inner_ops.len; m++) {
                 parse_sym_entry_t *op_symbol = inner_ops.data[m];
-                th_type *op = th_resolve(op_symbol->type);
-                th_type *ret = th_func_ret(op);
-                th_type *error = th_func_error(op);
+                th_type *op = n00bb_wrap_close_inner_signature(types,
+                    th_resolve(op_symbol->type), inner);
+                th_type *ret = op ? th_func_ret(op) : nullptr;
+                th_type *error = op ? th_func_error(op) : nullptr;
                 if (!ret || !error
                     || !n00bb_wrap_lower_clause(lowerer, grammar, unit,
                             units, ir_context, wrapper, clause, layer, ret,
@@ -921,9 +939,11 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                 return false;
             continue;
         }
-        th_type *op = inner_op_signature(state, inner, target);
-        th_type *ret = op ? th_func_ret(op) : var;
-        th_type *error = op ? th_func_error(op) : nil;
+        th_type *op = n00bb_wrap_close_inner_signature(types,
+            inner_op_signature(state, inner, target), inner);
+        if (!op) continue;
+        th_type *ret = th_func_ret(op);
+        th_type *error = th_func_error(op);
         if (!ret || !error
             || !n00bb_wrap_lower_clause(lowerer, grammar, unit, units,
                     ir_context, wrapper, clause, layer, ret, error, target))

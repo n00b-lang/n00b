@@ -63,6 +63,9 @@ bool n00bb_wrap_route_effects(
 
 th_type *n00bb_wrap_layer_inner(th_ctx *types, th_type *layer);
 
+th_type *n00bb_wrap_close_inner_signature(th_ctx *types, th_type *signature,
+                                          th_type *inner);
+
 bool n00bb_wrap_is_layer_type(th_ctx *types, th_type *type);
 
 bool n00bb_wrap_collect(parse_grammar_t *grammar,
