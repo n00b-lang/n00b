@@ -13,8 +13,12 @@ wrap_error(core_translation_unit_t *unit, parse_tree_t *node,
 const n00bb_wrap_declaration_t *
 n00bb_wrap_declaration(const parse_sym_entry_t *symbol)
 {
-    return symbol ? parse_sym_binding(symbol, N00BB_WRAP_DECLARATION_KEY)
-                  : nullptr;
+    const n00bb_wrap_declaration_t *wrapper = symbol
+        ? parse_sym_binding(symbol, N00BB_WRAP_DECLARATION_KEY) : nullptr;
+    if (wrapper) return wrapper;
+    parse_sym_entry_t *origin = symbol ? canonical_symbol(symbol) : nullptr;
+    return origin && origin != symbol
+        ? parse_sym_binding(origin, N00BB_WRAP_DECLARATION_KEY) : nullptr;
 }
 
 bool
@@ -267,6 +271,7 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
     n00bb_wrap_declaration_t *wrapper = core_arena_alloc(&state->semantic_values,
                                                          sizeof(*wrapper));
     if (!wrapper) return false;
+    state->declares_wrappers = true;
     *wrapper = (n00bb_wrap_declaration_t){
         .symbol = symbol,
         .declaration = node,

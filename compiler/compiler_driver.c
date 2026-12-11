@@ -1078,11 +1078,18 @@ process_locate_job(locate_worker_context_t *context, core_work_job_t *job)
     core_module_spec_t resolved = {0};
     core_source_file_t source = {0};
     const core_module_spec_t *module = core_work_job_module(job);
-    bool interface_allowed = !context->cache
+    const uint8_t *wrap_marker = nullptr;
+    size_t wrap_marker_bytes = 0;
+    const th_type_reader_t *wrap_types = nullptr;
+    bool declares_wrappers = context->cache && module
+        && n00bb_cache_module_section(context->cache, module->identifier,
+                                      CORE_STRING_STATIC("wrap"), &wrap_marker,
+                                      &wrap_marker_bytes, &wrap_types);
+    bool interface_allowed = !declares_wrappers && (!context->cache
         || (module && (n00bb_cache_has_module(context->cache,
                                               module->identifier)
                        || n00bb_cache_library_module(context->cache,
-                                                     module->identifier)));
+                                                     module->identifier))));
     bool logical_import = !root_input && module && operand.data
         && interface_allowed
         && (core_string_eq(operand, module->identifier) || context->cache);

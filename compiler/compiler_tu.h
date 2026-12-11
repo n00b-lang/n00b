@@ -561,6 +561,7 @@ typedef struct {
     core_dict_t wrap_layers;
     core_dict_t wrap_layer_types;
     core_dict_t wrap_clause_functions;
+    bool declares_wrappers;
     core_link_unit_t *link;
     n00bb_link_analysis_t *link_analysis;
     th_ctx *types;
