@@ -77,5 +77,12 @@ func main() {
     require g.tag == 7
     require g.items.len() == 1
 
+    var h = new[Proceeding[List[int]]](tag = 4, items = [1, 2, 3])
+    require h.tag == 4
+    require h.len() == 3
+    var i = new[Proceeding[List[int]]]()
+    require i.tag == 7
+    require i.len() == 0
+
     _ = __fd_write(2, "ok")
 }

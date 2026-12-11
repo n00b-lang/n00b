@@ -278,12 +278,12 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     th_type *inner_op = nullptr;
     size_t forwarded = 0;
     const n00bb_wrap_clause_t *inner_init_clause = nullptr;
+    const n00bb_wrap_declaration_t *inner_wrapper = nullptr;
     ir_func_t *inner_init_handler = nullptr;
     if (!storage_hook && clause_forwards_positional(grammar, clause, state)
         && inner) {
         if (core_string_eq(tag, CORE_STRING_STATIC("__init"))) {
-            const n00bb_wrap_declaration_t *inner_wrapper =
-                n00bb_wrap_layer_declaration(unit, inner);
+            inner_wrapper = n00bb_wrap_layer_declaration(unit, inner);
             th_type *inner_inner = inner_wrapper
                 ? n00bb_wrap_layer_inner(state->types, inner) : nullptr;
             inner_init_clause = inner_wrapper && inner_inner
@@ -302,9 +302,11 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         core_list_new(parse_sym_entry_ptr_t);
     parse_sym_entry_t *inner_op_symbol_entry = inner_op && !inner_init_handler
         ? inner_op_symbol(state, inner, tag) : nullptr;
+    bool clauseless_layer = inner_wrapper && !inner_init_clause;
     size_t interface_param_total = inner_op_symbol_entry
         && !inner_op_symbol_entry->decl_node
         && core_string_eq(tag, CORE_STRING_STATIC("__init"))
+        && !clauseless_layer
         ? function_interface_parameter_count(inner_op_symbol_entry) : 0;
     th_param *forwarded_formals = nullptr;
     if (interface_param_total) {
@@ -321,7 +323,6 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                 && function_interface_parameter(inner_op_symbol_entry, i,
                                                 &pname, &pflags, &pmode);
             if (!readable) { ok = false; break; }
-            if (pflags & 1u) continue;
             parse_sym_entry_t *formal = core_alloc(parse_sym_entry_t);
             if (!formal) { ok = false; break; }
             *formal = (parse_sym_entry_t){0};
@@ -329,6 +330,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             formal->type = formal_type->type;
             formal->has_mode = true;
             formal->mode = (th_mode)pmode;
+            formal->is_optional = (pflags & 1u) != 0;
+            formal->mutability = PARSE_SYM_IMMUTABLE;
             core_list_push(inner_params, formal);
         }
         if (!ok) {
@@ -1708,6 +1711,94 @@ constructor_proceed_leaves_required_params(parse_grammar_t *grammar,
     return required;
 }
 
+static bool
+wrap_proceed_leaf_call(ir_lower_context_t *context, ir_func_t *target,
+                       th_type *call_signature,
+                       ir_value_t *const *operands, size_t operand_count,
+                       const size_t *presence_positions, size_t presence_count,
+                       uint64_t omissions, th_type *ret, ir_block_t *join,
+                       ir_span_t span)
+{
+    ir_value_t *callee = target->owner
+        ? ir_func_address(target->owner, target) : nullptr;
+    ir_instr_t *call = callee
+        ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+    bool ok = call
+        && ir_lower_set_temp_dest(context, call,
+               CORE_STRING_STATIC("__n00bb_"), ret)
+        && ir_instr_operand_value(call, callee);
+    for (size_t p = 0; ok && p < operand_count; p++) {
+        size_t presence = presence_count;
+        for (size_t e = 0; e < presence_count; e++)
+            if (presence_positions[e] == p) {
+                presence = e;
+                break;
+            }
+        if (presence < presence_count && (omissions >> presence & 1u))
+            ok = ir_instr_operand_missing(call);
+        else
+            ok = ir_instr_operand_value(call, operands[p]);
+    }
+    return ok
+        && ir_instr_set_call_signature(call, call_signature)
+        && n00bb_bind_call_target(context->function, call, target, true)
+        && n00bb_emit_jump(context, join, span);
+}
+
+static bool
+wrap_proceed_presence(ir_lower_context_t *context,
+                      n00bb_lower_context_t *lower,
+                      ir_func_t *target, th_type *call_signature,
+                      ir_value_t *const *operands, size_t operand_count,
+                      const size_t *presence_positions,
+                      const uint32_t *presence_sources, size_t presence_count,
+                      size_t level, uint64_t omissions, th_type *ret,
+                      ir_block_t *join, ir_span_t span)
+{
+    if (level == presence_count)
+        return wrap_proceed_leaf_call(context, target, call_signature,
+                                      operands, operand_count,
+                                      presence_positions, presence_count,
+                                      omissions, ret, join, span);
+    ir_value_t *parameter = ir_func_param_value(context->function,
+                                                presence_sources[level]);
+    th_type *boolean = n00bb_ir_builtin_type(context->module,
+        CORE_STRING_STATIC("bool"));
+    ir_instr_t *present = parameter && boolean
+        ? ir_lower_emit_instruction(context, IR_OP_PARAM_PRESENT, span)
+        : nullptr;
+    ir_block_t *given = present
+        ? n00bb_branch_block(context, lower, "wrap_given") : nullptr;
+    ir_block_t *omitted = given
+        ? n00bb_branch_block(context, lower, "wrap_omitted") : nullptr;
+    ir_instr_t *branch = present && given && omitted
+        ? ir_instr_add(context->block, IR_OP_BRANCH) : nullptr;
+    bool ok = branch
+        && ir_lower_set_temp_dest(context, present,
+               CORE_STRING_STATIC("__n00bb_present_"), boolean)
+        && ir_instr_operand_value(present, parameter)
+        && ir_instr_operand_value(branch, present->dest)
+        && ir_instr_operand_block(branch, given)
+        && ir_instr_operand_block(branch, omitted);
+    if (!ok) return false;
+    branch->span = span;
+    context->block = given;
+    context->reachable = true;
+    if (!wrap_proceed_presence(context, lower, target, call_signature,
+                               operands, operand_count, presence_positions,
+                               presence_sources, presence_count, level + 1,
+                               omissions & ~(UINT64_C(1) << level), ret,
+                               join, span))
+        return false;
+    context->block = omitted;
+    context->reachable = true;
+    return wrap_proceed_presence(context, lower, target, call_signature,
+                                 operands, operand_count, presence_positions,
+                                 presence_sources, presence_count, level + 1,
+                                 omissions | (UINT64_C(1) << level), ret,
+                                 join, span);
+}
+
 ir_lower_result_t
 n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                          ir_span_t span)
@@ -1828,7 +1919,68 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                   inner_clause, inner)
             : nullptr;
     }
-    if (is_init && inner_init && ret) {
+    bool presence_done = false;
+    if (is_init && operands_ok && forward_count && ret) {
+        size_t presence_positions[64];
+        uint32_t presence_sources[64];
+        size_t presence_count = 0;
+        for (size_t k = 0; k < forward_count && presence_count < 64; k++) {
+            uint32_t source = (uint32_t)(forward_start + k);
+            if (!ir_func_parameter_is_optional(context->function, source))
+                continue;
+            bool has_default = false;
+            for (size_t d = 0; !has_default && d < lower->default_params.len;
+                 d++) {
+                n00bb_default_param_t *parameter =
+                    &lower->default_params.data[d];
+                has_default = parameter->symbol
+                    && context->function->params[source]
+                    && core_string_eq(parameter->symbol->name,
+                                      context->function->params[source]->name);
+            }
+            if (has_default) continue;
+            presence_positions[presence_count] = k + 1;
+            presence_sources[presence_count] = source;
+            presence_count++;
+        }
+        if (presence_count) {
+            n00bb_tu_state_t *state = tu_state(unit);
+            ir_func_t *target = inner_init;
+            th_type *call_signature = target
+                ? th_resolve(target->type) : nullptr;
+            if (!target) {
+                parse_sym_entry_t *init_symbol = inner_op_symbol(state, inner,
+                    CORE_STRING_STATIC("__init"));
+                target = init_symbol
+                    ? link_ir_function_for_symbol(state->link_analysis,
+                                                  init_symbol)
+                    : nullptr;
+                call_signature = target
+                    ? n00bb_wrap_close_inner_signature(types,
+                          inner_op_signature(state, inner,
+                                             CORE_STRING_STATIC("__init")),
+                          inner)
+                    : nullptr;
+            }
+            ir_block_t *join = target && call_signature
+                ? n00bb_branch_block(context, lower, "wrap_proceed_join")
+                : nullptr;
+            presence_done = join
+                && wrap_proceed_presence(context, lower, target,
+                                         call_signature, operands, n_operands,
+                                         presence_positions, presence_sources,
+                                         presence_count, 0, 0, ret, join,
+                                         span);
+            if (join) {
+                context->block = join;
+                context->reachable = true;
+            }
+            if (!presence_done)
+                return lower_internal(context, span,
+                    "could not forward constructor arguments through proceed");
+        }
+    }
+    if (is_init && !presence_done && inner_init && ret) {
         ir_value_t *callee = ir_func_address(context->module, inner_init);
         ir_instr_t *call = callee
             ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
@@ -1844,11 +1996,11 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                                       true);
         if (call_ok) proceed_result = call->dest;
     }
-    if (!proceed_result && ret && operands_ok)
+    if (!presence_done && !proceed_result && ret && operands_ok)
         proceed_result = n00bb_dispatch(context, target, operands, n_operands,
                                         ret, span);
     core_free(operands);
-    if (!proceed_result)
+    if (!presence_done && !proceed_result)
         return lower_internal(context, span,
             "could not lower proceed to the next layer");
     if (!is_init) {
