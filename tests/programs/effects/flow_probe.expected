@@ -68,11 +68,17 @@ flow_probe.pick: (Pair, int) -> int fail: int
   output failure data[p.b] control[k]
 flow_probe.relay: (Pair, int) -> int fail: int
   effects may_fail
+  reads p.a
+  reads p.b
   output result data[p.a] control[k]
   output failure data[p.b] control[k]
 flow_probe.handled: (Pair, int) -> int
   effects none
+  reads p.a
+  reads p.b
   output result data[p.a p.b] control[k]
 flow_probe.caught: (Pair, int) -> bool
   effects none
+  reads p.a
+  reads p.b
   output result data[] control[k]

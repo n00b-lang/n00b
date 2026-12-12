@@ -322,7 +322,15 @@ func allocator_domain_remove_page(domain: Ref[Allocator_Domain],
     while index < domain.__value.page_count {
         let slot: Ref[Ref[byte]?] = allocator_domain_page_ref(domain,
             index)
-        if slot.__value == unsafe_cast[Ref[byte]] page {
+        let held: Ref[byte]? = slot.__value
+        var matches = false
+        typecase held {
+            case nil { }
+            case Ref[byte] {
+                matches = held == unsafe_cast[Ref[byte]] page
+            }
+        }
+        if matches {
             let last: uint = domain.__value.page_count - 1
             if index != last {
                 let source: Ref[Ref[byte]?] =
