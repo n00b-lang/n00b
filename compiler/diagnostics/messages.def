@@ -1553,3 +1553,5 @@ N00B_TEXT(ERASING_ADDED_CONSTRUCTOR_ARGUMENTS, "erasing this layer's `+` argumen
 N00B_TEXT(INNER_CONSTRUCTOR_NEVER_RUNS, "this layer's constructor does not `proceed`, so the inner type's `__init` never runs")
 N00B_TEXT(PROCEED_DOES_NOT_PRODUCE_A_VALUE, "`proceed` does not produce a value; use `result` after proceeding")
 N00B_TEXT(CALL_FINALIZE_FROM_MEMORY_MANAGER, "`__finalize` may only be invoked by the memory manager or a wrapper allocator callback")
+N00B_TEXT(ADDED_PARAM_NAME_CONFLICTS, "the `+` parameter `{0}` is declared again by another wrapper layer or the base constructor")
+N00B_TEXT(ADDED_PARAM_NEVER_USED, "the `+` parameter `{0}` is never used by its wrapper constructor")

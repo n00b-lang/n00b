@@ -1,5 +1,7 @@
 tests/diagnostics/lower/wrap_constructor.n:1:16: warning N00B-N0022: field `value` of `Inner` is never used
 tests/diagnostics/lower/wrap_constructor.n:2:6: warning N00B-N0019: function `__init` is never called
   help: call it or delete it
+tests/diagnostics/lower/wrap_constructor.n:6:49: warning N00B-T0615: the `+` parameter `extra` is never used by its wrapper constructor
+tests/diagnostics/lower/wrap_constructor.n:11:41: warning N00B-T0615: the `+` parameter `extra` is never used by its wrapper constructor
 tests/diagnostics/lower/wrap_constructor.n:12:9: error N00B-T0610: erasing this layer's `+` arguments leaves a call that does not match the next constructor
 tests/diagnostics/lower/wrap_constructor.n:16:13: error N00B-T0001: this function takes 1 argument, but this call passes 0

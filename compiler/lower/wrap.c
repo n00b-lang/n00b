@@ -226,6 +226,42 @@ receiverless_memory_hook(core_string_t target)
         || core_string_eq(target, CORE_STRING_STATIC("__release"));
 }
 
+static bool
+wrap_clause_body_references(parse_tree_t *node,
+                            const parse_sym_entry_t *symbol)
+{
+    if (!node) return false;
+    if (parse_tree_sym(node) == symbol) return true;
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (wrap_clause_body_references(core_tree_child(node, i), symbol))
+            return true;
+    return false;
+}
+
+static void
+wrap_check_added_params_used(parse_grammar_t *grammar,
+                             core_translation_unit_t *unit,
+                             const n00bb_wrap_clause_t *clause,
+                             const wrap_clause_params_t *collected)
+{
+    (void)grammar;
+    for (size_t i = 0; i < collected->positional.len + collected->keyword.len;
+         i++) {
+        const wrap_clause_param_t *parameter = i < collected->positional.len
+            ? &collected->positional.data[i]
+            : &collected->keyword.data[i - collected->positional.len];
+        parse_sym_entry_t *symbol = parameter->symbol;
+        if (!symbol || !symbol->name.data || !symbol->decl_node
+            || wrap_clause_body_references(clause->body, symbol))
+            continue;
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+                     N00B_DIAG_WRAP_ADDED_PARAMETER_UNUSED,
+                     link_source_location(symbol->decl_node),
+                     N00B_TEXT_ADDED_PARAM_NEVER_USED,
+                     N00BB_ARGS(ARG_TEXT(symbol->name)));
+    }
+}
+
 static ir_func_t *
 n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                          core_translation_unit_t *unit,
@@ -461,6 +497,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         ? th_func_with_error(state->types, ret_type, error_type, params, np,
                              nullptr, nullptr, 0)
         : nullptr;
+    if (signature && !storage_hook)
+        wrap_check_added_params_used(grammar, unit, clause, &collected);
     core_free(params);
     core_free(forwarded_formals);
     core_list_free(collected.positional);
@@ -1213,6 +1251,111 @@ wrap_delegate_construction(ir_lower_context_t *context, parse_visit_t *visit,
     return (ir_lower_result_t){IR_LOWER_VALUE, object};
 }
 
+typedef struct {
+    core_string_t name;
+    core_string_t owner;
+} wrap_added_name_t;
+core_list_decl(wrap_added_name_t);
+
+static void
+collect_added_constructor_names(parse_grammar_t *grammar,
+    const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause,
+    core_list_t(wrap_added_name_t) *out)
+{
+    if (!clause || !clause->signature) return;
+    core_list_t(parse_tree_ptr_t) bindings = core_list_new(parse_tree_ptr_t);
+    collect_nt_nodes(grammar, clause->signature,
+                     CORE_STRING_STATIC("wrapper-pos-binding"), &bindings);
+    collect_nt_nodes(grammar, clause->signature,
+                     CORE_STRING_STATIC("wrapper-key-binding"), &bindings);
+    for (size_t i = 0; i < bindings.len; i++) {
+        parse_tree_t *binding = bindings.data[i];
+        if (binding_is_ignored(grammar, binding)
+            || !binding_is_added(grammar, binding)) continue;
+        parse_sym_entry_t *symbol = binding_symbol(grammar, binding);
+        if (symbol && symbol->name.data)
+            core_list_push(*out, ((wrap_added_name_t){
+                .name = symbol->name, .owner = wrapper->symbol->name}));
+    }
+    core_list_free(bindings);
+}
+
+static void
+collect_base_constructor_names(n00bb_tu_state_t *state, th_type *base,
+                               core_list_t(wrap_added_name_t) *out)
+{
+    parse_sym_entry_t *init = inner_op_symbol(state, base,
+        CORE_STRING_STATIC("__init"));
+    if (!init) return;
+    core_string_t owner = CORE_STRING_STATIC("__init");
+    if (!init->decl_node) {
+        size_t count = function_interface_parameter_count(init);
+        for (size_t i = 1; i < count; i++) {
+            core_string_t name = {0};
+            if (function_interface_parameter(init, i, &name, nullptr, nullptr)
+                && name.data)
+                core_list_push(*out, ((wrap_added_name_t){name, owner}));
+        }
+        return;
+    }
+    parse_tree_t *signature = child_nt(state->grammar, init->decl_node,
+        CORE_STRING_STATIC("func-type-signature"));
+    parse_tree_t *param_decl = signature
+        ? child_nt(state->grammar, signature, CORE_STRING_STATIC("param-decl"))
+        : child_nt(state->grammar, init->decl_node,
+                   CORE_STRING_STATIC("param-decl"));
+    core_list_t(parse_sym_entry_ptr_t) params =
+        core_list_new(parse_sym_entry_ptr_t);
+    if (param_decl)
+        collect_ir_parameters(state->grammar, param_decl, &params, nullptr);
+    for (size_t i = 1; i < params.len; i++)
+        if (params.data[i] && params.data[i]->name.data)
+            core_list_push(*out,
+                           ((wrap_added_name_t){params.data[i]->name, owner}));
+    core_list_free(params);
+}
+
+static bool
+wrap_constructor_names_conflict(ir_lower_context_t *context,
+                                parse_visit_t *visit, th_type *layer,
+                                ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    core_translation_unit_t *unit = lower ? lower->unit : nullptr;
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    if (!state || !layer) return false;
+    core_list_t(wrap_added_name_t) names = core_list_new(wrap_added_name_t);
+    th_type *current = layer;
+    for (size_t depth = 0; current && depth < 64; depth++) {
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(unit, current);
+        if (!wrapper) {
+            collect_base_constructor_names(state, current, &names);
+            break;
+        }
+        th_type *inner = n00bb_wrap_layer_inner(state->types, current);
+        const n00bb_wrap_clause_t *clause = inner
+            ? find_init_clause(unit, wrapper, inner) : nullptr;
+        collect_added_constructor_names(visit->grammar, wrapper, clause,
+                                        &names);
+        current = inner;
+    }
+    bool conflict = false;
+    for (size_t i = 0; i < names.len && !conflict; i++)
+        for (size_t j = 0; j < i; j++) {
+            if (!core_string_eq(names.data[i].name, names.data[j].name))
+                continue;
+            lower_report(context, N00B_DIAG_WRAP_CONSTRUCTOR_PARAM_CONFLICT,
+                         span, N00B_TEXT_ADDED_PARAM_NAME_CONFLICTS,
+                         N00BB_ARGS(ARG_TEXT(names.data[i].name)));
+            conflict = true;
+            break;
+        }
+    core_list_free(names);
+    return conflict;
+}
+
 ir_lower_result_t
 n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                            th_type *layer, ir_span_t span)
@@ -1223,6 +1366,8 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
     const n00bb_wrap_declaration_t *wrapper = unit
         ? n00bb_wrap_layer_declaration(unit, layer) : nullptr;
     if (!lower || !state || !wrapper)
+        return (ir_lower_result_t){.status = IR_LOWER_FAILED};
+    if (wrap_constructor_names_conflict(context, visit, layer, span))
         return (ir_lower_result_t){.status = IR_LOWER_FAILED};
 
     th_type *reference = n00bb_reference_definition(

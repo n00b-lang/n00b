@@ -465,3 +465,16 @@ N00B_DIAG(WRAP_FINALIZE_CALL, "N00B-T0613", ERROR,
     "`__finalize` is part of the memory manager's ownership protocol. The GC,\n"
     "frame cleanup, and wrapper allocator callbacks invoke it at controlled\n"
     "points. User code must not invoke it directly.")
+
+N00B_DIAG(WRAP_CONSTRUCTOR_PARAM_CONFLICT, "N00B-T0614", ERROR,
+    "two constructor layers add a parameter with the same name",
+    "A parameter added with `+` must be unique across every wrapper layer\n"
+    "and the base constructor, even when the caller omits it: construction\n"
+    "routes arguments by name through the layers, so a duplicate would be\n"
+    "ambiguous. Rename one of the parameters.")
+
+N00B_DIAG(WRAP_ADDED_PARAMETER_UNUSED, "N00B-T0615", WARNING,
+    "a wrapper constructor never uses a parameter it adds",
+    "Parameters added with `+` are erased before `proceed` invokes the next\n"
+    "layer, so an unused addition is silently dropped. Use the value, store\n"
+    "it in a field, or remove the parameter.")

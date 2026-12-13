@@ -1,0 +1,2 @@
+tests/diagnostics/lower/wrap_param_conflict.n:1:15: warning N00B-N0022: field `base` of `Calc` is never used
+tests/diagnostics/lower/wrap_param_conflict.n:14:13: error N00B-T0614: the `+` parameter `tag` is declared again by another wrapper layer or the base constructor
