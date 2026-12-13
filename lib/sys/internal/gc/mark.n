@@ -58,7 +58,7 @@ inline func is_marked(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) -> b
 inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]?) {
     if payload != nil {
         var callbacks: Ref[internal.gc.alloc.Allocator_Callbacks]? = nil
-        let owner: uint = internal.gc.core.allocator_page_owner(payload)
+        let owner: uint = internal.gc.alloc.allocator_page_owner(payload)
         if owner != 0 {
             callbacks = internal.gc.alloc.allocator_callbacks_for(owner)
         }

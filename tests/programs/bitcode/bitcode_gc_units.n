@@ -2822,6 +2822,14 @@ func gc_allocator_finished_callback() {
     _ = __atomic_fetch_add(ref gc_allocator_finished_count, 1)
 }
 
+func wait_gc_allocator_finalized(count: uint) {
+    let deadline: u64 = sys.clock.now_ns() + 30_000_000_000
+    while __atomic_load(ref gc_allocator_finalized_count) < count {
+        require sys.clock.now_ns() < deadline
+        sys.threads.thread_yield()
+    }
+}
+
 func gc_allocator_page_route() {
     let page: Ref[byte]? = sys.gc.alloc.allocator_page_acquire(0x11223344)
     require page != nil
@@ -2854,6 +2862,7 @@ func gc_allocator_page_route() {
     sys.gc.collect.collect(mutator.__value.heap)
     require __atomic_load(ref gc_allocator_seen_count) >= 1
     require __atomic_load(ref gc_allocator_finished_count) == 1
+    wait_gc_allocator_finalized(1)
     require __atomic_load(ref gc_allocator_finalized_count) >= 1
     gc_allocator_live = nil
     var attempts: uint = 0

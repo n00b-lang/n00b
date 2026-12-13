@@ -687,19 +687,6 @@ func block_object_header_at(base: Ref[byte], offset: uint) -> Ref[Object_Header]
     return unsafe_cast[Ref[Object_Header]] __gc_byte_offset(base, offset)
 }
 
-func allocator_page_owner(address: Ref[byte]) -> uint {
-    let block: Ref[Block_Metadata] = block_of_bytes(address)
-    if block.__value.magic != block_magic or
-        block.__value.state != cast[u8](Block_State.allocator) {
-        return 0
-    }
-    return block.__value.allocator
-}
-
-func allocator_page_owner_of_header(header: Ref[Object_Header]) -> uint {
-    return allocator_page_owner(unsafe_cast[Ref[byte]] header)
-}
-
 func thread_index_value(mutator: Ref[Mutator]) -> Ref[byte] {
     return unsafe_cast[Ref[byte]] mutator
 }

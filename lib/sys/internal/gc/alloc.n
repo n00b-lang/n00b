@@ -429,7 +429,27 @@ func allocator_page_acquire(owner: uint) -> Ref[byte]? {
 }
 
 func allocator_page_owner(address: Ref[byte]) -> uint {
-    return internal.gc.core.allocator_page_owner(address)
+    if allocator_page_count == 0 {
+        return 0
+    }
+    let target: uint = __abi_ref_address(address)
+    var index: uint = 0
+    while index < allocator_page_count {
+        let page: Ref[Allocator_Page] = allocator_page_at(index)
+        let blk: Ref[internal.gc.core.Block_Metadata]? =
+            page.__value.bump.blk
+        if blk != nil {
+            let block: Ref[internal.gc.core.Block_Metadata] = blk
+            let base: uint = __abi_ref_address(
+                internal.gc.core.block_base(block))
+            if target >= base and
+                target < base + internal.gc.core.block_bytes {
+                return page.__value.owner
+            }
+        }
+        index += 1
+    }
+    return 0
 }
 
 func allocator_page_try_allocate(page: Ref[Allocator_Page], owner: uint,
