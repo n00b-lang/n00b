@@ -312,6 +312,7 @@ record_instr(pt_t *pt, ir_summary_t *summary, const ir_instr_t *in)
         pt_read(pt, base, &held);
         for (size_t i = 0; i < held.len; i++) {
             pt_loc_t at = location_of(pt, &held.data[i]);
+            if (at.path.root == IR_SPLACE_UNKNOWN) continue;
             record_loc(pt, summary, &at, IR_SPATH_READ, nullptr);
         }
         core_list_free(held);
