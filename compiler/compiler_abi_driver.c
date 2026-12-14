@@ -649,6 +649,7 @@ typedef struct {
     core_list_t(n00bb_cache_module_object_t) *kept;
     const core_list_t(n00bb_ir_func_ptr_t) *runtime_functions;
     const n00bb_llvm_cached_facts_t *mutator_decisions;
+    bool comptime_variant;
 } module_emission_t;
 
 typedef struct {
@@ -704,6 +705,8 @@ begin_module_object(const module_emission_t *emission, module_object_t *item,
         analysis->target.enabled_features, module_diagnostics);
     item->backend = backend;
     if (!backend) return item->ok = false;
+    if (emission->comptime_variant)
+        n00bb_llvm_backend_comptime_variant(backend, true);
     n00bb_llvm_backend_bind_summaries(backend,
         n00bb_closed_module(analysis, item->module, false)
             ? analysis->summaries : analysis->library_summaries);
@@ -1660,7 +1663,8 @@ lto_link(const program_link_t *program, bool runtime, char **objects,
 
 static bool
 run_comptime(core_link_unit_t *link, program_link_t *program,
-             core_translation_unit_t *const *order, size_t count, bool lto,
+             core_translation_unit_t *const *order, size_t count,
+             char *const *variants, core_buffer_t *variant_bitcode, bool lto,
              bool debug_enabled,
              core_list_t(n00bb_cache_module_object_t) *kept,
              core_list_t(core_translation_unit_ptr_t) *runtime_units,
@@ -1708,6 +1712,17 @@ run_comptime(core_link_unit_t *link, program_link_t *program,
     size_t abi_slot = program->object_slots - 4;
     program_link_t comptime = *program;
     char **lto_objects = nullptr;
+    if (lto && variant_bitcode) {
+        core_buffer_t *modules_copy = core_alloc_array(core_buffer_t,
+            program->lto_module_count);
+        if (modules_copy) {
+            memcpy(modules_copy, program->lto_modules,
+                   program->lto_module_count * sizeof(*modules_copy));
+            for (size_t i = 0; i < count; i++)
+                if (variant_bitcode[i].data) modules_copy[i] = variant_bitcode[i];
+            comptime.lto_modules = modules_copy;
+        }
+    }
     if (ok && path && lto) {
         lto_objects = core_alloc_array(char *, program->object_slots);
         ok = lto_objects && lto_link(program, false, lto_objects,
@@ -1725,6 +1740,16 @@ run_comptime(core_link_unit_t *link, program_link_t *program,
         core_list_new(core_translation_unit_ptr_t);
     for (size_t i = 0; ok && i < targets.len; i++) {
         if (lto_objects) lto_objects[abi_slot] = program->objects[abi_slot];
+        if (variants && !lto) {
+            char **objects = core_alloc_array(char *, program->object_slots);
+            if (objects) {
+                memcpy(objects, program->objects,
+                       program->object_slots * sizeof(*objects));
+                for (size_t j = 0; j < count; j++)
+                    if (variants[j]) objects[j] = variants[j];
+                comptime.objects = objects;
+            }
+        }
         char *frozen_keys = core_string_to_cstr(frozen.byte_len
             ? core_buffer_string(&frozen) : CORE_STRING_STATIC(""));
         baked.len = 0;
@@ -2356,6 +2381,15 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .boxed_mutable_addresses = boxed_mutable_addresses,
         .boxed_mutable_address_count = boxed_mutable_address_count,
     };
+    char **comptime_variants = nullptr;
+    core_buffer_t *variant_bitcode = nullptr;
+    bool any_comptime = false;
+    for (size_t i = 0; i < count && !any_comptime; i++)
+        any_comptime = n00bb_comptime_needed(order.data[i]);
+    if (any_comptime) {
+        comptime_variants = core_alloc_array(char *, count);
+        if (lto) variant_bitcode = core_alloc_array(core_buffer_t, count);
+    }
     module_emitter_t emitter;
     module_emitter_start(&emitter, &emission,
                          count + analysis->specializations.len,
@@ -2381,6 +2415,12 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             item->cached = cached.object;
             item->cached_bytes = cached.object_bytes;
             item->ok = true;
+            if (comptime_variants && cached.comptime_object
+                && (n00bb_comptime_needed(order.data[i])
+                    || core_string_eq(order.data[i]->module.identifier,
+                        CORE_STRING_STATIC("builtin.string.core"))))
+                comptime_variants[i] = temporary_object_argument(
+                    cached.comptime_object, cached.comptime_object_bytes);
             module_emitter_publish(&emitter);
             continue;
         }
@@ -2425,6 +2465,60 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     }
     bool emitted = module_emitter_finish(&emitter);
     ok = ok && emitted;
+    core_list_t(n00bb_cache_module_object_t) variant_kept =
+        core_list_new(n00bb_cache_module_object_t);
+    if (ok && any_comptime) {
+        module_emission_t variant_emission = emission;
+        variant_emission.comptime_variant = true;
+        variant_emission.lto = lto;
+        variant_emission.kept = &variant_kept;
+        module_emitter_t variants;
+        module_emitter_start(&variants, &variant_emission, count,
+                             native_workers);
+        for (size_t i = 0; ok && variants.ok && i < count; i++) {
+                bool write_path = core_string_eq(
+                    order.data[i]->module.identifier,
+                    CORE_STRING_STATIC("builtin.string.core"));
+                bool needed = n00bb_comptime_needed(order.data[i]);
+                bool interface = tu_state(order.data[i])->interface_module;
+                if (!needed && !write_path) continue;
+                if (comptime_variants[i]) continue;
+                if (interface && !write_path) continue;
+                core_link_artifact_view_t artifact_view = {0};
+                const n00bb_abi_artifact_t *artifact =
+                    core_link_unit_require_artifact(link,
+                        order.data[i]->module.identifier,
+                        CORE_STRING_STATIC("n00bb.abi.object"), 1,
+                        &artifact_view) ? artifact_view.payload : nullptr;
+                ir_module_t *module = tu_state(order.data[i])->ir_module;
+                if (interface) {
+                    ir_module_t *body = interface_body_module(analysis,
+                        order.data[i]->module.identifier);
+                    if (body) module = body;
+                }
+                module_object_t *item = module_emitter_slot(&variants);
+                *item = (module_object_t){
+                    .module = module, .artifact = artifact,
+                    .object_path = &comptime_variants[i],
+                    .bitcode = lto ? &variant_bitcode[i] : nullptr,
+                };
+                ok = begin_module_object(&variant_emission, item,
+                    core_translation_unit_diagnostics(order.data[i]),
+                    order.data[i] == core_link_unit_root(link, 0)
+                        ? &root_entry : nullptr);
+                module_emitter_publish(&variants);
+            }
+            ok = ok && module_emitter_finish(&variants);
+    }
+    for (size_t v = 0; v < variant_kept.len; v++)
+        for (size_t k = 0; k < kept.len; k++)
+            if (core_string_eq(variant_kept.data[v].module,
+                               kept.data[k].module)) {
+                kept.data[k].comptime_object = variant_kept.data[v].object;
+                kept.data[k].comptime_object_bytes =
+                    variant_kept.data[v].object_bytes;
+                break;
+            }
     if (ok && !lto && native->bitcode_count) {
         build_stage = "compiling C shims";
         ok = shim_object(native, analysis, debug_enabled, native_cpu,
@@ -2493,7 +2587,8 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         };
         core_list_t(core_translation_unit_ptr_t) runtime_units =
             core_list_new(core_translation_unit_ptr_t);
-        ok = run_comptime(link, &program, order.data, count, lto,
+        ok = run_comptime(link, &program, order.data, count,
+                          comptime_variants, variant_bitcode, lto,
                           debug_enabled, &kept, &runtime_units, diagnostics)
             && ((!runtime_units.len
                  && !any_cached_runtime_object(analysis, order.data, count)

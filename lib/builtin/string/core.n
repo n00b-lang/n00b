@@ -274,7 +274,7 @@ private func write_all(fd: i32, data: Ref[byte], len: uint) -> bool {
 func __fd_write(fd: i32, s: string) -> i32 {
     var base: string = text(s)
     let len: uint = __string_byte_len(base)
-    if !write_all(fd, __text_bytes(ref base), len) {
+    if !__comptime_output_suppressed(fd) and !write_all(fd, __text_bytes(ref base), len) {
         return -1
     }
     if len > fd_chunk_limit {
@@ -289,7 +289,7 @@ func __fd_write_bytes(fd: i32, bytes: Array[u8], start: uint, end: uint)
     if start == end {
         return 0
     }
-    if !write_all(fd, unsafe_cast[Ref[byte]] ref bytes[start], end - start) {
+    if !__comptime_output_suppressed(fd) and !write_all(fd, unsafe_cast[Ref[byte]] ref bytes[start], end - start) {
         return -1
     }
     if end - start > fd_chunk_limit {

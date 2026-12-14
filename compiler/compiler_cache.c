@@ -1994,12 +1994,16 @@ n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
     if (!code || !abi || !mutators) return false;
     const cache_section_t *runtime = phase_section(entry,
         CORE_STRING_STATIC("runtime-object"), member->name);
+    const cache_section_t *comptime = phase_section(entry,
+        CORE_STRING_STATIC("comptime-object"), member->name);
     *object = (n00bb_cache_module_object_t){
         .module = member->name,
         .object = code->data, .object_bytes = code->length,
         .abi = abi->data, .abi_bytes = abi->length,
         .runtime_object = runtime ? runtime->data : nullptr,
         .runtime_object_bytes = runtime ? runtime->length : 0,
+        .comptime_object = comptime ? comptime->data : nullptr,
+        .comptime_object_bytes = comptime ? comptime->length : 0,
         .mutators = mutators->data, .mutators_bytes = mutators->length,
         .ir = member->module,
     };
@@ -2563,7 +2567,7 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
         else core_put_u32(&warnings, 0);
         n00bb_tu_state_t *state = tu_state(scc->members.data[m]);
         struct { core_string_t kind; const void *data; size_t length; }
-            parts[8 + N00BB_PHASE_FINAL] = {
+            parts[] = {
             {CORE_STRING_STATIC("object"), present ? object->object : nullptr,
              present ? object->object_bytes : 0},
             {CORE_STRING_STATIC("abi"), present ? object->abi : nullptr,
@@ -2574,6 +2578,9 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("runtime-object"),
              present ? object->runtime_object : nullptr,
              present ? object->runtime_object_bytes : 0},
+            {CORE_STRING_STATIC("comptime-object"),
+             present ? object->comptime_object : nullptr,
+             present ? object->comptime_object_bytes : 0},
             {CORE_STRING_STATIC("warnings"), warnings.data ? warnings.data : "",
              warnings.byte_len},
             {CORE_STRING_STATIC("unused"), state->unused_facts.data
@@ -2584,20 +2591,21 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("state"),
              holds_state(scc->members.data[m]) ? "" : nullptr, 0},
         };
-        for (uint8_t p = 0; p < N00BB_PHASE_FINAL; p++) {
-            const uint8_t *stored = nullptr;
-            size_t stored_bytes = 0;
-            bool found = snapshot_summaries(snapshot, p, module, &stored,
-                                            &stored_bytes);
-            parts[8 + p] = (typeof(parts[0])){summary_sections[p],
-                found ? (stored ? (const void *)stored : "") : nullptr,
-                stored_bytes};
-        }
         for (size_t s = 0; ok && s < sizeof(parts) / sizeof(*parts); s++) {
             if (!parts[s].data) continue;
             module_section_name(&name, parts[s].kind, module);
             ok = sections_set(&sections, core_buffer_string(&name),
                               parts[s].data, parts[s].length);
+        }
+        for (uint8_t p = 0; ok && p < N00BB_PHASE_FINAL; p++) {
+            const uint8_t *stored = nullptr;
+            size_t stored_bytes = 0;
+            bool found = snapshot_summaries(snapshot, p, module, &stored,
+                                            &stored_bytes);
+            if (!found) continue;
+            module_section_name(&name, summary_sections[p], module);
+            ok = sections_set(&sections, core_buffer_string(&name),
+                              stored ? (const void *)stored : "", stored_bytes);
         }
         if (ok && state->declares_wrappers) {
             module_section_name(&name, CORE_STRING_STATIC("wrap"), module);
