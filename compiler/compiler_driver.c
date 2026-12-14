@@ -5130,6 +5130,7 @@ struct n00bb_compile_t {
     bool show_symbols;
     int64_t requested_jobs;
     core_string_t *definitions;
+    core_string_t *debug_topics;
     core_string_t *syntax_preferences;
     n00bb_ffi_t *ffi;
     n00bb_module_generator_t generator_items[1];
@@ -5387,6 +5388,40 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         ? core_alloc_array(core_string_t, define_count) : nullptr;
     for (size_t i = 0; i < define_count; i++)
         c->definitions[i] = n00bb_setting_at(defines_key, i);
+    size_t debug_topic_count = parse_cmdr_flag_value_count(
+        args, CORE_STRING_STATIC("--debug"));
+    c->debug_topics = debug_topic_count
+        ? core_alloc_array(core_string_t, debug_topic_count) : nullptr;
+    for (size_t i = 0; i < debug_topic_count; i++)
+        c->debug_topics[i] = parse_cmdr_flag_str_at(
+            args, CORE_STRING_STATIC("--debug"), i);
+    int32_t debug_formats = parse_cmdr_flag_value_count(
+        args, CORE_STRING_STATIC("--debug-format"));
+    core_string_t debug_format = debug_formats
+        ? parse_cmdr_flag_str_at(args, CORE_STRING_STATIC("--debug-format"),
+                                 debug_formats - 1)
+        : (core_string_t){0};
+    if (debug_formats) {
+        core_buffer_t define = {0};
+        core_buffer_puts(&define, "N00BB_DEBUG_FORMAT=\"");
+        for (size_t i = 0; i < debug_format.u8_bytes; i++) {
+            char ch = debug_format.data[i];
+            if (ch == '\\' || ch == '"') {
+                core_buffer_putc(&define, '\\');
+                core_buffer_putc(&define, ch);
+            }
+            else if (ch == '\n') core_buffer_puts(&define, "\\n");
+            else if (ch == '\t') core_buffer_puts(&define, "\\t");
+            else if (ch == '\r') core_buffer_puts(&define, "\\r");
+            else core_buffer_putc(&define, ch);
+        }
+        core_buffer_putc(&define, '"');
+        c->definitions = core_realloc(c->definitions,
+            (define_count + 1) * sizeof(*c->definitions));
+        c->definitions[define_count++] =
+            core_string_dup(core_buffer_string(&define));
+        core_buffer_release(&define);
+    }
     n00bb_setting_id_t preferences_key = N00BB_KEY_SYNTAX_PREFERENCES;
     size_t syntax_preference_count = n00bb_setting_count(preferences_key);
     c->syntax_preferences = syntax_preference_count
@@ -5416,6 +5451,9 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         .definition_count = define_count,
         .syntax_preferences = c->syntax_preferences,
         .syntax_preference_count = syntax_preference_count,
+        .debug_topics = c->debug_topics,
+        .debug_topic_count = debug_topic_count,
+        .debug_format = debug_format,
         .disable_syntax_warnings = !n00bb_setting_bool(
             N00BB_KEY_SYNTAX_WARNINGS),
         .release_mode = n00bb_setting_bool(
@@ -5889,6 +5927,7 @@ n00bb_compile_close(n00bb_compile_t *c)
     core_work_queue_free(c->queue);
     n00bb_ffi_free(c->ffi);
     core_free(c->definitions);
+    core_free(c->debug_topics);
     core_free(c->syntax_preferences);
     core_free(c->warnings.quiet_path.data);
     core_free(c);

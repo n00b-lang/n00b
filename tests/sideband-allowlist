@@ -364,6 +364,7 @@ axiom	__comptime_frozen	existing
 axiom	__dispatch_arm	existing
 axiom	__dispatch_record	existing
 axiom	__effect_query	existing
+axiom	__debug_fd_write	debug channel output uses a separate native so debug statements carry the debug effect instead of ordinary I/O effects
 axiom	__ffi_borrow	existing
 axiom	__ffi_libc_thread_check	existing
 axiom	__ffi_release	existing

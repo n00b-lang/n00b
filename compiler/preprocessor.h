@@ -57,6 +57,9 @@ typedef struct {
     size_t definition_count;
     const core_string_t *syntax_preferences;
     size_t syntax_preference_count;
+    const core_string_t *debug_topics;
+    size_t debug_topic_count;
+    core_string_t debug_format;
     bool release_mode;
     bool disable_syntax_warnings;
     n00bb_preprocessor_import_fn load_import;
