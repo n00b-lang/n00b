@@ -1,0 +1,7 @@
+import internal.errno
+import internal.io
+
+package sys.io {
+    export internal.errno
+    export internal.io
+}

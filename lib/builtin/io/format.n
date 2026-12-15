@@ -1,6 +1,7 @@
 import hex
 import string.core
 
+import io.core
 record Repr_Options {
     min_width:  i16
     precision:  i16
@@ -53,7 +54,7 @@ private func write_raw(fd: int, bytes: Ref[Array[u8]], at: uint, n: uint)
     if n == 0 {
         return 0
     }
-    let wrote: i32 = string.core.__fd_write(cast[i32] fd,
+    let wrote: i32 = io.core.__fd_write(cast[i32] fd,
         text_of(bytes, at, n, string.core.Str_Encoding.binary))
     if wrote < 0 {
         fail cast[int] wrote
@@ -318,7 +319,7 @@ func format_uint(n: u128, spec: Int_Format, fd: int) -> uint fail: int {
     if spec.hex {
         text = hex_text(n, spec, false, false)
     }
-    let wrote: i32 = string.core.__fd_write(cast[i32] fd, text)
+    let wrote: i32 = io.core.__fd_write(cast[i32] fd, text)
     if wrote < 0 {
         fail cast[int] wrote
     }

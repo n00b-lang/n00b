@@ -1,0 +1,37 @@
+import internal.errno
+import internal.os.read
+import internal.os.write
+
+# The one file-descriptor type. Everything above the FFI boundary uses it;
+# the FFI modules unwrap .handle.
+record Fd {
+    handle: i32
+}
+
+const stdin: Fd = (handle = 0)
+const stdout: Fd = (handle = 1)
+const stderr: Fd = (handle = 2)
+
+func read(fd: Fd, buffer: Array[u8], start: uint, end: uint) -> uint
+    fail: internal.errno.Errno {
+    return internal.os.read.read(fd.handle, buffer, start, end)!
+}
+
+func write(fd: Fd, at: Ref[byte], count: uint) -> uint
+    fail: internal.errno.Errno {
+    return internal.os.write.write_bytes(fd.handle, at, count)!
+}
+
+# Partial writes and EINTR are handled here and nowhere else.
+func write_all(fd: Fd, at: Ref[byte], count: uint) -> nil
+    fail: internal.errno.Errno {
+    var done: uint = 0
+    while done < count {
+        let wrote: uint = write(fd, __gc_byte_offset(at, cast[int] done),
+            count - done)!
+        if wrote == 0 {
+            fail internal.errno.Errno.EIO
+        }
+        done += wrote
+    }
+}

@@ -4,15 +4,14 @@ import bitptr
 import abi
 import hex
 
-type File_Desc = i32
-
+import io.core
 trait Raw_Repr {
-    func raw_repr(self: 'T, fd: File_Desc) -> i32
+    func raw_repr(self: 'T, fd: i32) -> i32
 }
 
 private const signed_flag: u32 = 1
 
-func raw_repr(self: string, fd: File_Desc) -> i32 {
+func raw_repr(self: string, fd: i32) -> i32 {
     try {
         return cast[i32] string.style.raw_repr_string(self, cast[int] fd, nil)!
     } fail(err: int) {
@@ -20,16 +19,16 @@ func raw_repr(self: string, fd: File_Desc) -> i32 {
     }
 }
 
-func raw_repr(self: 'T, fd: File_Desc) -> i32 {
+func raw_repr(self: 'T, fd: i32) -> i32 {
     typecase self {
         case nil {
-            return string.core.__fd_write(fd, "nil")
+            return io.core.__fd_write(fd, "nil")
         }
         case bool {
             if self {
-                return string.core.__fd_write(fd, "True")
+                return io.core.__fd_write(fd, "True")
             }
-            return string.core.__fd_write(fd, "False")
+            return io.core.__fd_write(fd, "False")
         }
         case f32 {
             let bits: u128 = bitptr.load_bits(self)
@@ -54,7 +53,7 @@ func raw_repr(self: 'T, fd: File_Desc) -> i32 {
     }
 }
 
-func __raw_repr_dispatch(value: Raw_Repr, fd: File_Desc) -> i32 {
+func __raw_repr_dispatch(value: Raw_Repr, fd: i32) -> i32 {
     return value.raw_repr(fd)
 }
 
@@ -115,7 +114,7 @@ private func push_fraction(modify buf: Array[u8], modify at: uint,
     }
 }
 
-private func emit_float(fd: File_Desc, value: f64, negative: bool, special: bool,
+private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
                         payload: bool) -> i32 {
     var buf: Array[u8] = new[Array[u8]](64)
     var at: uint = 0
@@ -131,11 +130,11 @@ private func emit_float(fd: File_Desc, value: f64, negative: bool, special: bool
         else {
             push_word(buf, at, "infinity")
         }
-        return string.core.__fd_write_bytes(fd, buf, 0, at)
+        return io.core.__fd_write_bytes(fd, buf, 0, at)
     }
     if magnitude == 0.0 {
         push_word(buf, at, "0.0")
-        return string.core.__fd_write_bytes(fd, buf, 0, at)
+        return io.core.__fd_write_bytes(fd, buf, 0, at)
     }
     var scaled: f64 = magnitude
     var exponent: int = 0
@@ -163,10 +162,10 @@ private func emit_float(fd: File_Desc, value: f64, negative: bool, special: bool
         push_unsigned(buf, at, whole)
         push_fraction(buf, at, magnitude - cast[f64] whole)
     }
-    return string.core.__fd_write_bytes(fd, buf, 0, at)
+    return io.core.__fd_write_bytes(fd, buf, 0, at)
 }
 
-private func emit_address(fd: File_Desc, address: u64) -> i32 {
+private func emit_address(fd: i32, address: u64) -> i32 {
     var buf: Array[u8] = new[Array[u8]](16)
     var rest: u64 = address
     var i: uint = 16
@@ -175,10 +174,10 @@ private func emit_address(fd: File_Desc, address: u64) -> i32 {
         buf[i] = hex.hex_map_lower[rest & 15]
         rest = rest >> 4
     }
-    return string.core.__fd_write_bytes(fd, buf, 0, 16)
+    return io.core.__fd_write_bytes(fd, buf, 0, 16)
 }
 
-private func emit_integer(fd: File_Desc, bits: u128, width: uint, signed: bool)
+private func emit_integer(fd: i32, bits: u128, width: uint, signed: bool)
     -> i32 {
     var magnitude: u128 = bits
     var negative: bool = false
@@ -203,11 +202,11 @@ private func emit_integer(fd: File_Desc, bits: u128, width: uint, signed: bool)
         start -= 1
         buf[start] = 0x2d
     }
-    return string.core.__fd_write_bytes(fd, buf, start, 40)
+    return io.core.__fd_write_bytes(fd, buf, start, 40)
 }
 
-private func emit_array(fd: File_Desc, items: Array['E]) -> i32 {
-    var written: int = cast[int] string.core.__fd_write(fd, "[")
+private func emit_array(fd: i32, items: Array['E]) -> i32 {
+    var written: int = cast[int] io.core.__fd_write(fd, "[")
     if written < 0 {
         return -1
     }
@@ -215,12 +214,12 @@ private func emit_array(fd: File_Desc, items: Array['E]) -> i32 {
     var i: uint = 0
     while i < count {
         if i != 0 {
-            if string.core.__fd_write(fd, ", ") < 0 {
+            if io.core.__fd_write(fd, ", ") < 0 {
                 return -1
             }
             written += 2
         }
-        let part: File_Desc = __raw_repr_dispatch(items[i], fd)
+        let part: i32 = __raw_repr_dispatch(items[i], fd)
         if part < 0 {
             return -1
         }
@@ -230,13 +229,13 @@ private func emit_array(fd: File_Desc, items: Array['E]) -> i32 {
         }
         i += 1
     }
-    if string.core.__fd_write(fd, "]") < 0 or written == 0x7fffffff {
+    if io.core.__fd_write(fd, "]") < 0 or written == 0x7fffffff {
         return -1
     }
     return cast[i32] (written + 1)
 }
 
-private func emit_default(fd: File_Desc, self: 'T) -> i32 {
+private func emit_default(fd: i32, self: 'T) -> i32 {
     let found: Ref[abi.Type_Record]? = __abi_type_for(typeof(self))
     require found != nil
     let row: Ref[abi.Type_Record] = found
@@ -248,13 +247,13 @@ private func emit_default(fd: File_Desc, self: 'T) -> i32 {
             row.__value.flags & signed_flag != 0)
     }
     let name: string = (unsafe_cast[Ref[string]] (ref row.__value.canonical_name)).__value
-    if string.core.__fd_write(fd, "<") < 0 {
+    if io.core.__fd_write(fd, "<") < 0 {
         return -1
     }
-    if string.core.__fd_write(fd, name) < 0 {
+    if io.core.__fd_write(fd, name) < 0 {
         return -1
     }
-    if string.core.__fd_write(fd, ">") < 0 {
+    if io.core.__fd_write(fd, ">") < 0 {
         return -1
     }
     return cast[i32] (string.core.byte_len(name) + 2)
