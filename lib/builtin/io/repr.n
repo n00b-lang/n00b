@@ -1,0 +1,194 @@
+import containers.list
+import string.core
+import string.style
+import io.format
+import io.core
+import sys.io
+
+private const default_string_format: io.format.String_Repr = (
+    common = io.format.default_repr_options, hex = false)
+
+private func format_style_tag(w: io.core.Writer, tag: string, closing: bool)
+    -> uint fail: sys.io.Errno {
+    var out: uint = 0
+    out += io.format.format_string(w, "«")!
+    if closing {
+        out += io.format.format_byte(w, 0x2f)!
+    }
+    out += io.format.format_string(w, tag)!
+    out += io.format.format_string(w, "»")!
+    return out
+}
+
+func opens_here(r: string.style.Style_Record, pos: u64) -> bool {
+    return r.start_ix != nil and cast[u64](r.start_ix) == pos and
+        r.style_tag != nil
+}
+
+func closes_here(r: string.style.Style_Record, pos: u64) -> bool {
+    return r.end_ix != nil and cast[u64](r.end_ix) == pos and
+        r.start_ix != nil and r.style_tag != nil
+}
+
+private func format_substitution(w: io.core.Writer, r: string.style.Style_Record) -> uint fail: sys.io.Errno {
+    var out: uint = 0
+    out += io.format.format_string(w, "«#")!
+    let sub: string.style.Sub_Spec = r.substitution
+    switch sub {
+        case argname {
+            out += io.format.format_string(w, sub.argname)!
+        }
+        case position {
+            let ix_fmt: io.format.Int_Format = (
+                common = io.format.default_repr_options,
+                sep_policy = io.format.Format_Num_Sep.none,
+                plus_policy = io.format.Format_Plus.never,
+                is_signed = false, hex = false, add_prefix = false)
+            out += io.format.format_uint(cast[u128] sub.position, ix_fmt,
+                                         w)!
+        }
+        case none {
+        }
+    }
+    if r.format_spec != nil {
+        out += io.format.format_byte(w, 0x3a)!
+        out += io.format.format_string(w, r.format_spec)!
+    }
+    out += io.format.format_string(w, "»")!
+    return out
+}
+
+func level_match(r: string.style.Style_Record, pos: u64, closing: bool) -> bool {
+    if closing {
+        return closes_here(r, pos)
+    }
+    return opens_here(r, pos) and r.end_ix != nil
+}
+
+func level_key(r: string.style.Style_Record, closing: bool) -> u64 {
+    if closing {
+        return cast[u64] r.start_ix.get_or_else(0)
+    }
+    return cast[u64] r.end_ix.get_or_else(0)
+}
+
+private func level_tags(w: io.core.Writer, body: Ref[string.style.Rich_Body], pos: u64,
+                        closing: bool) -> uint fail: sys.io.Errno {
+    let nrec: int = cast[int] body.__value.style_info.len()
+    var out: uint = 0
+    var first: bool = true
+    var mark: u64 = 0
+    while true {
+        var found: bool = false
+        var best: u64 = 0
+        var j: int = 0
+        while j < nrec {
+            let r: string.style.Style_Record = body.__value.style_info[j]
+            j += 1
+            if !level_match(r, pos, closing) {
+                continue
+            }
+            let key: u64 = level_key(r, closing)
+            if !first and key >= mark {
+                continue
+            }
+            if !found or key > best {
+                best = key
+                found = true
+            }
+        }
+        if !found {
+            break
+        }
+        j = 0
+        while j < nrec {
+            let r: string.style.Style_Record = body.__value.style_info[j]
+            j += 1
+            if level_match(r, pos, closing) and level_key(r, closing) == best {
+                out += format_style_tag(w, r.style_tag.get_or_else(""),
+                                        closing)!
+            }
+        }
+        mark = best
+        first = false
+    }
+    if closing {
+        return out
+    }
+    var k: int = 0
+    while k < nrec {
+        let r: string.style.Style_Record = body.__value.style_info[k]
+        k += 1
+        if r.start_ix != nil and cast[u64](r.start_ix) == pos and
+            string.style.sub_arm(r.substitution) != string.style.sub_arm_none {
+            out += format_substitution(w, r)!
+        }
+    }
+    return out
+}
+
+private func opens_outward_in(w: io.core.Writer, cur: string, pos: u64)
+    -> uint fail: sys.io.Errno {
+    var out: uint = 0
+    if !string.style.is_rich(cur) {
+        return out
+    }
+    let body: Ref[string.style.Rich_Body] = string.style.rich_body(cur)
+    out += level_tags(w, body, pos, false)!
+    out += opens_outward_in(w, body.__value.s, pos)!
+    return out
+}
+
+private func closes_inward_out(w: io.core.Writer, cur: string, pos: u64)
+    -> uint fail: sys.io.Errno {
+    var out: uint = 0
+    if !string.style.is_rich(cur) {
+        return out
+    }
+    let body: Ref[string.style.Rich_Body] = string.style.rich_body(cur)
+    out += closes_inward_out(w, body.__value.s, pos)!
+    out += level_tags(w, body, pos, true)!
+    return out
+}
+
+private func repr_rich_string_impl(s: string, w: io.core.Writer) -> uint fail: sys.io.Errno {
+    let base: string = string.core.text(s)
+    let n: u64 = cast[u64] string.core.byte_len(base)
+    var out: uint = 0
+    out += io.format.format_string(w, "r\"")!
+    var i: u64 = 0
+    while i <= n {
+        out += opens_outward_in(w, s, i)!
+        out += closes_inward_out(w, s, i)!
+        if i >= n {
+            i += 1
+            continue
+        }
+        let c: u8 = string.core.byte_at(base, i)
+        if i + 1 < n and c == 0xc2 {
+            let next: u8 = string.core.byte_at(base, i + 1)
+            if next == 0xab or next == 0xbb {
+                out += io.format.format_byte(w, 0x5c)!
+            }
+        }
+        out += io.format.format_byte(w, c)!
+        i += 1
+    }
+    out += io.format.format_byte(w, 0x22)!
+    return out
+}
+
+func raw_repr_string(s: string, w: io.core.Writer) -> uint
+    fail: sys.io.Errno {
+    var hex: bool = false
+    if string.style.is_rich(s) {
+        return repr_rich_string_impl(s, w)!
+    }
+    let len: uint = string.core.byte_len(s)
+    if len != 0 and !string.core.is_text(s) {
+        hex = true
+    }
+    var bytes: Array[u8] = string.core.__text_byte_array(s)
+    return io.format.format_bytes(w, ref bytes, len, byte_literal = hex, force_hex = hex)!
+}
+

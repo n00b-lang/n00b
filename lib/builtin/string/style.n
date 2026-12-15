@@ -1,12 +1,11 @@
 import string.core
 import containers.list
 import containers.buffer
-import io.format
 import hashing
 
 const index_extends: u32 = 0xffffffff
 
-private const sub_arm_none: u64 = 0
+const sub_arm_none: u64 = 0
 private const sub_arm_position: u64 = 1
 private const sub_arm_argname: u64 = 2
 
@@ -65,9 +64,6 @@ private record Intrinsic_Tag {
     style: Text_Style
 }
 
-private const default_string_format: io.format.String_Repr = (
-    common = io.format.default_repr_options, hex = false)
-
 private const empty_style: Text_Style = (
     bold = nil, italic = nil, underline = nil, double_underline = nil,
     strikethrough = nil, reverse = nil, dim = nil, blink = nil,
@@ -85,7 +81,7 @@ private func tri_rank(v: bool?) -> u64 {
     return 1
 }
 
-private func sub_arm(sub: Sub_Spec) -> u64 {
+func sub_arm(sub: Sub_Spec) -> u64 {
     switch sub {
         case argname {
             return sub_arm_argname
@@ -346,11 +342,11 @@ private func cmp_opt_style(left: Text_Style?, right: Text_Style?) -> int {
     return cmp_style(left, right)
 }
 
-private func is_rich(s: string) -> bool {
+func is_rich(s: string) -> bool {
     return cast[u64](string.core.tag(s)) == string.core.str_tag_rich
 }
 
-private func rich_body(s: string) -> Ref[Rich_Body] {
+func rich_body(s: string) -> Ref[Rich_Body] {
     return string.core.__string_rich_body(s)
 }
 
@@ -558,195 +554,6 @@ func string_hash(s: string) -> u128 {
         return zero.hash()
     }
     return hash_text(s)
-}
-
-private func format_style_tag(fd: int, tag: string, closing: bool)
-    -> uint fail: int {
-    var out: uint = 0
-    out += io.format.format_string(fd, "«")!
-    if closing {
-        out += io.format.format_byte(fd, 0x2f)!
-    }
-    out += io.format.format_string(fd, tag)!
-    out += io.format.format_string(fd, "»")!
-    return out
-}
-
-private func opens_here(r: Style_Record, pos: u64) -> bool {
-    return r.start_ix != nil and cast[u64](r.start_ix) == pos and
-        r.style_tag != nil
-}
-
-private func closes_here(r: Style_Record, pos: u64) -> bool {
-    return r.end_ix != nil and cast[u64](r.end_ix) == pos and
-        r.start_ix != nil and r.style_tag != nil
-}
-
-private func format_substitution(fd: int, r: Style_Record) -> uint fail: int {
-    var out: uint = 0
-    out += io.format.format_string(fd, "«#")!
-    let sub: Sub_Spec = r.substitution
-    switch sub {
-        case argname {
-            out += io.format.format_string(fd, sub.argname)!
-        }
-        case position {
-            let ix_fmt: io.format.Int_Format = (
-                common = io.format.default_repr_options,
-                sep_policy = io.format.Format_Num_Sep.none,
-                plus_policy = io.format.Format_Plus.never,
-                is_signed = false, hex = false, add_prefix = false)
-            out += io.format.format_uint(cast[u128] sub.position, ix_fmt,
-                                         fd)!
-        }
-        case none {
-        }
-    }
-    if r.format_spec != nil {
-        out += io.format.format_byte(fd, 0x3a)!
-        out += io.format.format_string(fd, r.format_spec)!
-    }
-    out += io.format.format_string(fd, "»")!
-    return out
-}
-
-private func level_match(r: Style_Record, pos: u64, closing: bool) -> bool {
-    if closing {
-        return closes_here(r, pos)
-    }
-    return opens_here(r, pos) and r.end_ix != nil
-}
-
-private func level_key(r: Style_Record, closing: bool) -> u64 {
-    if closing {
-        return cast[u64] r.start_ix.get_or_else(0)
-    }
-    return cast[u64] r.end_ix.get_or_else(0)
-}
-
-private func level_tags(fd: int, body: Ref[Rich_Body], pos: u64,
-                        closing: bool) -> uint fail: int {
-    let nrec: int = cast[int] body.__value.style_info.len()
-    var out: uint = 0
-    var first: bool = true
-    var mark: u64 = 0
-    while true {
-        var found: bool = false
-        var best: u64 = 0
-        var j: int = 0
-        while j < nrec {
-            let r: Style_Record = body.__value.style_info[j]
-            j += 1
-            if !level_match(r, pos, closing) {
-                continue
-            }
-            let key: u64 = level_key(r, closing)
-            if !first and key >= mark {
-                continue
-            }
-            if !found or key > best {
-                best = key
-                found = true
-            }
-        }
-        if !found {
-            break
-        }
-        j = 0
-        while j < nrec {
-            let r: Style_Record = body.__value.style_info[j]
-            j += 1
-            if level_match(r, pos, closing) and level_key(r, closing) == best {
-                out += format_style_tag(fd, r.style_tag.get_or_else(""),
-                                        closing)!
-            }
-        }
-        mark = best
-        first = false
-    }
-    if closing {
-        return out
-    }
-    var k: int = 0
-    while k < nrec {
-        let r: Style_Record = body.__value.style_info[k]
-        k += 1
-        if r.start_ix != nil and cast[u64](r.start_ix) == pos and
-            sub_arm(r.substitution) != sub_arm_none {
-            out += format_substitution(fd, r)!
-        }
-    }
-    return out
-}
-
-private func opens_outward_in(fd: int, cur: string, pos: u64)
-    -> uint fail: int {
-    var out: uint = 0
-    if !is_rich(cur) {
-        return out
-    }
-    let body: Ref[Rich_Body] = rich_body(cur)
-    out += level_tags(fd, body, pos, false)!
-    out += opens_outward_in(fd, body.__value.s, pos)!
-    return out
-}
-
-private func closes_inward_out(fd: int, cur: string, pos: u64)
-    -> uint fail: int {
-    var out: uint = 0
-    if !is_rich(cur) {
-        return out
-    }
-    let body: Ref[Rich_Body] = rich_body(cur)
-    out += closes_inward_out(fd, body.__value.s, pos)!
-    out += level_tags(fd, body, pos, true)!
-    return out
-}
-
-private func repr_rich_string(s: string, fd: int) -> uint fail: int {
-    let base: string = string.core.text(s)
-    let n: u64 = cast[u64] string.core.byte_len(base)
-    var out: uint = 0
-    out += io.format.format_string(fd, "r\"")!
-    var i: u64 = 0
-    while i <= n {
-        out += opens_outward_in(fd, s, i)!
-        out += closes_inward_out(fd, s, i)!
-        if i >= n {
-            i += 1
-            continue
-        }
-        let c: u8 = string.core.byte_at(base, i)
-        if i + 1 < n and c == 0xc2 {
-            let next: u8 = string.core.byte_at(base, i + 1)
-            if next == 0xab or next == 0xbb {
-                out += io.format.format_byte(fd, 0x5c)!
-            }
-        }
-        out += io.format.format_byte(fd, c)!
-        i += 1
-    }
-    out += io.format.format_byte(fd, 0x22)!
-    return out
-}
-
-func raw_repr_string(s: string, fd: int, common: io.format.Repr_Options?)
-    -> uint fail: int {
-    var fmt: io.format.String_Repr = default_string_format
-    if common != nil {
-        fmt.common = common
-    }
-    if is_rich(s) {
-        return repr_rich_string(s, fd)!
-    }
-    let len: uint = string.core.byte_len(s)
-    if len != 0 and !string.core.is_text(s) {
-        fmt.hex = true
-    }
-    var bytes: Array[u8] = string.core.__text_byte_array(s)
-    return io.format.format_bytes(fd, ref bytes, len, common = fmt.common,
-                                  byte_literal = fmt.hex,
-                                  force_hex = fmt.hex)!
 }
 
 private func merge_tri(base: bool?, overlay: bool?) -> bool? {

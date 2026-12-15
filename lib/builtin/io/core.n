@@ -1,0 +1,46 @@
+import string.core
+import sys.io
+
+alias Errno = sys.io.Errno
+
+trait Writer {
+    func write(self: 'T, at: Ref[byte], count: uint) -> uint
+        fail: Errno
+}
+
+func write(self: sys.io.Fd, at: Ref[byte], count: uint) -> uint
+    fail: Errno {
+    return sys.io.write(self, at, count)!
+}
+
+func write_all(w: Writer, at: Ref[byte], count: uint) -> nil
+    fail: Errno {
+    var done: uint = 0
+    while done < count {
+        let wrote: uint = w.write(__gc_byte_offset(at, cast[int] done),
+            count - done)!
+        if wrote == 0 {
+            fail sys.io.Errno.EIO
+        }
+        done += wrote
+    }
+}
+
+func print(w: Writer, s: string) -> nil fail: Errno {
+    var base: string = string.core.text(s)
+    let len: uint = string.core.byte_len(base)
+    if len == 0 {
+        return
+    }
+    write_all(w, string.core.__text_bytes(ref base), len)!
+}
+
+func print_bytes(w: Writer, bytes: Array[u8], start: uint, end: uint)
+    -> nil fail: Errno {
+    require start <= end and end <= __array_length(bytes)
+    if start == end {
+        return
+    }
+    write_all(w, unsafe_cast[Ref[byte]] ref bytes[start], end - start)!
+}
+

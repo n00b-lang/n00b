@@ -2089,7 +2089,7 @@ emit_handle_type(const n00b_t *g, writ_emit_t *emit, const writ_handle_view_t *h
     } else {
         writ_emit_open(emit, "if self.__value.raw != 0 and debug_enabled()");
     }
-    writ_emit_line(emit, "__fd_write(2, \"%.*s collected while open; releasing it\\n\")", S(type));
+    writ_emit_line(emit, "raw_debug(\"%.*s collected while open; releasing it\\n\")", S(type));
     writ_str_t key = writ_str_format(g->session, "cast[u64](%.*s)", S(raw));
     writ_str_t release_event = writ_str_format(g->session, "%.*s:release:%.*s", S(g->shim), S(handle->name));
     if (contract_has_event(g, release_event)) {

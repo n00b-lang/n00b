@@ -1156,6 +1156,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         }
         core_list_push(actuals, ((n00bb_call_actual_t){argument, index}));
     }
+    parse_tree_t *rest_named = plan.rest_named;
     n00bb_call_plan_free(&plan);
     if (!mapped) {
         ir_lower_result_t failed = lower_failed_after(context, span,
@@ -1344,8 +1345,10 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         }
     }
     if (collected && th_func_rest(signature)) {
-        ir_value_t *array = n00bb_pack_rest_values(context,
-            th_func_rest(signature)->type, &rest_values, span);
+        ir_value_t *array = rest_named
+            ? ir_lower_node_value(context, rest_named)
+            : n00bb_pack_rest_values(context, th_func_rest(signature)->type,
+                                     &rest_values, span);
         if (array) core_list_push(values, array);
         else collected = false;
     }

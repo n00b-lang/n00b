@@ -55,6 +55,41 @@ linked_method_declaration(core_link_unit_t *link,
     return found;
 }
 
+core_list_t(n00bb_ir_func_ptr_t) *
+n00bb_trait_implementations(n00bb_link_analysis_t *analysis,
+                            core_string_t trait, core_string_t method)
+{
+    th_ctx *types = ir_ctx_types(analysis->ir_context);
+    core_link_unit_t *link = analysis->units.len
+        ? tu_state(analysis->units.data[0])->link : nullptr;
+    size_t count = link
+        ? th_env_method_candidates(types, trait, method, nullptr, 0) : 0;
+    th_env_method_t *methods = count
+        ? core_alloc_array(th_env_method_t, count) : nullptr;
+    count = methods
+        ? th_env_method_candidates(types, trait, method, methods, count) : 0;
+    core_list_t(n00bb_ir_func_ptr_t) *found =
+        core_alloc(core_list_t(n00bb_ir_func_ptr_t));
+    *found = core_list_new(n00bb_ir_func_ptr_t);
+    bool known = count != 0;
+    for (size_t i = 0; known && i < count; i++) {
+        if (core_string_starts_with(methods[i].qualified_name,
+                                    CORE_STRING_STATIC("builtins.Integer.")))
+            continue;
+        parse_sym_entry_t *symbol = initializer_declaration_symbol(
+            linked_method_declaration(link, &methods[i]));
+        ir_func_t *target = symbol ? n00bb_cached_body(
+            link_ir_function_for_symbol(analysis, symbol)) : nullptr;
+        known = target != nullptr;
+        if (target) core_list_push(*found, target);
+    }
+    core_free(methods);
+    if (known) return found;
+    core_list_free(*found);
+    core_free(found);
+    return nullptr;
+}
+
 parse_sym_entry_t *
 n00bb_link_trait_symbol(parse_grammar_t *grammar,
                         n00bb_link_analysis_t *analysis,

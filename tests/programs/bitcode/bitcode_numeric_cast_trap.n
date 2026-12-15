@@ -2,6 +2,6 @@ func checked(value: f64) -> uint {
     return cast[uint] value
 }
 
-__fd_write(2, "before")
+raw_debug("before")
 let invalid: uint = checked(18446744073709551616.0)
-__fd_write(2, "after")
+raw_debug("after")

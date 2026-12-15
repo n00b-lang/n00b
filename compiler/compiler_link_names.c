@@ -312,6 +312,7 @@ push_builtin_type_names(core_list_t(core_string_t) *out)
     static const core_string_t named[] = {
         CORE_STRING_STATIC("string"), CORE_STRING_STATIC("char"),
         CORE_STRING_STATIC("byte"), CORE_STRING_STATIC("Any"),
+        CORE_STRING_STATIC("Box"),
         CORE_STRING_STATIC("List"), CORE_STRING_STATIC("Dict"),
         CORE_STRING_STATIC("Array"), CORE_STRING_STATIC("Slice"),
         CORE_STRING_STATIC("Ref"), CORE_STRING_STATIC("View"),

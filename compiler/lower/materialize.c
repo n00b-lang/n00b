@@ -157,10 +157,30 @@ n00bb_emit_wrapping(ir_lower_context_t *context, ir_op_t op,
 }
 
 static bool
+box_bound_admits(ir_module_t *module, th_type *target, th_type *value)
+{
+    th_type *resolved = th_resolve(target);
+    if (th_builtin_kind(ir_module_types(module), resolved) == TH_BUILTIN_ANY)
+        return true;
+    if (!th_builtin_applied(resolved, TH_BUILTIN_BOX, 1)) return false;
+    th_type *bound = th_builtin_item(ir_module_types(module), resolved,
+                                     TH_BUILTIN_BOX, 0);
+    if (!bound) return true;
+    bound = th_resolve(bound);
+    if (th_kind_of(bound) == TH_TRAIT) {
+        core_string_t trait = {0};
+        return th_trait_name(bound, &trait)
+            && th_env_implements(ir_module_types(module), th_resolve(value),
+                                 trait);
+    }
+    return ir_type_eq(module, th_resolve(value), bound);
+}
+
+static bool
 n00bb_union_admits(ir_module_t *module, th_type *target, th_type *value)
 {
-    if (th_builtin_kind(ir_module_types(module), target) == TH_BUILTIN_ANY)
-        return true;
+    if (th_is_box_type(ir_module_types(module), target))
+        return box_bound_admits(module, target, value);
     th_comb comb;
     if (!th_sum_comb(th_resolve(target), &comb) || comb != TH_UNION)
         return false;
@@ -324,8 +344,13 @@ n00bb_materialize(ir_lower_context_t *context, parse_tree_t *node,
         return nullptr;
     }
     if (!th_is_closed(types, target) && th_is_closed(types, value->type)
-        && th_compatible(target, value->type))
-        return value;
+        && th_compatible(target, value->type)) {
+        th_kind target_kind = th_kind_of(th_resolve(target));
+        bool existential = target_kind == TH_VAR || target_kind == TH_TRAIT;
+        return existential ? n00bb_emit_wrapping(context, IR_OP_BOX, value,
+                                                 target, span)
+                           : value;
+    }
     th_type *atomic_element = n00bb_atomic_element_type(target);
     if (atomic_element && !n00bb_atomic_element_type(value->type)) {
         ir_value_t *inner = n00bb_materialize(context, node, value,

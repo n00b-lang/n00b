@@ -2473,7 +2473,6 @@ static overload_fit_t overload_fit(const n00bb_dispatch_index_t *index,
     }
 
     th_type *item = th_option_item(param);
-
     if ((item && (th_is_nil(arg)
                   || overload_fit(index, module, symbol, item, arg)
                          != FIT_NONE))

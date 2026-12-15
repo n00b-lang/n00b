@@ -747,7 +747,35 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
     if (given && th_is_nil(given)) {
         return flow_nil(s, slot, target, why);
     }
-    if (target && given && th_builtin_kind_of(target) == TH_BUILTIN_ANY) {
+    if (target && given && th_is_box_type(s->types, target)) {
+        th_type *bound = th_builtin_item(s->types, th_resolve(target),
+                                         TH_BUILTIN_BOX, 0);
+        bound = bound ? th_resolve(bound) : nullptr;
+        if (!bound) {
+            convert_at(s, why.at);
+            return true;
+        }
+        if (th_kind_of(bound) == TH_TRAIT) {
+            core_string_t trait = {0};
+            th_type *resolved_given = th_resolve(given);
+            if (th_kind_of(resolved_given) != TH_VAR
+                && (!th_trait_name(bound, &trait)
+                    || !th_env_implements(s->types, resolved_given, trait))) {
+                fail(s, TY_FAIL_MISMATCH, why, target, given, nullptr);
+                return false;
+            }
+            convert_at(s, why.at);
+            return true;
+        }
+        if (th_kind_of(th_resolve(given)) == TH_VAR) {
+            if (!flow(s, bound, value, why)) return false;
+            convert_at(s, why.at);
+            return true;
+        }
+        if (!th_same_type(th_resolve(given), bound)) {
+            fail(s, TY_FAIL_MISMATCH, why, target, given, nullptr);
+            return false;
+        }
         convert_at(s, why.at);
         return true;
     }
@@ -849,6 +877,13 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
         return true;
     }
     if (s->coerces && s->coerces(s->coerces_context, target, given)) {
+        convert_at(s, why.at);
+        return true;
+    }
+    if (target && given && th_kind_of(th_resolve(target)) == TH_VAR
+        && th_kind_of(th_resolve(given)) != TH_VAR
+        && th_env_type_pattern_subsumes(th_resolve(target),
+                                        th_resolve(given))) {
         convert_at(s, why.at);
         return true;
     }

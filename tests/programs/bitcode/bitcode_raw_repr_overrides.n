@@ -1,25 +1,33 @@
+import sys.io
 
-func raw_repr(self: bool, fd: i32) -> i32 {
-    return __fd_write(fd, "bool\n")
+func raw_repr(self: bool, w: Writer) -> uint fail: sys.io.Errno {
+    print("bool", file = w)!
+    return 5
 }
 
-func raw_repr(self: u8, fd: i32) -> i32 {
-    return __fd_write(fd, "item")
+func raw_repr(self: u8, w: Writer) -> uint fail: sys.io.Errno {
+    print("item", file = w, end = "")!
+    return 4
 }
 
-func raw_repr(self: Array[int][], fd: i32) -> i32 {
-    return __fd_write(fd, "inner")
+func raw_repr(self: Array[int][], w: Writer) -> uint fail: sys.io.Errno {
+    print("inner", file = w, end = "")!
+    return 5
 }
 
-func emit(value: Raw_Repr) -> i32 {
-    return value.raw_repr(2)
+func emit(value: Raw_Repr) -> uint {
+    try {
+        return value.raw_repr(sys.io.stderr)!
+    } fail(e) {
+        return 0
+    }
 }
 
 emit(true)
 emit("string\n")
 let bytes: Array[u8] = [1, 2]'array
 emit(bytes)
-__fd_write(2, "\n")
+raw_debug("\n")
 let nested: Array[Array[int]] = [[1, 2]'array, [3]'array]'array
 emit(nested)
-__fd_write(2, "\n")
+raw_debug("\n")

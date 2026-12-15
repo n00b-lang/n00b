@@ -39,6 +39,10 @@ static parse_scope_t *
 package_scope_for_module_site(core_translation_unit_t *unit,
                               n00bb_link_use_site_t *site,
                               core_translation_unit_t *imported);
+static bool
+package_scope_pending(core_translation_unit_t *unit,
+                      n00bb_link_use_site_t *site,
+                      core_translation_unit_t *imported);
 
 bool
 n00bb_unit_reaches_import(core_translation_unit_t *unit,
@@ -1424,6 +1428,8 @@ resolve_member_site(parse_grammar_t *grammar, core_translation_unit_t *unit,
     parse_scope_t *exposed_scope = imported
         ? package_scope_for_module_site(unit, receiver_site, imported)
         : nullptr;
+    bool package_pending = imported && !exposed_scope
+        && package_scope_pending(unit, receiver_site, imported);
     if (imported && !exposed_scope)
         exposed_scope = module_scope(tu_state(imported));
     parse_sym_entry_t *prefix = nullptr;
@@ -1506,7 +1512,8 @@ resolve_member_site(parse_grammar_t *grammar, core_translation_unit_t *unit,
         if (visible) {
             return parse_tree_set_resolution_symbol(node, type);
         }
-        if (package_export && !state->semantic_annotation_complete)
+        if ((package_export || package_pending)
+            && !state->semantic_annotation_complete)
             return n00bb_pending_type_reference(state, node);
         report_module_member(unit, node, imported, member,
                              type && type->kind == PARSE_SYM_TYPEDEF
@@ -1530,7 +1537,8 @@ resolve_member_site(parse_grammar_t *grammar, core_translation_unit_t *unit,
         return true;
     }
     else {
-        if ((package_export && !state->semantic_annotation_complete)
+        if (((package_export || package_pending)
+             && !state->semantic_annotation_complete)
             || names_imported_module(grammar, node))
             return true;
         report_module_member(unit, node, imported, member, nullptr,
@@ -2765,10 +2773,10 @@ unit_for_module_site(core_translation_unit_t *unit,
     return nullptr;
 }
 
-static parse_scope_t *
-package_scope_for_module_site(core_translation_unit_t *unit,
-                              n00bb_link_use_site_t *site,
-                              core_translation_unit_t *imported)
+static n00bb_package_declaration_t *
+package_declaration_for_site(core_translation_unit_t *unit,
+                             n00bb_link_use_site_t *site,
+                             core_translation_unit_t *imported)
 {
     n00bb_tu_state_t *state = tu_state(unit);
     for (size_t i = 0; state && i < state->import_aliases.len; i++) {
@@ -2776,11 +2784,29 @@ package_scope_for_module_site(core_translation_unit_t *unit,
         if (alias->unit != imported
             || !module_path_matches_site(state, site, alias->name, false))
             continue;
-        n00bb_package_declaration_t *package =
-            find_package_declaration(imported, alias->name);
-        return package ? package->scope : nullptr;
+        return find_package_declaration(imported, alias->name);
     }
     return nullptr;
+}
+
+static parse_scope_t *
+package_scope_for_module_site(core_translation_unit_t *unit,
+                              n00bb_link_use_site_t *site,
+                              core_translation_unit_t *imported)
+{
+    n00bb_package_declaration_t *package =
+        package_declaration_for_site(unit, site, imported);
+    return package ? package->scope : nullptr;
+}
+
+static bool
+package_scope_pending(core_translation_unit_t *unit,
+                      n00bb_link_use_site_t *site,
+                      core_translation_unit_t *imported)
+{
+    n00bb_package_declaration_t *package =
+        package_declaration_for_site(unit, site, imported);
+    return package && !package->scope;
 }
 
 static parse_sym_entry_t *

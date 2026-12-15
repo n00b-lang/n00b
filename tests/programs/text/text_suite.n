@@ -22,7 +22,7 @@ var failures: int = 0
 
 func check(ok: bool, probe: string, code: string) {
     if !ok {
-        __fd_write(2, "FAIL " + probe + " " + code + "\n")
+        raw_debug("FAIL " + probe + " " + code + "\n")
         failures += 1
     }
 }
@@ -85,21 +85,7 @@ func close_fd(fd: i32) {
 }
 
 func repr_of(s: string) -> string {
-    let ends: sys.os.Pipe = open_pipe()
-    let count: i32 = s.raw_repr(ends.write)
-    require count >= 0
-    let written: uint = cast[uint] count
-    close_fd(ends.write)
-    var bytes: Array[u8] = new[Array[u8]](written)
-    var got: uint = 0
-    try {
-        got = sys.os.read(ends.read, bytes, 0, written)!
-    } fail(failure) {
-        require false
-    }
-    require got == written
-    close_fd(ends.read)
-    return from_raw(ref bytes, cast[int] got)
+    return repr(s)
 }
 
 func check_encode(cp: char, want: string) {
@@ -2733,7 +2719,7 @@ func theme_probe_main() {
     while i < coloured_roles.len() {
         let rs: text.Text_Style = text.style_for_tag(cur.__value,coloured_roles[i])
         if rs.fg_palette_ix == nil {
-            __fd_write(2, coloured_roles[i] + "\n")
+            raw_debug(coloured_roles[i] + "\n")
         }
         check(rs.fg_palette_ix != nil, "theme_probe", "20")
         i += 1
@@ -2834,5 +2820,5 @@ rich_repr_probe_main()
 table_checks()
 theme_probe_main()
 if failures == 0 {
-    __fd_write(2, "ok")
+    raw_debug("ok")
 }

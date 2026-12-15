@@ -418,6 +418,14 @@ th_builtin_kind_t th_builtin_kind(th_ctx *ctx, const th_type *type)
     return builtin ? builtin->kind : TH_BUILTIN_NONE;
 }
 
+bool
+th_is_box_type(th_ctx *ctx, const th_type *type)
+{
+    th_type *resolved = (th_type *)th_resolve_c(type);
+    return th_builtin_kind(ctx, resolved) == TH_BUILTIN_ANY
+        || th_builtin_applied(resolved, TH_BUILTIN_BOX, 1) != nullptr;
+}
+
 th_type *th_builtin_item(th_ctx *ctx, const th_type *type,
                          th_builtin_kind_t kind, size_t index)
 {

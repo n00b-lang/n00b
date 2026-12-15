@@ -1,12 +1,13 @@
 import internal.errno
-import internal.os.write
+import internal.io
 import internal.os.clock
 import internal.os.futex
 import internal.os.thread
 
 package sys.os.kernel {
     export internal.errno
-    export internal.os.write
+    export internal.io.write
+    export internal.io.write_bytes
     export internal.os.clock
     export internal.os.futex
     export internal.os.thread

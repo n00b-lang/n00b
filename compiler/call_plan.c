@@ -243,8 +243,12 @@ n00bb_call_plan_bind(n00bb_call_plan_t *plan)
         const n00bb_call_argument_t *keyword = &plan->keywords.data[i];
         core_string_t name = keyword->name;
         size_t index = 0;
-        if (varargs.data && core_string_eq(name, varargs))
-            return fail(plan, N00BB_CALL_PLAN_VARARGS_BY_NAME, keyword, 0);
+        if (varargs.data && core_string_eq(name, varargs)) {
+            if (plan->rest.len || plan->rest_named)
+                return fail(plan, N00BB_CALL_PLAN_REPEATED, keyword, 0);
+            plan->rest_named = keyword->expression;
+            continue;
+        }
         if (!plan->callee || !function_parameter_named(plan->grammar,
                 plan->callee, plan->formals, name, &index)
             || index >= plan->slot_count)

@@ -453,16 +453,17 @@ publish_direct_or_alias(ir_module_t *module, th_type *type,
                                          handled);
         bool generic_handle = builtin == TH_BUILTIN_ARRAY;
         bool fixed_handle = generic_handle || builtin == TH_BUILTIN_STRING
-            || builtin == TH_BUILTIN_ANY;
+            || builtin == TH_BUILTIN_ANY || builtin == TH_BUILTIN_BOX;
         bool index_handle = builtin == TH_BUILTIN_ALLOCATOR
             || builtin == TH_BUILTIN_TYPESPEC;
         if (fixed_handle || index_handle) {
             *handled = true;
             const th_arg *argument = generic_handle
                 ? th_named_arg(type, 0) : nullptr;
-            if (arguments != (size_t)generic_handle
-                || (generic_handle
-                    && (!argument || argument->kind != TH_ARG_TYPE)))
+            if (builtin != TH_BUILTIN_BOX
+                && (arguments != (size_t)generic_handle
+                    || (generic_handle
+                        && (!argument || argument->kind != TH_ARG_TYPE))))
                 return false;
             if (index_handle) {
                 const core_target_scalar_t *storage =

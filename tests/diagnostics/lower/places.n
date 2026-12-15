@@ -2,11 +2,11 @@ record Point {
     n: int
 }
 
-object Box {
+object Holder {
     p: Point
 }
 
-func __init(self: Box) {
+func __init(self: Holder) {
     self.p = (n = 0)
 }
 
@@ -28,7 +28,7 @@ func let_record() {
 }
 
 func let_object() -> int {
-    let b = new[Box]()
+    let b = new[Holder]()
     b.p.n = 3
     return b.p.n
 }

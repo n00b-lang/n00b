@@ -1,10 +1,10 @@
 import scales
 
-record Box {
+record Holder {
     v: int
 }
 
-func scale(self: Box, by: int = 2) -> int {
+func scale(self: Holder, by: int = 2) -> int {
     return self.v * by
 }
 
@@ -12,5 +12,5 @@ func scaled(s: scales.Scales) -> int {
     return s.scale() + s.scale(by = 10)
 }
 
-let box: Box = (v = 3)
+let box: Holder = (v = 3)
 require scaled(box) == 36

@@ -1282,7 +1282,8 @@ value_type_uncached(ir_module_t *module, th_type *type,
         && (!definition || th_kind_of(definition) != TH_RECORD))
         return nullptr;
     th_builtin_kind_t builtin = th_builtin_kind_of(type);
-    if (builtin == TH_BUILTIN_ANY && !arguments)
+    if (builtin == TH_BUILTIN_BOX
+        || (builtin == TH_BUILTIN_ANY && !arguments))
         return box_llvm_type(context);
     if (variant) {
         const ir_final_layout_t *layout = ir_layout_final_visible(module, type,
@@ -1913,6 +1914,14 @@ frame_root_pointer(lower_state_t *state, LLVMValueRef value, th_type *type)
         if (LLVMTypeOf(value) != bitptr_llvm_type(context)) return nullptr;
         return LLVMBuildExtractValue(state->builder, value, 0,
             "gc.bitptr.base");
+    }
+    if (LLVMTypeOf(value) == box_llvm_type(context)
+        && th_kind_of(th_resolve(type)) == TH_NAMED
+        && th_builtin_kind_of(th_resolve(type)) == TH_BUILTIN_ANY) {
+        LLVMValueRef bits = LLVMBuildExtractValue(state->builder, value,
+            3, "gc.any.box.payload");
+        return LLVMBuildIntToPtr(state->builder, bits,
+            LLVMPointerTypeInContext(context, 0), "gc.any.box.pointer");
     }
     return LLVMGetTypeKind(LLVMTypeOf(value)) == LLVMPointerTypeKind
         ? value : nullptr;
@@ -2580,7 +2589,7 @@ branch_on_tag(lower_state_t *state, LLVMValueRef tag,
 }
 
 static LLVMValueRef
-boxed_bitptr(lower_state_t *state, LLVMValueRef box)
+boxed_bitptr(lower_state_t *state, LLVMValueRef box_pointer)
 {
     LLVMContextRef context = LLVMGetModuleContext(state->module);
     LLVMTypeRef pointer = LLVMPointerTypeInContext(context, 0);
@@ -2596,10 +2605,19 @@ boxed_bitptr(lower_state_t *state, LLVMValueRef box)
     if (!lookup || LLVMGlobalGetValueType(lookup) != signature)
         return nullptr;
     LLVMTypeRef bitptr_type = bitptr_llvm_type(context);
-    LLVMValueRef type_field = LLVMBuildExtractValue(state->builder, box, 2,
-                                                    "bitptr.box.type");
-    LLVMValueRef payload = LLVMBuildExtractValue(state->builder, box, 3,
-                                                 "bitptr.box.payload");
+    LLVMTypeRef box_type = box_llvm_type(context);
+    LLVMValueRef type_slot[] = {LLVMConstInt(i32, 0, false),
+                                LLVMConstInt(i32, 2, false)};
+    LLVMValueRef payload_slot[] = {LLVMConstInt(i32, 0, false),
+                                   LLVMConstInt(i32, 3, false)};
+    LLVMValueRef type_field = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildGEP2(state->builder, box_type, box_pointer, type_slot, 2,
+            "bitptr.box.type.address"),
+        "bitptr.box.type");
+    LLVMValueRef payload = LLVMBuildLoad2(state->builder, i64,
+        LLVMBuildGEP2(state->builder, box_type, box_pointer, payload_slot, 2,
+            "bitptr.box.payload.address"),
+        "bitptr.box.payload");
     LLVMValueRef data = LLVMBuildIntToPtr(state->builder, payload, pointer,
                                           "bitptr.box.data");
     LLVMValueRef reference_index = LLVMBuildAnd(state->builder, type_field,
@@ -2611,42 +2629,50 @@ boxed_bitptr(lower_state_t *state, LLVMValueRef box)
         LLVMBuildGEP2(state->builder, LLVMInt8TypeInContext(context),
             reference_row, offset, 1, "bitptr.box.reference.size"),
         "bitptr.box.reference.bits");
-    LLVMValueRef wide = LLVMBuildICmp(state->builder, LLVMIntEQ,
-        reference_bits, LLVMConstInt(i64, 128, false), "bitptr.box.wide");
+    LLVMValueRef kind_offset[] = {LLVMConstInt(i64, 32, false)};
+    LLVMValueRef reference_kind = LLVMBuildLoad2(state->builder, i32,
+        LLVMBuildGEP2(state->builder, LLVMInt8TypeInContext(context),
+            reference_row, kind_offset, 1, "bitptr.box.reference.kind"),
+        "bitptr.box.kind");
+    LLVMValueRef stored_bitptr = LLVMBuildAnd(state->builder,
+        LLVMBuildICmp(state->builder, LLVMIntEQ, reference_bits,
+            LLVMConstInt(i64, 128, false), "bitptr.box.wide"),
+        LLVMBuildICmp(state->builder, LLVMIntEQ, reference_kind,
+            LLVMConstInt(i32, 2, false), "bitptr.box.record"),
+        "bitptr.box.stored.bitptr");
     LLVMBasicBlockRef stored = LLVMAppendBasicBlockInContext(context,
         state->target_function, "bitptr.box.stored");
-    LLVMBasicBlockRef address = LLVMAppendBasicBlockInContext(context,
-        state->target_function, "bitptr.box.address");
+    LLVMBasicBlockRef direct = LLVMAppendBasicBlockInContext(context,
+        state->target_function, "bitptr.box.direct");
     LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context,
         state->target_function, "bitptr.box.done");
-    LLVMBuildCondBr(state->builder, wide, stored, address);
+    LLVMBuildCondBr(state->builder, stored_bitptr, stored, direct);
 
     LLVMPositionBuilderAtEnd(state->builder, stored);
     LLVMValueRef loaded = LLVMBuildLoad2(state->builder, bitptr_type, data,
                                          "bitptr.box.loaded");
     LLVMBuildBr(state->builder, done);
 
-    LLVMPositionBuilderAtEnd(state->builder, address);
-    LLVMValueRef referent = runtime_type_component(state, reference_index, 0);
-    if (!referent) return nullptr;
-    LLVMValueRef referent_row = LLVMBuildCall2(state->builder, signature,
-        lookup, &referent, 1, "bitptr.box.referent.row");
-    LLVMValueRef referent_bits = LLVMBuildLoad2(state->builder, i64,
-        LLVMBuildGEP2(state->builder, LLVMInt8TypeInContext(context),
-            referent_row, offset, 1, "bitptr.box.referent.size"),
-        "bitptr.box.referent.bits");
+    LLVMPositionBuilderAtEnd(state->builder, direct);
     LLVMValueRef built = LLVMGetUndef(bitptr_type);
     built = LLVMBuildInsertValue(state->builder, built, data, 0,
                                  "bitptr.box.from.base");
-    built = LLVMBuildInsertValue(state->builder, built, referent, 1,
+    built = LLVMBuildInsertValue(state->builder, built, reference_index, 1,
                                  "bitptr.box.from.type");
     built = LLVMBuildInsertValue(state->builder, built,
         LLVMConstInt(i16, 0, false), 2, "bitptr.box.from.start");
     built = LLVMBuildInsertValue(state->builder, built,
-        LLVMBuildTrunc(state->builder, referent_bits, i16, "bitptr.box.end"),
+        LLVMBuildTrunc(state->builder, reference_bits, i16, "bitptr.box.end"),
         3, "bitptr.box.from.end");
-    return join_phi(state, done, bitptr_type, loaded, stored, built,
-                    "bitptr.box");
+    LLVMBuildBr(state->builder, done);
+
+    LLVMPositionBuilderAtEnd(state->builder, done);
+    LLVMValueRef merged = LLVMBuildPhi(state->builder, bitptr_type,
+                                       "bitptr.box.merged");
+    LLVMValueRef phi_values[] = {loaded, built};
+    LLVMBasicBlockRef phi_blocks[] = {stored, direct};
+    LLVMAddIncoming(merged, phi_values, phi_blocks, 2);
+    return merged;
 }
 
 static LLVMValueRef
@@ -2666,7 +2692,15 @@ reference_bitptr(lower_state_t *state, LLVMValueRef reference,
         return nullptr;
     }
     LLVMValueRef bitptr = reference;
-    if (LLVMTypeOf(reference) == box_llvm_type(context))
+    if (LLVMTypeOf(reference) == box_llvm_type(context)) {
+        LLVMValueRef materialized = entry_alloca(state,
+            box_llvm_type(context));
+        if (!materialized) return nullptr;
+        LLVMBuildStore(state->builder, reference, materialized);
+        bitptr = boxed_bitptr(state, materialized);
+    }
+    else if (referent && th_is_box_type(ir_module_types(module), referent)
+             && LLVMGetTypeKind(LLVMTypeOf(reference)) == LLVMPointerTypeKind)
         bitptr = boxed_bitptr(state, reference);
     else if (LLVMTypeOf(reference) != bitptr_llvm_type(context)) {
         if (LLVMGetTypeKind(LLVMTypeOf(reference)) != LLVMPointerTypeKind) {
@@ -3246,7 +3280,8 @@ literal_element_layout_matches(ir_module_t *module, th_type *type,
         }
         return true;
     }
-    if (builtin == TH_BUILTIN_ANY && !count)
+    if (builtin == TH_BUILTIN_BOX
+        || (builtin == TH_BUILTIN_ANY && !count))
         return layout->intrinsic_bits == 128
             && native == box_llvm_type(LLVMGetTypeContext(native));
     if (builtin == TH_BUILTIN_ATOMIC && count == 1) {
@@ -5776,7 +5811,10 @@ runtime_type_index(lower_state_t *state, th_type *type, uint32_t *index)
 {
     *index = 0;
     if (th_is_nil(th_resolve(type))) return true;
-    uint64_t hash = th_hash(ir_module_types(state->function->owner), type);
+    th_ctx *_rti_types = ir_module_types(state->function->owner);
+    if (th_is_box_type(_rti_types, type))
+        type = th_name(_rti_types, CORE_STRING_STATIC("Any"));
+    uint64_t hash = th_hash(_rti_types, type);
     for (size_t i = 0; i < state->type_index_count; i++)
         if (state->type_indices[i].typehash == hash) {
             *index = state->type_indices[i].index;
@@ -6428,9 +6466,7 @@ box_value_with(lower_state_t *state, LLVMValueRef value, th_type *type,
     LLVMTypeRef source_type = LLVMTypeOf(value);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(state->module);
     if (!box_type) return nullptr;
-    if (source_type == box_type
-        && th_builtin_kind_of(th_resolve(type)) != TH_BUILTIN_ANY)
-        return value;
+    if (source_type == box_type) return value;
     bool open = !th_is_closed(ir_module_types(state->function->owner), type);
     uint32_t index = 0;
     if (!layout || (!open && !runtime_type_index(state, type, &index)))
@@ -6441,7 +6477,12 @@ box_value_with(lower_state_t *state, LLVMValueRef value, th_type *type,
     uint64_t size = LLVMABISizeOfType(layout, source_type);
     LLVMTypeRef word_type = LLVMInt64TypeInContext(context);
     LLVMValueRef bits = nullptr;
-    if (size <= sizeof(uint64_t)) {
+    if (LLVMGetTypeKind(LLVMTypeOf(value)) == LLVMPointerTypeKind
+        && th_kind_of(th_resolve(type)) == TH_INDIRECTION) {
+        bits = LLVMBuildPtrToInt(state->builder, value, word_type,
+                                 "box.reference.pointer");
+    }
+    else if (size <= sizeof(uint64_t)) {
         LLVMValueRef slot = entry_alloca(state, word_type);
         if (!slot) return nullptr;
         LLVMBuildStore(state->builder, LLVMConstNull(word_type), slot);
@@ -6493,9 +6534,21 @@ unbox_value(lower_state_t *state, LLVMValueRef box, th_type *type)
     LLVMTypeRef target = value_type(state->function->owner, type, context);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(state->module);
     if (!target || !layout) return nullptr;
-    if (target == box_llvm_type(context))
-        return th_builtin_kind_of(th_resolve(type)) == TH_BUILTIN_ANY
+    if (th_kind_of(th_resolve(type)) == TH_INDIRECTION) {
+        LLVMValueRef pointer_bits = LLVMBuildExtractValue(state->builder, box,
+                                                          3, "unbox.ref.bits");
+        return LLVMBuildIntToPtr(state->builder, pointer_bits,
+                                 LLVMPointerTypeInContext(context, 0),
+                                 "unbox.ref");
+    }
+    if (target == box_llvm_type(context)) {
+        th_type *resolved = th_resolve(type);
+        return (th_builtin_kind_of(resolved) == TH_BUILTIN_ANY
+                || th_builtin_applied(resolved, TH_BUILTIN_BOX, 1))
             ? unwrap_any_box(state, box, type) : box;
+    }
+    if (!LLVMABISizeOfType(layout, target))
+        return LLVMConstNull(target);
     LLVMValueRef bits = LLVMBuildExtractValue(state->builder, box, 3,
                                               "unbox.bits");
     LLVMValueRef slot = LLVMABISizeOfType(layout, target) <= sizeof(uint64_t)
@@ -9635,7 +9688,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                               LLVMConstNull(target), "option.box");
             return save_result(state, instruction, result);
         }
-        result = th_builtin_kind_of(target_type) == TH_BUILTIN_ANY
+        th_type *resolved_target = th_resolve(target_type);
+        result = (th_builtin_kind_of(resolved_target) == TH_BUILTIN_ANY
+                || th_builtin_applied(resolved_target, TH_BUILTIN_BOX, 1))
                 && LLVMTypeOf(source) == target_native
                 && !th_is_closed(ir_module_types(state->function->owner),
                     source_type)
@@ -10482,6 +10537,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             break;
         bool dynamic = !th_is_closed(ir_module_types(state->function->owner),
             source_type) || th_kind_of(source_type) == TH_SUM
+            || th_builtin_applied(source_type, TH_BUILTIN_BOX, 1)
             || th_builtin_applied(source_type, TH_BUILTIN_ANY, 0);
         if (dynamic) {
             state->failure_detail =
@@ -11833,10 +11889,42 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (count != 2 || !instruction->dest
                 || operands[1].kind != IR_OPD_VALUE) break;
             LLVMValueRef address = lowered_value(state, operands[1].value);
-            if (address) address = frame_root_pointer(state, address,
-                operands[1].value->type);
             LLVMTypeRef integer = value_type(state->function->owner,
                 instruction->dest->type, LLVMGetModuleContext(state->module));
+            if (address
+                && LLVMTypeOf(address) == box_llvm_type(
+                    LLVMGetModuleContext(state->module))) {
+                LLVMValueRef bits = LLVMBuildExtractValue(state->builder,
+                    address, 3, "ref.box.bits");
+                address = LLVMBuildIntToPtr(state->builder, bits,
+                    LLVMPointerTypeInContext(
+                        LLVMGetModuleContext(state->module), 0),
+                    "ref.box.pointer");
+                if (address && integer
+                    && LLVMGetTypeKind(integer) == LLVMIntegerTypeKind) {
+                    result = LLVMBuildPtrToInt(state->builder, address,
+                        integer, "ref.address");
+                    return result
+                        && save_result(state, instruction, result);
+                }
+                break;
+            }
+            if (address
+                && LLVMTypeOf(address) == bitptr_llvm_type(
+                    LLVMGetModuleContext(state->module))) {
+                LLVMValueRef base = LLVMBuildExtractValue(state->builder,
+                    address, 0, "ref.bitptr.base");
+                if (base && integer
+                    && LLVMGetTypeKind(integer) == LLVMIntegerTypeKind) {
+                    result = LLVMBuildPtrToInt(state->builder, base, integer,
+                        "ref.address");
+                    return result
+                        && save_result(state, instruction, result);
+                }
+                break;
+            }
+            if (address) address = frame_root_pointer(state, address,
+                operands[1].value->type);
             if (!address || !integer
                 || LLVMGetTypeKind(LLVMTypeOf(address)) != LLVMPointerTypeKind
                 || LLVMGetTypeKind(integer) != LLVMIntegerTypeKind) break;
@@ -11921,7 +12009,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 return result && save_result(state, instruction, result);
             }
         }
-        bool mutator_call = !native && target
+        bool mutator_call = state->mutator && !native && target
             && pointer_set_has(state->mutator_functions, target);
         LLVMValueRef callee = nullptr;
         LLVMTypeRef native_logical = nullptr;
@@ -11963,12 +12051,12 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 if (ir_func_parameter_is_optional(shape, i)) optional_count++;
         LLVMTypeRef signature = native_logical ? native_logical
             : target && callee ? LLVMGlobalGetValueType(callee)
-            : optional_count ? function_type(state->module, shape)
+            : shape ? function_type(state->module, shape)
             : native_function_type(state->module, state->function->owner,
                                    ir_instr_call_signature(instruction),
                                    false);
         th_type *formal_signature = target ? target->type
-            : ir_instr_call_signature(instruction);
+            : shape ? shape->type : ir_instr_call_signature(instruction);
         LLVMTypeRef record_type = optional_count
             ? optional_record_type(state->module, shape) : nullptr;
         unsigned native_count = signature &&
@@ -13042,30 +13130,6 @@ comptime_output_intent(lower_state_t *state, LLVMValueRef enabled)
         ? LLVMBuildCall2(state->builder, signature, function, &enabled, 1, "output.intent") : nullptr;
 }
 
-static bool
-comptime_discarded_fd_write(ir_instr_t *instruction)
-{
-    if (instruction->op != IR_OP_CALL || instruction->n_operands < 2
-        || !ir_annot_get(&instruction->annots,
-                         CORE_STRING_STATIC("ir.result_discarded")))
-        return false;
-    ir_func_t *target = n00bb_direct_call_target(instruction);
-    if (!target || !target->owner
-        || !core_string_eq(ir_module_name(target->owner),
-                           CORE_STRING_STATIC("builtin.string.core")))
-        return false;
-    if (!core_string_eq(target->name, CORE_STRING_STATIC("__fd_write"))
-        && !core_string_eq(target->name,
-                           CORE_STRING_STATIC("__fd_write_bytes")))
-        return false;
-    ir_value_t *fd = ir_operand_value(&instruction->operands[1]);
-    ir_instr_t *def = fd ? fd->def : nullptr;
-    if (!def || def->op != IR_OP_CONST || def->n_operands != 1
-        || def->operands[0].kind != IR_OPD_CONST) return false;
-    const ir_operand_t *lit = &def->operands[0];
-    return !lit->lit.is_float && !lit->lit.text.data && !lit->lit.i.neg
-        && (lit->lit.i.mag == 1 || lit->lit.i.mag == 2);
-}
 
 static bool
 lower_function(LLVMModuleRef target, const ir_module_t *source,
@@ -13215,9 +13279,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             ir_instr_t *instruction = block->instrs[j];
             debug_location(state.builder, subprogram, function,
                            debug_file_id, instruction->span);
-            if (explicit_comptime && !explicit_comptime[i]
-                && comptime_discarded_fd_write(instruction))
-                continue;
+
             ir_func_t *intent_target = instruction->op == IR_OP_CALL ? n00bb_direct_call_target(instruction) : nullptr;
             bool explicit_call = explicit_comptime && explicit_comptime[i]
                 && (instruction->op == IR_OP_CALLBACK_INVOKE

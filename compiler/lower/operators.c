@@ -1401,7 +1401,7 @@ n00bb_emit_cast(ir_lower_context_t *context, parse_grammar_t *grammar,
                                "could not preserve unsafe reference cast provenance");
         return (ir_lower_result_t){IR_LOWER_VALUE, cast->dest};
     }
-    bool boxing = th_builtin_kind(types, target) == TH_BUILTIN_ANY;
+    bool boxing = th_is_box_type(types, target);
     bool nominal = (from_definition
             && ir_type_eq(context->module, from_definition, target))
         || (to_definition

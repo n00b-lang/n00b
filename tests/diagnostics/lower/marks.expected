@@ -46,7 +46,7 @@ tests/diagnostics/lower/marks.n:93:12: error N00B-S0081: this argument may carry
   tests/diagnostics/lower/marks.n:92:18: note: this argument comes from `marks.read_env`
   tests/diagnostics/lower/marks.n:93:17: note: `builtin.containers.list.__read` passes its argument through to its result
   help: check it with `marks.check` first
-tests/diagnostics/lower/marks.n:96:8: warning N00B-N0023: type `Box` is never used
+tests/diagnostics/lower/marks.n:96:8: warning N00B-N0023: type `Holder` is never used
   help: remove it
 tests/diagnostics/lower/marks.n:100:6: warning N00B-N0019: function `__init` is never called
   help: call it or delete it

@@ -89,6 +89,9 @@ bool publish_link_call_dependencies(core_link_unit_t *link,
     core_link_contribution_state_t *state_out);
 core_link_declaration_t *linked_method_declaration(core_link_unit_t *link,
     const th_env_method_t *method);
+core_list_t(n00bb_ir_func_ptr_t) *n00bb_trait_implementations(
+    n00bb_link_analysis_t *analysis, core_string_t trait,
+    core_string_t method);
 typedef enum {
     N00BB_REQUIREMENT_DOES_NOT_FIT,
     N00BB_REQUIREMENT_FITS_WITH_DEFAULTS,

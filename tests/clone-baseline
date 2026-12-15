@@ -37,9 +37,11 @@ dad21f50f28547cd	2	pending	lib/sys/internal/box.n
 c80f8e2e68628dce	2	pending	lib/sys/internal/gc/hash.n
 e92e79acbc092846	2	pending	lib/sys/internal/gc/hash.n
 f94344f3b6102c70	2	pending	lib/sys/internal/gc/hash.n
-46458ddf7a0681e9	2	pending	lib/sys/internal/os/read.n
-475b27724abc7772	2	pending	lib/sys/internal/os/read.n
-8556737d7f40d0ac	2	pending	lib/sys/internal/os/read.n
+015a0d77a6ef7527	2	false-positive	lib/sys/internal/io.n read and write retry ladders share control-flow shape but invoke different syscalls with different effects; merging them would union the effect summaries
+11d309e63a7a9df7	2	false-positive	lib/sys/internal/io.n read and write retry ladders share control-flow shape but invoke different syscalls with different effects; merging them would union the effect summaries
+82a595c164205117	2	false-positive	lib/sys/internal/io.n read and write retry ladders share control-flow shape but invoke different syscalls with different effects; merging them would union the effect summaries
+8ac05df2c8f8312e	2	false-positive	lib/sys/internal/io.n read and write retry ladders share control-flow shape but invoke different syscalls with different effects; merging them would union the effect summaries
+e014e9b3e968f75a	2	false-positive	lib/sys/internal/io.n read and write retry ladders share control-flow shape but invoke different syscalls with different effects; merging them would union the effect summaries
 315174d1f4686d9d	2	pending	lib/text/internal/table_layout.n
 46f20504700180b4	2	pending	lib/text/internal/table_layout.n
 d9825fba6750c4ec	2	pending	lib/text/internal/table_layout.n

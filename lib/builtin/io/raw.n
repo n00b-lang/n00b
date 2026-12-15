@@ -1,59 +1,169 @@
+import containers.buffer
+import containers.dict
 import string.core
 import string.style
+import sys.io
 import bitptr
 import abi
 import hex
+import io.core
+import io.repr
+import panic
 
 trait Raw_Repr {
-    func raw_repr(self: 'T, fd: i32) -> i32
+    func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno
+}
+
+func repr(value: Raw_Repr) -> string {
+    var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
+    try {
+        _ = value.raw_repr(b)!
+    } fail(e) {
+        panic.panic("a Buffer write cannot fail")
+    }
+    return containers.buffer.to_string(b)
+}
+
+private func write_values(w: io.core.Writer, values: Array[Box[Raw_Repr]],
+                          sep: string) -> nil fail: sys.io.Errno {
+    var i: uint = 0
+    while i < __array_length(values) {
+        if i != 0 {
+            io.core.print(w, sep)!
+        }
+        _ = values[i].raw_repr(w)!
+        i += 1
+    }
+}
+
+func print(*values: Box[Raw_Repr], file: io.core.Writer = sys.io.stdout,
+           sep: string = " ", end: string = "\n") -> nil fail: sys.io.Errno {
+    write_values(file, values, sep)!
+    io.core.print(file, end)!
+}
+
+private func write_formatted(w: io.core.Writer, fmt: string,
+                             values: Array[Box[Raw_Repr]],
+                             names: containers.dict.Dict[string, string])
+    -> nil fail: sys.io.Errno {
+    if !string.style.is_rich(fmt) {
+        io.core.print(w, fmt)!
+        return
+    }
+    let body: Ref[string.style.Rich_Body] = string.style.rich_body(fmt)
+    let text: string = body.__value.s
+    let n: uint = body.__value.style_info.len()
+    var cursor: uint = 0
+    var i: uint = 0
+    while i < n {
+        let r: string.style.Style_Record = body.__value.style_info[cast[int] i]
+        let sub: string.style.Sub_Spec = r.substitution
+        let at: uint = cast[uint] r.start_ix.get_or_else(cast[u32] cursor)
+        switch sub {
+            case position {
+                if at > cursor {
+                    io.core.print(w, string.core.byte_slice(text,
+                        cast[int] cursor, cast[int] at))!
+                }
+                let ix: uint = cast[uint] sub.position
+                if ix < __array_length(values) {
+                    _ = values[ix].raw_repr(w)!
+                }
+                cursor = at
+            }
+            case argname {
+                if at > cursor {
+                    io.core.print(w, string.core.byte_slice(text,
+                        cast[int] cursor, cast[int] at))!
+                }
+                let found: string? = containers.dict.get(names, sub.argname)
+                if found != nil {
+                    io.core.print(w, found)!
+                }
+                cursor = at
+            }
+            else {
+            }
+        }
+        i += 1
+    }
+    if cursor < string.core.byte_len(text) {
+        io.core.print(w, string.core.byte_slice(text, cast[int] cursor,
+            cast[int] string.core.byte_len(text)))!
+    }
+}
+
+func printf(fmt: string, *values: Box[Raw_Repr],
+            file: io.core.Writer = sys.io.stdout,
+            names: containers.dict.Dict[string, string] =
+                new[containers.dict.Dict[string, string]]()) -> nil
+    fail: sys.io.Errno {
+    write_formatted(file, fmt, values, names)!
+}
+
+func format(fmt: string, *values: Box[Raw_Repr],
+            names: containers.dict.Dict[string, string] =
+                new[containers.dict.Dict[string, string]]()) -> string {
+    var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
+    try {
+        write_formatted(b, fmt, values, names)!
+    } fail(e) {
+        panic.panic("a Buffer write cannot fail")
+    }
+    return containers.buffer.to_string(b)
 }
 
 private const signed_flag: u32 = 1
 
-func raw_repr(self: string, fd: i32) -> i32 {
-    try {
-        return cast[i32] string.style.raw_repr_string(self, cast[int] fd, nil)!
-    } fail(err: int) {
-        return cast[i32] err
-    }
+private func put(w: io.core.Writer, s: string) -> uint fail: sys.io.Errno {
+    io.core.print(w, s)!
+    return string.core.byte_len(s)
 }
 
-func raw_repr(self: 'T, fd: i32) -> i32 {
+func raw_repr(self: string, w: io.core.Writer) -> uint fail: sys.io.Errno {
+    return io.repr.raw_repr_string(self, w)!
+}
+
+func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno {
     typecase self {
         case nil {
-            return string.core.__fd_write(fd, "nil")
+            return put(w, "nil")!
         }
         case bool {
             if self {
-                return string.core.__fd_write(fd, "True")
+                return put(w, "True")!
             }
-            return string.core.__fd_write(fd, "False")
+            return put(w, "False")!
         }
         case f32 {
             let bits: u128 = bitptr.load_bits(self)
-            return emit_float(fd, cast[f64] self, (bits >> 31) & 1 != 0,
-                (bits >> 23) & 0xff == 0xff, bits & 0x7fffff != 0)
+            return emit_float(w, cast[f64] self, (bits >> 31) & 1 != 0,
+                (bits >> 23) & 0xff == 0xff, bits & 0x7fffff != 0)!
         }
         case f64 {
             let bits: u128 = bitptr.load_bits(self)
-            return emit_float(fd, self, (bits >> 63) & 1 != 0,
+            return emit_float(w, self, (bits >> 63) & 1 != 0,
                 (bits >> 52) & 0x7ff == 0x7ff,
-                bits & 0x000fffffffffffff != 0)
+                bits & 0x000fffffffffffff != 0)!
         }
         case Ref['R] {
-            return emit_address(fd, cast[u64] __abi_ref_address(self))
+            return emit_address(w, cast[u64] __abi_ref_address(self))!
+        }
+        case string {
+            return io.repr.raw_repr_string(self, w)!
         }
         case Array['E] {
-            return emit_array(fd, self)
+            return emit_array(w, self)!
         }
         else {
-            return emit_default(fd, self)
+            return emit_default(w, self)!
         }
     }
 }
 
-func __raw_repr_dispatch(value: Raw_Repr, fd: i32) -> i32 {
-    return value.raw_repr(fd)
+func __raw_repr_dispatch(value: Raw_Repr, w: io.core.Writer) -> uint
+    fail: sys.io.Errno {
+    return value.raw_repr(w)!
 }
 
 private func push(modify buf: Array[u8], modify at: uint, b: u8) {
@@ -113,8 +223,9 @@ private func push_fraction(modify buf: Array[u8], modify at: uint,
     }
 }
 
-private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
-                        payload: bool) -> i32 {
+private func emit_float(w: io.core.Writer, value: f64, negative: bool,
+                        special: bool, payload: bool) -> uint
+    fail: sys.io.Errno {
     var buf: Array[u8] = new[Array[u8]](64)
     var at: uint = 0
     var magnitude: f64 = value
@@ -129,11 +240,13 @@ private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
         else {
             push_word(buf, at, "infinity")
         }
-        return string.core.__fd_write_bytes(fd, buf, 0, at)
+        io.core.print_bytes(w, buf, 0, at)!
+        return at
     }
     if magnitude == 0.0 {
         push_word(buf, at, "0.0")
-        return string.core.__fd_write_bytes(fd, buf, 0, at)
+        io.core.print_bytes(w, buf, 0, at)!
+        return at
     }
     var scaled: f64 = magnitude
     var exponent: int = 0
@@ -161,10 +274,12 @@ private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
         push_unsigned(buf, at, whole)
         push_fraction(buf, at, magnitude - cast[f64] whole)
     }
-    return string.core.__fd_write_bytes(fd, buf, 0, at)
+    io.core.print_bytes(w, buf, 0, at)!
+    return at
 }
 
-private func emit_address(fd: i32, address: u64) -> i32 {
+private func emit_address(w: io.core.Writer, address: u64) -> uint
+    fail: sys.io.Errno {
     var buf: Array[u8] = new[Array[u8]](16)
     var rest: u64 = address
     var i: uint = 16
@@ -173,11 +288,12 @@ private func emit_address(fd: i32, address: u64) -> i32 {
         buf[i] = hex.hex_map_lower[rest & 15]
         rest = rest >> 4
     }
-    return string.core.__fd_write_bytes(fd, buf, 0, 16)
+    io.core.print_bytes(w, buf, 0, 16)!
+    return 16
 }
 
-private func emit_integer(fd: i32, bits: u128, width: uint, signed: bool)
-    -> i32 {
+private func emit_integer(w: io.core.Writer, bits: u128, width: uint,
+                          signed: bool) -> uint fail: sys.io.Errno {
     var magnitude: u128 = bits
     var negative: bool = false
     if signed and (bits >> (width - 1)) & 1 != 0 {
@@ -201,40 +317,28 @@ private func emit_integer(fd: i32, bits: u128, width: uint, signed: bool)
         start -= 1
         buf[start] = 0x2d
     }
-    return string.core.__fd_write_bytes(fd, buf, start, 40)
+    io.core.print_bytes(w, buf, start, 40)!
+    return 40 - start
 }
 
-private func emit_array(fd: i32, items: Array['E]) -> i32 {
-    var written: int = cast[int] string.core.__fd_write(fd, "[")
-    if written < 0 {
-        return -1
-    }
+private func emit_array(w: io.core.Writer, items: Array['E]) -> uint
+    fail: sys.io.Errno {
+    var written: uint = put(w, "[")!
     let count: uint = __array_length(items)
     var i: uint = 0
     while i < count {
         if i != 0 {
-            if string.core.__fd_write(fd, ", ") < 0 {
-                return -1
-            }
-            written += 2
+            written += put(w, ", ")!
         }
-        let part: i32 = __raw_repr_dispatch(items[i], fd)
-        if part < 0 {
-            return -1
-        }
-        written += cast[int] part
-        if written > 0x7fffffff {
-            return -1
-        }
+        written += __raw_repr_dispatch(items[i], w)!
         i += 1
     }
-    if string.core.__fd_write(fd, "]") < 0 or written == 0x7fffffff {
-        return -1
-    }
-    return cast[i32] (written + 1)
+    written += put(w, "]")!
+    return written
 }
 
-private func emit_default(fd: i32, self: 'T) -> i32 {
+private func emit_default(w: io.core.Writer, self: 'T) -> uint
+    fail: sys.io.Errno {
     let found: Ref[abi.Type_Record]? = __abi_type_for(typeof(self))
     require found != nil
     let row: Ref[abi.Type_Record] = found
@@ -242,18 +346,12 @@ private func emit_default(fd: i32, self: 'T) -> i32 {
     let primitive: bool = row.__value.kind == cast[u32] abi.Type_Kind.primitive_type
     if primitive and width_bits != 0 and width_bits <= 128 {
         let bits: u128 = bitptr.load_bits(self)
-        return emit_integer(fd, bits, cast[uint] width_bits,
-            row.__value.flags & signed_flag != 0)
+        return emit_integer(w, bits, cast[uint] width_bits,
+            row.__value.flags & signed_flag != 0)!
     }
     let name: string = (unsafe_cast[Ref[string]] (ref row.__value.canonical_name)).__value
-    if string.core.__fd_write(fd, "<") < 0 {
-        return -1
-    }
-    if string.core.__fd_write(fd, name) < 0 {
-        return -1
-    }
-    if string.core.__fd_write(fd, ">") < 0 {
-        return -1
-    }
-    return cast[i32] (string.core.byte_len(name) + 2)
+    var written: uint = put(w, "<")!
+    written += put(w, name)!
+    written += put(w, ">")!
+    return written
 }

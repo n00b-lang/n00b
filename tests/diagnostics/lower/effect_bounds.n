@@ -1,3 +1,4 @@
+import sys.io
 callback Pick {
     call (a: 'X, b: 'X) -> 'X
     handler (a: 'X, b: 'X) -> 'X
@@ -30,7 +31,10 @@ func larger(a: int, b: int) -> int {
 }
 
 func noisy(a: int, b: int) -> int {
-    _ = __fd_write(2, "picked")
+    try {
+        print(sys.io.stderr, "picked")!
+    } fail(e) {
+    }
     return a
 }
 
@@ -52,7 +56,10 @@ record Key {
 }
 
 func hash(self: Key) -> u128 {
-    _ = __fd_write(2, "hashing")
+    try {
+        print(sys.io.stderr, "hashing")!
+    } fail(e) {
+    }
     return cast[u128]self.id
 }
 
@@ -61,7 +68,10 @@ record Money {
 }
 
 func __add(view self: Money, view other: Money) -> Money {
-    _ = __fd_write(2, "adding")
+    try {
+        print(sys.io.stderr, "adding")!
+    } fail(e) {
+    }
     return (cents = self.cents + other.cents)
 }
 

@@ -1,6 +1,8 @@
 import hex
 import string.core
 
+import io.core
+import sys.io
 record Repr_Options {
     min_width:  i16
     precision:  i16
@@ -48,16 +50,12 @@ private func text_of(bytes: Ref[Array[u8]], at: uint, n: uint,
     return string.core.byte_slice(whole, cast[int] at, cast[int] (at + n))
 }
 
-private func write_raw(fd: int, bytes: Ref[Array[u8]], at: uint, n: uint)
-    -> uint fail: int {
+private func write_raw(w: io.core.Writer, bytes: Ref[Array[u8]], at: uint,
+                       n: uint) -> uint fail: sys.io.Errno {
     if n == 0 {
         return 0
     }
-    let wrote: i32 = string.core.__fd_write(cast[i32] fd,
-        text_of(bytes, at, n, string.core.Str_Encoding.binary))
-    if wrote < 0 {
-        fail cast[int] wrote
-    }
+    io.core.print_bytes(w, bytes.__value, at, at + n)!
     return n
 }
 
@@ -84,21 +82,21 @@ private func string_bytes(s: string) -> Array[u8] {
     return bytes
 }
 
-func format_byte(fd: int, c: u8) -> uint fail: int {
+func format_byte(w: io.core.Writer, c: u8) -> uint fail: sys.io.Errno {
     var buf: Array[u8] = new[Array[u8]](1)
     buf[0] = c
-    write_raw(fd, ref buf, 0, 1)!
+    write_raw(w, ref buf, 0, 1)!
     return 1
 }
 
-private func write_escape(fd: int, c: u8) -> uint fail: int {
+private func write_escape(w: io.core.Writer, c: u8) -> uint fail: sys.io.Errno {
     var out: uint = 0
-    out += format_byte(fd, 0x5c)!
-    out += format_byte(fd, c)!
+    out += format_byte(w, 0x5c)!
+    out += format_byte(w, c)!
     return out
 }
 
-private func write_byte_hex(fd: int, c: u8, escaped: bool) -> uint fail: int {
+private func write_byte_hex(w: io.core.Writer, c: u8, escaped: bool) -> uint fail: sys.io.Errno {
     var buf: Array[u8] = new[Array[u8]](4)
     var len: uint = 0
     if escaped {
@@ -111,66 +109,66 @@ private func write_byte_hex(fd: int, c: u8, escaped: bool) -> uint fail: int {
     len += 1
     buf[len] = hex.hex_map_lower[c & 0x0f]
     len += 1
-    write_raw(fd, ref buf, 0, len)!
+    write_raw(w, ref buf, 0, len)!
     return len
 }
 
-func format_bytes(fd: int, bytes: Ref[Array[u8]], len: uint,
-                  common: Repr_Options? = nil, byte_literal: bool = false,
-                  force_hex: bool = false) -> uint fail: int {
-    let fmt: Repr_Options = common.get_or_else(default_repr_options)
+func format_bytes(w: io.core.Writer, bytes: Ref[Array[u8]], len: uint,
+                  byte_literal: bool = false, force_hex: bool = false)
+    -> uint fail: sys.io.Errno {
+    let fmt: Repr_Options = default_repr_options
     var out: uint = 0
     if !fmt.literal and !force_hex {
-        write_raw(fd, bytes, 0, len)!
+        write_raw(w, bytes, 0, len)!
         return len
     }
     if !fmt.literal and force_hex {
         var h: uint = 0
         while h < len {
-            out += write_byte_hex(fd, bytes.__value[h], false)!
+            out += write_byte_hex(w, bytes.__value[h], false)!
             h += 1
         }
         return out
     }
     if byte_literal {
-        out += format_byte(fd, 0x62)!
+        out += format_byte(w, 0x62)!
     }
-    out += format_byte(fd, 0x22)!
+    out += format_byte(w, 0x22)!
     var i: uint = 0
     while i < len {
         let c: u8 = bytes.__value[i]
         switch c {
             case 0x5c, 0x22 {
-                out += write_escape(fd, c)!
+                out += write_escape(w, c)!
             }
             case 0x0a {
-                out += write_escape(fd, 0x6e)!
+                out += write_escape(w, 0x6e)!
             }
             case 0x0d {
-                out += write_escape(fd, 0x72)!
+                out += write_escape(w, 0x72)!
             }
             case 0x09 {
-                out += write_escape(fd, 0x74)!
+                out += write_escape(w, 0x74)!
             }
             else {
                 if force_hex or c < 0x20 or (byte_literal and c > 0x7e) {
-                    out += write_byte_hex(fd, c, true)!
+                    out += write_byte_hex(w, c, true)!
                 }
                 else {
-                    out += format_byte(fd, c)!
+                    out += format_byte(w, c)!
                 }
             }
         }
         i += 1
     }
-    out += format_byte(fd, 0x22)!
+    out += format_byte(w, 0x22)!
     return out
 }
 
-func format_string(fd: int, s: string, common: Repr_Options? = nil)
-    -> uint fail: int {
+func format_string(w: io.core.Writer, s: string) -> uint
+    fail: sys.io.Errno {
     var bytes: Array[u8] = string_bytes(s)
-    return format_bytes(fd, ref bytes, string.core.byte_len(s), common = common)!
+    return format_bytes(w, ref bytes, string.core.byte_len(s))!
 }
 
 private func hex_text(n: u128, spec: Int_Format, neg: bool,
@@ -313,15 +311,13 @@ private func dec_text(n: u128, spec: Int_Format, neg: bool) -> string {
     return text_of(ref buf, p, end - p, string.core.Str_Encoding.ascii)
 }
 
-func format_uint(n: u128, spec: Int_Format, fd: int) -> uint fail: int {
+func format_uint(n: u128, spec: Int_Format, w: io.core.Writer) -> uint
+    fail: sys.io.Errno {
     var text: string = dec_text(n, spec, false)
     if spec.hex {
         text = hex_text(n, spec, false, false)
     }
-    let wrote: i32 = string.core.__fd_write(cast[i32] fd, text)
-    if wrote < 0 {
-        fail cast[int] wrote
-    }
+    io.core.print(w, text)!
     return string.core.byte_len(text)
 }
 

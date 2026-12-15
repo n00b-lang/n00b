@@ -56,4 +56,4 @@ try {
 require wrote == 6
 require failed == errs.Errno.EBADF
 require getpid() > 0
-__fd_write(2, "ok")
+raw_debug("ok")

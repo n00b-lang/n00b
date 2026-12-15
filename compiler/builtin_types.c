@@ -48,6 +48,7 @@ static const th_builtin_type_t n00bb_constructors[] = {
     {CORE_STRING_STATIC("builtin.containers.slice.Slice"), TH_BUILTIN_SLICE,
      1, nullptr},
     {CORE_STRING_STATIC("Any"), TH_BUILTIN_ANY, 0, nullptr},
+    {CORE_STRING_STATIC("Box"), TH_BUILTIN_BOX, 1, nullptr},
     {CORE_STRING_STATIC("Allocator"), TH_BUILTIN_ALLOCATOR, 0, nullptr},
 };
 

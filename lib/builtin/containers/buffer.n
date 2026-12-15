@@ -3,7 +3,10 @@ import containers.lease
 import string.core
 import string.style
 import ascii
+import sys.io
 import sys.threads
+import io.core
+import io.repr
 
 object Buffer {
     private lock:      Atomic[u32]
@@ -553,11 +556,29 @@ func buffer_slice_end_if_held(held: Buffer?, text: string?) {
     }
 }
 
-func raw_repr(self: Buffer, fd: i32) -> i32 {
+func raw_repr(self: Buffer, w: io.core.Writer) -> uint fail: sys.io.Errno {
     let text: string = self
-    try {
-        return cast[i32] string.style.raw_repr_string(text, cast[int] fd, nil)!
-    } fail(err: int) {
-        return cast[i32] err
+    return io.repr.raw_repr_string(text, w)!
+}
+
+func write(self: Buffer, at: Ref[byte], count: uint) -> uint
+    fail: sys.io.Errno {
+    if count == 0 {
+        return 0
     }
+    with writing(self) {
+        let old_len: uint = self.byte_len
+        let needed: uint = old_len + count
+
+        raw_own(self)
+
+        if needed > self.alloc_len {
+            raw_resize(self, needed)
+        }
+
+        __gc_memcpy(unsafe_cast[Ref[byte]] ref writable_bytes(self).__value[old_len],
+                    at, count)
+        self.byte_len = needed
+    }
+    return count
 }
