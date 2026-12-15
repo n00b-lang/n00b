@@ -1,4 +1,7 @@
 import internal.errno
+import internal.os.close
+import internal.os.open
+import internal.os.seek
 bring errno_of from internal.os.support
 
 when target_os() == "linux" {
@@ -199,4 +202,33 @@ func write_all(fd: Fd, at: Ref[byte], count: uint) -> nil
         }
         done += wrote
     }
+}
+
+func open(path: string, access: internal.os.open.Access, create: bool = false,
+          truncate: bool = false, append: bool = false,
+          exclusive: bool = false, mode: u32 = 0x1a4) -> Fd
+    fail: internal.errno.Errno {
+    let fd: i32 = internal.os.open.open(path, access, create = create,
+        truncate = truncate, append = append, exclusive = exclusive,
+        mode = mode)!
+    return (handle = fd)
+}
+
+func open_read(path: string) -> Fd fail: internal.errno.Errno {
+    return open(path, internal.os.open.Access.read_only)!
+}
+
+func close(fd: Fd) fail: internal.errno.Errno {
+    internal.os.close.close(fd.handle)!
+}
+
+func seek(fd: Fd, offset: int, whence: internal.os.seek.Whence) -> uint
+    fail: internal.errno.Errno {
+    return internal.os.seek.seek(fd.handle, offset, whence)!
+}
+
+func size(fd: Fd) -> uint fail: internal.errno.Errno {
+    let end: uint = seek(fd, 0, internal.os.seek.Whence.end)!
+    _ = seek(fd, 0, internal.os.seek.Whence.start)!
+    return end
 }
