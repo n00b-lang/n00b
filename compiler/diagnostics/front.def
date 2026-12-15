@@ -448,6 +448,14 @@ N00B_DIAG(GENERIC_SPECIALIZATION_FAILED, "N00B-B0022", ERROR,
     "Building a program makes a copy of each generic function for every set\n"
     "of types it is called with. This fails when the set never ends, for\n"
     "example when a generic function calls itself with a growing type.")
+N00B_DIAG(DEBUG_CHANNEL, "N00B-P0044", ERROR,
+    "invalid debug channel usage",
+    "`debug(topic, message)` takes a preprocessor-resolvable string topic\n"
+    "and a message. Disabled topics erase the whole call, including its\n"
+    "arguments; enabled topics emit through `__debug_emit`. Enable channels\n"
+    "with `--debug=name,...` (or `all`, with `-name` to subtract) and shape\n"
+    "the line with `--debug-format` using %{topic} and %{message}.")
+
 N00B_DIAG(PATH_ENTRY_OUTSIDE_CWD, "N00B-B0024", ERROR,
     "a relative `N00B_PATH` entry points outside the current directory",
     "Relative `N00B_PATH` entries are resolved against the current directory\n"

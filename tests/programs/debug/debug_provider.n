@@ -1,0 +1,19 @@
+import sys.fs
+private var arguments: uint = 0
+const topic: string = "my_debug"
+func message() -> string { arguments += 1; return "changed" }
+func enabled() { debug(topic, "hello") }
+func mixed() { debug(topic, message()) }
+func erased() {
+    debug("spam", message())
+    debug("spam", missing_name)
+    _ = debug("spam", missing_name)
+}
+func failure() -> string fail: string { fail "expected" }
+func broken() -> nil fail: string { debug(topic, failure()!) }
+func count() -> uint { return arguments }
+func blocking_message() -> string {
+    try { _ = sys.fs.read_file("unused")! } fail(error) { _ = error }
+    return "unused"
+}
+func blocking() { debug(topic, blocking_message()) }

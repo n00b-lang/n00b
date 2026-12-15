@@ -306,6 +306,7 @@ interface_bytes(n00bb_link_analysis_t *analysis,
 }
 
 static core_buffer_t native_roots;
+static core_buffer_t debug_flags;
 
 static void
 append_flags(core_buffer_t *out, parse_cmdr_result_t *args)
@@ -332,6 +333,19 @@ append_flags(core_buffer_t *out, parse_cmdr_result_t *args)
         core_buffer_append_string(&native_roots,
                                   parse_cmdr_flag_str_at(args, flag, i));
         core_buffer_putc(&native_roots, '\n');
+    }
+    debug_flags.byte_len = 0;
+    flag = CORE_STRING_STATIC("--debug");
+    for (int32_t i = 0; i < parse_cmdr_flag_value_count(args, flag); i++) {
+        core_buffer_append_string(&debug_flags,
+                                  parse_cmdr_flag_str_at(args, flag, i));
+        core_buffer_putc(&debug_flags, '\n');
+    }
+    flag = CORE_STRING_STATIC("--debug-format");
+    for (int32_t i = 0; i < parse_cmdr_flag_value_count(args, flag); i++) {
+        core_buffer_append_string(&debug_flags,
+                                  parse_cmdr_flag_str_at(args, flag, i));
+        core_buffer_putc(&debug_flags, '\n');
     }
 }
 
@@ -375,6 +389,11 @@ freshness_member(core_buffer_t *input, const void *name, size_t name_bytes,
         core_string_t value = n00bb_setting_at(defines, i);
         core_put_bytes(input, value.data, value.u8_bytes);
     }
+    bool debug_reads = reads
+        || core_string_find(core_string_borrow(source, source_bytes),
+                            CORE_STRING_STATIC("debug(")) >= 0;
+    if (debug_reads)
+        core_put_bytes(input, debug_flags.data, debug_flags.byte_len);
     core_string_t roots = core_buffer_string(&native_roots);
     for (size_t at = 0; at < roots.u8_bytes;) {
         core_string_t root = core_string_slice(roots, at,

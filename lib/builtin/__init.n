@@ -236,6 +236,7 @@ package builtin {
     export reference.Referenceable
     export reference.Reference
     export reference.Mutable_Reference
+    export io.debug.__debug_emit
     export io.debug.raw_debug
     export io.raw.Raw_Repr
     export integer.decimal
