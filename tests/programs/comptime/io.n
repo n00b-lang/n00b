@@ -1,0 +1,28 @@
+var counter: uint = 0
+
+func tick() -> string {
+    counter += 1
+    return "ticked"
+}
+
+func helper() {
+    _ = __fd_write(2, "helper-ct\n")
+}
+
+_ = __fd_write(2, tick())
+_ = __fd_write(2, "\n")
+_ = __fd_write(1, "stdout-top\n")
+
+if comptime() {
+    require counter == 1
+    _ = __fd_write(2, "comptime-only\n")
+    helper()
+}
+
+if !comptime() {
+    _ = __fd_write(2, "runtime-only\n")
+}
+
+func main() {
+    _ = __fd_write(2, "main\n")
+}

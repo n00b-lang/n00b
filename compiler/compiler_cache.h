@@ -23,6 +23,8 @@ typedef struct {
     size_t abi_bytes;
     const uint8_t *runtime_object;
     size_t runtime_object_bytes;
+    const uint8_t *comptime_object;
+    size_t comptime_object_bytes;
     const uint8_t *mutators;
     size_t mutators_bytes;
     ir_module_t *ir;

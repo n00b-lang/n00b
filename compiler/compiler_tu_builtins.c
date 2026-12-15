@@ -837,6 +837,9 @@ register_builtin_gc_symbols(parse_symtab_t *symtab, th_ctx *types,
     if (!register_builtin_native_function(symtab, types, nil_type,
             CORE_STRING_STATIC("__debug_fd_write"), output_fd,
             debug_arguments, 3)) return false;
+    if (!register_builtin_native_function(symtab, types, nil_type,
+            CORE_STRING_STATIC("__comptime_output_suppressed"), boolean,
+            &output_fd, 1)) return false;
     th_type *prefetch_item = th_var(types);
     th_type *prefetch_ref = prefetch_item
         ? th_ind(types, 0, prefetch_item) : nullptr;
