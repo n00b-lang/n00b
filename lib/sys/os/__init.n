@@ -1,6 +1,5 @@
 import internal.errno
-import internal.os.read
-import internal.os.write
+import internal.io
 import internal.os.close
 import internal.os.seek
 import internal.os.pipe
@@ -20,8 +19,9 @@ import internal.os.suspend
 
 package sys.os {
     export internal.errno
-    export internal.os.read
-    export internal.os.write
+    export internal.io.read
+    export internal.io.write
+    export internal.io.write_bytes
     export internal.os.close
     export internal.os.seek
     export internal.os.pipe

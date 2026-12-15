@@ -189,6 +189,6 @@ func raw_repr_string(s: string, w: io.core.Writer) -> uint
         hex = true
     }
     var bytes: Array[u8] = string.core.__text_byte_array(s)
-    return io.format.format_bytes(w, ref bytes, len, hex, hex)!
+    return io.format.format_bytes(w, ref bytes, len, byte_literal = hex, force_hex = hex)!
 }
 

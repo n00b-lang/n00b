@@ -1,7 +1,7 @@
 import internal.errno
+import internal.io
 import internal.os.close
 import internal.os.open
-import internal.os.read
 import internal.os.seek
 
 func open_read(path: string) -> i32 fail: internal.errno.Errno {
@@ -18,7 +18,7 @@ func read_into(fd: i32, modify buffer: Array[u8], at: uint, count: uint)
     -> uint fail: internal.errno.Errno {
     require at <= __array_length(buffer)
     require count <= __array_length(buffer) - at
-    return internal.os.read.read(fd, buffer, at, at + count)!
+    return internal.io.read(fd, buffer, at, at + count)!
 }
 
 func close(fd: i32) fail: internal.errno.Errno {

@@ -114,7 +114,7 @@ private func write_byte_hex(w: io.core.Writer, c: u8, escaped: bool) -> uint fai
 }
 
 func format_bytes(w: io.core.Writer, bytes: Ref[Array[u8]], len: uint,
-                  byte_literal: bool, force_hex: bool)
+                  byte_literal: bool = false, force_hex: bool = false)
     -> uint fail: sys.io.Errno {
     let fmt: Repr_Options = default_repr_options
     var out: uint = 0
@@ -168,7 +168,7 @@ func format_bytes(w: io.core.Writer, bytes: Ref[Array[u8]], len: uint,
 func format_string(w: io.core.Writer, s: string) -> uint
     fail: sys.io.Errno {
     var bytes: Array[u8] = string_bytes(s)
-    return format_bytes(w, ref bytes, string.core.byte_len(s), false, false)!
+    return format_bytes(w, ref bytes, string.core.byte_len(s))!
 }
 
 private func hex_text(n: u128, spec: Int_Format, neg: bool,
