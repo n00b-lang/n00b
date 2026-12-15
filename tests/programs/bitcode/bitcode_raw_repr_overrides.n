@@ -1,18 +1,26 @@
+import sys.io
 
-func raw_repr(self: bool, fd: i32) -> i32 {
-    return __fd_write(fd, "bool\n")
+func raw_repr(self: bool, w: Writer) -> uint fail: sys.io.Errno {
+    print(w, "bool\n")!
+    return 5
 }
 
-func raw_repr(self: u8, fd: i32) -> i32 {
-    return __fd_write(fd, "item")
+func raw_repr(self: u8, w: Writer) -> uint fail: sys.io.Errno {
+    print(w, "item")!
+    return 4
 }
 
-func raw_repr(self: Array[int][], fd: i32) -> i32 {
-    return __fd_write(fd, "inner")
+func raw_repr(self: Array[int][], w: Writer) -> uint fail: sys.io.Errno {
+    print(w, "inner")!
+    return 5
 }
 
-func emit(value: Raw_Repr) -> i32 {
-    return value.raw_repr(2)
+func emit(value: Raw_Repr) -> uint {
+    try {
+        return value.raw_repr(sys.io.stderr)!
+    } fail(e) {
+        return 0
+    }
 }
 
 emit(true)

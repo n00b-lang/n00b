@@ -20,6 +20,7 @@ import io.debug
 import io.raw
 import io.format
 import io.core
+import io.repr
 import ffi
 import panic
 import string.core
@@ -240,6 +241,11 @@ package builtin {
     export io.debug.__debug_emit
     export io.debug.raw_debug
     export io.raw.Raw_Repr
+    export io.raw.repr
+    export io.core.Writer
+    export io.core.print
+    export io.core.print_bytes
+    export io.core.write_all
     export integer.decimal
     export integer.hex
     export litmod_site.Literal_Site
