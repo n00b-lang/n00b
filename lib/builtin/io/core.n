@@ -1,15 +1,17 @@
 import string.core
 import sys.io
 
+alias Errno = sys.io.Errno
+
 # Anything bytes can be written to. Fd conforms below; Buffer conforms in
 # containers.buffer, which makes repr-to-string a plain in-memory operation.
 trait Writer {
     func write(self: 'T, at: Ref[byte], count: uint) -> uint
-        fail: sys.io.Errno
+        fail: Errno
 }
 
 func write(self: sys.io.Fd, at: Ref[byte], count: uint) -> uint
-    fail: sys.io.Errno {
+    fail: Errno {
     if __comptime_output_suppressed(self.handle) {
         return count
     }
@@ -17,7 +19,7 @@ func write(self: sys.io.Fd, at: Ref[byte], count: uint) -> uint
 }
 
 func write_all(w: Writer, at: Ref[byte], count: uint) -> nil
-    fail: sys.io.Errno {
+    fail: Errno {
     var done: uint = 0
     while done < count {
         let wrote: uint = w.write(__gc_byte_offset(at, cast[int] done),
@@ -29,7 +31,7 @@ func write_all(w: Writer, at: Ref[byte], count: uint) -> nil
     }
 }
 
-func print(w: Writer, s: string) -> nil fail: sys.io.Errno {
+func print(w: Writer, s: string) -> nil fail: Errno {
     var base: string = string.core.text(s)
     let len: uint = string.core.byte_len(base)
     if len == 0 {
@@ -39,7 +41,7 @@ func print(w: Writer, s: string) -> nil fail: sys.io.Errno {
 }
 
 func print_bytes(w: Writer, bytes: Array[u8], start: uint, end: uint)
-    -> nil fail: sys.io.Errno {
+    -> nil fail: Errno {
     require start <= end and end <= __array_length(bytes)
     if start == end {
         return

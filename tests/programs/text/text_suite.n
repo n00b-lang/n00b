@@ -85,21 +85,7 @@ func close_fd(fd: i32) {
 }
 
 func repr_of(s: string) -> string {
-    let ends: sys.os.Pipe = open_pipe()
-    let count: i32 = s.raw_repr(ends.write)
-    require count >= 0
-    let written: uint = cast[uint] count
-    close_fd(ends.write)
-    var bytes: Array[u8] = new[Array[u8]](written)
-    var got: uint = 0
-    try {
-        got = sys.os.read(ends.read, bytes, 0, written)!
-    } fail(failure) {
-        require false
-    }
-    require got == written
-    close_fd(ends.read)
-    return from_raw(ref bytes, cast[int] got)
+    return repr(s)
 }
 
 func check_encode(cp: char, want: string) {

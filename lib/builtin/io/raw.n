@@ -15,7 +15,7 @@ trait Raw_Repr {
 
 # repr() for when a string is needed: format into memory, not through an fd.
 func repr(value: Raw_Repr) -> string {
-    var b: containers.buffer.Buffer = containers.buffer.empty_buffer()
+    var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
     try {
         _ = value.raw_repr(b)!
     } fail(e) {

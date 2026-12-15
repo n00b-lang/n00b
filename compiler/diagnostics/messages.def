@@ -360,6 +360,7 @@ N00B_PLURAL(TUPLE_INDEX_RANGE, "this tuple has {0} element, so index {1} is out 
 N00B_TEXT(FIELD_OF_IS_PRIVATE_TO, "field `{0}` of `{1}` is private to module `{2}`")
 N00B_TEXT(PRIVATE_FIELD, "private field")
 N00B_TEXT(RECORD_HAS_PRIVATE_FIELD, "`{0}` has a private field `{1}`, so a field tuple outside module `{2}` cannot build it")
+N00B_TEXT(NEW_PRIVATE_FIELDS, "`{0}` has a private field `{1}`, so `new` cannot construct it outside module `{2}`")
 N00B_TEXT(BUILD_IT_IN_MODULE, "build it with a function of module `{0}`")
 N00B_TEXT(USE_A_FUNCTION_OF_MODULE, "use a function of module `{0}` to read or change it, or remove `private` from the field")
 N00B_TEXT(FIELD_IS_DECLARED_HERE, "field `{0}` is declared here")
