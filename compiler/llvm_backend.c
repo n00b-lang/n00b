@@ -1282,7 +1282,8 @@ value_type_uncached(ir_module_t *module, th_type *type,
         && (!definition || th_kind_of(definition) != TH_RECORD))
         return nullptr;
     th_builtin_kind_t builtin = th_builtin_kind_of(type);
-    if (builtin == TH_BUILTIN_ANY && !arguments)
+    if (builtin == TH_BUILTIN_BOX
+        || (builtin == TH_BUILTIN_ANY && !arguments))
         return box_llvm_type(context);
     if (variant) {
         const ir_final_layout_t *layout = ir_layout_final_visible(module, type,
@@ -3246,7 +3247,8 @@ literal_element_layout_matches(ir_module_t *module, th_type *type,
         }
         return true;
     }
-    if (builtin == TH_BUILTIN_ANY && !count)
+    if (builtin == TH_BUILTIN_BOX
+        || (builtin == TH_BUILTIN_ANY && !count))
         return layout->intrinsic_bits == 128
             && native == box_llvm_type(LLVMGetTypeContext(native));
     if (builtin == TH_BUILTIN_ATOMIC && count == 1) {

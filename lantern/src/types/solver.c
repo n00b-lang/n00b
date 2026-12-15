@@ -748,6 +748,27 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
         return flow_nil(s, slot, target, why);
     }
     if (target && given && th_is_box_type(s->types, target)) {
+        th_type *bound = th_builtin_item(s->types, th_resolve(target),
+                                         TH_BUILTIN_BOX, 0);
+        bound = bound ? th_resolve(bound) : nullptr;
+        if (!bound) {
+            convert_at(s, why.at);
+            return true;
+        }
+        if (th_kind_of(bound) == TH_TRAIT) {
+            core_string_t trait = {0};
+            th_type *resolved_given = th_resolve(given);
+            if (th_kind_of(resolved_given) != TH_VAR
+                && (!th_trait_name(bound, &trait)
+                    || !th_env_implements(s->types, resolved_given, trait)))
+                return false;
+            convert_at(s, why.at);
+            return true;
+        }
+        if (th_kind_of(th_resolve(given)) == TH_VAR) {
+            return flow(s, bound, value, why);
+        }
+        if (!th_same_type(th_resolve(given), bound)) return false;
         convert_at(s, why.at);
         return true;
     }
