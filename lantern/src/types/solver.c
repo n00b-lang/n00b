@@ -747,7 +747,7 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
     if (given && th_is_nil(given)) {
         return flow_nil(s, slot, target, why);
     }
-    if (target && given && th_builtin_kind_of(target) == TH_BUILTIN_ANY) {
+    if (target && given && th_is_box_type(s->types, target)) {
         convert_at(s, why.at);
         return true;
     }

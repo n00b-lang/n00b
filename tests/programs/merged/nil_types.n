@@ -12,7 +12,7 @@ record Pair {
     b: nil
 }
 
-record Box {
+record Holder {
     value: 'T
 }
 
@@ -32,9 +32,9 @@ record Slots {
 
 var marker: nil
 var global_grid: Array[nil][2][3]
-var empty_global: Box[nil]
+var empty_global: Holder[nil]
 
-func unbox(b: Box['T]) -> 'T {
+func unbox(b: Holder['T]) -> 'T {
     return b.value
 }
 
@@ -154,7 +154,7 @@ func storage_check() {
     require p.a == 3
     require p.b == nil
 
-    var b: Box[nil]
+    var b: Holder[nil]
     b.value = nil
     require unbox(b) == nil
 

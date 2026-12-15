@@ -2082,7 +2082,7 @@ check_typecase_coverage(ir_lower_context_t *context,
     th_type *type = subject->type ? th_resolve(subject->type) : nullptr;
     if (frame->else_body || !type || !th_is_closed(types, type)) return;
     core_string_t subject_text = lower_type_text(context, type);
-    if (th_builtin_kind_of(type) == TH_BUILTIN_ANY
+    if (th_is_box_type(types, type)
         || th_kind_of(type) == TH_TRAIT) {
         lower_report(context, N00B_DIAG_TYPECASE_NOT_EXHAUSTIVE, span,
                      N00B_TEXT_TYPECASE_NEEDS_ELSE,

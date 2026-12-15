@@ -1,6 +1,6 @@
 flagset Perm { read, write, exec, rw = read + write, none = nil }
 
-record Box {
+record Holder {
     perm: Perm
 }
 
@@ -20,7 +20,7 @@ func start() {
     var p = Perm.read
     p.write = Perm.write
     p.none = Perm.read
-    var b: Box = (perm = Perm.read)
+    var b: Holder = (perm = Perm.read)
     b.perm.rw = Perm.read
     clear(p.read)
     require p.rw == Perm.read

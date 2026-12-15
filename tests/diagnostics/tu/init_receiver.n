@@ -1,8 +1,8 @@
-object Box {
+object Holder {
     n: int
 }
 
-func __init(modify self: Box, n: int) {
+func __init(modify self: Holder, n: int) {
     self.n = n
 }
 

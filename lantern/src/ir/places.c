@@ -480,6 +480,7 @@ pointee(th_type *type)
         return referent ? th_resolve(referent) : nullptr;
     }
     if (th_kind_of(type) == TH_SEQUENCE
+        || th_builtin_applied(type, TH_BUILTIN_BOX, 1)
         || th_builtin_applied(type, TH_BUILTIN_ANY, 0))
         return type;
     return nullptr;

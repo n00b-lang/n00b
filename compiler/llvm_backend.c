@@ -6493,9 +6493,12 @@ unbox_value(lower_state_t *state, LLVMValueRef box, th_type *type)
     LLVMTypeRef target = value_type(state->function->owner, type, context);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(state->module);
     if (!target || !layout) return nullptr;
-    if (target == box_llvm_type(context))
-        return th_builtin_kind_of(th_resolve(type)) == TH_BUILTIN_ANY
+    if (target == box_llvm_type(context)) {
+        th_type *resolved = th_resolve(type);
+        return (th_builtin_kind_of(resolved) == TH_BUILTIN_ANY
+                || th_builtin_applied(resolved, TH_BUILTIN_BOX, 1))
             ? unwrap_any_box(state, box, type) : box;
+    }
     LLVMValueRef bits = LLVMBuildExtractValue(state->builder, box, 3,
                                               "unbox.bits");
     LLVMValueRef slot = LLVMABISizeOfType(layout, target) <= sizeof(uint64_t)
@@ -9635,7 +9638,9 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                               LLVMConstNull(target), "option.box");
             return save_result(state, instruction, result);
         }
-        result = th_builtin_kind_of(target_type) == TH_BUILTIN_ANY
+        th_type *resolved_target = th_resolve(target_type);
+        result = (th_builtin_kind_of(resolved_target) == TH_BUILTIN_ANY
+                || th_builtin_applied(resolved_target, TH_BUILTIN_BOX, 1))
                 && LLVMTypeOf(source) == target_native
                 && !th_is_closed(ir_module_types(state->function->owner),
                     source_type)
@@ -10482,6 +10487,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             break;
         bool dynamic = !th_is_closed(ir_module_types(state->function->owner),
             source_type) || th_kind_of(source_type) == TH_SUM
+            || th_builtin_applied(source_type, TH_BUILTIN_BOX, 1)
             || th_builtin_applied(source_type, TH_BUILTIN_ANY, 0);
         if (dynamic) {
             state->failure_detail =

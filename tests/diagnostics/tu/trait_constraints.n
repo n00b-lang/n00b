@@ -4,13 +4,13 @@ trait Getter {
 trait Keyed where 'K: Integer {
     func key(self: 'S) -> 'K
 }
-record Box {
+record Holder {
     v: int
 }
-func get(self: Box) -> int {
+func get(self: Holder) -> int {
     return self.v
 }
-func key(self: Box) -> string {
+func key(self: Holder) -> string {
     return "box"
 }
 func fetch(view x: 'T) -> string where 'T: Getter[string] {
@@ -19,5 +19,5 @@ func fetch(view x: 'T) -> string where 'T: Getter[string] {
 func keyed(view x: 'T) -> int where 'T: Keyed {
     return 1
 }
-let box: Box = (v = 2)
+let box: Holder = (v = 2)
 require fetch(box) == "2" and keyed(box) == 1

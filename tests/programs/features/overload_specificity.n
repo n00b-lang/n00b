@@ -1,6 +1,6 @@
 import overload_imported
 
-record Box {
+record Holder {
     value: int
 }
 
@@ -24,7 +24,7 @@ func imported_overloads_hold() -> bool {
     }
 }
 
-func concrete_first(item: Box) -> int {
+func concrete_first(item: Holder) -> int {
     return 2
 }
 
@@ -36,7 +36,7 @@ func generic_first(item: 'T) -> int {
     return 1
 }
 
-func generic_first(item: Box) -> int {
+func generic_first(item: Holder) -> int {
     return 2
 }
 
@@ -80,7 +80,7 @@ func constrained(item: 'T) -> int where 'T: != string {
     return 2
 }
 
-func optional_box(item: Box?) -> int {
+func optional_box(item: Holder?) -> int {
     return 1
 }
 
@@ -88,15 +88,15 @@ func optional_box(left: int, right: int) -> int {
     return 2
 }
 
-func exact_over_optional(item: Box?) -> int {
+func exact_over_optional(item: Holder?) -> int {
     return 1
 }
 
-func exact_over_optional(item: Box) -> int {
+func exact_over_optional(item: Holder) -> int {
     return 2
 }
 
-let box: Box = (value = 4)
+let box: Holder = (value = 4)
 require optional_box(box) == 1
 require exact_over_optional(box) == 2
 var cell: Array[u8] = new[Array[u8]](1)

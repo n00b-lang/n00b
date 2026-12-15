@@ -1,6 +1,6 @@
-object Box { value: 'T }
-func get(self: Box['T]) -> 'T { return self.value }
-func put(self: Box['T], v: 'T) { self.value = v }
+object Holder { value: 'T }
+func get(self: Holder['T]) -> 'T { return self.value }
+func put(self: Holder['T], v: 'T) { self.value = v }
 
 wrapper Observed {
     seen: bool
@@ -19,7 +19,7 @@ wrapper Observed {
 }
 
 func main() {
-    var box = new[Observed[Box[int]]]()
+    var box = new[Observed[Holder[int]]]()
     box.put(41)
     require box.get() == 41
     require box.value == 41

@@ -55,10 +55,10 @@ func f() -> i32 {
 
 f()
 var d: Dict[int] = {}
-record Box {
+record Holder {
     v: 'T
 }
-func get(b: Box[int, int]) -> int {
+func get(b: Holder[int, int]) -> int {
     return 1
 }
 var items: List[int, int] = []

@@ -929,6 +929,7 @@ dispatched_at_runtime(th_ctx *types, th_type *type)
     th_named_info(type, nullptr, &open_variant, nullptr);
     return !type || !th_is_closed(types, type) || kind == TH_TRAIT
         || kind == TH_SUM || kind == TH_VAR || open_variant
+        || th_builtin_applied(type, TH_BUILTIN_BOX, 1)
         || th_builtin_applied(type, TH_BUILTIN_ANY, 0);
 }
 

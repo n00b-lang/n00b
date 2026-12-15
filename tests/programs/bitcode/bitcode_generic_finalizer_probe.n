@@ -1,16 +1,16 @@
 import sys.abi
 
-object Box {
+object Holder {
     f: 'T
 }
 
 var finalized: int = 0
 
-func __finalize(consume self: Ref[Box['T]]) {
+func __finalize(consume self: Ref[Holder['T]]) {
     finalized += 1
 }
 
-let probe: Ref[Box[int]]? = nil
+let probe: Ref[Holder[int]]? = nil
 let sizes: List[int] = [1, 2]
 require sys.abi.optional_reference_target(typeof(probe)) != nil
 require finalized == 0 and sizes.len() == 2

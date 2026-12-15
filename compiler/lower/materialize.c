@@ -159,7 +159,7 @@ n00bb_emit_wrapping(ir_lower_context_t *context, ir_op_t op,
 static bool
 n00bb_union_admits(ir_module_t *module, th_type *target, th_type *value)
 {
-    if (th_builtin_kind(ir_module_types(module), target) == TH_BUILTIN_ANY)
+    if (th_is_box_type(ir_module_types(module), target))
         return true;
     th_comb comb;
     if (!th_sum_comb(th_resolve(target), &comb) || comb != TH_UNION)

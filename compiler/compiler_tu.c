@@ -1745,6 +1745,7 @@ static const struct {
     core_string_t name;
     int arity;
 } N00BB_GENERIC_TYPE_ARITIES[] = {
+    {CORE_STRING_STATIC("Box"), 1},
     {CORE_STRING_STATIC("Array"), 1},
     {CORE_STRING_STATIC("Array_Locking"), 1},
     {CORE_STRING_STATIC("List"), 1},

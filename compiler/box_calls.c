@@ -835,7 +835,7 @@ type_index_of_value(box_calls_t *calls, ir_func_t *caller, ir_value_t *value,
             at++;
     }
     th_type *source = th_resolve(value->type);
-    bool any = th_builtin_applied(source, TH_BUILTIN_ANY, 0) != nullptr;
+    bool any = th_is_box_type(ir_module_types(caller->owner), source);
     ir_func_t *field = runtime_function(calls, any
         ? CORE_STRING_STATIC("any_type_field")
         : CORE_STRING_STATIC("type_field_of"));
@@ -897,7 +897,7 @@ rewrite_type_test(box_calls_t *calls, ir_func_t *caller,
     ir_func_t *target = runtime_function(calls,
                                          CORE_STRING_STATIC("type_matches"));
     bool boxed = n00bb_boxed_signature_position(module, source)
-        || th_builtin_applied(source, TH_BUILTIN_ANY, 0);
+        || th_is_box_type(ir_module_types(module), source);
     th_type *pattern = instruction->operands[1].type;
     if (!word || !target || !boxed) return true;
     if (pattern && th_kind_of(th_resolve(pattern)) != TH_TRAIT
@@ -967,7 +967,7 @@ rewrite_type_of(box_calls_t *calls, ir_func_t *caller,
     ir_value_t *value = instruction->operands[0].value;
     th_type *source = th_resolve(value->type);
     if (!(n00bb_boxed_signature_position(module, source)
-          || th_builtin_applied(source, TH_BUILTIN_ANY, 0))) return true;
+          || th_is_box_type(ir_module_types(module), source))) return true;
     ir_value_t *actual = type_index_of_box(calls, caller, instruction);
     if (!actual) return false;
     instruction->op = IR_OP_BITCAST;
