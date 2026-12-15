@@ -41,8 +41,10 @@ type_key_equal(const void *left, const void *right)
 static uint64_t
 type_key_of(n00bb_abi_type_index_t *index, th_type *type)
 {
+    th_ctx *types = ir_module_types(index->module);
+
     return th_kind_of(type) == TH_TRAIT
-        ? th_hash(ir_module_types(index->module), type)
+        ? th_hash(types, type)
         : ir_type_id(index->module, type);
 }
 
@@ -353,7 +355,7 @@ add_dispatched_traits(n00bb_abi_type_index_t *index, ir_module_t *module)
     bool valid = true;
     for (size_t f = 0; valid && f < ir_func_count(module); f++) {
         ir_func_t *function = ir_func_at(module, f);
-        if (!function || !th_is_closed(types, function->type)) continue;
+        if (!function) continue;
         for (uint32_t b = 0; valid && b < function->n_blocks; b++)
             for (uint32_t i = 0; valid && i < function->blocks[b]->n_instrs;
                  i++) {

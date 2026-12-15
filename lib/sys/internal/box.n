@@ -13,9 +13,6 @@ func box_view(slot: Ref[Any]) -> Ref[internal.abi.Box_Value] {
 func payload_bytes(type_field: u32) -> uint {
     let row: Ref[internal.abi.Type_Record] = type_row(type_field
                                                       & 0x7fffffff)
-    if row.__value.size_bits <= 64 {
-        return 0
-    }
     return (row.__value.size_bits + 7) / 8
 }
 

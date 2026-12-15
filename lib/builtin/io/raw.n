@@ -60,6 +60,9 @@ func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno {
         case Ref['R] {
             return emit_address(w, cast[u64] __abi_ref_address(self))!
         }
+        case string {
+            return io.repr.raw_repr_string(self, w)!
+        }
         case Array['E] {
             return emit_array(w, self)!
         }

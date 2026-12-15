@@ -301,7 +301,7 @@ func __type_has_kind(type_field: u32, kind: u32) -> i32 {
 
 func __box_value_address(box: Ref[Box_Record], size_bits: u64) -> Ref[byte] {
     let payload: Ref[byte] = __gc_byte_offset(unsafe_cast[Ref[byte]] box, 8)
-    if size_bits <= 64 {
+    if size_bits == 0 {
         return payload
     }
     let slot: Ref[Ref[byte]?] = unsafe_cast[Ref[Ref[byte]?]] payload

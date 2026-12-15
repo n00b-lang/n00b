@@ -228,11 +228,9 @@ func visit_box(graph: Ref[Graph], source: u32, address: Ref[byte]) {
     add_slot(graph, source, __gc_byte_offset(address, 4),
              internal.abi.table_type, internal.abi.patch_box_type, item_index)
     let item: Ref[internal.abi.Type_Record] = type_row(item_index)
-    if item.__value.size_bits > 64 {
+    if item.__value.size_bits > 0 {
         visit_pointer(graph, source, __gc_byte_offset(address, 8),
                       box.__value.payload)
-    } else {
-        visit_value(graph, source, __gc_byte_offset(address, 8), item_index)
     }
 }
 

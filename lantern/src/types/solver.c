@@ -760,15 +760,22 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
             th_type *resolved_given = th_resolve(given);
             if (th_kind_of(resolved_given) != TH_VAR
                 && (!th_trait_name(bound, &trait)
-                    || !th_env_implements(s->types, resolved_given, trait)))
+                    || !th_env_implements(s->types, resolved_given, trait))) {
+                fail(s, TY_FAIL_MISMATCH, why, target, given, nullptr);
                 return false;
+            }
             convert_at(s, why.at);
             return true;
         }
         if (th_kind_of(th_resolve(given)) == TH_VAR) {
-            return flow(s, bound, value, why);
+            if (!flow(s, bound, value, why)) return false;
+            convert_at(s, why.at);
+            return true;
         }
-        if (!th_same_type(th_resolve(given), bound)) return false;
+        if (!th_same_type(th_resolve(given), bound)) {
+            fail(s, TY_FAIL_MISMATCH, why, target, given, nullptr);
+            return false;
+        }
         convert_at(s, why.at);
         return true;
     }

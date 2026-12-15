@@ -2133,6 +2133,33 @@ n00bb_trait_qualified_name(core_translation_unit_t *declaration_unit,
                             symbol->name.data);
 }
 
+static bool
+box_application_head(parse_grammar_t *grammar, parse_tree_t *application)
+{
+    parse_tree_t *core = parse_tree_parent(application);
+    while (core && !NT_IS(grammar, core, "base-tspec-core")
+           && !NT_IS(grammar, core, "func-def"))
+        core = parse_tree_parent(core);
+    if (!core || !NT_IS(grammar, core, "base-tspec-core")) return false;
+    parse_tree_t *chain = CHILD_NT(grammar, core, "member-chain");
+    core_string_t name = {0};
+    return chain && simple_member_chain_name(grammar, chain, &name)
+        && core_string_eq(name, CORE_STRING_STATIC("Box"));
+}
+
+static bool
+trait_ref_is_box_argument(parse_grammar_t *grammar, parse_tree_t *reference)
+{
+    for (parse_tree_t *at = reference; at; at = parse_tree_parent(at)) {
+        parse_tree_t *up = parse_tree_parent(at);
+        if (!up) return false;
+        if (NT_IS(grammar, up, "tspec-application"))
+            return box_application_head(grammar, up);
+        if (NT_IS(grammar, up, "func-def")) return false;
+    }
+    return false;
+}
+
 th_type *
 trait_type_reference(parse_grammar_t *grammar,
                      core_translation_unit_t *use_unit,
@@ -2140,6 +2167,18 @@ trait_type_reference(parse_grammar_t *grammar,
                      parse_sym_entry_t *symbol, parse_tree_t *reference)
 {
     n00bb_tu_state_t *state = tu_state(use_unit);
+    if (state && state->types && declaration_unit && symbol
+        && is_trait_type_symbol(grammar, symbol) && reference
+        && trait_ref_is_box_argument(grammar, reference)) {
+        core_buffer_t qualified = {0};
+        n00bb_trait_qualified_name(declaration_unit, symbol, &qualified);
+        th_type *bound = qualified.data
+            ? th_trait(state->types, core_buffer_string(&qualified),
+                       nullptr, 0, nullptr, 0)
+            : nullptr;
+        core_buffer_release(&qualified);
+        return bound;
+    }
     bool cast = reference && enclosing_cast_type(grammar, reference);
     parse_sym_entry_t *owner = reference && !cast
         ? typevar_owner(grammar, reference) : nullptr;
