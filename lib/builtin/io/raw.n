@@ -4,13 +4,15 @@ import bitptr
 import abi
 import hex
 
+type File_Desc = i32
+
 trait Raw_Repr {
-    func raw_repr(self: 'T, fd: i32) -> i32
+    func raw_repr(self: 'T, fd: File_Desc) -> i32
 }
 
 private const signed_flag: u32 = 1
 
-func raw_repr(self: string, fd: i32) -> i32 {
+func raw_repr(self: string, fd: File_Desc) -> i32 {
     try {
         return cast[i32] string.style.raw_repr_string(self, cast[int] fd, nil)!
     } fail(err: int) {
@@ -18,7 +20,7 @@ func raw_repr(self: string, fd: i32) -> i32 {
     }
 }
 
-func raw_repr(self: 'T, fd: i32) -> i32 {
+func raw_repr(self: 'T, fd: File_Desc) -> i32 {
     typecase self {
         case nil {
             return string.core.__fd_write(fd, "nil")
@@ -52,7 +54,7 @@ func raw_repr(self: 'T, fd: i32) -> i32 {
     }
 }
 
-func __raw_repr_dispatch(value: Raw_Repr, fd: i32) -> i32 {
+func __raw_repr_dispatch(value: Raw_Repr, fd: File_Desc) -> i32 {
     return value.raw_repr(fd)
 }
 
@@ -113,7 +115,7 @@ private func push_fraction(modify buf: Array[u8], modify at: uint,
     }
 }
 
-private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
+private func emit_float(fd: File_Desc, value: f64, negative: bool, special: bool,
                         payload: bool) -> i32 {
     var buf: Array[u8] = new[Array[u8]](64)
     var at: uint = 0
@@ -164,7 +166,7 @@ private func emit_float(fd: i32, value: f64, negative: bool, special: bool,
     return string.core.__fd_write_bytes(fd, buf, 0, at)
 }
 
-private func emit_address(fd: i32, address: u64) -> i32 {
+private func emit_address(fd: File_Desc, address: u64) -> i32 {
     var buf: Array[u8] = new[Array[u8]](16)
     var rest: u64 = address
     var i: uint = 16
@@ -176,7 +178,7 @@ private func emit_address(fd: i32, address: u64) -> i32 {
     return string.core.__fd_write_bytes(fd, buf, 0, 16)
 }
 
-private func emit_integer(fd: i32, bits: u128, width: uint, signed: bool)
+private func emit_integer(fd: File_Desc, bits: u128, width: uint, signed: bool)
     -> i32 {
     var magnitude: u128 = bits
     var negative: bool = false
@@ -204,7 +206,7 @@ private func emit_integer(fd: i32, bits: u128, width: uint, signed: bool)
     return string.core.__fd_write_bytes(fd, buf, start, 40)
 }
 
-private func emit_array(fd: i32, items: Array['E]) -> i32 {
+private func emit_array(fd: File_Desc, items: Array['E]) -> i32 {
     var written: int = cast[int] string.core.__fd_write(fd, "[")
     if written < 0 {
         return -1
@@ -218,7 +220,7 @@ private func emit_array(fd: i32, items: Array['E]) -> i32 {
             }
             written += 2
         }
-        let part: i32 = __raw_repr_dispatch(items[i], fd)
+        let part: File_Desc = __raw_repr_dispatch(items[i], fd)
         if part < 0 {
             return -1
         }
@@ -234,7 +236,7 @@ private func emit_array(fd: i32, items: Array['E]) -> i32 {
     return cast[i32] (written + 1)
 }
 
-private func emit_default(fd: i32, self: 'T) -> i32 {
+private func emit_default(fd: File_Desc, self: 'T) -> i32 {
     let found: Ref[abi.Type_Record]? = __abi_type_for(typeof(self))
     require found != nil
     let row: Ref[abi.Type_Record] = found

@@ -1,0 +1,14 @@
+alias File_Desc = int;
+
+object Raw_Handle {
+    fd : File_Desc;
+}
+
+trait IO_Handle {
+    func location(self: IO_Handle) -> string
+    func raw_handle(self: IO_Handle) -> Raw_Handle
+}
+
+wrapper File_Handle {
+
+}
