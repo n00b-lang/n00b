@@ -6,6 +6,7 @@
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
 #include "compiler_visibility.h"
+#include "compiler_wrap.h"
 #include "diagnostics.h"
 #include "field_extent.h"
 #include "ir/operands.h"
@@ -1908,7 +1909,8 @@ static void dispatch_index_free(n00bb_dispatch_index_t *index)
     }
 }
 
-static bool same_constructor(th_type *a, th_type *b)
+bool
+n00bb_same_type_constructor(th_type *a, th_type *b)
 {
     core_string_t left  = {0};
     core_string_t right = {0};
@@ -2087,7 +2089,7 @@ static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
         if ((!accepts && !coerced) || bounds < 0) {
             continue;
         }
-        if (same_constructor(th_resolve(self->type), receiver)) {
+        if (n00bb_same_type_constructor(th_resolve(self->type), receiver)) {
             if (!matched) {
                 matched      = symbol;
                 matched_self = self->type;
@@ -2146,6 +2148,47 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
 
     *target  = (n00bb_dispatch_target_t){0};
     receiver = th_resolve(receiver);
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        core_translation_unit_t *wrap_unit = analysis->units.data[u];
+        const n00bb_wrap_declaration_t *layer_wrapper =
+            n00bb_wrap_layer_declaration(wrap_unit, receiver);
+        if (!layer_wrapper) continue;
+        th_type *inner = n00bb_wrap_layer_inner(types, receiver);
+        n00bb_dispatch_target_t inner_target = {0};
+        if (inner
+            && n00bb_dispatch_target_for(index, inner, method, arity,
+                                         &inner_target)
+            && inner_target.signature) {
+            th_type *shape = n00bb_wrap_close_inner_signature(types,
+                th_resolve(inner_target.signature), inner);
+            size_t np = th_kind_of(shape) == TH_FUNCTION
+                ? th_func_nparams(shape) : 0;
+            th_param *params = np ? core_alloc_array(th_param, np) : nullptr;
+            bool built = np > 0 && params;
+            for (size_t p = 0; built && p < np; p++) {
+                const th_param *formal = th_func_param(shape, p);
+                if (!formal) built = false;
+                else params[p] = p == 0
+                    ? (th_param){.mode = formal->mode, .type = receiver}
+                    : *formal;
+            }
+            th_type *signature = built
+                ? th_func_with_error(types, th_func_ret(shape),
+                                     th_func_error(shape), params, np,
+                                     th_func_rest(shape), nullptr, 0)
+                : nullptr;
+            core_free(params);
+            if (signature) {
+                *target = inner_target;
+                target->signature = signature;
+                target->wrap_clause = n00bb_wrap_find_clause_for_inner(
+                    wrap_unit, layer_wrapper, inner, method);
+                target->wrap_layer = receiver;
+                return true;
+            }
+        }
+        break;
+    }
     if (th_kind_of(receiver) == TH_INDIRECTION
         && n00bb_reference_dispatch(method, nullptr)) {
         target->kind      = N00BB_TARGET_REFERENCE;
@@ -4385,7 +4428,7 @@ static size_t visible_initializers(const n00bb_dispatch_index_t *index,
 
         count += th_kind_of(signature) == TH_FUNCTION
               && th_func_nparams(signature)
-              && same_constructor(th_resolve(th_func_param(signature, 0)->type),
+              && n00bb_same_type_constructor(th_resolve(th_func_param(signature, 0)->type),
                                   th_resolve(receiver));
     }
 

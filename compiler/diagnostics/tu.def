@@ -414,3 +414,67 @@ N00B_DIAG(RECORD_ALIGNMENT_TOO_SMALL, "N00B-T0598", ERROR,
     "`align(N)` can raise a record's alignment, as C's `_Alignas` does, but\n"
     "not lower it below what its fields need. Use a larger `N`, or remove\n"
     "`align(...)`.")
+N00B_DIAG(WRAP_CLAUSE_WITHOUT_TARGET, "N00B-T0605", ERROR,
+    "a wrap clause has no target and no `where` predicate",
+    "A wrap clause selects the operations it wraps either by naming a\n"
+    "function or by giving a `where` effect predicate. One of the two is\n"
+    "required:\n"
+    "    wrap func(self: Lock, ...) where may_write(self) { ... }")
+N00B_DIAG(WRAP_SCOPE_ON_FUNCTION, "N00B-T0606", ERROR,
+    "a wrap func clause has a `scope`",
+    "`scope` chooses which calls a call-site wrap intercepts, so it is only\n"
+    "meaningful on `wrap call`, not `wrap func`.")
+N00B_DIAG(WRAP_APPLICATION_ARITY, "N00B-T0607", ERROR,
+    "a wrapper is applied to something other than one wrapped type",
+    "A wrapper is applied to exactly one type argument: the type it wraps.\n"
+    "    alias Guarded = Lock[Dict[string, string]]")
+N00B_DIAG(WRAP_BARE_INSTANTIATION, "N00B-T0608", ERROR,
+    "a wrapper is constructed without the type it wraps",
+    "Wrapper types are concrete, but not independently instantiable without\n"
+    "the type they wrap. Name the wrapped type to construct one:\n"
+    "    let guarded = new[Lock[Dict[string, string]]]()")
+
+N00B_DIAG(WRAP_ADDED_KEYWORD_NEEDS_DEFAULT, "N00B-T0609", ERROR,
+    "a wrapper-added keyword parameter has no default",
+    "A parameter a wrapper adds with `+` after `**` is a keyword parameter.\n"
+    "Keyword parameters are optional at the call site, so the wrapper must\n"
+    "give each one a default it uses when the caller leaves it out.")
+
+N00B_DIAG(WRAP_CONSTRUCTOR_PROCEED_MISMATCH, "N00B-T0610", ERROR,
+    "a wrapper constructor cannot proceed after erasing its `+` arguments",
+    "`proceed` erases the arguments the current wrapper layer adds with `+`\n"
+    "before calling the next constructor. The remaining call must still match\n"
+    "that constructor. Supply its required arguments from outside the erased\n"
+    "set, give them defaults, or change the next constructor's signature.")
+
+N00B_DIAG(WRAP_PROCEED_VALUE, "N00B-T0611", ERROR,
+    "a wrap clause returns `proceed` as a value",
+    "`proceed` invokes the next layer and assigns the implicit `result`; it\n"
+    "does not produce a value to return. Write `proceed` on its own line,\n"
+    "then use `result` explicitly when the wrapped operation returns a value.")
+
+N00B_DIAG(WRAP_CONSTRUCTOR_PROCEED_REQUIRED, "N00B-T0612", ERROR,
+    "a wrapper constructor never proceeds but the inner type needs construction",
+    "The wrapped type declares an `__init` that must run for the object to be\n"
+    "valid, and this wrapper layer's constructor does not `proceed`, so it\n"
+    "never runs. Add `proceed` to the layer's constructor, or remove the\n"
+    "layer's constructor so construction delegates to the inner type.")
+
+N00B_DIAG(WRAP_FINALIZE_CALL, "N00B-T0613", ERROR,
+    "user code calls `__finalize` directly",
+    "`__finalize` is part of the memory manager's ownership protocol. The GC,\n"
+    "frame cleanup, and wrapper allocator callbacks invoke it at controlled\n"
+    "points. User code must not invoke it directly.")
+
+N00B_DIAG(WRAP_CONSTRUCTOR_PARAM_CONFLICT, "N00B-T0614", ERROR,
+    "two constructor layers add a parameter with the same name",
+    "A parameter added with `+` must be unique across every wrapper layer\n"
+    "and the base constructor, even when the caller omits it: construction\n"
+    "routes arguments by name through the layers, so a duplicate would be\n"
+    "ambiguous. Rename one of the parameters.")
+
+N00B_DIAG(WRAP_ADDED_PARAMETER_UNUSED, "N00B-T0615", WARNING,
+    "a wrapper constructor never uses a parameter it adds",
+    "Parameters added with `+` are erased before `proceed` invokes the next\n"
+    "layer, so an unused addition is silently dropped. Use the value, store\n"
+    "it in a field, or remove the parameter.")

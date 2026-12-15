@@ -426,7 +426,11 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             goto cleanup;
         }
         if (th_mode_is_input_only(mode)) {
-            if (ir_func_parameter_is_optional(function, (uint32_t)i)) {
+            bool has_default = parameter->decl_node
+                && child_nt(grammar, parameter->decl_node,
+                            CORE_STRING_STATIC("expression"));
+            if (has_default
+                && ir_func_parameter_is_optional(function, (uint32_t)i)) {
                 char local_buffer[48];
                 core_string_t local_name = n00bb_format_name(local_buffer,
                     sizeof(local_buffer), "__n00bb_default_local_%llu",

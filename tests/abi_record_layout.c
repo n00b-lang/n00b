@@ -94,6 +94,18 @@ int main(void)
         {S("x"), 1, 0, 8, 8, 8, false, 0},
         {S("x"), 2, 1, 8, 8, 8, false, 0},
     };
+    static const n00bb_record_field_t barrier[] = {
+        {S("inner_small"), 1, 0, 8, 8, 8, false, 0, 0},
+        {S("wrap_big"), 2, 1, 64, 64, 64, false, 0, 1},
+        {S("wrap_tiny"), 3, 2, 8, 8, 8, false, 0, 1},
+    };
+    static const uint64_t barrier_offsets[] = {0, 64, 128};
+    static const n00bb_record_field_t barrier_reorder[] = {
+        {S("inner_a"), 1, 0, 8, 8, 8, false, 0, 0},
+        {S("inner_b"), 2, 1, 64, 64, 64, false, 0, 0},
+        {S("wrap_c"), 3, 2, 8, 8, 8, false, 0, 1},
+    };
+    static const uint64_t barrier_reorder_offsets[] = {64, 0, 72};
     n00bb_record_layout_t result = {0};
     n00bb_record_placement_t placed[8] = {0};
     return !(expect(S("default vector one"), first, 5, N00BB_RECORD_DEFAULT,
@@ -116,6 +128,11 @@ int main(void)
                   false, 128, 64, c_offsets)
         && expect(S("C tail padding"), c_tail, 2, N00BB_RECORD_C,
                   false, 128, 64, c_offsets)
+        && expect(S("region barrier prefix"), barrier, 3,
+                  N00BB_RECORD_DEFAULT, false, 136, 64, barrier_offsets)
+        && expect(S("region barrier reorders within inner"),
+                  barrier_reorder, 3, N00BB_RECORD_DEFAULT, false, 80,
+                  64, barrier_reorder_offsets)
         && expect(S("empty record"), nullptr, 0, N00BB_RECORD_DEFAULT,
                   false, 0, 8, nullptr)
         && !n00bb_abi_place_record(overflow, 1, N00BB_RECORD_DEFAULT,

@@ -1,0 +1,190 @@
+import sys.abi
+import sys.gc.alloc
+import sys.gc.collect
+
+var raw_allocations: uint = 0
+var raw_releases: uint = 0
+var raw_allocated_addresses: uint = 0
+var raw_released_addresses: uint = 0
+var finalize_calls: uint = 0
+var proceed_allocations: uint = 0
+var proceed_releases: uint = 0
+var paged_registered: bool = false
+var paged_allocations: uint = 0
+var paged_seen: Atomic[uint] = 0
+var paged_finished: Atomic[uint] = 0
+var paged_finalized: uint = 0
+
+object Item { value: uint }
+func __finalize(consume self: Ref[Item]) {
+    finalize_calls += 1
+}
+
+object Paged_Item { value: uint }
+func __finalize(consume self: Ref[Paged_Item]) {
+    paged_finalized += 1
+}
+
+wrapper Raw {
+    wrap func __init(self: Raw, ...) { }
+    wrap func __allocate(size: uint, kind: typespec, count: uint) {
+        require size == 8
+        require count == 1
+        raw_allocations += 1
+        let storage = __gc_allocate_bytes(kind, size * count)
+        raw_allocated_addresses += __abi_ref_address(storage)
+        return storage
+    }
+    wrap func __release(storage: Ref[byte], size: uint, _kind: typespec, count: uint) {
+        require size == 8
+        require count == 1
+        raw_releases += 1
+        raw_released_addresses += __abi_ref_address(storage)
+        __finalize(unsafe_cast[Ref[Item]] storage)
+    }
+}
+
+wrapper Proceed {
+    wrap func __init(self: Proceed, ...) { }
+    wrap func __allocate(_size: uint, _kind: typespec, _count: uint) {
+        proceed_allocations += 1
+        return proceed
+    }
+    wrap func __release(_storage: Ref[byte], _size: uint, _kind: typespec, _count: uint) {
+        proceed_releases += 1
+    }
+}
+
+func paged_seen_callback(storage: Ref[byte], size: uint, kind: typespec,
+                         count: uint) {
+    require size == 8
+    require count == 1
+    _ = __atomic_fetch_add(ref paged_seen, 1)
+}
+
+func paged_finished_callback() {
+    _ = __atomic_fetch_add(ref paged_finished, 1)
+}
+
+wrapper Paged {
+    wrap func __init(self: Paged, ...) { }
+    wrap func __allocate(size: uint, kind: typespec, count: uint) {
+        require size == 8
+        require count == 1
+        if !paged_registered {
+            let seen_callback = callback[sys.gc.alloc.Gc_Seen](
+                ref paged_seen_callback)
+            let finished_callback = callback[sys.gc.alloc.Gc_Finished](
+                ref paged_finished_callback)
+            require sys.gc.alloc.allocator_callbacks_register(0x778899aa,
+                seen_callback, finished_callback)
+            paged_registered = true
+        }
+        var slot: Ref[byte]? = nil
+        let storage: Ref[byte]? = sys.gc.alloc.allocator_domain_allocate(
+            0x778899aa, kind, size * count, 8, ref slot)
+        require storage != nil
+        paged_allocations += 1
+        return storage
+    }
+}
+
+func make_raw() {
+    let x = new[Raw[Item]]()
+    let y = new[Raw[Item]]()
+    x.value = 5
+    y.value = 9
+    require x.value == 5
+    require y.value == 9
+}
+
+func make_proceed() {
+    let z = new[Proceed[Item]]()
+    z.value = 11
+    require z.value == 11
+}
+
+func make_escaped() -> Raw[Item] {
+    let x = new[Raw[Item]]()
+    x.value = 13
+    return x
+}
+
+func failing() -> nil fail: string {
+    let x = new[Raw[Item]]()
+    x.value = 17
+    fail "stop"
+}
+
+func make_paged_local() {
+    let x = new[Paged[Paged_Item]]()
+    x.value = 21
+    require x.value == 21
+}
+
+func make_paged_escaped() -> Paged[Paged_Item] {
+    let x = new[Paged[Paged_Item]]()
+    x.value = 23
+    return x
+}
+
+func make_paged() -> Paged[Paged_Item] {
+    make_paged_local()
+    let escaped = make_paged_escaped()
+    return escaped
+}
+
+func make_paged_many() -> uint {
+    var made: uint = 0
+    while made < 5000 {
+        let x = new[Paged[Paged_Item]]()
+        x.value = made
+        require x.value == made
+        made += 1
+    }
+    return made
+}
+
+func main() {
+    make_raw()
+    require raw_allocations == 2
+    require raw_releases == 2
+    require raw_allocated_addresses != 0
+    require raw_released_addresses == raw_allocated_addresses
+    require finalize_calls == 2
+    make_proceed()
+    require proceed_allocations == 1
+    require proceed_releases == 1
+
+    let escaped = make_escaped()
+    require escaped.value == 13
+    require raw_allocations == 3
+    require raw_releases == 2
+    require finalize_calls == 2
+
+    try {
+        _ = failing()!
+        require false
+    } fail (e) {
+        require e == "stop"
+    }
+    require raw_allocations == 4
+    require raw_releases == 3
+    require finalize_calls == 3
+
+    let paged = make_paged()
+    require paged.value == 23
+    require paged_allocations == 2
+    require paged_seen == 0
+    require paged_finished == 0
+    let mutator: Ref[sys.gc.core.Mutator]? = sys.gc.alloc.mutator_for_native()
+    require mutator != nil
+    sys.gc.collect.collect(mutator.__value.heap)
+    require __atomic_load(ref paged_seen) >= 1
+    require __atomic_load(ref paged_finished) == 1
+    require paged.value == 23
+    let many: uint = make_paged_many()
+    require many == 5000
+    require paged_allocations == 5002
+    _ = __fd_write(2, "ok")
+}

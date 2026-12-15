@@ -7,6 +7,8 @@
 #include "lower_internal.h"
 #include "walk.h"
 
+#include "compiler_wrap.h"
+
 #define lower_failure(context, code, span, literal) \
     ((context) && ir_diags_failed((context)->diagnostics) \
         ? (ir_lower_result_t){.status = IR_LOWER_FAILED} \
@@ -683,6 +685,8 @@ lower_builtin_action(ir_lower_context_t *context, const n00bb_emit_t *emit,
                      ir_span_t span)
 {
     core_string_t action = emit->action;
+    if (core_string_eq(action, CORE_STRING_STATIC("proceed")))
+        return n00bb_wrap_lower_proceed(context, visit, span);
     if (core_string_eq(action, CORE_STRING_STATIC("identity"))) {
         if (operand_count == 1 && operands && operands[0])
             return (ir_lower_result_t){IR_LOWER_VALUE, operands[0]};
@@ -991,6 +995,10 @@ static bool lower_tree_discard_post(parse_visit_t *visit)
         ? core_dict_get(&state->values, expression, &found) : nullptr;
     th_type *type = found && value ? value->type : nullptr;
     if (!expression || lower_literal_handler_call(expression)) return true;
+    if (found && value && value->kind == IR_VAL_INSTR && value->def
+        && ir_annot_get(&value->def->annots,
+               CORE_STRING_STATIC("ir.result_discarded")))
+        return true;
     if (parse_tree_is_call(expression)) {
         ir_instr_t *call  = found && value && value->kind == IR_VAL_INSTR
                               ? value->def : nullptr;

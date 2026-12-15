@@ -4,7 +4,9 @@
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
 #include "compiler_types.h"
+#include "compiler_wrap.h"
 #include "flagset_value.h"
+#include "lower/lower_internal.h"
 #include "storage_selection.h"
 #include "ir/analyses.h"
 #include "ir/pass.h"
@@ -1498,10 +1500,125 @@ n00bb_emit_unset_variant(n00bb_rewrite_t *rewrite, ir_value_t *storage,
 }
 
 static bool
+n00bb_delegate_call_signature(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                              th_type *receiver)
+{
+    th_ctx *types = ir_module_types(rewrite->context.module);
+    th_type *shape = ir_instr_call_signature(in);
+    shape = shape ? th_resolve(shape) : nullptr;
+    if (!shape || th_kind_of(shape) != TH_FUNCTION) return true;
+    size_t np = th_func_nparams(shape);
+    if (!np) return true;
+    const th_param *self = th_func_param(shape, 0);
+    size_t nkw = th_func_nkw(shape);
+    th_param *params = core_alloc_array(th_param, np);
+    th_kwparam *keywords = nkw ? core_alloc_array(th_kwparam, nkw) : nullptr;
+    bool ok = self && params && (!nkw || keywords);
+    if (ok) params[0] = (th_param){.mode = self->mode, .type = receiver};
+    for (size_t p = 1; ok && p < np; p++) {
+        const th_param *formal = th_func_param(shape, p);
+        if (!formal) ok = false;
+        else params[p] = *formal;
+    }
+    for (size_t k = 0; ok && k < nkw; k++) {
+        const th_kwparam *kw = th_func_kw(shape, k);
+        if (!kw) ok = false;
+        else keywords[k] = *kw;
+    }
+    th_type *delegated = ok
+        ? th_func_with_error(types, th_func_ret(shape), th_func_error(shape),
+                             params, np, th_func_rest(shape), keywords, nkw)
+        : nullptr;
+    ok = delegated && ir_instr_set_call_signature(in, delegated);
+    core_free(params);
+    core_free(keywords);
+    return ok;
+}
+
+static bool
 n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                           const n00bb_dispatch_target_t *target)
 {
     parse_sym_entry_t *symbol = n00bb_rewrite_target_symbol(rewrite, target);
+    if (target->wrap_clause) {
+        const n00bb_wrap_clause_t *clause = target->wrap_clause;
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(rewrite->unit, target->wrap_layer);
+        core_string_t method = in->n_operands
+            ? in->operands[0].name : (core_string_t){0};
+        th_type *ret = th_func_ret(th_resolve(target->signature));
+        th_type *error = th_func_error(th_resolve(target->signature));
+        ir_func_t *handler = wrapper
+            ? n00bb_wrap_lower_func_clause(rewrite->lower->lowerer,
+                  rewrite->grammar, rewrite->unit, rewrite->lower->units,
+                  rewrite->ir_context, wrapper, clause, target->wrap_layer,
+                  ret, error, method)
+            : nullptr;
+        ir_value_t *handler_addr = handler
+            ? ir_func_address(rewrite->context.module, handler) : nullptr;
+        if (!handler_addr) {
+            return false;
+        }
+        in->op = IR_OP_CALL;
+        in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                         .value = handler_addr};
+        ir_instr_use_added(in, 0);
+        bool routed = ir_instr_set_call_signature(in, handler->type)
+            && n00bb_bind_call_target(rewrite->context.function, in, handler,
+                                      true);
+        return routed;
+    }
+    if (target->wrap_layer) {
+        ir_lower_context_t *context = &rewrite->context;
+        th_ctx *types = ir_module_types(context->module);
+        th_type *inner = n00bb_wrap_layer_inner(types, target->wrap_layer);
+        const n00bb_wrap_declaration_t *delegate_wrapper =
+            n00bb_wrap_layer_declaration(rewrite->unit, target->wrap_layer);
+        bool has_catchall = false;
+        for (size_t c = 0; delegate_wrapper && c < delegate_wrapper->clause_count;
+             c++) {
+            const n00bb_wrap_clause_t *cl = &delegate_wrapper->clauses[c];
+            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION && !cl->target
+                && cl->predicate && cl->body) {
+                has_catchall = true;
+                break;
+            }
+        }
+        if (has_catchall && inner && in->n_operands) {
+            core_buffer_t evidence = {0};
+            core_buffer_printf(&evidence, "%llx %.*s",
+                (unsigned long long)th_hash(types,
+                                            th_resolve(target->wrap_layer)),
+                (int)in->operands[0].name.u8_bytes, in->operands[0].name.data);
+            ir_annot_set(ir_module_ctx(context->module), &in->annots,
+                (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.candidate"),
+                             .kind = IR_ANNOT_STR,
+                             .s = store_semantic_string(tu_state(rewrite->unit),
+                                 core_buffer_string(&evidence))});
+            core_buffer_release(&evidence);
+        }
+        ir_value_t *receiver = in->n_operands > 1
+            ? ir_operand_value(&in->operands[1]) : nullptr;
+        ir_value_t *delegated = receiver
+            ? n00bb_wrap_inner_view(context, receiver, in->span) : nullptr;
+        if (!delegated) return false;
+        in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                         .value = delegated};
+        ir_instr_use_added(in, 1);
+        if (!has_catchall && inner
+            && n00bb_wrap_is_layer_type(types, inner)) {
+            n00bb_dispatch_target_t inner_target = {0};
+            core_string_t delegated = in->n_operands
+                ? in->operands[0].name : (core_string_t){0};
+            if (n00bb_dispatch_target_for(rewrite->dispatch, inner, delegated,
+                                          in->n_operands - 1, &inner_target)
+                && (inner_target.wrap_clause || inner_target.wrap_layer))
+                return n00bb_rewrite_method_call(rewrite, in, &inner_target)
+                    && n00bb_rewrite_splice(rewrite, in);
+        }
+        if (!n00bb_delegate_call_signature(rewrite, in, inner))
+            return false;
+    }
     core_string_t option_builtin = n00bb_rewrite_option_builtin_name(target,
                                                                      symbol);
     if (option_builtin.data)
@@ -1597,8 +1714,10 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ir_value_t *value = operand->value;
         ir_value_t *target = p == 0
             ? place ? place
-                    : n00bb_rewrite_temporary_place(rewrite, value, in->span)
+                    : n00bb_rewrite_place(rewrite, value, in->span)
             : n00bb_rewrite_place(rewrite, value, in->span);
+        if (p == 0 && !target)
+            target = n00bb_rewrite_temporary_place(rewrite, value, in->span);
         if (value && !target) {
             core_string_t name = describe_parameter_target(mode, symbol,
                 function->params[p]->name);
@@ -2315,7 +2434,8 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
                                &assign))
         return n00bb_rewrite_assign_call(rewrite, in, &assign);
     if (found && (target.kind == N00BB_TARGET_METHOD
-                  || target.kind == N00BB_TARGET_FUNCTION))
+                  || target.kind == N00BB_TARGET_FUNCTION
+                  || target.wrap_clause))
         return n00bb_rewrite_method_call(rewrite, in, &target);
     if (target.kind == N00BB_TARGET_ZEROED && in->n_operands > 2) {
         core_string_t type = n00bb_print_type(
@@ -2642,6 +2762,19 @@ n00bb_record_literal_buildable(n00bb_rewrite_t *rewrite, ir_instr_t *in)
     if (th_kind_of(type) != TH_NAMED
         || !th_named_info(type, nullptr, &variant, nullptr) || variant)
         return true;
+    const n00bb_wrap_declaration_t *bare_wrapper =
+        n00bb_wrap_self_type(rewrite->unit, type);
+    if (bare_wrapper) {
+        core_diagnostics_t *diagnostics =
+            core_translation_unit_diagnostics(rewrite->unit);
+        if (n00bb_report(diagnostics, rewrite->unit,
+                N00B_DIAG_WRAP_BARE_INSTANTIATION,
+                n00bb_span_location(in->span),
+                N00B_TEXT_WRAPPER_TYPES_ARE_CONCRETE_BUT, N00BB_NO_ARGS))
+            n00bb_report_help(diagnostics, N00B_TEXT_WRAP_IT_WITH_NEW,
+                N00BB_ARGS(ARG_TEXT(bare_wrapper->symbol->name)));
+        return false;
+    }
     core_string_t text = n00bb_print_type(
         ir_module_types(rewrite->context.module), type);
     core_diagnostics_t *diagnostics =
@@ -2854,6 +2987,7 @@ typedef struct {
     n00bb_link_analysis_t *analysis;
     parse_grammar_t *grammar;
     n00bb_typing_t *typing;
+    ir_lowerer_t *lowerer;
     core_dict_t by_function;
     core_dict_t sources;
     n00bb_comparison_t comparison;
@@ -2884,6 +3018,7 @@ n00bb_rewrite_for_function(n00bb_rewriter_t *rewriter, ir_func_t *function)
     }
     rewrite->pdg = ir_group_pdg_func(rewriter->typing->group, function);
     rewrite->retyped = &rewriter->retyped;
+    if (rewrite->lower) rewrite->lower->lowerer = rewriter->lowerer;
     rewrite->sources = &rewriter->sources;
     rewrite->comparison = &rewriter->comparison;
     rewrite->dispatch = rewriter->typing->dispatch;
@@ -3281,9 +3416,10 @@ n00bb_makes_object(const ir_func_t *function)
             const ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST
                 && in->n_operands ? ir_operand_value(&in->operands[0])
                                   : nullptr;
-            if (fields && fields->kind == IR_VAL_INSTR && fields->def
-                && fields->def->op == IR_OP_ALLOC
-                && ir_instr_is_fresh(fields->def))
+            if ((fields && fields->kind == IR_VAL_INSTR && fields->def
+                 && fields->def->op == IR_OP_ALLOC
+                 && ir_instr_is_fresh(fields->def))
+                || n00bb_wrap_release_for_cast(in, nullptr, nullptr))
                 return true;
         }
     return false;
@@ -3291,12 +3427,14 @@ n00bb_makes_object(const ir_func_t *function)
 
 bool
 n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
-                       parse_grammar_t *grammar, n00bb_typing_t *typing)
+                       parse_grammar_t *grammar, n00bb_typing_t *typing,
+                       ir_lowerer_t *lowerer)
 {
     n00bb_rewriter_t rewriter = {
         .analysis = analysis,
         .grammar = grammar,
         .typing = typing,
+        .lowerer = lowerer,
         .rewrites = core_list_new(n00bb_rewrite_ptr_t),
         .retyped = core_list_new(n00bb_ir_instr_ptr_t),
         .demotions = core_list_new(n00bb_ir_instr_ptr_t),

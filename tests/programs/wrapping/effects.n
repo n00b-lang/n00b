@@ -1,0 +1,43 @@
+object Item { value: uint }
+func get(self: Item) -> uint { return self.value }
+
+wrapper Count {
+    calls: uint
+    wrap func __init(self: Count, ...) { }
+    wrap func get(self: Count, ...) {
+        self.calls += 1
+        proceed
+        return result
+    }
+}
+wrapper Marker {
+    write_hits: uint
+    read_hits: uint
+    wrap func __init(self: Marker, ...) { }
+    wrap func(self: Marker, ...) where may_write(self) {
+        self.write_hits += 1
+        proceed
+        return result
+    }
+    wrap func(self: Marker, ...) where may_read(self) and !may_write(self) {
+        self.read_hits += 1
+        proceed
+        return result
+    }
+}
+
+func main() {
+    let x = new[Marker[Count[Item]]]()
+    x.value = 5
+    require x.get() == 5
+    require x.calls == 1
+    require x.write_hits == 1
+    require x.read_hits == 0
+
+    let y = new[Marker[Item]]()
+    y.value = 7
+    require y.get() == 7
+    require y.write_hits == 0
+    require y.read_hits == 1
+    _ = __fd_write(2, "ok")
+}

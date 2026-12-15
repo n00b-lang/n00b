@@ -1704,13 +1704,7 @@ static void
 collect_nodes(parse_grammar_t *grammar, parse_tree_t *node,
               core_string_t nonterminal, core_list_t(parse_tree_ptr_t) *out)
 {
-    if (!node || core_tree_is_leaf(node)) return;
-    if (nt_is(grammar, node, nonterminal)) {
-        core_list_push(*out, node);
-        return;
-    }
-    for (size_t i = 0; i < core_tree_num_children(node); i++)
-        collect_nodes(grammar, core_tree_child(node, i), nonterminal, out);
+    collect_nt_nodes(grammar, node, nonterminal, out);
 }
 
 static void

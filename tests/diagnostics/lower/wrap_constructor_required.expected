@@ -1,0 +1,4 @@
+tests/diagnostics/lower/wrap_constructor_required.n:1:21: warning N00B-N0022: field `storage` of `Needs_Init` is never used
+tests/diagnostics/lower/wrap_constructor_required.n:2:6: warning N00B-N0019: function `__init` is never called
+  help: call it or delete it
+tests/diagnostics/lower/wrap_constructor_required.n:9:13: error N00B-T0612: this layer's constructor does not `proceed`, so the inner type's `__init` never runs

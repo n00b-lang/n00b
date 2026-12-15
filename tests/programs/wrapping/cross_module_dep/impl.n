@@ -1,0 +1,15 @@
+object Cross_Item { value: uint }
+func value(self: Cross_Item) -> uint { return self.value }
+
+wrapper Cross_Observed {
+    seen: bool
+    wrap func __init(self: Cross_Observed, ...) {
+        self.seen = false
+        proceed
+    }
+    wrap func value(self: Cross_Observed) {
+        self.seen = true
+        proceed
+        return result + 1
+    }
+}

@@ -1,0 +1,2 @@
+import impl
+package cross_module_dep { export impl }

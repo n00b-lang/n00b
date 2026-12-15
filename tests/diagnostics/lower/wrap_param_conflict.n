@@ -1,0 +1,15 @@
+object Calc { base: uint }
+wrapper A {
+    tag: uint
+    wrap func __init(self: A, ..., ** + tag: uint = 1) { self.tag = tag }
+}
+wrapper B {
+    tag2: uint
+    wrap func __init(self: B, ..., ** + tag: uint = 2) {
+        proceed
+        self.tag2 = tag
+    }
+}
+func main() {
+    let x = new[B[A[Calc]]]()
+}

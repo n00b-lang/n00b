@@ -2580,6 +2580,10 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             ok = sections_set(&sections, core_buffer_string(&name),
                               parts[s].data, parts[s].length);
         }
+        if (ok && state->declares_wrappers) {
+            module_section_name(&name, CORE_STRING_STATIC("wrap"), module);
+            ok = sections_set(&sections, core_buffer_string(&name), "", 0);
+        }
         core_buffer_release(&warnings);
     }
     core_buffer_release(&name);

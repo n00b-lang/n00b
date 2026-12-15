@@ -2212,7 +2212,38 @@ typedef struct {
     const ir_instr_t *origin;
     const ir_local_t *result;
     const ir_value_t *storage;
+    core_string_t result_name;
 } missing_return_t;
+
+static core_string_t
+missing_return_name_root(core_string_t name)
+{
+    size_t end = name.u8_bytes;
+    size_t at = end;
+    while (at && name.data[at - 1] >= '0' && name.data[at - 1] <= '9') at--;
+    if (at < end && at && name.data[at - 1] == '_') end = at - 1;
+    return (core_string_t){.data = name.data, .u8_bytes = end};
+}
+
+static core_string_t
+missing_return_local_root(const ir_local_t *local)
+{
+    if (!local) return (core_string_t){0};
+    core_string_t name = local->source_name.u8_bytes
+        ? local->source_name : local->name;
+    return missing_return_name_root(name);
+}
+
+static bool
+missing_return_result_local(const missing_return_t *walk,
+                            const ir_local_t *candidate)
+{
+    if (!walk->result || !candidate) return false;
+    if (candidate == walk->result) return true;
+    core_string_t result = missing_return_local_root(walk->result);
+    return result.u8_bytes
+        && core_string_eq(result, missing_return_local_root(candidate));
+}
 
 static uint8_t
 missing_return_step(void *context, const ir_instr_t *in,
@@ -2224,8 +2255,12 @@ missing_return_step(void *context, const ir_instr_t *in,
                         || in->op == IR_OP_CALLBACK_INVOKE)
         && ir_summary_facts_call_diverges(walk->facts, in))
         return 0;
-    if (in != walk->origin && walk->result && in->dest_kind == IR_DEST_LOCAL
-        && in->dest_local == walk->result)
+    if (in != walk->origin && in->dest_kind == IR_DEST_LOCAL
+        && missing_return_result_local(walk, in->dest_local))
+        return 0;
+    if (in != walk->origin && walk->result_name.u8_bytes && in->dest
+        && core_string_eq(walk->result_name,
+                          missing_return_name_root(in->dest->name)))
         return 0;
     if (in != walk->origin && walk->storage && in->op == IR_OP_STORE
         && in->n_operands
@@ -2337,9 +2372,13 @@ validate_missing_returns(n00bb_link_analysis_t *analysis)
                     ? group_facts(analysis, function, false) : nullptr,
                 .origin = write,
                 .result = write->dest_kind == IR_DEST_LOCAL
-                    ? write->dest_local : nullptr,
+                    ? write->dest_local
+                    : write->dest ? write->dest->local : nullptr,
                 .storage = write->op == IR_OP_STORE && write->n_operands
                     ? ir_operand_value(&write->operands[0]) : nullptr,
+                .result_name = write->dest
+                    ? missing_return_name_root(write->dest->name)
+                    : (core_string_t){0},
             };
             ir_instr_t *exit = nullptr;
             for (uint32_t b = 0; !exit && b < function->n_blocks; b++) {

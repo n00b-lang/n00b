@@ -10,6 +10,7 @@
 #include "compiler_system.h"
 #include "compiler_tu.h"
 #include "compiler_link.h"
+#include "compiler_wrap.h"
 #include "driver.h"
 #include "signature_typevars.h"
 #include "storage_selection.h"
@@ -2981,6 +2982,7 @@ typevar_owner(parse_grammar_t *grammar, parse_tree_t *node)
 {
     parse_tree_t *owner_node = node;
     while (owner_node && !NT_IS(grammar, owner_node, "func-def")
+           && !NT_IS(grammar, owner_node, "wrapper-clause")
            && !NT_IS(grammar, owner_node, "trait-decl")
            && !NT_IS(grammar, owner_node, "callback-decl")
            && !field_record_declaration(grammar, owner_node)
@@ -6928,6 +6930,7 @@ is_named_type_declaration(parse_grammar_t *grammar,
 {
     return symbol && symbol->decl_node
         && (field_record_declaration(grammar, symbol->decl_node)
+            || NT_IS(grammar, symbol->decl_node, "wrapper-decl")
             || NT_IS(grammar, symbol->decl_node, "alias-stmt")
             || NT_IS(grammar, symbol->decl_node, "enum-stmt")
             || NT_IS(grammar, symbol->decl_node, "flagset-stmt")
@@ -7951,6 +7954,7 @@ module_initializer_declaration(parse_grammar_t *grammar, parse_tree_t *node)
         CORE_STRING_STATIC("enum-stmt"), CORE_STRING_STATIC("import-stmt"),
         CORE_STRING_STATIC("alias-stmt"), CORE_STRING_STATIC("type-decl"),
         CORE_STRING_STATIC("record-decl"), CORE_STRING_STATIC("object-decl"),
+        CORE_STRING_STATIC("wrapper-decl"),
         CORE_STRING_STATIC("variant-decl"),
         CORE_STRING_STATIC("trait-decl"), CORE_STRING_STATIC("callback-decl"),
         CORE_STRING_STATIC("package-decl"), CORE_STRING_STATIC("when-stmt"),
@@ -9329,6 +9333,25 @@ compose_base_type_core(parse_grammar_t *grammar, core_translation_unit_t *unit,
     core_list_t(th_arg) arguments = core_list_new(th_arg);
     bool valid = list && append_type_argument_pack(
         parse_tree_type(list), &arguments);
+    parse_sym_entry_t *base_symbol = valid && !is_variant
+        ? type_symbol_in_loaded_imports(unit, state->types, base, nullptr)
+        : nullptr;
+    const n00bb_wrap_declaration_t *wrap = base_symbol
+        ? n00bb_wrap_declaration(base_symbol) : nullptr;
+    if (wrap) {
+        th_type *layer = nullptr;
+        if (arguments.len == 1 && arguments.data[0].kind == TH_ARG_TYPE)
+            layer = n00bb_wrap_layer_type(unit, wrap,
+                                          arguments.data[0].type);
+        else if (valid)
+            n00bb_report(core_translation_unit_diagnostics(unit), unit,
+                N00B_DIAG_WRAP_APPLICATION_ARITY,
+                link_source_location(application),
+                N00B_TEXT_A_WRAPPER_TAKES_EXACTLY_ONE,
+                N00BB_ARGS(ARG_TEXT(base_symbol->name)));
+        core_list_free(arguments);
+        return layer ? layer : th_poison(state->types);
+    }
     if (tuple && valid && arguments.len == 1) {
         core_string_t element = arguments.data[0].kind == TH_ARG_TYPE
             ? n00bb_print_type_for_user(state->types, arguments.data[0].type)

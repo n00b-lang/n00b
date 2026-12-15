@@ -2799,4 +2799,80 @@ gc_user_generic_object_finalizer()
 gc_boxed_reference_dispatch()
 gc_destroy_blocked_finalizer()
 gc_option_tag()
+
+var gc_allocator_seen_count: Atomic[uint] = 0
+var gc_allocator_finished_count: Atomic[uint] = 0
+var gc_allocator_finalized_count: Atomic[uint] = 0
+var gc_allocator_live: Ref[byte]? = nil
+
+object Gc_Allocator_Item { value: uint }
+func __finalize(consume self: Ref[Gc_Allocator_Item]) {
+    _ = __atomic_fetch_add(ref gc_allocator_finalized_count, 1)
+}
+
+func gc_allocator_seen_callback(storage: Ref[byte], size: uint,
+                                kind: typespec, count: uint) {
+    if gc_allocator_live != nil and
+        __abi_ref_address(storage) == __abi_ref_address(gc_allocator_live) {
+        _ = __atomic_fetch_add(ref gc_allocator_seen_count, 1)
+    }
+}
+
+func gc_allocator_finished_callback() {
+    _ = __atomic_fetch_add(ref gc_allocator_finished_count, 1)
+}
+
+func wait_gc_allocator_finalized(count: uint) {
+    let deadline: u64 = sys.clock.now_ns() + 30_000_000_000
+    while __atomic_load(ref gc_allocator_finalized_count) < count {
+        require sys.clock.now_ns() < deadline
+        sys.threads.thread_yield()
+    }
+}
+
+func gc_allocator_page_route() {
+    let page: Ref[byte]? = sys.gc.alloc.allocator_page_acquire(0x11223344)
+    require page != nil
+    let base: Ref[byte] = page
+    let middle: Ref[byte] = __gc_byte_offset(base, 8192)
+    let last: Ref[byte] = __gc_byte_offset(base, sys.gc.core.block_bytes - 1)
+    require sys.gc.alloc.allocator_page_owner(base) == 0x11223344
+    require sys.gc.alloc.allocator_page_owner(middle) == 0x11223344
+    require sys.gc.alloc.allocator_page_owner(last) == 0x11223344
+    let seen_callback = callback[sys.gc.alloc.Gc_Seen](
+        ref gc_allocator_seen_callback)
+    let finished_callback = callback[sys.gc.alloc.Gc_Finished](
+        ref gc_allocator_finished_callback)
+    require sys.gc.alloc.allocator_callbacks_register(0x11223344,
+        seen_callback, finished_callback)
+    let slot: Ref[Ref[byte]?] = ref gc_allocator_live
+    let probe: Gc_Allocator_Item = (value = 0)
+    let allocated: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
+        0x11223344, typeof(probe), 8, 8, slot)
+    require allocated != nil
+    var dead_hold: Ref[byte]? = nil
+    let dead_slot: Ref[Ref[byte]?] = ref dead_hold
+    let dead: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
+        0x11223344, typeof(probe), 8, 8, dead_slot)
+    require dead != nil
+    dead_hold = nil
+    require sys.gc.alloc.allocator_page_owner(allocated) == 0x11223344
+    let mutator: Ref[sys.gc.core.Mutator]? = sys.gc.alloc.mutator_for_native()
+    require mutator != nil
+    sys.gc.collect.collect(mutator.__value.heap)
+    require __atomic_load(ref gc_allocator_seen_count) >= 1
+    require __atomic_load(ref gc_allocator_finished_count) == 1
+    wait_gc_allocator_finalized(1)
+    require __atomic_load(ref gc_allocator_finalized_count) >= 1
+    gc_allocator_live = nil
+    var attempts: uint = 0
+    while attempts < 8 {
+        sys.gc.collect.collect(mutator.__value.heap)
+        attempts += 1
+    }
+    let replacement: Ref[byte]? = sys.gc.alloc.allocator_page_acquire(0x55667788)
+    require replacement != nil
+    require sys.gc.alloc.allocator_page_owner(replacement) == 0x55667788
+}
+gc_allocator_page_route()
 __fd_write(2, "ok")

@@ -1,5 +1,6 @@
 #include "lower_internal.h"
 #include "comptime.h"
+#include "compiler_wrap.h"
 #include "static_branches.h"
 
 static int
@@ -443,6 +444,20 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
         core_list_free(scopes);
         bodies_ok = bodies_ok && unit_ok;
     }
+    for (size_t i = 0; i < units.len; i++) {
+        core_translation_unit_t *unit = units.data[i];
+        n00bb_tu_state_t *state = tu_state(unit);
+        if (state && state->wrap_layer_types.buckets)
+            core_dict_foreach(&state->wrap_layer_types, entry) {
+                th_type *layer = entry->value;
+                const n00bb_wrap_declaration_t *wrapper =
+                    n00bb_wrap_layer_declaration(unit, layer);
+                if (wrapper)
+                    bodies_ok = n00bb_wrap_lower_func_clauses(lowerer,
+                        grammar, unit, &units, ir_context, layer, wrapper)
+                        && bodies_ok;
+            }
+    }
     ok = bodies_ok;
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
         fprintf(stderr, "PROFILE lower-functions %.3f\n",
@@ -460,7 +475,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
         ok = typing.recovered && explained_by_errors(&units);
     ok = ok && reintern_unit_types(&units);
     double rewrite_start = profile ? n00bb_profile_seconds() : 0;
-    if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing))
+    if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing, lowerer))
         ok = explained_by_errors(&units);
     ok = ok && reintern_unit_types(&units)
         && n00bb_generate_dispatch_adapters(analysis);
@@ -675,6 +690,8 @@ analyze_lowered_program(parse_grammar_t *grammar, core_link_unit_t *link,
     if (ok) ok = build_function_summaries(analysis, &initializer_functions,
                                           &runtime_init.entry_functions)
         && visit_effect_queries(analysis, nullptr);
+    if (ok && !n00bb_wrap_route_effects(analysis))
+        ok = false;
     if (ok) {
         bool marks = check_marks(analysis);
         bool checks = evaluate_effect_checks(analysis);

@@ -1,0 +1,8 @@
+object Calc { base: uint }
+wrapper A {
+    wrap func __init(self: A, ..., ** + tag: uint = 1) { }
+}
+func main() {
+    let x = new[A[Calc]]()
+    require x.base == 0
+}

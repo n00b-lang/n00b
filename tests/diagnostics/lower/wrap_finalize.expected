@@ -1,0 +1,1 @@
+tests/diagnostics/lower/wrap_finalize.n:7:5: error N00B-T0613: `__finalize` may only be invoked by the memory manager or a wrapper allocator callback

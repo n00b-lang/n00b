@@ -1,0 +1,63 @@
+object Calc {
+    base: uint
+}
+func compute(self: Calc, scale: uint = 2) -> uint {
+    return self.base * scale
+}
+func combine(self: Calc, x: uint = 2, y: uint = 3) -> uint {
+    return self.base * x + y
+}
+
+wrapper Defaults {
+    wrap func __init(self: Defaults, ...) { }
+    wrap func combine(self: Defaults, ...) {
+        proceed
+        return result
+    }
+}
+wrapper Mid {
+    wrap func __init(self: Mid, ...) { }
+    wrap func compute(self: Mid, ..., ** scale: uint = 10) {
+        proceed
+        return result
+    }
+}
+wrapper Out {
+    wrap func __init(self: Out, ...) { }
+    wrap func compute(self: Out, ..., ** scale: uint = 20) {
+        proceed
+        return result
+    }
+}
+wrapper Pass {
+    wrap func __init(self: Pass, ...) { }
+    wrap func compute(self: Pass, ...) {
+        proceed
+        return result
+    }
+}
+
+func main() {
+    let a = new[Defaults[Calc]]()
+    a.base = 5
+    require a.combine() == 13
+    require a.combine(x = 4) == 23
+    require a.combine(y = 1) == 11
+    require a.combine(x = 4, y = 1) == 21
+
+    let b = new[Mid[Calc]]()
+    b.base = 5
+    require b.compute() == 50
+    require b.compute(scale = 3) == 15
+
+    let c = new[Out[Mid[Calc]]]()
+    c.base = 5
+    require c.compute() == 100
+    require c.compute(scale = 3) == 15
+
+    let d = new[Pass[Mid[Calc]]]()
+    d.base = 5
+    require d.compute() == 50
+    require d.compute(scale = 3) == 15
+    _ = __fd_write(2, "ok")
+}

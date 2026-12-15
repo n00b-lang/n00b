@@ -327,6 +327,8 @@ axiom	__abi_function	existing
 axiom	__abi_layout	existing
 axiom	__abi_module	existing
 axiom	__abi_named_type	existing
+axiom	__gc_allocator_finished	the runtime bridge invokes a registered allocator trace-completion callback through its ABI function index
+axiom	__gc_allocator_seen	the runtime bridge invokes a registered allocator per-object trace callback through its ABI function index
 axiom	__abi_native_frame	existing
 axiom	__abi_native_frame_count	existing
 axiom	__abi_native_frame_root	existing
@@ -613,6 +615,13 @@ key	n00bb.trait.check	existing
 key	n00bb.trait.requirements	existing
 key	n00bb.try-error	existing
 key	n00bb.tuple-index	existing
+key	n00bb.wrap.declaration	the wrapper type symbol is the natural owner of its collected wrap-clause declaration
+key	n00bb.wrap.target	a lowered wrap-clause function records the name of the operation it intercepts so proceed dispatches it
+key	n00bb.wrap.candidate	a delegated wrap-layer call records its layer-type hash and method so the post-summaries effect-routing pass can find it and bind a catch-all clause
+key	n00bb.wrap.proceed	a proceed result lets the unwrap operator accept proceed! for an infallible inner operation while preserving normal failure propagation for a failable one
+key	n00bb.wrap.layer	a receiverless storage-hook function records the composed layer type it allocates
+key	n00bb.wrap.forwarded	a wrapper constructor handler records its forwarded inner-initializer parameter range so proceed passes those arguments while erasing the layer's own `+` arguments
+key	n00bb.wrap.release	a wrapped raw-storage call records its release hook for frame cleanup and escape-driven storage placement
 key	n00bb.type-bounds	existing
 key	n00bb.type_index.static	existing
 key	n00bb.typecase-subject	existing
@@ -676,6 +685,7 @@ macro	N00BB_TRAIT_CAST_KEY	existing
 macro	N00BB_TUPLE_INDEX_KEY	existing
 macro	N00BB_TYPE_BOUNDS_KEY	existing
 macro	N00BB_UNTYPED_CONST_KEY	existing
+macro	N00BB_WRAP_DECLARATION_KEY	carries the wrapper's collected clause declaration on its type symbol
 macro	N00BB_VARIANT_ARM_KEY	existing
 macro	N00BB_WITH_VALUE_EXIT_KEY	existing
 macro	N00BB_WRITE_BACK_KEY	existing

@@ -587,7 +587,11 @@ annotate_allocations(ir_ctx_t *context, ir_summaries_t *summaries,
             }
             bool required = false;
             uint64_t array = frame_array(module, allocation);
-            if ((allocation->op != IR_OP_ALLOC && !array) || !allocation->dest
+            bool wrapper_release = allocation->op == IR_OP_CALL
+                && ir_annot_get(&allocation->annots,
+                    CORE_STRING_STATIC("n00bb.wrap.release"));
+            if ((allocation->op != IR_OP_ALLOC && !array && !wrapper_release)
+                || !allocation->dest
                 || (!array
                     && (ir_instr_storage_class(allocation, &required).data
                         || required))) continue;

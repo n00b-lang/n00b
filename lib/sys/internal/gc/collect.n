@@ -655,6 +655,15 @@ func end_epoch_locked(heap: Ref[internal.gc.core.Heap]) {
     heap.__value.last_stack_words = __atomic_load(ref heap.__value.cnt_stack_words)
     heap.__value.last_frame_slots = __atomic_load(ref heap.__value.cnt_frame_slots)
     heap.__value.last_conservative_hits = __atomic_load(ref heap.__value.cnt_hits)
+    var callback_index: uint = 0
+    while callback_index < internal.gc.alloc.allocator_callback_count {
+        let callbacks: Ref[internal.gc.alloc.Allocator_Callbacks] =
+            internal.gc.alloc.allocator_callback_at(callback_index)
+        internal.gc.alloc.allocator_finish(callbacks.__value.owner)
+        __gc_allocator_finished(
+            callbacks.__value.finished.handler_function_index)
+        callback_index += 1
+    }
     heap.__value.collections += 1
 
     heap.__value.cycle.marked_objects = heap.__value.last_marked_objects
@@ -727,6 +736,7 @@ func finish_cycle(heap: Ref[internal.gc.core.Heap], fresh: bool) {
     heap.__value.sweep_ready = true
 
     start_world(heap)
+    internal.gc.alloc.allocator_release_pending_pages(heap)
     release_los(heap)
     emit_cycle(heap, heap.__value.cycle.kind)
 }

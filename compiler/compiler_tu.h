@@ -558,6 +558,10 @@ typedef struct {
     core_dict_t flagset_values;
     core_dict_t shared_state_types;
     core_dict_t declarations_typed_ahead;
+    core_dict_t wrap_layers;
+    core_dict_t wrap_layer_types;
+    core_dict_t wrap_clause_functions;
+    bool declares_wrappers;
     core_link_unit_t *link;
     n00bb_link_analysis_t *link_analysis;
     th_ctx *types;
@@ -1076,6 +1080,19 @@ static inline parse_tree_t *
 child_nt(parse_grammar_t *grammar, parse_tree_t *node, core_string_t name)
 {
     return parse_tree_find_flat_child_by_nt_name(grammar, node, name);
+}
+
+static inline void
+collect_nt_nodes(parse_grammar_t *grammar, parse_tree_t *node,
+                 core_string_t name, core_list_t(parse_tree_ptr_t) *out)
+{
+    if (!node || core_tree_is_leaf(node)) return;
+    if (nt_is(grammar, node, name)) {
+        core_list_push(*out, node);
+        return;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        collect_nt_nodes(grammar, core_tree_child(node, i), name, out);
 }
 
 static inline core_string_t

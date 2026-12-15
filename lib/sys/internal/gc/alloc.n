@@ -3,6 +3,7 @@ import internal.gc.core
 import internal.gc.collect
 import internal.gc.finalize
 import internal.gc.handshake
+import internal.gc.hash
 import internal.gc.heap
 import internal.gc.los
 import internal.gc.mark
@@ -89,6 +90,632 @@ func barrier_pointer_runtime(value: Ref[byte]?) {
     if mutator != nil {
         internal.gc.mark.barrier_pointer(mutator, value)
         runtime_barrier_active = false
+    }
+}
+
+record Allocator_Allocation layout(c) {
+    payload: Ref[byte]
+    size:    uint
+    kind:    u32
+    seen:    bool
+}
+
+record Allocator_Page layout(c) {
+    owner: uint
+    reserved: u32
+    live: uint
+    pending_release: bool
+    bump:  internal.gc.core.Bump
+    allocations: Ref[byte]?
+    allocation_count: uint
+    allocation_capacity: uint
+}
+
+var allocator_pages: Ref[byte]? = nil
+var allocator_page_count: uint = 0
+var allocator_page_capacity: uint = 0
+
+func allocator_entry_at(storage: Ref[byte]?, row: Ref[internal.abi.Type_Record],
+                        index: uint) -> Ref[byte] {
+    let base: Ref[byte]? = storage
+    require base != nil
+    return __gc_byte_offset(base,
+        index * internal.abi.size_bytes(row))
+}
+
+func allocator_grow_entries(storage: Ref[Ref[byte]?], capacity: Ref[uint],
+                            row: Ref[internal.abi.Type_Record],
+                            used: uint) -> bool {
+    return internal.gc.heap.grow_array(storage, capacity,
+        internal.abi.size_bytes(row), internal.abi.alignment_bytes(row),
+        used, used + 1)
+}
+
+func allocator_page_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Page)
+}
+
+func allocator_allocation_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Allocation)
+}
+
+func allocator_allocation_at(page: Ref[Allocator_Page],
+                             index: uint) -> Ref[Allocator_Allocation] {
+    return unsafe_cast[Ref[Allocator_Allocation]] allocator_entry_at(
+        page.__value.allocations, allocator_allocation_record(), index)
+}
+
+func allocator_page_register(owner: uint,
+                             block: Ref[internal.gc.core.Block_Metadata]) -> bool {
+    let domain: Ref[Allocator_Domain]? = allocator_domain_ensure(owner)
+    if domain == nil {
+        return false
+    }
+    let row: Ref[internal.abi.Type_Record] = allocator_page_record()
+    if !allocator_grow_entries(ref allocator_pages,
+        ref allocator_page_capacity, row, allocator_page_count) {
+        return false
+    }
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil {
+        return false
+    }
+    let owner_domain: Ref[Allocator_Domain] = domain
+    let page: Ref[Allocator_Page] = allocator_page_at(allocator_page_count)
+    page.__value.owner = owner
+    page.__value.live = 0
+    page.__value.pending_release = false
+    page.__value.allocations = nil
+    page.__value.allocation_count = 0
+    page.__value.allocation_capacity = 0
+    internal.gc.core.bump_attach(active, ref page.__value.bump, block)
+    var bump: Ref[internal.gc.core.Bump] = ref page.__value.bump
+    bump.__value.cursor = __gc_byte_offset(
+        internal.gc.core.block_base(block),
+        internal.gc.core.header_lines() * internal.gc.core.line_bytes)
+    bump.__value.limit = __gc_byte_offset(
+        internal.gc.core.block_base(block), internal.gc.core.block_bytes)
+    if !allocator_domain_add_page(owner_domain, page) {
+        return false
+    }
+    allocator_page_count += 1
+    return true
+}
+
+callback Gc_Seen {
+    call(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
+    handler(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
+}
+
+callback Gc_Finished {
+    call() -> nil
+    handler() -> nil
+}
+
+record Allocator_Callbacks layout(c) {
+    owner:       uint
+    reserved:    u32
+    seen:        internal.abi.Callback_Value
+    finished:    internal.abi.Callback_Value
+}
+
+var allocator_callbacks: Ref[byte]? = nil
+var allocator_callback_count: uint = 0
+var allocator_callback_capacity: uint = 0
+var allocator_callback_index: internal.gc.hash.Hash_Tab =
+    (slots = nil, bits = 0, n = 0)
+
+func allocator_callback_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Callbacks)
+}
+
+func allocator_table_entry(storage: Ref[byte]?, row: Ref[internal.abi.Type_Record],
+                           index: uint) -> Ref[byte] {
+    return allocator_entry_at(storage, row, index)
+}
+
+func allocator_page_at(index: uint) -> Ref[Allocator_Page] {
+    return unsafe_cast[Ref[Allocator_Page]] allocator_table_entry(
+        allocator_pages, allocator_page_record(), index)
+}
+
+func allocator_lookup(tab: Ref[internal.gc.hash.Hash_Tab],
+                      owner: uint) -> Ref[byte]? {
+    return internal.gc.hash.tab_lookup(tab, owner)
+}
+
+func allocator_owner_entry(tab: Ref[internal.gc.hash.Hash_Tab],
+                           owner: uint) -> Ref[byte]? {
+    return allocator_lookup(tab, owner)
+}
+
+record Allocator_Domain layout(c) {
+    owner: uint
+    pages: Ref[byte]?
+    page_count: uint
+    page_capacity: uint
+}
+
+var allocator_domains: Ref[byte]? = nil
+var allocator_domain_count: uint = 0
+var allocator_domain_capacity: uint = 0
+var allocator_domain_index: internal.gc.hash.Hash_Tab =
+    (slots = nil, bits = 0, n = 0)
+
+func allocator_domain_record() -> Ref[internal.abi.Type_Record] {
+    return internal.abi.record_of(Allocator_Domain)
+}
+
+func allocator_domain_at(index: uint) -> Ref[Allocator_Domain] {
+    return unsafe_cast[Ref[Allocator_Domain]] allocator_table_entry(
+        allocator_domains, allocator_domain_record(), index)
+}
+
+func allocator_domain_for(owner: uint) -> Ref[Allocator_Domain]? {
+    let found: Ref[byte]? = allocator_lookup(ref allocator_domain_index,
+        owner)
+    if found == nil {
+        return nil
+    }
+    return unsafe_cast[Ref[Allocator_Domain]] found
+}
+
+func allocator_domain_page_ref(domain: Ref[Allocator_Domain],
+                               index: uint) -> Ref[Ref[byte]?] {
+    let row: Ref[internal.abi.Type_Record] = internal.abi.record_of(
+        typespec[Ref[byte]?])
+    return unsafe_cast[Ref[Ref[byte]?]] allocator_entry_at(
+        domain.__value.pages, row, index)
+}
+
+func allocator_domain_ensure(owner: uint) -> Ref[Allocator_Domain]? {
+    let existing: Ref[Allocator_Domain]? = allocator_domain_for(owner)
+    if existing != nil {
+        return existing
+    }
+    let row: Ref[internal.abi.Type_Record] = allocator_domain_record()
+    if !internal.gc.hash.tab_reserve(ref allocator_domain_index, 1)
+        or !allocator_grow_entries(ref allocator_domains,
+            ref allocator_domain_capacity, row, allocator_domain_count) {
+        return nil
+    }
+    let domain: Ref[Allocator_Domain] = allocator_domain_at(
+        allocator_domain_count)
+    domain.__value.owner = owner
+    domain.__value.pages = nil
+    domain.__value.page_count = 0
+    domain.__value.page_capacity = 0
+    internal.gc.hash.tab_insert(ref allocator_domain_index, owner,
+        unsafe_cast[Ref[byte]] domain)
+    allocator_domain_count += 1
+    return domain
+}
+
+func allocator_domain_add_page(domain: Ref[Allocator_Domain],
+                               page: Ref[Allocator_Page]) -> bool {
+    let row: Ref[internal.abi.Type_Record] = internal.abi.record_of(
+        typespec[Ref[byte]?])
+    if !allocator_grow_entries(ref domain.__value.pages,
+        ref domain.__value.page_capacity, row, domain.__value.page_count) {
+        return false
+    }
+    let slot: Ref[Ref[byte]?] = allocator_domain_page_ref(domain,
+        domain.__value.page_count)
+    slot.__value = unsafe_cast[Ref[byte]] page
+    domain.__value.page_count += 1
+    return true
+}
+
+func allocator_domain_page(domain: Ref[Allocator_Domain],
+                           index: uint) -> Ref[Allocator_Page]? {
+    let slot: Ref[Ref[byte]?] = allocator_domain_page_ref(domain, index)
+    let raw: Ref[byte]? = slot.__value
+    if raw == nil {
+        return nil
+    }
+    return unsafe_cast[Ref[Allocator_Page]] raw
+}
+
+func allocator_domain_remove_page(domain: Ref[Allocator_Domain],
+                                  page: Ref[Allocator_Page]) {
+    var index: uint = 0
+    while index < domain.__value.page_count {
+        let slot: Ref[Ref[byte]?] = allocator_domain_page_ref(domain,
+            index)
+        let held: Ref[byte]? = slot.__value
+        var matches = false
+        typecase held {
+            case nil { }
+            case Ref[byte] {
+                matches = held == unsafe_cast[Ref[byte]] page
+            }
+        }
+        if matches {
+            let last: uint = domain.__value.page_count - 1
+            if index != last {
+                let source: Ref[Ref[byte]?] =
+                    allocator_domain_page_ref(domain, last)
+                slot.__value = source.__value
+            }
+            domain.__value.page_count = last
+            return
+        }
+        index += 1
+    }
+}
+
+func allocator_callback_at(index: uint) -> Ref[Allocator_Callbacks] {
+    return unsafe_cast[Ref[Allocator_Callbacks]] allocator_entry_at(
+        allocator_callbacks, allocator_callback_record(), index)
+}
+
+func allocator_callbacks_for(owner: uint) -> Ref[Allocator_Callbacks]? {
+    let found: Ref[byte]? = allocator_owner_entry(
+        ref allocator_callback_index, owner)
+    if found == nil {
+        return nil
+    }
+    return unsafe_cast[Ref[Allocator_Callbacks]] found
+}
+
+func allocator_callbacks_register(owner: uint,
+                                  seen: Gc_Seen,
+                                  finished: Gc_Finished) -> bool {
+    let seen_value: internal.abi.Callback_Value =
+        (unsafe_cast[Ref[internal.abi.Callback_Value]] ref seen).__value
+    let finished_value: internal.abi.Callback_Value =
+        (unsafe_cast[Ref[internal.abi.Callback_Value]] ref finished).__value
+    if owner == 0 or seen_value.handler_function_index == 0 or
+        finished_value.handler_function_index == 0 {
+        return false
+    }
+    let row: Ref[internal.abi.Type_Record] = allocator_callback_record()
+    let existing: Ref[Allocator_Callbacks]? = allocator_callbacks_for(owner)
+    if existing != nil {
+        let callbacks: Ref[Allocator_Callbacks] = existing
+        require callbacks.__value.seen.handler_function_index ==
+            seen_value.handler_function_index
+        require callbacks.__value.finished.handler_function_index ==
+            finished_value.handler_function_index
+        return true
+    }
+    if !internal.gc.hash.tab_reserve(ref allocator_callback_index, 1)
+        or !allocator_grow_entries(ref allocator_callbacks,
+            ref allocator_callback_capacity, row, allocator_callback_count) {
+        return false
+    }
+    let callbacks: Ref[Allocator_Callbacks] = allocator_callback_at(
+        allocator_callback_count)
+    callbacks.__value.owner = owner
+    callbacks.__value.seen = seen_value
+    callbacks.__value.finished = finished_value
+    internal.gc.hash.tab_insert(ref allocator_callback_index, owner,
+        unsafe_cast[Ref[byte]] callbacks)
+    allocator_callback_count += 1
+    return true
+}
+
+func allocator_page_acquire(owner: uint) -> Ref[byte]? {
+    if owner == 0 {
+        return nil
+    }
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil {
+        return nil
+    }
+    let heap: Ref[internal.gc.core.Heap] = active.__value.heap
+    let mapping: Ref[byte]? = internal.memory.map_zeroed(
+        internal.gc.core.block_bytes, internal.gc.core.block_bytes)
+    if mapping == nil {
+        return nil
+    }
+    let base: Ref[byte] = mapping
+    let end:  Ref[byte] = __gc_byte_offset(base, internal.gc.core.block_bytes)
+    if !internal.gc.registry.region_add(heap, base, end) {
+        internal.memory.unmap(base, internal.gc.core.block_bytes)
+        return nil
+    }
+    let block: Ref[internal.gc.core.Block_Metadata] =
+        internal.gc.core.block_metadata_at(base)
+    internal.gc.core.block_init(heap, block)
+    block.__value.state = cast[u8](internal.gc.core.Block_State.allocator)
+    block.__value.allocator = owner
+    if !allocator_page_register(owner, block) {
+        internal.gc.registry.region_release_block(heap, block)
+        internal.memory.unmap(base, internal.gc.core.block_bytes)
+        return nil
+    }
+    return base
+}
+
+func allocator_page_owner(address: Ref[byte]) -> uint {
+    if allocator_page_count == 0 {
+        return 0
+    }
+    let target: uint = __abi_ref_address(address)
+    var index: uint = 0
+    while index < allocator_page_count {
+        let page: Ref[Allocator_Page] = allocator_page_at(index)
+        let blk: Ref[internal.gc.core.Block_Metadata]? =
+            page.__value.bump.blk
+        if blk != nil {
+            let block: Ref[internal.gc.core.Block_Metadata] = blk
+            let base: uint = __abi_ref_address(
+                internal.gc.core.block_base(block))
+            if target >= base and
+                target < base + internal.gc.core.block_bytes {
+                return page.__value.owner
+            }
+        }
+        index += 1
+    }
+    return 0
+}
+
+func allocator_page_try_allocate(page: Ref[Allocator_Page], owner: uint,
+                                 kind: typespec, byte_size: u64,
+                                 alignment: u32,
+                                 slot: Ref[Ref[byte]?]) -> Ref[byte]? {
+    let type_index: u32 = cast[u32](kind)
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil or page.__value.pending_release {
+        return nil
+    }
+    let row: Ref[internal.abi.Type_Record]? = internal.abi.type_at(type_index)
+    if row == nil {
+        return nil
+    }
+    let type_row: Ref[internal.abi.Type_Record] = row
+    let allocated: Ref[byte]? = allocate_reserved(active,
+        ref page.__value.bump, type_index, cast[uint](byte_size), alignment,
+        type_row.__value.finalizer_function_index != 0, backing = nil,
+        slot = slot)
+    if allocated == nil {
+        return nil
+    }
+    let allocation_row: Ref[internal.abi.Type_Record] =
+        allocator_allocation_record()
+    if !allocator_grow_entries(ref page.__value.allocations,
+        ref page.__value.allocation_capacity, allocation_row,
+        page.__value.allocation_count) {
+        return nil
+    }
+    let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+        page.__value.allocation_count)
+    entry.__value.payload = allocated
+    entry.__value.size = cast[uint](byte_size)
+    entry.__value.kind = type_index
+    entry.__value.seen = false
+    page.__value.live += 1
+    page.__value.allocation_count += 1
+    return allocated
+}
+
+func allocator_page_allocate(owner: uint, kind: typespec, byte_size: u64,
+                             alignment: u32,
+                             slot: Ref[Ref[byte]?]) -> Ref[byte]? {
+    let found: Ref[Allocator_Domain]? = allocator_domain_for(owner)
+    if found == nil {
+        return nil
+    }
+    let domain: Ref[Allocator_Domain] = found
+    var index: uint = 0
+    while index < domain.__value.page_count {
+        let found_page: Ref[Allocator_Page]? =
+            allocator_domain_page(domain, index)
+        if found_page != nil {
+            let page: Ref[Allocator_Page] = found_page
+            let allocated: Ref[byte]? = allocator_page_try_allocate(page,
+                owner, kind, byte_size, alignment, slot)
+            if allocated != nil {
+                return allocated
+            }
+        }
+        index += 1
+    }
+    return nil
+}
+
+func allocator_domain_allocate(owner: uint, kind: typespec, byte_size: u64,
+                               alignment: u32,
+                               slot: Ref[Ref[byte]?]) -> Ref[byte]? {
+    let existing: Ref[byte]? = allocator_page_allocate(owner, kind,
+        byte_size, alignment, slot)
+    if existing != nil {
+        return existing
+    }
+    let page: Ref[byte]? = allocator_page_acquire(owner)
+    if page == nil {
+        return nil
+    }
+    return allocator_page_allocate(owner, kind, byte_size, alignment, slot)
+}
+
+func allocator_note_page_seen(page: Ref[Allocator_Page],
+                              payload: Ref[byte]) -> bool {
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        if entry.__value.payload == payload {
+            entry.__value.seen = true
+            return true
+        }
+        index += 1
+    }
+    return false
+}
+
+func allocator_note_seen(owner: uint, payload: Ref[byte]) {
+    let found: Ref[Allocator_Domain]? = allocator_domain_for(owner)
+    if found == nil {
+        return
+    }
+    let domain: Ref[Allocator_Domain] = found
+    var page_index: uint = 0
+    while page_index < domain.__value.page_count {
+        let found_page: Ref[Allocator_Page]? =
+            allocator_domain_page(domain, page_index)
+        if found_page == nil {
+            page_index += 1
+            continue
+        }
+        if allocator_note_page_seen(found_page, payload) {
+            return
+        }
+        page_index += 1
+    }
+}
+
+func allocator_compact(page: Ref[Allocator_Page]) {
+    var write: uint = 0
+    var read: uint = 0
+    while read < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            read)
+        if entry.__value.size != 0 {
+            if write != read {
+                let target: Ref[Allocator_Allocation] =
+                    allocator_allocation_at(page, write)
+                target.__value = entry.__value
+            }
+            write += 1
+        }
+        read += 1
+    }
+    page.__value.allocation_count = write
+}
+
+func allocator_reset_page(page: Ref[Allocator_Page]) {
+    var bump: Ref[internal.gc.core.Bump] = ref page.__value.bump
+    let block: Ref[internal.gc.core.Block_Metadata]? = bump.__value.blk
+    let active: Ref[internal.gc.core.Mutator]? = active_mutator()
+    if active == nil or block == nil {
+        return
+    }
+    internal.gc.core.bump_attach(active, bump, block)
+    bump.__value.cursor = __gc_byte_offset(
+        internal.gc.core.block_base(block),
+        internal.gc.core.header_lines() * internal.gc.core.line_bytes)
+    bump.__value.limit = __gc_byte_offset(
+        internal.gc.core.block_base(block), internal.gc.core.block_bytes)
+    page.__value.allocation_count = 0
+    page.__value.live = 0
+}
+
+func allocator_finish_page(page: Ref[Allocator_Page]) {
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        if entry.__value.size != 0 and !entry.__value.seen {
+            let row: Ref[internal.abi.Type_Record]? =
+                internal.abi.type_at(entry.__value.kind)
+            if row != nil and row.__value.finalizer_function_index != 0 {
+                __gc_invoke_finalizer(entry.__value.kind,
+                    entry.__value.payload)
+            }
+            let header: Ref[internal.gc.core.Object_Header] =
+                internal.gc.core.header_of(entry.__value.payload)
+            let block: Ref[internal.gc.core.Block_Metadata] =
+                internal.gc.core.block_of(header)
+            let address: uint = __abi_ref_address(header)
+            let base: uint = __abi_ref_address(block)
+            let granule: uint = (address - base) /
+                internal.gc.core.granule_bytes
+            let word: uint = granule / internal.gc.core.word_bits
+            let mask: u64 = cast[u64](1) <<
+                (granule % internal.gc.core.word_bits)
+            __atomic_fetch_and(
+                internal.gc.core.block_start_word(block, word), ~mask)
+            entry.__value.size = 0
+            page.__value.live -= 1
+        }
+        entry.__value.seen = false
+        index += 1
+    }
+    allocator_compact(page)
+    if page.__value.live == 0 {
+        page.__value.pending_release = true
+    }
+}
+
+func allocator_finish(owner: uint) {
+    let found: Ref[Allocator_Domain]? = allocator_domain_for(owner)
+    if found == nil {
+        return
+    }
+    let domain: Ref[Allocator_Domain] = found
+    var page_index: uint = 0
+    while page_index < domain.__value.page_count {
+        let found_page: Ref[Allocator_Page]? =
+            allocator_domain_page(domain, page_index)
+        if found_page == nil {
+            page_index += 1
+            continue
+        }
+        allocator_finish_page(found_page)
+        page_index += 1
+    }
+}
+
+func allocator_release_page(heap: Ref[internal.gc.core.Heap],
+                            page: Ref[Allocator_Page]) {
+    var index: uint = 0
+    while index < page.__value.allocation_count {
+        let entry: Ref[Allocator_Allocation] = allocator_allocation_at(page,
+            index)
+        entry.__value.payload = nil
+        entry.__value.size = 0
+        entry.__value.kind = 0
+        entry.__value.seen = false
+        index += 1
+    }
+    var bump: Ref[internal.gc.core.Bump] = ref page.__value.bump
+    let block: Ref[internal.gc.core.Block_Metadata]? = bump.__value.blk
+    let owner: uint = page.__value.owner
+    if owner != 0 {
+        let found: Ref[Allocator_Domain]? = allocator_domain_for(owner)
+        if found != nil {
+            allocator_domain_remove_page(found, page)
+        }
+    }
+    page.__value.owner = 0
+    page.__value.live = 0
+    page.__value.pending_release = false
+    page.__value.allocations = nil
+    page.__value.allocation_count = 0
+    page.__value.allocation_capacity = 0
+    bump.__value.blk = nil
+    bump.__value.cursor = nil
+    bump.__value.limit = nil
+    if block != nil {
+        internal.gc.finalize.remove_block_payloads(heap, block)
+        internal.gc.finalize.remove_block(heap, block)
+        block_release(heap, block)
+    }
+}
+
+func allocator_remove_page_entry(index: uint) {
+    let last: uint = allocator_page_count - 1
+    let target: Ref[Allocator_Page] = allocator_page_at(index)
+    if index != last {
+        let source: Ref[Allocator_Page] = allocator_page_at(last)
+        target.__value = source.__value
+    }
+    allocator_page_count = last
+}
+
+func allocator_release_pending_pages(heap: Ref[internal.gc.core.Heap]) {
+    var index: uint = allocator_page_count
+    while index != 0 {
+        index -= 1
+        let page: Ref[Allocator_Page] = allocator_page_at(index)
+        if !page.__value.pending_release {
+            continue
+        }
+        allocator_release_page(heap, page)
+        allocator_remove_page_entry(index)
     }
 }
 

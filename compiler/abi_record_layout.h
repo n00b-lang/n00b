@@ -21,6 +21,7 @@ typedef struct {
     uint64_t alignment_bits;
     bool c_compatible;
     uint32_t union_group;
+    uint32_t region_id;
 } n00bb_record_field_t;
 
 typedef struct {

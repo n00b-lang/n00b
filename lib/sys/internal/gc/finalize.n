@@ -103,6 +103,62 @@ func note_block(heap: Ref[internal.gc.core.Heap],
     }
 }
 
+func remove_block(heap: Ref[internal.gc.core.Heap],
+                  block: Ref[internal.gc.core.Block_Metadata]) {
+    internal.locks.mutex_lock(ref heap.__value.fin)
+    var previous: Ref[internal.gc.core.Block_Metadata]? = nil
+    var candidate: Ref[internal.gc.core.Block_Metadata]? =
+        __atomic_load(ref heap.__value.final_blocks)
+    while candidate != nil {
+        let current: Ref[internal.gc.core.Block_Metadata] = candidate
+        if current == block {
+            let next: Ref[internal.gc.core.Block_Metadata]? =
+                current.__value.final_next
+            if previous != nil {
+                previous.__value.final_next = next
+            } else {
+                __atomic_store(ref heap.__value.final_blocks, next)
+            }
+            break
+        }
+        previous = current
+        candidate = current.__value.final_next
+    }
+    __atomic_store(ref block.__value.in_final, false)
+    block.__value.final_next = nil
+    __atomic_store(ref block.__value.nfinal, 0)
+    internal.locks.mutex_unlock(ref heap.__value.fin)
+}
+
+func remove_block_payloads(heap: Ref[internal.gc.core.Heap],
+                           block: Ref[internal.gc.core.Block_Metadata]) {
+    let base:  uint = __abi_ref_address(internal.gc.core.block_base(block))
+    let limit: uint = base + internal.gc.core.block_bytes
+    internal.locks.mutex_lock(ref heap.__value.fin)
+    let count: uint = __atomic_load(ref heap.__value.finq_n)
+    let storage: Ref[byte]? = heap.__value.finq
+    if storage != nil {
+        var read:  uint = 0
+        var write: uint = 0
+        while read < count {
+            let entry: Ref[internal.gc.core.Final_Entry] =
+                final_entry_at(storage, read)
+            let address: uint = __abi_ref_address(entry.__value.payload)
+            if address < base or address >= limit {
+                if write != read {
+                    let target: Ref[internal.gc.core.Final_Entry] =
+                        final_entry_at(storage, write)
+                    target.__value = entry.__value
+                }
+                write += 1
+            }
+            read += 1
+        }
+        __atomic_store(ref heap.__value.finq_n, write)
+    }
+    internal.locks.mutex_unlock(ref heap.__value.fin)
+}
+
 func final_entry_record() -> Ref[internal.abi.Type_Record] {
     return internal.abi.record_of(internal.gc.core.Final_Entry)
 }

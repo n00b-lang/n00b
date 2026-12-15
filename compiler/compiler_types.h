@@ -34,9 +34,12 @@ typedef struct {
     parse_sym_entry_t *function;
     parse_sym_entry_t *rival;
     core_string_t trait;
+    const void *wrap_clause;
+    th_type *wrap_layer;
 } n00bb_dispatch_target_t;
 
 bool n00bb_reference_dispatch(core_string_t method, bool *writable);
+bool n00bb_same_type_constructor(th_type *a, th_type *b);
 th_type *n00bb_integer_promotion(th_ctx *types, th_type *left,
                                  th_type *right);
 th_type *n00bb_distinct_underlying(th_ctx *types, th_type *type);
