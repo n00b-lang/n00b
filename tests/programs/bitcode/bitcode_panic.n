@@ -11,6 +11,6 @@ func __init(modify self: Account, balance: int) {
 
 let opened = new[Account](5)
 require opened.balance == 5
-__fd_write(2, "opened\n")
+raw_debug("opened\n")
 let rejected = new[Account](-1)
 require rejected.balance == 0

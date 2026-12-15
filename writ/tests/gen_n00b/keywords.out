@@ -251,7 +251,7 @@ func __db_cell(raw: uint) -> Db {
 
 func __finalize(consume self: Ref[Db_Cell]) {
     if self.__value.raw != 0 and debug_enabled() {
-        __fd_write(2, "Db collected while open; releasing it\n")
+        raw_debug("Db collected while open; releasing it\n")
         _ = __db_close(self.__value.raw)
     }
 }

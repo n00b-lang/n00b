@@ -43,4 +43,4 @@ require set_flags.width.get_or_else(0) == -4
 require set_flags.name.get_or_else("") == "tag"
 require empty_flags.bold == nil and empty_flags.width == nil
 require limit.get_or_else(0) == 9
-__fd_write(2, "ok")
+raw_debug("ok")

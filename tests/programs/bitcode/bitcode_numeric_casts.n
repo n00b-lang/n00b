@@ -74,4 +74,4 @@ assert some_errno == same_errno
 let float_bits: u64 = unsafe_cast[u64](1.5)
 assert float_bits == 0x3ff8000000000000
 assert unsafe_cast[f64](float_bits) == 1.5
-__fd_write(2, "ok")
+raw_debug("ok")

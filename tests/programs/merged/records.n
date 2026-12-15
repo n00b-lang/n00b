@@ -992,4 +992,4 @@ require place_slices() == 2 + 2 + 3 + 10
 require place_atomics() == 7 + 6
 require place_more() == 7 + 7 + 8 + 9 + 9
 require place_cases([1, 2]) == 3 + 2 + 10 + 8 + 5 + 2 + 4 + 5 + 2
-__fd_write(2, "ok")
+raw_debug("ok")

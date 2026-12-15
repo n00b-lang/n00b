@@ -27,7 +27,7 @@ emit(true)
 emit("string\n")
 let bytes: Array[u8] = [1, 2]'array
 emit(bytes)
-__fd_write(2, "\n")
+raw_debug("\n")
 let nested: Array[Array[int]] = [[1, 2]'array, [3]'array]'array
 emit(nested)
-__fd_write(2, "\n")
+raw_debug("\n")

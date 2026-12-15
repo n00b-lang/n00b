@@ -13042,30 +13042,6 @@ comptime_output_intent(lower_state_t *state, LLVMValueRef enabled)
         ? LLVMBuildCall2(state->builder, signature, function, &enabled, 1, "output.intent") : nullptr;
 }
 
-static bool
-comptime_discarded_fd_write(ir_instr_t *instruction)
-{
-    if (instruction->op != IR_OP_CALL || instruction->n_operands < 2
-        || !ir_annot_get(&instruction->annots,
-                         CORE_STRING_STATIC("ir.result_discarded")))
-        return false;
-    ir_func_t *target = n00bb_direct_call_target(instruction);
-    if (!target || !target->owner
-        || !core_string_eq(ir_module_name(target->owner),
-                           CORE_STRING_STATIC("builtin.string.core")))
-        return false;
-    if (!core_string_eq(target->name, CORE_STRING_STATIC("__fd_write"))
-        && !core_string_eq(target->name,
-                           CORE_STRING_STATIC("__fd_write_bytes")))
-        return false;
-    ir_value_t *fd = ir_operand_value(&instruction->operands[1]);
-    ir_instr_t *def = fd ? fd->def : nullptr;
-    if (!def || def->op != IR_OP_CONST || def->n_operands != 1
-        || def->operands[0].kind != IR_OPD_CONST) return false;
-    const ir_operand_t *lit = &def->operands[0];
-    return !lit->lit.is_float && !lit->lit.text.data && !lit->lit.i.neg
-        && (lit->lit.i.mag == 1 || lit->lit.i.mag == 2);
-}
 
 static bool
 lower_function(LLVMModuleRef target, const ir_module_t *source,
@@ -13215,9 +13191,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             ir_instr_t *instruction = block->instrs[j];
             debug_location(state.builder, subprogram, function,
                            debug_file_id, instruction->span);
-            if (explicit_comptime && !explicit_comptime[i]
-                && comptime_discarded_fd_write(instruction))
-                continue;
+
             ir_func_t *intent_target = instruction->op == IR_OP_CALL ? n00bb_direct_call_target(instruction) : nullptr;
             bool explicit_call = explicit_comptime && explicit_comptime[i]
                 && (instruction->op == IR_OP_CALLBACK_INVOKE

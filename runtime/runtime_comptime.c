@@ -1,16 +1,49 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#define n00b_null_device "NUL"
+#define n00b_dup _dup
+#define n00b_dup2 _dup2
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#define n00b_null_device "/dev/null"
+#define n00b_dup dup
+#define n00b_dup2 dup2
+#endif
+
 bool n00b_comptime;
 void (*n00b_comptime_exit)(int64_t code);
 
 static _Thread_local bool explicit_output;
+static int saved_stdout = -1;
+static int saved_stderr = -1;
+static int null_output = -1;
+
+void
+n00b_comptime_divert_output(void)
+{
+    if (saved_stderr != -1) return;
+    saved_stdout = n00b_dup(1);
+    saved_stderr = n00b_dup(2);
+    null_output = open(n00b_null_device, O_WRONLY);
+    if (saved_stdout == -1 || saved_stderr == -1 || null_output == -1) return;
+    n00b_dup2(null_output, 1);
+    n00b_dup2(null_output, 2);
+}
 
 uint8_t
 n00b_comptime_output_intent(uint8_t enabled)
 {
     uint8_t previous = explicit_output;
     explicit_output = enabled != 0;
+    if (null_output != -1) {
+        n00b_dup2(enabled ? saved_stdout : null_output, 1);
+        n00b_dup2(enabled ? saved_stderr : null_output, 2);
+    }
     return previous;
 }
 

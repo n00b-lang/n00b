@@ -1,3 +1,4 @@
+import sys.io
 callback Step {
     call (n: int) -> int
     handler (n: int) -> int
@@ -16,7 +17,10 @@ func add1(n: int) -> int {
 }
 
 func shout(n: int) -> int {
-    _ = __fd_write(2, "x\n")
+    try {
+        print(sys.io.stderr, "x\n")!
+    } fail(e) {
+    }
     return n
 }
 

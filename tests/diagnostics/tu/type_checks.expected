@@ -92,5 +92,5 @@ tests/diagnostics/tu/type_checks.n:176:7: error N00B-N0005: `Tally` has no field
   note: `Tally` has field `count`
   tests/diagnostics/tu/type_checks.n:171:8: note: type `Tally` is declared here
 tests/diagnostics/tu/type_checks.n:177:7: error N00B-N0006: field `lock` of `Buffer` is private to module `builtin.containers.buffer`
-  lib/builtin/containers/buffer.n:9:13: note: field `lock` is declared here
+  lib/builtin/containers/buffer.n:12:13: note: field `lock` is declared here
   help: use a function of module `builtin.containers.buffer` to read or change it, or remove `private` from the field

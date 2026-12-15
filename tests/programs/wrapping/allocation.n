@@ -186,5 +186,5 @@ func main() {
     let many: uint = make_paged_many()
     require many == 5000
     require paged_allocations == 5002
-    _ = __fd_write(2, "ok")
+    raw_debug("ok")
 }

@@ -9,4 +9,4 @@ func pair(k: string, v: int) -> Dict[string, int] {
 var xs: List[string] = one(decimal(1))
 xs.append("a")
 let d: Dict[string, int] = pair(decimal(2), 1)
-__fd_write(1, decimal(xs.len() + d.len()))
+raw_debug(decimal(xs.len() + d.len()))

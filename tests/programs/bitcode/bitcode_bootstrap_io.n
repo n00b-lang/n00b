@@ -1,10 +1,18 @@
+import sys.io
+
 func comptime_main() -> nil {
-    var compile_count: i32 = __fd_write(1, "compile")
+    try {
+        print(sys.io.stdout, "compile")!
+    } fail(e) {
+    }
     raw_debug("compile-debug\n")
 }
 
 func main() -> nil {
-    var runtime_count: i32 = __fd_write(1, "runtime")
-    var long_count: i32 = __fd_write(1, "0123456789abcdef0123456789abcdef")
+    try {
+        print(sys.io.stdout, "runtime")!
+        print(sys.io.stdout, "0123456789abcdef0123456789abcdef")!
+    } fail(e) {
+    }
     raw_debug("runtime-debug\n")
 }

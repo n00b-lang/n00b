@@ -122,4 +122,4 @@ let seek_error: sys.os.Errno? = seek_on_pipe()
 require seek_error != nil and seek_error == sys.os.Errno.ESPIPE
 let write_error: sys.os.Errno? = write_closed()
 require write_error != nil and write_error == sys.os.Errno.EBADF
-__fd_write(2, "ok")
+raw_debug("ok")

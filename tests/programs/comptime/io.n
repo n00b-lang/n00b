@@ -1,3 +1,5 @@
+import sys.io
+
 var counter: uint = 0
 
 func tick() -> string {
@@ -5,24 +7,34 @@ func tick() -> string {
     return "ticked"
 }
 
-func helper() {
-    _ = __fd_write(2, "helper-ct\n")
+func say(s: string) {
+    try {
+        print(sys.io.stderr, s)!
+    } fail(e) {
+    }
 }
 
-_ = __fd_write(2, tick())
-_ = __fd_write(2, "\n")
-_ = __fd_write(1, "stdout-top\n")
+func helper() {
+    say("helper-ct\n")
+}
+
+say(tick())
+say("\n")
+try {
+    print(sys.io.stdout, "stdout-top\n")!
+} fail(e) {
+}
 
 if comptime() {
     require counter == 1
-    _ = __fd_write(2, "comptime-only\n")
+    say("comptime-only\n")
     helper()
 }
 
 if !comptime() {
-    _ = __fd_write(2, "runtime-only\n")
+    say("runtime-only\n")
 }
 
 func main() {
-    _ = __fd_write(2, "main\n")
+    say("main\n")
 }
