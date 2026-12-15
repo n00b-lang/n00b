@@ -3,8 +3,6 @@ import sys.io
 
 alias Errno = sys.io.Errno
 
-# Anything bytes can be written to. Fd conforms below; Buffer conforms in
-# containers.buffer, which makes repr-to-string a plain in-memory operation.
 trait Writer {
     func write(self: 'T, at: Ref[byte], count: uint) -> uint
         fail: Errno

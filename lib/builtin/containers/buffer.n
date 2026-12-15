@@ -561,8 +561,6 @@ func raw_repr(self: Buffer, w: io.core.Writer) -> uint fail: sys.io.Errno {
     return io.repr.raw_repr_string(text, w)!
 }
 
-# Buffers are Writers: this is what makes repr-to-string an in-memory
-# operation instead of a round trip through a file descriptor.
 func write(self: Buffer, at: Ref[byte], count: uint) -> uint
     fail: sys.io.Errno {
     if count == 0 {

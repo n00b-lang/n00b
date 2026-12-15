@@ -240,8 +240,10 @@ package builtin {
     export io.debug.raw_debug
     export io.raw.Raw_Repr
     export io.raw.repr
+    export io.raw.print
+    export io.raw.format
+    export io.raw.printf
     export io.core.Writer
-    export io.core.print
     export io.core.print_bytes
     export io.core.write_all
     export integer.decimal

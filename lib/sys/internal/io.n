@@ -170,8 +170,6 @@ func write(fd: i32, data: Array[u8], start: uint, end: uint) -> uint
         end - start)!
 }
 
-# The one file-descriptor type. Everything above the FFI boundary uses it;
-# the i32 functions unwrap .handle.
 record Fd {
     handle: i32
 }
@@ -190,7 +188,6 @@ func write(fd: Fd, at: Ref[byte], count: uint) -> uint
     return write_bytes(fd.handle, at, count)!
 }
 
-# Partial writes and EINTR are handled here and nowhere else.
 func write_all(fd: Fd, at: Ref[byte], count: uint) -> nil
     fail: internal.errno.Errno {
     var done: uint = 0

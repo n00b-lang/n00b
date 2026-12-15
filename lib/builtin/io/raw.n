@@ -13,11 +13,44 @@ trait Raw_Repr {
     func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno
 }
 
-# repr() for when a string is needed: format into memory, not through an fd.
 func repr(value: Raw_Repr) -> string {
     var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
     try {
         _ = value.raw_repr(b)!
+    } fail(e) {
+        panic.panic("a Buffer write cannot fail")
+    }
+    return containers.buffer.to_string(b)
+}
+
+private func write_values(w: io.core.Writer, values: Array[Box[Raw_Repr]],
+                          sep: string) -> nil fail: sys.io.Errno {
+    var i: uint = 0
+    while i < __array_length(values) {
+        if i != 0 {
+            io.core.print(w, sep)!
+        }
+        _ = values[i].raw_repr(w)!
+        i += 1
+    }
+}
+
+func print(*values: Box[Raw_Repr], file: sys.io.Fd = sys.io.stdout,
+           sep: string = " ", end: string = "\n") -> nil fail: sys.io.Errno {
+    write_values(file, values, sep)!
+    io.core.print(file, end)!
+}
+
+func printf(*values: Box[Raw_Repr], file: sys.io.Fd = sys.io.stdout,
+            sep: string = " ", end: string = "") -> nil fail: sys.io.Errno {
+    write_values(file, values, sep)!
+    io.core.print(file, end)!
+}
+
+func format(*values: Box[Raw_Repr], sep: string = " ") -> string {
+    var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
+    try {
+        write_values(b, values, sep)!
     } fail(e) {
         panic.panic("a Buffer write cannot fail")
     }
