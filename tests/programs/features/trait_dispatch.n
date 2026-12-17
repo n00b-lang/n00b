@@ -41,7 +41,7 @@ let found_a: int = count_equal(words, "a")
 assert found_a == 2
 
 trait Checker {
-    func check(self: 'C, n: int) -> int fail: string
+    func check(self, n: int) -> int fail: string
 }
 
 record Even {
@@ -70,7 +70,7 @@ assert run_check(even, 4) == 5
 assert run_check(even, 3) == -1
 
 trait Bumps {
-    func bump(modify self: 'B) -> nil
+    func bump(modify self) -> nil
 }
 
 record Counter {
@@ -91,14 +91,14 @@ bump_twice(counter)
 assert counter.n == 2
 
 trait Scales {
-    func scale(self: 'S, by: int = 2) -> int
+    func scale(self: Scales, **by: int) -> int
 }
 
 record Holder {
     v: int
 }
 
-func scale(self: Holder, by: int = 2) -> int {
+func scale(self: Holder, **by: int = 2) -> int {
     return self.v * by
 }
 

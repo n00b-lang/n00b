@@ -1259,6 +1259,15 @@ struct n00bb_dispatch_index {
     bool                   sizing_pending;
 };
 
+static bool
+bound_receiver_matches(th_ctx *types, th_type *subject, th_type *receiver)
+{
+    subject = th_resolve(subject);
+    receiver = th_resolve(receiver);
+    return subject == receiver || (subject && receiver
+        && th_hash(types, subject) == th_hash(types, receiver));
+}
+
 static core_string_t bound_trait_of_call(const n00bb_dispatch_index_t *index,
                                          const ir_instr_t *at,
                                          th_type **receiver)
@@ -1267,11 +1276,12 @@ static core_string_t bound_trait_of_call(const n00bb_dispatch_index_t *index,
             && at->n_operands >= 2
         ? ir_operand_value(&at->operands[1]) : nullptr;
     th_type *type = self ? th_resolve(self->type) : nullptr;
+    th_ctx *types = ir_ctx_types(index->analysis->ir_context);
 
-    for (size_t i = 0; type && th_kind_of(type) == TH_VAR
-         && i < index->bounds.len; i++) {
+    for (size_t i = 0; type && i < index->bounds.len; i++) {
         if (index->bounds.data[i].kind == TH_CON_IMPLEMENTS
-            && th_resolve(index->bounds.data[i].subject) == type) {
+            && bound_receiver_matches(types,
+                   index->bounds.data[i].subject, type)) {
             *receiver = type;
             return index->bounds.data[i].iface;
         }
@@ -1599,12 +1609,12 @@ static th_type *trait_requirement(const n00bb_dispatch_index_t *index,
 {
     n00bb_link_analysis_t *analysis = index->analysis;
 
-    for (size_t i = 0; th_kind_of(receiver) == TH_VAR
-         && i < index->bounds.len; i++) {
+    for (size_t i = 0; receiver && i < index->bounds.len; i++) {
         th_trait_requirement *bound    = &index->bounds.data[i];
         th_env_method_t       selected = {0};
 
-        if (bound->subject != receiver || bound->kind != TH_CON_IMPLEMENTS) {
+        if (bound->kind != TH_CON_IMPLEMENTS
+            || !bound_receiver_matches(types, bound->subject, receiver)) {
             continue;
         }
         *trait = bound->iface;
@@ -1735,28 +1745,33 @@ static th_type *function_var(th_ctx *types, ir_func_t *function,
     return found;
 }
 
-static th_type *in_function(th_ctx *types, ir_func_t *function, th_type *type)
+static th_type *map_type_variables(th_ctx *types, th_type *type,
+                                   th_type *signature, ir_func_t *function)
 {
-    th_type **vars  = nullptr;
-    size_t    count = th_free_vars(types, type, &vars);
-    th_type **to    = core_alloc_array(th_type *, count ? count : 1);
-
+    th_type **vars = nullptr;
+    size_t count = th_free_vars(types, type, &vars);
+    th_type **to = core_alloc_array(th_type *, count ? count : 1);
     for (size_t v = 0; v < count; v++) {
         core_string_t name = th_var_name(vars[v]);
-        th_type      *mine = name.data ? function_var(types, function, name)
-                                       : nullptr;
-
+        th_type *mine = !name.data ? nullptr : function
+            ? function_var(types, function, name)
+            : var_named_in(types, signature, name);
         to[v] = mine ? mine : vars[v];
     }
-
-    th_type *mapped = count ? th_type_clone_replacing(
-                                  types, type, (const th_type *const *)vars,
-                                  to, count)
-                            : type;
-
+    th_type *mapped = count ? th_type_clone_replacing(types, type,
+        (const th_type *const *)vars, to, count) : type;
     core_free(to);
-
     return mapped;
+}
+
+static th_type *in_function(th_ctx *types, ir_func_t *function, th_type *type)
+{
+    return map_type_variables(types, type, nullptr, function);
+}
+
+static th_type *in_signature(th_ctx *types, th_type *signature, th_type *type)
+{
+    return map_type_variables(types, type, signature, nullptr);
 }
 
 static th_type *method_shape(th_ctx *types, th_type *receiver, th_mode mode,
@@ -1827,8 +1842,10 @@ static void declare_bounds(ty_solver_t *solver, n00bb_dispatch_index_t *index)
 
             for (size_t r = 0; function && r < declared.len; r++) {
                 th_trait_requirement bound = declared.data[r];
-                th_type *var = function_var(types, function,
-                                            th_var_name(bound.subject));
+                th_type *subject = th_resolve(bound.subject);
+                th_type *var = subject && th_kind_of(subject) == TH_VAR
+                    ? function_var(types, function, th_var_name(subject))
+                    : in_function(types, function, bound.subject);
 
                 if (bound.kind == TH_CON_IMPLEMENTS) {
                     trait = bound.iface;
@@ -5602,10 +5619,11 @@ static size_t dispatch_requirements(void *context, const ir_instr_t *at,
     for (size_t i = 0; requirements && i < declared.len
          && i < max_requirements; i++) {
         th_trait_requirement requirement = declared.data[i];
-        th_type *subject = var_named_in(types, signature,
-            th_var_name(th_resolve(requirement.subject)));
-
-        requirement.subject = subject ? subject : requirement.subject;
+        requirement.subject = in_signature(types, signature,
+                                           requirement.subject);
+        if (requirement.target)
+            requirement.target = in_signature(types, signature,
+                                              requirement.target);
         requirements[i] = requirement;
     }
 
@@ -5793,6 +5811,17 @@ static void settle_symbol_signatures(n00bb_dispatch_index_t *index)
 
             if (!source || !solved || th_kind_of(source) != TH_FUNCTION
                 || th_kind_of(solved) != TH_FUNCTION) {
+                continue;
+            }
+            if (parse_sym_binding(symbol,
+                    CORE_STRING_STATIC("n00bb.dispatch-adapter"))
+                && th_hash(types, source) != th_hash(types, solved)) {
+                symbol->type = solved;
+                symbol->callable_contract = solved;
+                symbol->error_type = th_func_error(solved);
+                if (ir_func_callable_contract(function))
+                    (void)ir_func_set_callable_contract(function, solved);
+                refresh_interface_contract(index->analysis, symbol, function);
                 continue;
             }
             bool settled = settle_parameters(types, source, solved);

@@ -22,7 +22,7 @@ const sweep_batch:          uint = 16
 
 func stop_world(heap: Ref[internal.gc.core.Heap]) {
     internal.gc.mark.wake_workers(heap)
-    internal.locks.mutex_lock(ref heap.__value.fin)
+    internal.locks.lock(ref heap.__value.fin)
     internal.gc.registry.write_lock(heap)
     internal.gc.mark.pool_lock(heap)
     __atomic_store(ref heap.__value.stw, true)
@@ -41,7 +41,7 @@ func start_world(heap: Ref[internal.gc.core.Heap]) {
         current = mutator.__value.next
     }
     __atomic_store(ref heap.__value.stw, false)
-    internal.locks.mutex_unlock(ref heap.__value.fin)
+    internal.locks.unlock(ref heap.__value.fin)
     heap.__value.last_pause_ns = __unobserved(internal.clock.now_ns()) - heap.__value.pause_start
     heap.__value.pauses += 1
     heap.__value.total_pause_ns += heap.__value.last_pause_ns
@@ -893,7 +893,7 @@ func worker(heap: Ref[internal.gc.core.Heap]) {
                     timeout_ns = internal.gc.core.wait_slice_ns,
                     unlock = false)
             }
-            internal.locks.condition_unlock(ref heap.__value.work_progress)
+            internal.locks.unlock(ref heap.__value.work_progress)
         }
     }
 

@@ -1327,6 +1327,9 @@ static verdict_t judge(ty_solver_t *s, pending_t *p)
 
     switch (p->pred.kind) {
     case TY_PRED_IMPLEMENTS:
+        if (!th_is_closed(s->types, subject)) {
+            return OPEN;
+        }
         if (th_kind_of(subject) == TH_SEQUENCE
             && !implements(s, scan.key, scan.want)) {
             if (!exact_sequence(s, subject)) {
@@ -1577,6 +1580,13 @@ bool ty_require(ty_solver_t *s, ty_pred_t pred, ty_why_t why)
 
     if (unbound(subject)) {
         link_pred(s, subject, index);
+    }
+    else if (pred.kind == TY_PRED_IMPLEMENTS) {
+        core_list_t(ty_type_ptr_t) vars = core_list_new(ty_type_ptr_t);
+        free_vars(subject, &vars);
+        for (size_t i = 0; i < vars.len; i++)
+            link_pred(s, vars.data[i], index);
+        core_list_free(vars);
     }
     if (unbound(other)) {
         link_pred(s, other, index);

@@ -1,0 +1,8 @@
+func explicit(x: int, **y: int = 1) -> int {
+    return x + y
+}
+func implicit(x: int, y: int = 1) -> int {
+    return x + y
+}
+require explicit(1) == 2
+require implicit(1) == 2

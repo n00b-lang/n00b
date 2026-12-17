@@ -8,8 +8,8 @@ var wrapped_total: int = 0
 var managed_total: int = 0
 var unguarded_total: int = 0
 
-func take() { sys.locks.mutex_lock(ref guard) }
-func give() { sys.locks.mutex_unlock(ref guard) }
+func take() { sys.locks.lock(ref guard) }
+func give() { sys.locks.unlock(ref guard) }
 
 record Locked {
     mutex: Ref[sys.locks.Mutex]
@@ -17,9 +17,9 @@ record Locked {
 func locked(view mutex: Ref[sys.locks.Mutex]) -> Locked {
     return (mutex = mutex)
 }
-func __enter(self: Locked) { sys.locks.mutex_lock(self.mutex) }
+func __enter(self: Locked) { sys.locks.lock(self.mutex) }
 func __exit(self: Locked, value: nil, failure: 'E? = nil) {
-    sys.locks.mutex_unlock(self.mutex)
+    sys.locks.unlock(self.mutex)
 }
 
 object Account {
@@ -38,9 +38,9 @@ func deposit(account: Account, amount: int) {
 let savings = new[Account](0)
 
 func worker() {
-    sys.locks.mutex_lock(ref guard)
+    sys.locks.lock(ref guard)
     direct_total += 1
-    sys.locks.mutex_unlock(ref guard)
+    sys.locks.unlock(ref guard)
     take()
     wrapped_total += 1
     give()

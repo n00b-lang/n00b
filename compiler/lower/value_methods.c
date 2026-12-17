@@ -560,10 +560,15 @@ n00bb_adapter_tail(dispatch_adapter_t *adapter, uint64_t missing)
         && ir_instr_operand_value(call,
                ir_func_address(module, adapter->target));
     size_t optional_index = 0;
-    for (size_t i = 0; ok && i < th_func_nparams(callee); i++) {
+    size_t adapter_total = th_func_nparams(adapter->signature)
+        + th_func_nkw(adapter->signature);
+    size_t formal_total = th_func_nparams(callee)
+        + th_func_nkw(callee);
+    for (size_t i = 0; ok && i < formal_total; i++) {
         bool optional = ir_func_parameter_is_optional(adapter->target,
                                                       (uint32_t)i);
-        if (optional && (missing >> optional_index & 1u))
+        if (i >= adapter_total || (optional && (missing >> optional_index
+                & 1u)))
             ok = ir_instr_operand_missing(call);
         else ok = ir_instr_operand_value(call, adapter->inputs[i]);
         optional_index += optional;
@@ -639,6 +644,8 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
         return false;
     th_type *signature = th_resolve(adapter->type);
     size_t count = th_func_nparams(signature);
+    size_t kw_count = th_func_nkw(signature);
+    size_t total = count + kw_count;
     n00bb_lower_context_t lower = {.unit = unit, .ir_context = ir_context};
     ir_lower_context_t context = {
         .module = adapter->owner,
@@ -651,19 +658,41 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
         .context = &context,
         .target = target,
         .signature = signature,
-        .inputs = count ? core_alloc_array(ir_value_t *, count) : nullptr,
-        .optional = count ? core_alloc_array(uint32_t, count) : nullptr,
+        .inputs = total ? core_alloc_array(ir_value_t *, total) : nullptr,
+        .optional = total ? core_alloc_array(uint32_t, total) : nullptr,
     };
-    bool ok = context.block && (!count || (state.inputs && state.optional));
-    for (size_t i = 0; ok && i < count; i++) {
-        const th_param *parameter = th_func_param(signature, i);
+    bool ok = context.block && (!total || (state.inputs && state.optional));
+    th_ctx *types = ir_module_types(adapter->owner);
+    for (size_t i = 0; ok && i < total; i++) {
+        core_string_t keyword = {0};
+        th_mode mode = TH_IN;
+        th_type *formal_type = nullptr;
+        if (i < count) {
+            const th_param *parameter = th_func_param(signature, i);
+            if (parameter) {
+                mode = parameter->mode;
+                formal_type = parameter->type;
+            }
+        }
+        else {
+            const th_kwparam *parameter = th_func_kw(signature,
+                                                     i - count);
+            if (parameter) {
+                keyword = parameter->name;
+                mode = parameter->mode;
+                formal_type = parameter->type;
+            }
+        }
+        if (!formal_type) {
+            ok = false;
+            break;
+        }
         char buffer[32];
-        core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
-                                               "arg%zu", i);
-        bool by_reference = th_mode_by_reference(parameter->mode);
-        th_ctx *types = ir_module_types(adapter->owner);
+        core_string_t name = keyword.data ? keyword
+            : n00bb_format_name(buffer, sizeof(buffer), "arg%zu", i);
+        bool by_reference = th_mode_by_reference(mode);
         ir_value_t *value = ir_param_add(adapter, name, by_reference
-            ? th_ind(types, 0, parameter->type) : parameter->type);
+            ? th_ind(types, 0, formal_type) : formal_type);
         ok = value != nullptr;
         if (ok && ir_func_parameter_is_optional(target, (uint32_t)i)) {
             ok = state.optional_count < 64
@@ -672,12 +701,22 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
             state.optional[state.optional_count++] = (uint32_t)i;
         }
         state.inputs[i] = value;
-        const th_param *implemented = th_func_param(
-            th_resolve(target->type), i);
-        bool receiver_parameter = implemented
-            && th_hash(types, implemented->type) == th_hash(types, receiver);
+        th_type *target_type = th_resolve(target->type);
+        size_t target_positional = th_func_nparams(target_type);
+        th_type *implemented_type = nullptr;
+        if (i < target_positional) {
+            const th_param *implemented = th_func_param(target_type, i);
+            implemented_type = implemented ? implemented->type : nullptr;
+        }
+        else {
+            const th_kwparam *implemented = th_func_kw(target_type,
+                i - target_positional);
+            implemented_type = implemented ? implemented->type : nullptr;
+        }
+        bool receiver_parameter = implemented_type
+            && th_hash(types, implemented_type) == th_hash(types, receiver);
         if (!ok || !receiver_parameter
-            || th_kind_of(th_resolve(parameter->type)) != TH_VAR)
+            || th_kind_of(th_resolve(formal_type)) != TH_VAR)
             continue;
         th_type *narrowed = by_reference ? th_ind(types, 0, receiver)
                                          : receiver;

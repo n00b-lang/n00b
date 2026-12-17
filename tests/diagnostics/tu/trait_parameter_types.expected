@@ -1,0 +1,2 @@
+tests/diagnostics/tu/trait_parameter_types.n:2:18: error N00B-T0547: a type is required here
+tests/diagnostics/tu/trait_parameter_types.n:6:18: error N00B-T0547: a declared type parameter must stay generic

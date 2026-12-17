@@ -87,11 +87,11 @@ func config_default(out config: internal.gc.core.Config) {
 }
 
 func lock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.mutex_lock(ref heap.__value.lock)
+    internal.locks.lock(ref heap.__value.lock)
 }
 
 func unlock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.mutex_unlock(ref heap.__value.lock)
+    internal.locks.unlock(ref heap.__value.lock)
     internal.gc.finalize.notify(heap)
 }
 
@@ -142,11 +142,11 @@ func get_stats(heap: Ref[internal.gc.core.Heap]) -> internal.gc.core.Stats {
     stats.hs_blocking = heap.__value.hs_blocking
     stats.hs_fallbacks = heap.__value.hs_fallbacks
     stats.hs_alloc_waits = __atomic_load(ref heap.__value.hs_alloc_waits)
-    internal.locks.mutex_lock(ref heap.__value.fin)
+    internal.locks.lock(ref heap.__value.fin)
     stats.finalizers_pending = __atomic_load(ref heap.__value.finq_n) +
         heap.__value.running_n
     stats.finalizers_run = __atomic_load(ref heap.__value.finalizers_run)
-    internal.locks.mutex_unlock(ref heap.__value.fin)
+    internal.locks.unlock(ref heap.__value.fin)
     stats.phase = cast[i32](__atomic_load(ref heap.__value.phase))
     unlock(heap)
     return stats
@@ -188,7 +188,7 @@ func create(config: Ref[internal.gc.core.Config]?) -> Ref[internal.gc.core.Heap]
         internal.locks.mutex_init(ref heap.__value.lock, collector = true)
         internal.locks.mutex_init(ref heap.__value.fin, collector = true)
         internal.locks.mutex_init(ref heap.__value.pool, collector = true)
-        internal.locks.rw_lock_init(ref heap.__value.registry,
+        internal.locks.lock_init(ref heap.__value.registry,
                                     collector = true)
         internal.locks.condition_init(ref heap.__value.fin_progress,
                                       collector = true)

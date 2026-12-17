@@ -1,0 +1,7 @@
+trait Bad {
+    func f(self, value)
+}
+func main() {}
+trait Concrete {
+    func g(self: int)
+}

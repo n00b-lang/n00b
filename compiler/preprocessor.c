@@ -49,6 +49,7 @@ typedef enum {
     PP_STYLE_RETURN,
     PP_STYLE_BOOL,
     PP_STYLE_CASE_DEFAULT,
+    PP_STYLE_KEYWORD_SEPARATOR,
     PP_STYLE_SET_COUNT,
 } pp_style_set_t;
 
@@ -87,6 +88,8 @@ static const pp_spelling_info_t pp_spellings[PP_SPELL_COUNT] = {
     [PP_SPELL_PY_TRUE]      = {PP_STYLE_BOOL, S("bool"), S("True"), S("boolean literals"), false},
     [PP_SPELL_CASE_ELSE]    = {PP_STYLE_CASE_DEFAULT, S("case-default"), S("else"), S("default cases"), true},
     [PP_SPELL_CASE_DEFAULT] = {PP_STYLE_CASE_DEFAULT, S("case-default"), S("default"), S("default cases"), false},
+    [PP_SPELL_KW_SEPARATOR] = {PP_STYLE_KEYWORD_SEPARATOR, S("keyword-parameters"), S("**"), S("keyword parameter separators"), true},
+    [PP_SPELL_KW_OMITTED]   = {PP_STYLE_KEYWORD_SEPARATOR, S("keyword-parameters"), S("none"), S("keyword parameter separators"), false},
 };
 #undef S
 
@@ -177,6 +180,7 @@ static const struct {
     {CORE_STRING_STATIC("unary-expr"), PP_OP_PREFIX},
     {CORE_STRING_STATIC("tuple-or-paren"), PP_OP_PAREN},
     {CORE_STRING_STATIC("formals"), PP_FORMALS},
+    {CORE_STRING_STATIC("trait-formals"), PP_FORMALS},
     {CORE_STRING_STATIC("pos-param"), PP_POSITIONAL_PARAM},
     {CORE_STRING_STATIC("vargs-param"), PP_VARARGS_PARAM},
     {CORE_STRING_STATIC("default-param"), PP_KEYWORD_PARAM},
@@ -3379,6 +3383,17 @@ collect_formals(pp_context_t *ctx, parse_tree_t *node,
         collect_formals(ctx, core_tree_child(node, i), formals);
 }
 
+static pp_class_t
+formal_kind(pp_context_t *ctx, parse_tree_t *formal)
+{
+    pp_class_t kind = nonterm_class(ctx, formal);
+    if (kind == PP_POSITIONAL_PARAM
+        && is_name(ctx->grammar, parse_tree_parent(formal),
+                   "marked-keyword-param"))
+        return PP_KEYWORD_PARAM;
+    return kind;
+}
+
 static bool
 mode_keyword(core_string_t text)
 {
@@ -3438,8 +3453,8 @@ report_formal_order(pp_discovery_t *discovery,
     pp_context_t *ctx = discovery->ctx;
     parse_tree_t *formal = formals->data[misplaced];
     parse_tree_t *before = formals->data[ahead];
-    pp_class_t kind = nonterm_class(ctx, formal);
-    pp_class_t before_kind = nonterm_class(ctx, before);
+    pp_class_t kind = formal_kind(ctx, formal);
+    pp_class_t before_kind = formal_kind(ctx, before);
     core_string_t kind_text = n00bb_text(formal_kind_text(kind),
                                          N00BB_NO_ARGS);
     core_string_t before_text = n00bb_text(formal_kind_text(before_kind),
@@ -3459,7 +3474,7 @@ report_formal_order(pp_discovery_t *discovery,
     core_buffer_t *ordered = core_buffer_empty();
     for (int rank = 0; rank < 3; rank++)
         for (size_t i = 0; i < formals->len; i++) {
-            if (formal_rank(nonterm_class(ctx, formals->data[i])) != rank)
+            if (formal_rank(formal_kind(ctx, formals->data[i])) != rank)
                 continue;
             if (ordered->byte_len) core_buffer_puts(ordered, ", ");
             core_buffer_append_string(ordered,
@@ -3486,7 +3501,7 @@ check_formals(pp_discovery_t *discovery, parse_tree_t *node)
     bool ordered = true;
     for (size_t i = 0; i < formals.len; i++) {
         parse_tree_t *formal = formals.data[i];
-        pp_class_t kind = nonterm_class(ctx, formal);
+        pp_class_t kind = formal_kind(ctx, formal);
         core_string_t name = formal_name(ctx, formal);
         size_t ahead = kind == PP_POSITIONAL_PARAM
             ? (first_varargs < first_keyword ? first_varargs : first_keyword)
@@ -3558,10 +3573,31 @@ check_formals(pp_discovery_t *discovery, parse_tree_t *node)
     core_list_free(formals);
 }
 
+static bool
+contains_keyword_separator(pp_context_t *ctx, parse_tree_t *node)
+{
+    if (!node || core_tree_is_leaf(node)) return false;
+    if (is_name(ctx->grammar, node, "keyword-separator")) return true;
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (contains_keyword_separator(ctx, core_tree_child(node, i)))
+            return true;
+    return false;
+}
+
 static pp_spelling_t
 style_spelling(pp_context_t *ctx, parse_tree_t *node)
 {
     core_string_t text = first_leaf_text(ctx, node);
+    if (is_name(ctx->grammar, node, "keyword-separator"))
+        return PP_SPELL_KW_SEPARATOR;
+    if (is_name(ctx->grammar, node, "default-param")) {
+        parse_tree_t *formals = parse_tree_parent(node);
+        while (formals && !is_name(ctx->grammar, formals, "formals")
+               && !is_name(ctx->grammar, formals, "trait-formals"))
+            formals = parse_tree_parent(formals);
+        if (formals && !contains_keyword_separator(ctx, formals))
+            return PP_SPELL_KW_OMITTED;
+    }
     struct {
         const char *nonterminal;
         pp_spelling_t first;
@@ -3713,7 +3749,9 @@ report_syntax_spellings(pp_context_t *ctx,
                 N00B_TEXT_USE_ONE_SPELLING_FOR_THROUGHOUT,
                 N00BB_ARGS(ARG_TEXT(concept)));
         }
-        else if (count == 1 && latest != preferred[set]) {
+        else if (count == 1 && latest != preferred[set]
+                 && !(set == PP_STYLE_KEYWORD_SEPARATOR
+                      && latest == PP_SPELL_KW_OMITTED)) {
             core_string_t concept = pp_spellings[latest].concept;
             core_string_t spelling = pp_spellings[latest].spelling;
             core_string_t wanted = pp_spellings[preferred[set]].spelling;

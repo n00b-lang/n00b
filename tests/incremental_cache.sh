@@ -199,6 +199,12 @@ contexts() {
         || fail "owner summary edit: the compare.same instantiation was reused"
 }
 
+stdlib() {
+    build work stdlib_locks.n
+    build work stdlib_locks.n
+    build work stdlib_locks.n
+}
+
 lto() {
     test -n "$lto_flag" || fail "the lto part needs the lto flag as its fourth argument"
     build_flags=$lto_flag
@@ -232,7 +238,7 @@ lto() {
 
 for name in $part; do
     case $name in
-    edits|shapes|instances|contexts|lto) ;;
+    edits|shapes|instances|contexts|stdlib|lto) ;;
     *) fail "unknown part $name" ;;
     esac
 done

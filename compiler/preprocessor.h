@@ -107,6 +107,8 @@ typedef enum {
     PP_SPELL_PY_TRUE,
     PP_SPELL_CASE_ELSE,
     PP_SPELL_CASE_DEFAULT,
+    PP_SPELL_KW_SEPARATOR,
+    PP_SPELL_KW_OMITTED,
     PP_SPELL_COUNT,
 } pp_spelling_t;
 

@@ -1,4 +1,5 @@
 #include "compiler_axioms.h"
+#include "qualified_names.h"
 #include "lib/dict.h"
 
 #include <pthread.h>
@@ -147,27 +148,23 @@ static const n00bb_axiom_t axioms[] = {
     FUNCTION("sys.internal.gc.alloc", "mutator_for_native", 0,
              N00BB_AXIOM_MUTATOR_GETTER),
     FUNCTION("builtin.containers.buffer", "write_lock", 0x1, 0),
-    FUNCTION("sys.internal.locks", "mutex_lock", 0, N00BB_AXIOM_LOCK_ACQUIRE),
-    FUNCTION("sys.internal.locks", "mutex_unlock", 0,
-             N00BB_AXIOM_LOCK_RELEASE),
+    FUNCTION("sys.internal.locks", "lock", 0, N00BB_AXIOM_LOCK_ACQUIRE),
+    FUNCTION("sys.internal.locks", "unlock", 0, N00BB_AXIOM_LOCK_RELEASE),
     FUNCTION("sys.internal.locks", "mutex_try_lock", 0,
              N00BB_AXIOM_LOCK_SYNC),
     FUNCTION("sys.internal.locks", "condition_lock", 0,
              N00BB_AXIOM_LOCK_ACQUIRE),
-    FUNCTION("sys.internal.locks", "condition_unlock", 0,
-             N00BB_AXIOM_LOCK_RELEASE),
     FUNCTION("sys.internal.locks", "condition_wait", 0,
              N00BB_AXIOM_LOCK_SYNC),
     FUNCTION("sys.internal.locks", "condition_notify", 0,
              N00BB_AXIOM_LOCK_SYNC),
-    FUNCTION("sys.internal.locks", "rw_lock_init", 0, N00BB_AXIOM_LOCK_SYNC),
-    FUNCTION("sys.internal.locks", "rw_read_lock", 0,
+    FUNCTION("sys.internal.locks", "lock_init", 0, N00BB_AXIOM_LOCK_SYNC),
+    FUNCTION("sys.internal.locks", "read_lock", 0,
              N00BB_AXIOM_LOCK_ACQUIRE),
-    FUNCTION("sys.internal.locks", "rw_write_lock", 0,
+    FUNCTION("sys.internal.locks", "write_lock", 0,
              N00BB_AXIOM_LOCK_ACQUIRE),
-    FUNCTION("sys.internal.locks", "rw_try_write_lock", 0,
+    FUNCTION("sys.internal.locks", "try_write_lock", 0,
              N00BB_AXIOM_LOCK_SYNC),
-    FUNCTION("sys.internal.locks", "rw_unlock", 0, N00BB_AXIOM_LOCK_RELEASE),
     BINDING("n00bb.atomic.store", 0),
     BINDING("n00bb.atomic.store_relaxed", 0),
     BINDING("n00bb.atomic.store_release", 0),
@@ -214,9 +211,15 @@ build_indexes(void)
             core_dict_put(&by_native, &axiom->native, axiom);
             core_dict_put(&by_native_name, &axiom->name, axiom);
             break;
-        case N00BB_AXIOM_FUNCTION:
-            core_dict_put(&by_function, &axiom->name, axiom);
+        case N00BB_AXIOM_FUNCTION: {
+            core_buffer_t qualified = {0};
+            n00bb_qualify(&qualified, axiom->module, axiom->name);
+            core_string_t *key = core_dict_string_key_copy(
+                core_buffer_string(&qualified));
+            core_dict_put(&by_function, key, axiom);
+            core_buffer_release(&qualified);
             break;
+        }
         case N00BB_AXIOM_BUILTIN:
             core_dict_put(&by_builtin, &axiom->name, axiom);
             break;
@@ -244,10 +247,14 @@ n00bb_axiom_of_function(const ir_func_t *function)
         const n00bb_axiom_t *native = indexed(&by_native, &function->name);
         if (native) return native;
     }
-    const n00bb_axiom_t *axiom = indexed(&by_function, &function->name);
-    return axiom && function->owner
-        && core_string_eq(axiom->module, ir_module_name(function->owner))
-        ? axiom : nullptr;
+    if (!function->owner) return nullptr;
+    core_string_t name = n00bb_function_root(function->name);
+    core_buffer_t qualified = {0};
+    n00bb_qualify(&qualified, ir_module_name(function->owner), name);
+    core_string_t key = core_buffer_string(&qualified);
+    const n00bb_axiom_t *axiom = indexed(&by_function, &key);
+    core_buffer_release(&qualified);
+    return axiom;
 }
 
 const n00bb_axiom_t *
