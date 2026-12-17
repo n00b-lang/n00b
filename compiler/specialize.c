@@ -272,6 +272,34 @@ integer_arguments_to(ir_func_t *function, ir_instr_t *call, ir_func_t *target,
 }
 
 static bool
+object_reference_arguments_as(ir_func_t *function, ir_instr_t *call,
+                              ir_func_t *target)
+{
+    th_ctx *types = ir_module_types(function->owner);
+    uint32_t position = 0;
+    for (uint32_t o = 1; o < call->n_operands; o++) {
+        ir_operand_t *operand = &call->operands[o];
+        uint32_t index = UINT32_MAX;
+        (void)ir_call_param(target, operand, &position, &index);
+        const th_param *formal = index < th_func_nparams(target->type)
+            ? th_func_param(target->type, index) : nullptr;
+        ir_value_t *argument = ir_operand_value(operand);
+        th_type *actual = argument ? th_resolve(argument->type) : nullptr;
+        if (!formal || formal->mode != TH_REF || !argument
+            || !n00bb_object_type(types, formal->type)
+            || th_kind_of(actual) != TH_INDIRECTION)
+            continue;
+        ir_value_t *object = inserted_value(call, IR_OP_LOAD, formal->type);
+        if (!object || !ir_instr_operand_value(object->def, argument))
+            return false;
+        if (operand->kind == IR_OPD_NAMED_ARG) operand->named.value = object;
+        else operand->value = object;
+        ir_instr_use_added(call, o);
+    }
+    return true;
+}
+
+static bool
 integer_arguments_as(ir_func_t *function, ir_instr_t *call, ir_func_t *target)
 {
     return integer_arguments_to(function, call, target, target->type);
@@ -901,6 +929,8 @@ bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
             if (widened && (!ir_instr_set_call_signature(call, widened)
                             || !integer_arguments_to(caller, call, target,
                                                      widened)))
+                return false;
+            if (closed && !object_reference_arguments_as(caller, call, target))
                 return false;
         }
     ir_value_replace_uses(caller, selection->dest, address, nullptr, nullptr);

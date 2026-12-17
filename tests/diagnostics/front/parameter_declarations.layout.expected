@@ -27,7 +27,7 @@ tests/diagnostics/front/parameter_declarations.n:13:21: error: `modify` cannot b
     13 | func modify_keyword(modify k: int = 1) -> int {
        |                     ^^^^^^^^^^^^^^^^^
 
-  help: only positional parameters can be `modify` or `out`; remove `modify`:
+  help: only positional parameters can be `modify`, `out` or `ref`; remove `modify`:
     13 | func modify_keyword(k: int = 1) -> int {
 
 tests/diagnostics/front/parameter_declarations.n:17:26: error: `out` cannot be used on varargs parameter `rest`
@@ -35,7 +35,7 @@ tests/diagnostics/front/parameter_declarations.n:17:26: error: `out` cannot be u
     17 | func out_varargs(a: int, out *rest: int) -> int {
        |                          ^^^^^^^^^^^^^^
 
-  help: only positional parameters can be `modify` or `out`; remove `out`:
+  help: only positional parameters can be `modify`, `out` or `ref`; remove `out`:
     17 | func out_varargs(a: int, *rest: int) -> int {
 
 tests/diagnostics/front/parameter_declarations.n:21:31: error: `second` is a second varargs parameter, but a function can have only one

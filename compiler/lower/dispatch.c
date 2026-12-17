@@ -111,6 +111,7 @@ n00bb_emit_consume(ir_lower_context_t *context, parse_grammar_t *grammar,
                        ARG_TEXT(n00bb_text_form(mode == TH_VIEW
                            ? N00B_TEXT_VIEW_PARAMETER
                            : mode == TH_INOUT ? N00B_TEXT_MODIFY_PARAMETER
+                           : mode == TH_REF ? N00B_TEXT_REF_PARAMETER
                                               : N00B_TEXT_IN_PARAMETER))));
         n00bb_report_label(lower_diagnostics(context),
                            N00B_TEXT_THE_CALLER_STILL_OWNS_IT, N00BB_NO_ARGS);

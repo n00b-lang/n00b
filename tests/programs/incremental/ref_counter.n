@@ -1,0 +1,7 @@
+record Counter {
+    count: int
+}
+
+func increment(ref counter: Counter) {
+    counter.count += 1
+}

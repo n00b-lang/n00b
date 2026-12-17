@@ -5244,6 +5244,8 @@ static n00bb_text_t mode_parameter(th_mode mode)
         return N00B_TEXT_CONSUME_PARAMETER;
     case TH_VIEW:
         return N00B_TEXT_VIEW_PARAMETER;
+    case TH_REF:
+        return N00B_TEXT_REF_PARAMETER;
     default:
         return N00B_TEXT_IN_PARAMETER;
     }

@@ -534,7 +534,9 @@ static ir_value_t *
 n00bb_adapter_boxed(ir_lower_context_t *context, ir_value_t *value,
                     th_type *wanted)
 {
-    if (!value || th_kind_of(th_resolve(wanted)) != TH_VAR) return value;
+    th_ctx *types = ir_module_types(context->module);
+    if (!value || ir_type_eq(context->module, value->type, wanted)
+        || th_is_closed(types, wanted)) return value;
     ir_instr_t *box = ir_lower_emit_instruction(context, IR_OP_BOX,
                                                 IR_SPAN_UNKNOWN);
     return box && ir_lower_set_temp_dest(context, box,
@@ -587,6 +589,8 @@ n00bb_adapter_tail(dispatch_adapter_t *adapter, uint64_t missing)
         ir_value_t *payload = ok ? n00bb_emit_outcome_payload(context,
             outcome, CORE_STRING_STATIC("error"), error, IR_SPAN_UNKNOWN)
             : nullptr;
+        payload = ok ? n00bb_adapter_boxed(context, payload,
+            th_func_error(adapter->signature)) : nullptr;
         ir_instr_t *fail = payload
             ? ir_instr_add(context->block, IR_OP_FAIL) : nullptr;
         ok = fail && ir_instr_operand_value(fail, payload);
@@ -691,8 +695,11 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
         core_string_t name = keyword.data ? keyword
             : n00bb_format_name(buffer, sizeof(buffer), "arg%zu", i);
         bool by_reference = th_mode_by_reference(mode);
-        ir_value_t *value = ir_param_add(adapter, name, by_reference
-            ? th_ind(types, 0, formal_type) : formal_type);
+        bool object_handle = mode == TH_REF
+            && n00bb_object_type(types, formal_type);
+        ir_value_t *value = ir_param_add(adapter, name,
+            by_reference && !object_handle
+                ? th_ind(types, 0, formal_type) : formal_type);
         ok = value != nullptr;
         if (ok && ir_func_parameter_is_optional(target, (uint32_t)i)) {
             ok = state.optional_count < 64
@@ -704,14 +711,17 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
         th_type *target_type = th_resolve(target->type);
         size_t target_positional = th_func_nparams(target_type);
         th_type *implemented_type = nullptr;
+        th_mode implemented_mode = TH_IN;
         if (i < target_positional) {
             const th_param *implemented = th_func_param(target_type, i);
             implemented_type = implemented ? implemented->type : nullptr;
+            if (implemented) implemented_mode = implemented->mode;
         }
         else {
             const th_kwparam *implemented = th_func_kw(target_type,
                 i - target_positional);
             implemented_type = implemented ? implemented->type : nullptr;
+            if (implemented) implemented_mode = implemented->mode;
         }
         bool receiver_parameter = implemented_type
             && th_hash(types, implemented_type) == th_hash(types, receiver);
@@ -727,6 +737,13 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
             && ir_instr_operand_value(narrow, value)
             && ir_instr_operand_type(narrow, narrowed);
         if (ok) state.inputs[i] = narrow->dest;
+        if (ok && by_reference && implemented_mode == TH_REF
+            && n00bb_object_type(types, receiver)) {
+            ir_value_t *object = n00bb_emit_indirect_read(&context,
+                narrow->dest, receiver, IR_SPAN_UNKNOWN);
+            ok = object != nullptr;
+            if (ok) state.inputs[i] = object;
+        }
     }
     ok = ok && n00bb_adapter_presence(&state, 0, 0);
     core_free(state.inputs);

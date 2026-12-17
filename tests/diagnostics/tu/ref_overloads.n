@@ -1,0 +1,10 @@
+record Counter {
+    count: int
+}
+
+func update(ref value: Counter) {
+    value.count += 1
+}
+
+func update(value: Counter) {
+}

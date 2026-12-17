@@ -164,6 +164,11 @@ instances() {
     grep -q '^program reuse scc pairs$' "$tmp/log" \
         || fail "generic fields: the cached pairs module was not reused"
 
+    build work main_ref.n
+    build work main_ref.n
+    grep -q '^program reuse scc ref_counter$' "$tmp/log" \
+        || fail "ref parameters: the cached ref_counter module was not reused"
+
     build work imported_traits.n
     build work imported_traits.n
     grep -q '^program reuse scc scales$' "$tmp/log" \

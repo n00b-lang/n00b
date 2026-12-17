@@ -533,6 +533,7 @@ mode_keyword(th_mode mode)
     case TH_INOUT: return CORE_STRING_STATIC("modify");
     case TH_CONSUME: return CORE_STRING_STATIC("consume");
     case TH_VIEW: return CORE_STRING_STATIC("view");
+    case TH_REF: return CORE_STRING_STATIC("ref");
     default: return CORE_STRING_STATIC("in");
     }
 }
@@ -545,6 +546,7 @@ mode_parameter(th_mode mode)
     case TH_INOUT: return N00B_TEXT_MODIFY_PARAMETER;
     case TH_CONSUME: return N00B_TEXT_CONSUME_PARAMETER;
     case TH_VIEW: return N00B_TEXT_VIEW_PARAMETER;
+    case TH_REF: return N00B_TEXT_REF_PARAMETER;
     default: return N00B_TEXT_IN_PARAMETER;
     }
 }

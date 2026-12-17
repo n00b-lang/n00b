@@ -1536,6 +1536,105 @@ n00bb_delegate_call_signature(n00bb_rewrite_t *rewrite, ir_instr_t *in,
 }
 
 static bool
+n00bb_rewrite_delegation_allowed(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                                 uint32_t o, const th_param *formal)
+{
+    if (!formal || (formal->mode != TH_CONSUME
+                    && formal->mode != TH_INOUT && formal->mode != TH_OUT)
+        || o >= in->n_operands
+        || in->operands[o].kind != IR_OPD_VALUE)
+        return true;
+    ir_value_t *value = in->operands[o].value;
+    parse_sym_entry_t *source = ir_lower_read_variable(&rewrite->context,
+                                                       value);
+    core_string_t name = source ? source->name : (core_string_t){0};
+    bool ref_root = source && source->kind == PARSE_SYM_PARAM
+        && source->has_mode && source->mode == TH_REF;
+    if (!ref_root) {
+        ir_value_t *root = value;
+        ir_instr_t *read = root && root->kind == IR_VAL_INSTR ? root->def
+                                                              : nullptr;
+        if (read && read->op == IR_OP_LOAD && read->n_operands == 1)
+            root = ir_operand_value(&read->operands[0]);
+        if (root && root->kind == IR_VAL_PARAM
+            && root->owner == rewrite->context.function
+            && root->index < th_func_nparams(root->owner->type)) {
+            const th_param *parameter = th_func_param(root->owner->type,
+                                                      root->index);
+            ref_root = parameter && parameter->mode == TH_REF;
+            if (ref_root) name = root->owner->params[root->index]->name;
+        }
+    }
+    if (!ref_root) return true;
+    n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
+        rewrite->unit, N00B_DIAG_NOT_WRITABLE,
+        n00bb_span_location(value && value->def ? value->def->span : in->span),
+        N00B_TEXT_REF_PARAMETER_REBIND, N00BB_ARGS(ARG_TEXT(name)));
+    if (source)
+        lower_declared_secondary(&rewrite->context, source,
+            N00B_TEXT_IS_DECLARED_HERE, N00BB_ARGS(ARG_TEXT(source->name)));
+    return false;
+}
+
+static bool
+n00bb_rewrite_ref_argument(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                           uint32_t o, const th_param *formal,
+                           parse_sym_entry_t *symbol,
+                           core_string_t parameter_name)
+{
+    if (!formal || o >= in->n_operands
+        || in->operands[o].kind != IR_OPD_VALUE)
+        return false;
+    th_ctx *types = ir_module_types(rewrite->context.module);
+    ir_value_t *argument = in->operands[o].value;
+    th_type *actual = th_resolve(argument->type);
+    th_type *expected = th_resolve(formal->type);
+    if (n00bb_object_type(types, expected)) {
+        ir_instr_t *literal = argument && argument->kind == IR_VAL_INSTR
+            ? argument->def : nullptr;
+        if (literal && literal->op == IR_OP_AGGREGATE
+            && ir_annot_get(&literal->annots, N00BB_RECORD_LITERAL_KEY)
+            && !th_same_type(actual, expected)) {
+            ir_value_t *object = n00bb_object_from_fields(&rewrite->context,
+                argument, expected, in->span);
+            if (!object) return false;
+            in->operands[o].value = object;
+            ir_instr_use_added(in, o);
+        }
+        return true;
+    }
+    if (actual && expected && th_kind_of(actual) == TH_INDIRECTION
+        && th_kind_of(expected) != TH_VAR && !th_same_type(actual, expected)) {
+        core_string_t actual_text = n00bb_print_type(types, actual);
+        core_string_t expected_text = n00bb_print_type(types, expected);
+        n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
+            rewrite->unit, N00B_DIAG_CALL_ARGUMENT_TYPE,
+            n00bb_span_location(in->span), N00B_TEXT_EXPECTED_FOUND,
+            N00BB_ARGS(ARG_TEXT(expected_text), ARG_TEXT(actual_text)));
+        core_free(actual_text.data);
+        core_free(expected_text.data);
+        if (th_same_type(th_resolve(th_ind_referent(actual)), expected))
+            n00bb_report_help(core_translation_unit_diagnostics(rewrite->unit),
+                N00B_TEXT_READ_THE_REFERENCED_VALUE_WITH, N00BB_NO_ARGS);
+        return false;
+    }
+    ir_value_t *address = n00bb_rewrite_place(rewrite, argument, in->span);
+    if (!address || !n00bb_place_writable(address)) {
+        core_string_t target = describe_parameter_target(TH_REF, symbol,
+                                                          parameter_name);
+        n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
+            rewrite->unit, N00B_DIAG_OUTPUT_ARGUMENT_NOT_WRITABLE,
+            n00bb_span_location(argument->def ? argument->def->span : in->span),
+            N00B_TEXT_ONLY_A_VARIABLE_FIELD_OR, N00BB_ARGS(ARG_TEXT(target)));
+        core_free(target.data);
+        return false;
+    }
+    in->operands[o].value = address;
+    ir_instr_use_added(in, o);
+    return true;
+}
+
+static bool
 n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                           const n00bb_dispatch_target_t *target)
 {
@@ -1643,13 +1742,13 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ir_value_t *object = n00bb_emit_fresh_object(context, receiver,
                                                      constructed, in->span);
         if (!object) return false;
-        if (self && self->mode == TH_IN) {
+        if (self && (self->mode == TH_IN || self->mode == TH_REF)) {
             in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
                                              .value = object};
             ir_instr_use_added(in, 1);
         }
     }
-    bool by_reference = self && positional
+    bool by_reference = self && positional && self->mode != TH_REF
         && th_mode_by_reference(self->mode)
         && in->operands[1].kind == IR_OPD_VALUE
         && ir_annot_get(&in->annots, N00BB_WRITE_BACK_KEY);
@@ -1708,7 +1807,19 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     for (uint32_t p = 0; written && th_kind_of(signature) == TH_FUNCTION
          && p < th_func_nparams(signature) && p + 1 < in->n_operands; p++) {
         th_mode mode = th_func_param(signature, p)->mode;
+        if (!n00bb_rewrite_delegation_allowed(rewrite, in, p + 1,
+                                           th_func_param(signature, p)))
+            return core_diagnostics_failed(
+                core_translation_unit_diagnostics(rewrite->unit));
         ir_operand_t *operand = &in->operands[p + 1];
+        if (mode == TH_REF) {
+            if (!n00bb_rewrite_ref_argument(rewrite, in, p + 1,
+                    th_func_param(signature, p), symbol,
+                    function->params[p]->name))
+                return core_diagnostics_failed(
+                    core_translation_unit_diagnostics(rewrite->unit));
+            continue;
+        }
         if (!th_mode_by_reference(mode) || operand->kind != IR_OPD_VALUE)
             continue;
         ir_value_t *value = operand->value;
@@ -1936,6 +2047,9 @@ n00bb_rewrite_trait_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     for (uint32_t o = 1; o < in->n_operands
          && o <= th_func_nparams(resolved); o++) {
         const th_param *formal = th_func_param(resolved, o - 1);
+        if (!n00bb_rewrite_delegation_allowed(rewrite, in, o, formal))
+            return core_diagnostics_failed(
+                core_translation_unit_diagnostics(rewrite->unit));
         if (in->operands[o].kind != IR_OPD_VALUE) continue;
         if (th_mode_by_reference(formal->mode)) {
             ir_value_t *value = in->operands[o].value;
@@ -1981,16 +2095,30 @@ n00bb_rewrite_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ? IR_OP_CALL : IR_OP_CALLBACK_INVOKE;
     if (!signature || !ir_instr_set_call_signature(in, signature))
         return false;
-    if (in->op != IR_OP_CALLBACK_INVOKE) return true;
+    for (uint32_t o = 1; o < in->n_operands
+         && o <= th_func_nparams(signature); o++) {
+        const th_param *formal = th_func_param(signature, o - 1);
+        if (!n00bb_rewrite_delegation_allowed(rewrite, in, o, formal))
+            return core_diagnostics_failed(
+                core_translation_unit_diagnostics(rewrite->unit));
+        if (!formal || formal->mode != TH_REF) continue;
+        if (!n00bb_rewrite_ref_argument(rewrite, in, o, formal, nullptr,
+                                        (core_string_t){0}))
+            return core_diagnostics_failed(
+                core_translation_unit_diagnostics(rewrite->unit));
+    }
+    if (in->op != IR_OP_CALLBACK_INVOKE)
+        return n00bb_rewrite_splice(rewrite, in);
     n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
     n00bb_callback_contract_t *contract = nullptr;
     for (size_t u = 0; !contract && u < analysis->units.len; u++)
         contract = n00bb_callback_contract_for_type(
             tu_state(analysis->units.data[u]), receiver_type);
-    return !contract || !contract->stateful
-        || ir_instr_set_callback_invoke_handler(in,
+    return (!contract || !contract->stateful
+            || ir_instr_set_callback_invoke_handler(in,
                n00bb_specialize_callback_role(types, contract, receiver_type,
-                                              contract->handler->type));
+                                              contract->handler->type)))
+        && n00bb_rewrite_splice(rewrite, in);
 }
 
 static const ir_instr_t *

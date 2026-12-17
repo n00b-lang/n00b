@@ -468,7 +468,7 @@ The list of reserved literals:
 
 The list of soft keywords:
 
-`i`, `u`, `bits`, `call`, `handler`, `setup`, `layout`, `align`, `step`, `out`, `inline`, `typeof`, `provides`, `enter`, `exit`, `ensure`, `as`, `thread`, `litmod`, `modify`, `consume`, `where`, `count`, `by`, `union`, `from`, `all`, `struct`, `object`, `view`, `fn`, `function`, `not`
+`i`, `u`, `bits`, `call`, `handler`, `setup`, `layout`, `align`, `step`, `out`, `inline`, `typeof`, `provides`, `enter`, `exit`, `ensure`, `as`, `thread`, `litmod`, `modify`, `consume`, `where`, `count`, `by`, `union`, `from`, `all`, `struct`, `object`, `view`, `ref`, `fn`, `function`, `not`
 
 The categorization of keywords will probably change before 1.0, so please try to avoid using soft keywords of two or more letters (`i` and `u` will definitely remain soft keywords).
 
@@ -1915,7 +1915,7 @@ For instance, Ada has always had multiple parameter passing modes that can poten
 
 Ada has three parameter passing modes, `in`, `out` and `inout`. The `in` mode is simply pass-by-value, called `in` because you're *copying in* data. With `out` mode, the programmer's mental model is that the function is responsible for initializing the variable for the caller (in fact, is required to do so). With `inout` mode, the caller *must* provide an initialized value, and the function *may* change contents. If it does, the caller will see those changes on return.
 
-In n00b, we go beyond even Ada. The default is akin to ada `in` parameters (but you do not need to write `in`). We also have `out` parameters, and our name for the third option is called `modify`. But we add two other parameter passing modes, `view` (the caller cannot make any field edits; its use will be truly read-only), and `consume` (the caller will never use the data after the callee is done).
+In n00b, we go beyond even Ada. The default is akin to ada `in` parameters (but you do not need to write `in`). We also have `out` parameters, and our name for the third option is called `modify`. We add three other parameter passing modes: `ref` borrows a place without permitting reassignment, `view` makes the parameter deeply read-only, and `consume` transfers the value so the caller will never use it after the callee is done.
 
 Here's the summary view of he modes:
 
@@ -1924,11 +1924,12 @@ Here's the summary view of he modes:
 | in | yes | no* | Their own copy only. Object state is writable. | no |
 | view | yes | no | Not even for objects / refs! | no |
 | modify | yes | yes | yes | no |
+| ref | yes | no | yes, through fields and elements | no |
 | out | no, until assigned | It *must* (expected to init) | yes | no |
 | consume | yes | yes | yes | yes |
 In Ada, semantics on non-`in` parameters are, "copy in, copy out", which means that, if a function fails, the caller does not see any changes that might have been made before the failure.
 
-For n00b, `out` and `modify` parameters have full reference semantics; while the language doesn't *need* to implement using raw references, you can assume it behaves as if it did. Meaning, writes to such a parameter will be reflected in the caller, even if the call eventually `fail`s.
+For n00b, `ref`, `out` and `modify` parameters have full reference semantics; while the language doesn't *need* to implement using raw references, you can assume it behaves as if it did. Meaning, writes to such a parameter will be reflected in the caller, even if the call eventually `fail`s.
 
 We do require that `out` parameters get set on any *successful* exit (but not on failure). However, `modify` parameters don't have the same strict requirement on the function. We just require the function both read and write on *some* path.
 
@@ -1946,6 +1947,32 @@ To truly keep this promise, `view` must also promise that no references are goin
 Implementing `view` properly requires somewhat heavyweight program analysis, so can slow down build time. However, it not only promotes correctness much better, but also makes it easier to optimize runtime. For instance, when the language sees a `view` parameter, it knows that no data needs to be copied from it for safety. It can always optimize by passing around a reference with no run-time work.
 
 In n00b, there are cases where the compiler may not be able to prove that given code would live up to the guarantee, even though the implementation never would violate the contract. In such a case, n00b is conservative; you'll get a compilation error.
+
+### The `ref` parameter passing mode
+
+A `ref` parameter borrows the caller's initialized place for the duration of the call. The callee can read it and mutate fields or elements, but cannot assign or compound-assign to the parameter itself:
+
+```n00b
+record Counter {
+    count: int
+}
+
+func increment(ref counter: Counter) {
+    counter.count += 1
+    # counter = (count = 0) is an error: use `modify` to rebind the root.
+}
+
+var counter: Counter = (count = 0)
+increment(counter)
+```
+
+Passing the whole borrowed root to `modify`, `out`, or `consume` is also reassignment and is rejected. Forwarding it to another `ref` parameter is allowed.
+
+The argument's type must match the declared parameter type. In particular, `ref counter: Counter` does not implicitly dereference a `Ref[Counter]` argument. Pass `pointer.__value` explicitly when that is what you mean. Conversely, a parameter explicitly declared `Ref[Counter]` still requires an explicit `ref counter` expression; there is no general conversion between `Counter` and `Ref[Counter]`.
+
+Objects already contain handles, so object `ref` parameters pass the handle without taking another address. `let` object handles and object rvalues are allowed because the handle itself cannot be rebound. Record and other value arguments must be mutable initialized variables, fields, or elements.
+
+Initially, `ref` is available on positional parameters only, not defaults, keyword parameters, or varargs.
 
 ### The `consume` parameter passing mode
 

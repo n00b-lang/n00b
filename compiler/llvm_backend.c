@@ -11527,6 +11527,8 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         }
         LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
         LLVMTypeRef pointer = LLVMPointerTypeInContext(context, 0);
+        bool returns_void = LLVMGetTypeKind(LLVMGetReturnType(signature))
+            == LLVMVoidTypeKind;
         LLVMValueRef index = LLVMBuildExtractValue(state->builder, callback,
                                                     0, "callback.index");
         LLVMValueRef callback_type_index = LLVMBuildExtractValue(
@@ -11577,7 +11579,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (!direct_done) {
                 direct_done = LLVMAppendBasicBlockInContext(context,
                     state->target_function, "callback.done");
-                if (instruction->dest) {
+                if (instruction->dest && !returns_void) {
                     LLVMBasicBlockRef current = LLVMGetInsertBlock(
                         state->builder);
                     LLVMPositionBuilderAtEnd(state->builder, direct_done);
@@ -11629,7 +11631,8 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             }
             LLVMValueRef called = adapted ? LLVMBuildCall2(state->builder,
                 concrete, target, direct_args, count - 1,
-                instruction->dest ? "callback.concrete.result" : "")
+                instruction->dest && !returns_void
+                    ? "callback.concrete.result" : "")
                 : nullptr;
             for (uint32_t j = 1; called && j < count; j++)
                 if (!finish_by_reference_argument(state,
@@ -11641,7 +11644,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                     FAILURE_DETAIL("callback direct call arguments cannot be adapted");
                 return unsupported(state, instruction);
             }
-            if (instruction->dest) {
+            if (instruction->dest && !returns_void) {
                 called = adapt_call_result(state, called,
                     binding->handler_signature, handler_type);
                 if (!called || LLVMTypeOf(called)
@@ -11729,7 +11732,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         }
         if (valid) result = LLVMBuildCall2(state->builder, signature, callee,
             arguments, parameter_count,
-            instruction->dest ? "callback.call" : "");
+            instruction->dest && !returns_void ? "callback.call" : "");
         for (unsigned i = 0; valid && result && i < parameter_count; i++)
             valid = finish_by_reference_argument(state, &writebacks[i]);
         free(writebacks);
@@ -11748,14 +11751,14 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             LLVMPositionBuilderAtEnd(state->builder, direct_done);
             if (direct_result) result = direct_result;
         }
-        if (instruction->dest) {
+        if (instruction->dest && !returns_void) {
             th_type *call_signature = ir_instr_call_signature(instruction);
             result = adapt_call_result(state, result, handler_type,
                 call_signature ? call_signature : handler_type);
             if (!result) break;
         }
-        return instruction->dest ? save_result(state, instruction, result)
-                                 : true;
+        return instruction->dest && !returns_void
+            ? save_result(state, instruction, result) : true;
     }
     case IR_OP_CALL: {
         if (!state->comptime_variant && count

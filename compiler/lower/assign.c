@@ -300,6 +300,59 @@ n00bb_lower_place_assignment(ir_lower_context_t *context,
 }
 
 
+static parse_tree_t *
+ref_operand(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    for (parse_tree_t *at = node; at && !core_tree_is_leaf(at);) {
+        if (nt_is(grammar, at, CORE_STRING_STATIC("unary-expr"))
+            && core_tree_num_children(at) == 2
+            && parse_tree_leaf_is(core_tree_child(at, 0),
+                                  CORE_STRING_STATIC("ref")))
+            return core_tree_child(at, 1);
+        if (core_tree_num_children(at) != 1) break;
+        at = core_tree_child(at, 0);
+    }
+    return nullptr;
+}
+
+static parse_sym_entry_t *
+ref_reborrow_origin(ir_lower_context_t *context, parse_grammar_t *grammar,
+                    parse_tree_t *target)
+{
+    parse_tree_t *access = referent_access_node(grammar, target);
+    parse_tree_t *node = access ? core_tree_child(access, 0) : nullptr;
+    core_translation_unit_t *unit =
+        ((n00bb_lower_context_t *)context->user)->unit;
+    for (size_t depth = 0; node && depth < 16; depth++) {
+        parse_tree_t *operand = ref_operand(grammar, node);
+        if (operand) node = operand;
+        parse_sym_entry_t *symbol = attached_symbol(grammar, unit, node);
+        if (!symbol) return nullptr;
+        if (symbol->kind == PARSE_SYM_PARAM && symbol->has_mode
+            && symbol->mode == TH_REF)
+            return symbol;
+        node = parse_sym_binding(symbol,
+            CORE_STRING_STATIC("n00bb.initializer-expression"));
+    }
+    return nullptr;
+}
+
+static bool
+reject_ref_rebind(ir_lower_context_t *context, parse_tree_t *target,
+                  parse_sym_entry_t *symbol)
+{
+    if (!symbol || symbol->kind != PARSE_SYM_PARAM || !symbol->has_mode
+        || symbol->mode != TH_REF)
+        return true;
+    n00bb_report(lower_diagnostics(context), lower_unit(context),
+        N00B_DIAG_NOT_WRITABLE, n00bb_node_span(target),
+        N00B_TEXT_REF_PARAMETER_REBIND,
+        N00BB_ARGS(ARG_TEXT(symbol->name)));
+    lower_declared_secondary(context, symbol, N00B_TEXT_IS_DECLARED_HERE,
+        N00BB_ARGS(ARG_TEXT(symbol->name)));
+    return false;
+}
+
 bool
 n00bb_check_assignment(ir_lower_context_t *context, parse_visit_t *visit,
                        bool entering, void *state)
@@ -337,6 +390,15 @@ n00bb_check_assignment(ir_lower_context_t *context, parse_visit_t *visit,
         visit->node, visit->annot->name_ref);
     parse_tree_t *source = parse_tree_resolve_child_ref(
         visit->node, visit->annot->value_ref);
+    if (entering) {
+        parse_sym_entry_t *symbol = parse_tree_sym(target);
+        if (!symbol)
+            symbol = attached_symbol(visit->grammar,
+                ((n00bb_lower_context_t *)context->user)->unit, target);
+        if (!reject_ref_rebind(context, target, symbol)) return false;
+        symbol = ref_reborrow_origin(context, visit->grammar, target);
+        if (symbol && !reject_ref_rebind(context, target, symbol)) return false;
+    }
     if (!compound && parse_tree_discards_value(visit->node))
         return !entering || ir_lower_handle_assignment(context, visit->node);
     if (compound) {

@@ -274,8 +274,8 @@ N00B_DIAG(VARARGS_DEFAULT, "N00B-P0039", ERROR,
     "call into an array. A call that passes none gets an empty array, so\n"
     "there is nothing for a default value to do.")
 N00B_DIAG(PARAMETER_MODE, "N00B-P0040", ERROR,
-    "`modify` or `out` is used on a keyword or varargs parameter",
-    "Only positional parameters can be `modify` or `out`. Keyword and\n"
+    "`modify`, `out` or `ref` is used on a keyword or varargs parameter",
+    "Only positional parameters can be `modify`, `out` or `ref`. Keyword and\n"
     "varargs parameters can be `in`, `view` or `consume`.")
 N00B_DIAG(IMPORT_NOT_FOUND, "N00B-M0001", ERROR,
     "an imported module cannot be found",

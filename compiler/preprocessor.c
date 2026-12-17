@@ -3399,7 +3399,7 @@ mode_keyword(core_string_t text)
 {
     static const core_string_t modes[] = {
         CORE_STRING_STATIC("in"), CORE_STRING_STATIC("view"),
-        CORE_STRING_STATIC("modify"), CORE_STRING_STATIC("out"),
+        CORE_STRING_STATIC("ref"), CORE_STRING_STATIC("modify"), CORE_STRING_STATIC("out"),
         CORE_STRING_STATIC("consume"),
     };
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
@@ -3522,7 +3522,8 @@ check_formals(pp_discovery_t *discovery, parse_tree_t *node)
         }
         core_string_t mode = first_leaf_text(ctx, formal);
         if (kind != PP_POSITIONAL_PARAM
-            && (core_string_eq(mode, CORE_STRING_STATIC("modify"))
+            && (core_string_eq(mode, CORE_STRING_STATIC("ref"))
+                || core_string_eq(mode, CORE_STRING_STATIC("modify"))
                 || core_string_eq(mode, CORE_STRING_STATIC("out")))) {
             core_string_t kind_text = n00bb_text(formal_kind_text(kind),
                                                  N00BB_NO_ARGS);

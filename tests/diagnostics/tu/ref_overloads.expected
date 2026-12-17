@@ -1,0 +1,7 @@
+tests/diagnostics/tu/ref_overloads.n:1:8: warning N00B-N0023: type `Counter` is never used
+  help: remove it
+tests/diagnostics/tu/ref_overloads.n:5:6: warning N00B-N0019: function `update` is never called
+  help: call it or delete it
+tests/diagnostics/tu/ref_overloads.n:9:6: error N00B-N0017: function `update` is defined more than once
+  tests/diagnostics/tu/ref_overloads.n:5:6: note: `update` is first defined here
+  help: remove one definition, rename it, or give it different parameter types

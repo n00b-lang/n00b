@@ -1,0 +1,7 @@
+tests/diagnostics/lower/ref_objects.n:10:1: error N00B-S0010: this call may write memory reachable from constant `constant`, which must not change
+  tests/diagnostics/lower/ref_objects.n:9:7: note: `constant` is declared here
+  help: write to a copy of the constant instead
+tests/diagnostics/lower/ref_objects.n:12:6: warning N00B-N0019: function `from_view` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_objects.n:13:5: error N00B-S0010: this call may write memory reachable from view parameter `counter`, which must not change
+  help: take the parameter as `modify` if the function must change it

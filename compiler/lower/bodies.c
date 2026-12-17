@@ -514,6 +514,17 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             continue;
         }
 
+        bool object_ref = parameter->has_mode && mode == TH_REF
+            && n00bb_object_type(ir_module_types(module), parameter_type);
+        if (object_ref) {
+            ir_value_t *value = ir_param_add(function, parameter->name,
+                                             parameter_type);
+            if (!value || !n00bb_set_reference_access(ir_context, value,
+                                                       parameter_type)
+                || !ir_lower_bind_value(&context, parameter, value))
+                goto cleanup;
+            continue;
+        }
         bool mode_matches = parameter->has_mode && th_mode_by_reference(mode);
         th_type *reference_type = mode_matches
             ? th_ind(ir_module_types(module), 0, parameter_type) : nullptr;

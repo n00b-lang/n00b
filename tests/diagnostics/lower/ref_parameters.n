@@ -1,0 +1,85 @@
+record Counter {
+    count: int
+}
+
+func increment(ref counter: Counter) {
+    counter.count += 1
+}
+
+func rebind(ref counter: Counter) {
+    counter = (count = 2)
+}
+
+func compound(ref value: int) {
+    value += 1
+}
+
+func replace(modify counter: Counter) {
+    counter = (count = 3)
+}
+
+func delegate(ref counter: Counter) {
+    replace(counter)
+}
+
+func initialize(out counter: Counter) {
+    counter = (count = 3)
+}
+
+func destroy(consume counter: Counter) {
+}
+
+func delegate_out(ref counter: Counter) {
+    initialize(counter)
+}
+
+func delegate_consume(ref counter: Counter) {
+    destroy(counter)
+}
+
+func destroy_method(consume self: Counter) {
+}
+
+func delegate_method(ref counter: Counter) {
+    counter.destroy_method()
+}
+
+func replace_method(modify self: Counter) {
+    self = (count = 3)
+}
+
+func delegate_modify_method(ref counter: Counter) {
+    counter.replace_method()
+}
+
+func from_view(view counter: Counter) {
+    increment(counter)
+}
+
+func escape(ref counter: Counter) -> Ref[Counter] {
+    return ref counter
+}
+
+func escape_local(ref counter: Counter) -> Ref[Counter] {
+    let pointer = ref counter
+    return pointer
+}
+
+func reborrow(ref counter: Counter) {
+    let pointer = ref counter
+    pointer.__value = (count = 4)
+}
+
+let immutable: Counter = (count = 0)
+increment(immutable)
+increment((count = 0))
+
+var pointed: Counter = (count = 1)
+let pointer: Ref[Counter] = ref pointed
+increment(pointer)
+increment(ref pointed)
+
+const constant: Counter = (count = 2)
+increment(constant)
+var uninitialized: Counter
+increment(uninitialized)
