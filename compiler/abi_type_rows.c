@@ -84,7 +84,7 @@ type_category(ir_module_t *module, th_type *type,
             row->kind = N00B_ABI_TYPE_NIL;
         else if (builtin == TH_BUILTIN_STRING)
             row->kind = N00B_ABI_TYPE_STRING;
-        else if (builtin == TH_BUILTIN_ANY)
+        else if (builtin == TH_BUILTIN_ANY || builtin == TH_BUILTIN_BOX)
             row->kind = N00B_ABI_TYPE_BOX;
         else if (builtin == TH_BUILTIN_ARRAY)
             row->kind = N00B_ABI_TYPE_ARRAY;
@@ -869,6 +869,7 @@ append_type_components(n00bb_abi_type_index_t *index, ir_module_t *module,
             component = th_seq_elem(type);
         return append_component(index, component, indexes);
     }
+    if (kind == N00B_ABI_TYPE_BOX) return true;
     if (source_kind == TH_NAMED && th_named_nargs(type)) return false;
     return kind != N00B_ABI_TYPE_CALLBACK;
 }

@@ -1,0 +1,231 @@
+import internal.errno
+import internal.os.close
+import internal.os.open
+import internal.os.seek
+bring errno_of from internal.os.support
+
+when target_os() == "linux" {
+    [-
+    library kernel
+    platforms x86_64-linux-gnu, aarch64-linux-gnu
+
+    syscall read(fd: c_int, buf: out *u8, count: usize) -> isize
+      number 0 when arch == x86_64
+      number 63 when arch == aarch64
+      effects input, blocking
+
+    syscall write(fd: c_int, buf: in *u8, count: usize) -> isize
+      number 1 when arch == x86_64
+      number 64 when arch == aarch64
+      effects output, blocking
+
+    binding {
+        error * -> "internal.errno.Errno"
+        name read "syscall_read"
+        name write "syscall_write"
+    }
+    -]'ffi
+} else when target_os() == "macos" {
+    [-
+    library c
+    platforms aarch64-apple-darwin, x86_64-apple-darwin
+
+    fn errno_location() -> *c_int static per thread
+      source "errno" macro
+      symbol "__error" when os == macos
+    error_channel errno per thread {
+        value errno_location()
+    }
+
+    fn read(fd: c_int, buf: *u8, count: usize) -> isize
+      error ret == -1 via errno
+      effects input, blocking
+
+    fn write(fd: c_int, buf: in *u8, count: usize) -> isize
+      error ret == -1 via errno
+      effects output, blocking
+
+    binding {
+        name read "c_read"
+        name write "c_write"
+    }
+    -]'ffi
+} else when target_os() == "windows" {
+    [-
+    library c
+    platforms x86_64-w64-windows-gnu
+
+    fn _errno() -> *c_int static per thread
+    error_channel errno per thread {
+        value _errno()
+    }
+
+    fn _read(fd: c_int, buf: *u8, count: c_uint) -> c_int
+      error ret == -1 via errno
+      effects input, blocking
+
+    fn _get_osfhandle(fd: c_int) -> isize
+      effects none
+    fn WriteFile(handle: isize, buf: in *u8, count: u32, written: out *u32,
+                 overlapped: in ?void) -> c_int
+      effects output, blocking
+
+    binding {
+        name _read "c_read"
+        name WriteFile "write_file"
+        raw "_get_osfhandle"
+        raw "WriteFile"
+    }
+    -]'ffi
+    bring chunk from internal.os.support
+}
+
+func read(fd: i32, at: Ref[byte], count: uint) -> uint
+    fail: internal.errno.Errno {
+    if count == 0 {
+        return 0
+    }
+    while true {
+        try {
+            when target_os() == "linux" {
+                return cast[uint](syscall_read(fd, at, count)!)
+            } else when target_os() == "macos" {
+                try {
+                    return cast[uint](c_read(fd, at, count)!)
+                } fail(failure) {
+                    fail errno_of(failure)
+                }
+            } else when target_os() == "windows" {
+                try {
+                    return cast[uint](c_read(fd, at,
+                        cast[u32](chunk(count)))!)
+                } fail(failure) {
+                    fail errno_of(failure)
+                }
+            } else {
+                fail internal.errno.Errno.ENOSYS
+            }
+        } fail(e) {
+            if e != internal.errno.Errno.EINTR {
+                fail e
+            }
+        }
+    }
+}
+
+func read(fd: i32, buffer: Array[u8], start: uint, end: uint) -> uint
+    fail: internal.errno.Errno {
+    require start <= end and end <= __array_length(buffer)
+    if start == end {
+        return 0
+    }
+    let at: Ref[byte] = unsafe_cast[Ref[byte]] ref buffer[start]
+    return read(fd, at, end - start)!
+}
+
+func write_bytes(fd: i32, at: Ref[byte], count: uint) -> uint
+    fail: internal.errno.Errno {
+    if count == 0 {
+        return 0
+    }
+    while true {
+        try {
+            when target_os() == "linux" {
+                return cast[uint](syscall_write(fd, at, count)!)
+            } else when target_os() == "macos" {
+                try {
+                    return cast[uint](c_write(fd, at, count)!)
+                } fail(failure) {
+                    fail errno_of(failure)
+                }
+            } else when target_os() == "windows" {
+                let handle: int = get_osfhandle_raw(fd)
+                if handle == -1 {
+                    fail internal.errno.Errno.EBADF
+                }
+                var written: u32 = 0
+                if write_file_raw(handle, at, cast[u32](chunk(count)),
+                        unsafe_cast[Ref[byte]] (ref written), nil) == 0 {
+                    fail internal.errno.Errno.EIO
+                }
+                return cast[uint](written)
+            } else {
+                fail internal.errno.Errno.ENOSYS
+            }
+        } fail(e) {
+            if e != internal.errno.Errno.EINTR {
+                fail e
+            }
+        }
+    }
+}
+
+func write(fd: i32, data: Array[u8], start: uint, end: uint) -> uint
+    fail: internal.errno.Errno {
+    require start <= end and end <= __array_length(data)
+    if start == end {
+        return 0
+    }
+    return write_bytes(fd, unsafe_cast[Ref[byte]] ref data[start],
+        end - start)!
+}
+
+record Fd {
+    handle: i32
+}
+
+const stdin: Fd = (handle = 0)
+const stdout: Fd = (handle = 1)
+const stderr: Fd = (handle = 2)
+
+func read(fd: Fd, buffer: Array[u8], start: uint, end: uint) -> uint
+    fail: internal.errno.Errno {
+    return read(fd.handle, buffer, start, end)!
+}
+
+func write(fd: Fd, at: Ref[byte], count: uint) -> uint
+    fail: internal.errno.Errno {
+    return write_bytes(fd.handle, at, count)!
+}
+
+func write_all(fd: Fd, at: Ref[byte], count: uint) -> nil
+    fail: internal.errno.Errno {
+    var done: uint = 0
+    while done < count {
+        let wrote: uint = write(fd, __gc_byte_offset(at, cast[int] done),
+            count - done)!
+        if wrote == 0 {
+            fail internal.errno.Errno.EIO
+        }
+        done += wrote
+    }
+}
+
+func open(path: string, access: internal.os.open.Access, create: bool = false,
+          truncate: bool = false, append: bool = false,
+          exclusive: bool = false, mode: u32 = 0x1a4) -> Fd
+    fail: internal.errno.Errno {
+    let fd: i32 = internal.os.open.open(path, access, create = create,
+        truncate = truncate, append = append, exclusive = exclusive,
+        mode = mode)!
+    return (handle = fd)
+}
+
+func open_read(path: string) -> Fd fail: internal.errno.Errno {
+    return open(path, internal.os.open.Access.read_only)!
+}
+
+func close(fd: Fd) fail: internal.errno.Errno {
+    internal.os.close.close(fd.handle)!
+}
+
+func seek(fd: Fd, offset: int, whence: internal.os.seek.Whence) -> uint
+    fail: internal.errno.Errno {
+    return internal.os.seek.seek(fd.handle, offset, whence)!
+}
+
+func size(fd: Fd) -> uint fail: internal.errno.Errno {
+    let end: uint = seek(fd, 0, internal.os.seek.Whence.end)!
+    _ = seek(fd, 0, internal.os.seek.Whence.start)!
+    return end
+}

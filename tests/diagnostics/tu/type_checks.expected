@@ -23,10 +23,10 @@ tests/diagnostics/tu/type_checks.n:56:1: warning N00B-S0062: this call has no ef
 tests/diagnostics/tu/type_checks.n:57:12: error N00B-T0515: `Dict` takes 2 type arguments, but 1 is given
   lib/builtin/containers/dict.n:23:8: note: `Dict` is declared here
   help: add the missing type argument
-tests/diagnostics/tu/type_checks.n:58:8: warning N00B-N0023: type `Box` is never used
+tests/diagnostics/tu/type_checks.n:58:8: warning N00B-N0023: type `Holder` is never used
   help: remove it
-tests/diagnostics/tu/type_checks.n:61:16: error N00B-T0515: `Box` takes 1 type argument, but 2 are given
-  tests/diagnostics/tu/type_checks.n:58:8: note: `Box` is declared here
+tests/diagnostics/tu/type_checks.n:61:19: error N00B-T0515: `Holder` takes 1 type argument, but 2 are given
+  tests/diagnostics/tu/type_checks.n:58:8: note: `Holder` is declared here
   help: remove the extra type argument
 tests/diagnostics/tu/type_checks.n:64:16: error N00B-T0515: `List` takes 1 type argument, but 2 are given
   lib/builtin/containers/list.n:9:8: note: `List` is declared here
@@ -92,5 +92,5 @@ tests/diagnostics/tu/type_checks.n:176:7: error N00B-N0005: `Tally` has no field
   note: `Tally` has field `count`
   tests/diagnostics/tu/type_checks.n:171:8: note: type `Tally` is declared here
 tests/diagnostics/tu/type_checks.n:177:7: error N00B-N0006: field `lock` of `Buffer` is private to module `builtin.containers.buffer`
-  lib/builtin/containers/buffer.n:9:13: note: field `lock` is declared here
+  lib/builtin/containers/buffer.n:12:13: note: field `lock` is declared here
   help: use a function of module `builtin.containers.buffer` to read or change it, or remove `private` from the field

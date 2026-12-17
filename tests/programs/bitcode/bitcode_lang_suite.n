@@ -10,6 +10,7 @@ import sys.gc.alloc
 import sys.gc.heap
 import sys.gc.los
 import containers.dict
+import sys.io
 import sort
 
 const HALF: f32 = 0.5
@@ -541,7 +542,10 @@ func bump(n: int) {
 }
 
 func shout() {
-    __fd_write(2, "")
+    try {
+        print("", file = sys.io.stderr)!
+    } fail(e) {
+    }
 }
 
 func quiet_clock() -> uint {
@@ -2362,5 +2366,5 @@ func main() -> nil {
     integer_text_check()
     ascii_check()
     loop_field_index_check()
-    __fd_write(2, "ok")
+    raw_debug("ok")
 }

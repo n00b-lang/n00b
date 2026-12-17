@@ -40,6 +40,7 @@ n00bb_static_type_test(const ir_instr_t *test)
     th_type *resolved = source ? th_resolve(source) : nullptr;
     if (!resolved || !pattern || !th_is_closed(types, resolved)
         || th_kind_of(resolved) == TH_SUM || th_kind_of(resolved) == TH_TRAIT
+        || th_builtin_applied(resolved, TH_BUILTIN_BOX, 1)
         || th_builtin_kind_of(resolved) == TH_BUILTIN_ANY) return -1;
     core_string_t trait = {0};
     if (th_kind_of(th_resolve(pattern)) == TH_TRAIT

@@ -432,4 +432,4 @@ require fire_raw(handle, 21) == -200
 let reinserted = __ffi_table_insert(doublers, callback[Doubler](ref twice))
 require reinserted == handle
 require fire_raw(reinserted, 5) == 10
-__fd_write(2, "ok")
+raw_debug("ok")

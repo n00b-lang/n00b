@@ -119,6 +119,7 @@ jobs:
           for p in llvm llvm-libs llvm-tools clang clang-libs lld compiler-rt; do
             packages="$packages $base/mingw-w64-clang-x86_64-$p-22.1.8-3-any.pkg.tar.zst"
           done
+          packages="$packages $base/mingw-w64-clang-x86_64-libc%2B%2B-22.1.8-1-any.pkg.tar.zst"
           pacman -U --noconfirm $packages
 
       - name: Build

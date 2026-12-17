@@ -48,6 +48,7 @@ typedef struct {
     core_list_t(n00bb_call_argument_t) positional;
     core_list_t(n00bb_call_argument_t) keywords;
     core_list_t(n00bb_tree_ptr_t) rest;
+    parse_tree_t *rest_named;
     n00bb_call_plan_status_t status;
     const n00bb_call_argument_t *problem;
     size_t problem_index;

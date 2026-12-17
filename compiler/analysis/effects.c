@@ -340,41 +340,6 @@ callback_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
     return known;
 }
 
-static core_list_t(n00bb_ir_func_ptr_t) *
-implementations(n00bb_link_analysis_t *analysis, core_string_t trait,
-                core_string_t method)
-{
-    th_ctx *types = ir_ctx_types(analysis->ir_context);
-    core_link_unit_t *link = analysis->units.len
-        ? tu_state(analysis->units.data[0])->link : nullptr;
-    size_t count = link
-        ? th_env_method_candidates(types, trait, method, nullptr, 0) : 0;
-    th_env_method_t *methods = count
-        ? core_alloc_array(th_env_method_t, count) : nullptr;
-    count = methods
-        ? th_env_method_candidates(types, trait, method, methods, count) : 0;
-    core_list_t(n00bb_ir_func_ptr_t) *found =
-        core_alloc(core_list_t(n00bb_ir_func_ptr_t));
-    *found = core_list_new(n00bb_ir_func_ptr_t);
-    bool known = count != 0;
-    for (size_t i = 0; known && i < count; i++) {
-        if (core_string_starts_with(methods[i].qualified_name,
-                                    CORE_STRING_STATIC("builtins.Integer.")))
-            continue;
-        parse_sym_entry_t *symbol = initializer_declaration_symbol(
-            linked_method_declaration(link, &methods[i]));
-        ir_func_t *target = symbol ? n00bb_cached_body(
-            link_ir_function_for_symbol(analysis, symbol)) : nullptr;
-        known = target != nullptr;
-        if (target) core_list_push(*found, target);
-    }
-    core_free(methods);
-    if (known) return found;
-    core_list_free(*found);
-    core_free(found);
-    return nullptr;
-}
-
 static bool
 trait_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
               ir_summary_target_fn add, void *sink)
@@ -397,8 +362,8 @@ trait_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
     core_list_t(n00bb_ir_func_ptr_t) *targets = core_dict_get(
         &analysis->trait_targets, requirement->owner, &found);
     if (!found) {
-        targets = implementations(analysis, selection->operands[0].name,
-                                  selection->operands[1].name);
+        targets = n00bb_trait_implementations(analysis,
+            selection->operands[0].name, selection->operands[1].name);
         core_dict_put(&analysis->trait_targets, requirement->owner, targets);
     }
     for (size_t i = 0; targets && i < targets->len; i++)
@@ -419,7 +384,7 @@ hook_targets(n00bb_link_analysis_t *analysis, ir_func_t *placeholder,
     core_list_t(n00bb_ir_func_ptr_t) *targets = core_dict_get(
         &analysis->trait_targets, placeholder, &found);
     if (!found) {
-        targets = implementations(analysis, trait, method);
+        targets = n00bb_trait_implementations(analysis, trait, method);
         core_dict_put(&analysis->trait_targets, placeholder, targets);
     }
     for (size_t i = 0; targets && i < targets->len; i++)
@@ -548,7 +513,8 @@ finalizer_implementations(n00bb_link_analysis_t *analysis)
     core_list_t(n00bb_ir_func_ptr_t) *targets = core_dict_get(
         &analysis->trait_targets, (void *)&key, &found);
     if (!found) {
-        targets = implementations(analysis, CORE_STRING_STATIC("Finalize"),
+        targets = n00bb_trait_implementations(analysis,
+            CORE_STRING_STATIC("Finalize"),
                                   CORE_STRING_STATIC("__finalize"));
         core_dict_put(&analysis->trait_targets, (void *)&key, targets);
     }

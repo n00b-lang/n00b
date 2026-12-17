@@ -76,3 +76,4 @@ n00bb_explicit_comptime_blocks(ir_func_t *function)
     for (uint32_t b = 0; b < function->n_blocks; b++) runtime[b] = entry_intent || !runtime[b];
     return runtime;
 }
+

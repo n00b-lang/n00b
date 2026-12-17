@@ -29,19 +29,19 @@ func narrow(n: int) -> u8 {
 func const_index() {
     let a = [1, 2, 3]
     let b = a[7]
-    __fd_write(2, "after\n")
+    raw_debug("after\n")
 }
 
 func dead_array(i: uint) {
     let a: Array[int] = new[Array[int]](3)
     let b = a[i]
-    __fd_write(2, "after\n")
+    raw_debug("after\n")
 }
 
 func dead_list(i: uint) {
     let a = [1, 2, 3]
     let b = a[i]
-    __fd_write(2, "after\n")
+    raw_debug("after\n")
 }
 
 func div(a: int, b: int) -> int {
@@ -118,7 +118,7 @@ func run(selected: string) {
     } elif selected == "index" {
         let a: Array[int] = new[Array[int]](3)
         let b = pick(a, 7)
-        __fd_write(2, "after\n")
+        raw_debug("after\n")
         require b == 0
     } elif selected == "litfail" {
         uncaught(2)
@@ -129,7 +129,7 @@ func run(selected: string) {
         let items: Array[int] = [1, 2, 3]
         require slice_from(items, 9, 9) == 0
         require slice_from(items, 2, 1) == 0
-        __fd_write(2, "after\n")
+        raw_debug("after\n")
     } elif selected == "neg" {
         require tou(-1) == 1
     } elif selected == "oom" {
@@ -159,7 +159,7 @@ func __init(self: Noisy, id: int) {
 }
 
 func __finalize(consume self: Ref[Noisy]) {
-    __fd_write(2, "finalized\n")
+    raw_debug("finalized\n")
 }
 
 func panic_with_live_value() {

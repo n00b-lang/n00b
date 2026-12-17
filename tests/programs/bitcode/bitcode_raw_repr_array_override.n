@@ -1,14 +1,21 @@
+import sys.io
 
-func raw_repr(self: Array['T][], fd: i32) -> i32 {
-    return __fd_write(fd, "array override\n")
+func raw_repr(self: Array['T][], w: Writer) -> uint fail: sys.io.Errno {
+    print("array override", file = w)!
+    return 15
 }
 
-func raw_repr(self: Array[int][], fd: i32) -> i32 {
-    return __fd_write(fd, "int array override\n")
+func raw_repr(self: Array[int][], w: Writer) -> uint fail: sys.io.Errno {
+    print("int array override", file = w)!
+    return 19
 }
 
-func emit(value: Raw_Repr) -> i32 {
-    return value.raw_repr(2)
+func emit(value: Raw_Repr) -> uint {
+    try {
+        return value.raw_repr(sys.io.stderr)!
+    } fail(e) {
+        return 0
+    }
 }
 
 let ints: Array[int] = [1, 2]'array

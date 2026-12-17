@@ -70,7 +70,7 @@ $(VERSION_OBJECT): $(VERSION_SOURCE) $(call flags_file,n00b)
 
 $(IDENTITY_SOURCE): $(N00B_OBJS) $(HOST_RUNTIME_LIB) $(LANTERN_LIB) $(WRIT_LIB) $(call flags_file,link)
 	@printf '#include <stdint.h>\nconst uint64_t n00bb_compiler_identity = 0x%sULL;\n' \
-	    "$$(cat $^ | shasum -a 256 | cut -c1-16)" >$@.tmp
+	    "$$(cat $^ | python3 $(SRC)/tools/sha256.py | cut -c1-16)" >$@.tmp
 	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
 $(IDENTITY_OBJECT): $(IDENTITY_SOURCE) $(call flags_file,n00b)

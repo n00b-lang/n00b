@@ -1,7 +1,6 @@
 import containers.list
 import hex
 import string.style
-import sys.os.kernel
 
 private record String_Words layout(c) {
     data:     Ref[byte]
@@ -250,52 +249,6 @@ inline func __text_bytes(base: Ref[string]) -> Ref[byte] {
         return unsafe_cast[Ref[byte]] view
     }
     return view.__value.data
-}
-
-private const fd_chunk_limit: uint = 0x7fffffff
-
-private func write_all(fd: i32, data: Ref[byte], len: uint) -> bool {
-    var done: uint = 0
-    while done < len {
-        try {
-            let wrote: uint = sys.os.kernel.write_bytes(fd,
-                __gc_byte_offset(data, cast[int] done), len - done)!
-            if wrote == 0 {
-                return false
-            }
-            done += wrote
-        } fail(failure) {
-            return false
-        }
-    }
-    return true
-}
-
-func __fd_write(fd: i32, s: string) -> i32 {
-    var base: string = text(s)
-    let len: uint = __string_byte_len(base)
-    if !__comptime_output_suppressed(fd) and !write_all(fd, __text_bytes(ref base), len) {
-        return -1
-    }
-    if len > fd_chunk_limit {
-        return cast[i32] fd_chunk_limit
-    }
-    return cast[i32] len
-}
-
-func __fd_write_bytes(fd: i32, bytes: Array[u8], start: uint, end: uint)
-    -> i32 {
-    require start <= end and end <= __array_length(bytes)
-    if start == end {
-        return 0
-    }
-    if !__comptime_output_suppressed(fd) and !write_all(fd, unsafe_cast[Ref[byte]] ref bytes[start], end - start) {
-        return -1
-    }
-    if end - start > fd_chunk_limit {
-        return cast[i32] fd_chunk_limit
-    }
-    return cast[i32] (end - start)
 }
 
 func encoding(self: string) -> Str_Encoding {

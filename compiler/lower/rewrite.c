@@ -2458,6 +2458,31 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
         th_type *built = in->operands[1].kind == IR_OPD_FRESH
             ? th_ind_referent(storage->type) : nullptr;
         th_ctx *types = ir_module_types(rewrite->context.module);
+core_translation_unit_t *built_owner = nullptr;
+        parse_scope_t *built_fields = built
+            ? record_scope_for_type(tu_state(rewrite->unit)->link_analysis,
+                                    built, &built_owner)
+            : nullptr;
+        for (parse_sym_entry_t *field = built_fields
+                 ? built_fields->first_in_scope : nullptr;
+             field; field = field->next_in_scope) {
+            if (!field->is_field || !built_owner
+                || built_owner == rewrite->unit
+                || !member_is_private(field, field->owner_type)) continue;
+            core_diagnostics_t *diagnostics =
+                core_translation_unit_diagnostics(rewrite->unit);
+            core_string_t text = n00bb_print_type(types, built);
+            n00bb_report(diagnostics, rewrite->unit,
+                         N00B_DIAG_FIELD_NOT_VISIBLE,
+                         n00bb_span_location(in->span),
+                         N00B_TEXT_NEW_PRIVATE_FIELDS,
+                         N00BB_ARGS(ARG_TEXT(text), ARG_TEXT(field->name),
+                                    ARG_TEXT(built_owner->module.identifier)));
+            n00bb_report_help(diagnostics, N00B_TEXT_BUILD_IT_IN_MODULE,
+                              N00BB_ARGS(
+                                  ARG_TEXT(built_owner->module.identifier)));
+            return false;
+        }
         bool object = built && n00bb_object_type(types, built);
         bool variant = false;
         (void)(built && th_named_info(th_resolve(built), nullptr, &variant,

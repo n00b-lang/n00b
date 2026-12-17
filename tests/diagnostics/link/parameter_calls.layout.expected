@@ -27,17 +27,12 @@ tests/diagnostics/link/parameter_calls.n:14:21: error: `height` is passed by nam
     14 | let mixed = area(2, 3)
     14 | let mixed = area(width = 2, height = 3)
 
-tests/diagnostics/link/parameter_calls.n:15:30: error: `rest` is the varargs parameter of `total`, so it cannot be passed by name
+tests/diagnostics/link/parameter_calls.n:15:5: warning: `named_varargs` is never used
 
     15 | let named_varargs = total(1, rest = [2, 3])
-       |                              ^^^^
+       |     ^^^^^^^^^^^^^
 
-  `total` is declared here:
-
-     9 | func total(first: int, *rest: int, bias: int = 0) -> int {
-       |      ^^^^^
-
-  help: pass its items as extra positional arguments, after the positional ones
+  help: remove it
 
 tests/diagnostics/link/parameter_calls.n:16:5: warning: `keyword_first` is never used
 

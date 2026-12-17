@@ -359,6 +359,24 @@ n00b_linux_close(int fd)
     return n00b_linux_syscall6(__NR_close, fd, 0, 0, 0, 0, 0) < 0 ? -1 : 0;
 }
 
+int
+n00b_linux_dup(int fd)
+{
+    long duplicated = n00b_linux_syscall6(__NR_dup, fd, 0, 0, 0, 0, 0);
+    return duplicated < 0 ? -1 : (int)duplicated;
+}
+
+int
+n00b_linux_dup2(int from, int to)
+{
+#ifdef __NR_dup2
+    return n00b_linux_syscall6(__NR_dup2, from, to, 0, 0, 0, 0) < 0 ? -1 : 0;
+#else
+    if (from == to) return 0;
+    return n00b_linux_syscall6(__NR_dup3, from, to, 0, 0, 0, 0) < 0 ? -1 : 0;
+#endif
+}
+
 long
 n00b_linux_write(int fd, const void *bytes, size_t count)
 {

@@ -30,6 +30,7 @@ enum {
 
 extern bool n00b_comptime;
 extern void (*n00b_comptime_exit)(int64_t code);
+extern void n00b_comptime_divert_output(void);
 int __n00bb_main(int argc, char **argv);
 void n00b_comptime_freeze(uint64_t module);
 bool n00b_comptime_frozen(uint64_t module);
@@ -1215,6 +1216,7 @@ main(int argc, char **argv)
     argv[4] = "n00b-comptime";
     n00b_comptime = true;
     n00b_comptime_exit = exited;
+    n00b_comptime_divert_output();
     n00b_os_set_thread_seed_hooks(remember_main_tls, seed_thread);
     __n00bb_main(argc - 4, argv + 4);
     return COMPTIME_TARGET_NOT_REACHED;

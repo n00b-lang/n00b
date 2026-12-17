@@ -252,6 +252,7 @@ typedef enum : uint8_t {
     TH_BUILTIN_SLICE,
     TH_BUILTIN_TUPLE,
     TH_BUILTIN_ANY,
+    TH_BUILTIN_BOX,
     TH_BUILTIN_NIL,
     TH_BUILTIN_TYPESPEC,
     TH_BUILTIN_ALLOCATOR,
@@ -280,6 +281,8 @@ th_type *th_builtin_applied(th_type *type, th_builtin_kind_t kind,
 th_builtin_kind_t th_builtin_kind(th_ctx *ctx, const th_type *type);
 th_type *th_builtin_item(th_ctx *ctx, const th_type *type,
                          th_builtin_kind_t kind, size_t index);
+
+bool th_is_box_type(th_ctx *ctx, const th_type *type);
 
 bool     th_type_define(th_ctx *ctx, th_type *type, th_type *definition);
 size_t   th_generic_arity(th_ctx *ctx, core_string_t name);

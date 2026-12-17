@@ -19,6 +19,8 @@ import option
 import io.debug
 import io.raw
 import io.format
+import io.core
+import io.repr
 import ffi
 import panic
 import string.core
@@ -98,8 +100,6 @@ package builtin {
     export string.core.__equal
     export containers.buffer.__equal
     export option.__equal
-    export string.core.__fd_write
-    export string.core.__fd_write_bytes
     export string.core.__string_from_utf8
     export string.core.__text_byte_array
     export string.core.__text_bytes
@@ -239,6 +239,13 @@ package builtin {
     export io.debug.__debug_emit
     export io.debug.raw_debug
     export io.raw.Raw_Repr
+    export io.raw.repr
+    export io.raw.print
+    export io.raw.format
+    export io.raw.printf
+    export io.core.Writer
+    export io.core.print_bytes
+    export io.core.write_all
     export integer.decimal
     export integer.hex
     export litmod_site.Literal_Site

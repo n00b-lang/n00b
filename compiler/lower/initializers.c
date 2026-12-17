@@ -64,6 +64,10 @@ attach_cached_initializers(n00bb_link_analysis_t *analysis,
                            ir_ctx_t *ir_context);
 static bool
 build_emitted_functions(n00bb_link_analysis_t *analysis);
+static void
+collect_dynamic_implementations(n00bb_link_analysis_t *analysis,
+    const core_list_t(n00bb_ir_func_ptr_t) *functions,
+    core_list_t(n00bb_ir_func_ptr_t) *roots, core_dict_t *processed);
 
 static ir_global_t *
 declared_global(parse_grammar_t *grammar, n00bb_tu_state_t *state,
@@ -754,8 +758,19 @@ n00bb_runtime_functions(n00bb_link_analysis_t *analysis,
     collect_emission_roots(analysis, &roots, false);
     n00bb_comptime_function_roots(analysis, &roots);
     *out = core_list_new(n00bb_ir_func_ptr_t);
-    bool ok = ir_walk_reachable_functions(roots.data, roots.len,
-        collect_any_function, reachable_function_body, out);
+    core_dict_t processed;
+    core_dict_init(&processed, nullptr, nullptr);
+    bool ok = true;
+    bool again = true;
+    while (ok && again) {
+        ok = ir_walk_reachable_functions(roots.data, roots.len,
+            collect_any_function, reachable_function_body, out);
+        size_t before = roots.len;
+        if (ok) collect_dynamic_implementations(analysis, out, &roots,
+                                                &processed);
+        again = roots.len != before;
+    }
+    core_dict_free(&processed);
     core_list_free(roots);
     return ok;
 }
@@ -858,6 +873,41 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
     }
 }
 
+static void
+collect_dynamic_implementations(n00bb_link_analysis_t *analysis,
+    const core_list_t(n00bb_ir_func_ptr_t) *functions,
+    core_list_t(n00bb_ir_func_ptr_t) *roots, core_dict_t *processed)
+{
+    for (size_t f = 0; f < functions->len; f++) {
+        ir_func_t *function = functions->data[f];
+        for (uint32_t b = 0; function && b < function->n_blocks; b++) {
+            ir_block_t *block = function->blocks[b];
+            for (uint32_t n = 0; block && n < block->n_instrs; n++) {
+                ir_instr_t *selection = block->instrs[n];
+                ir_value_t *requirement = selection
+                    && selection->op == IR_OP_TRAIT_METHOD
+                    && selection->n_operands >= 4
+                    ? ir_operand_value(&selection->operands[3]) : nullptr;
+                ir_func_t *key = requirement
+                    && requirement->kind == IR_VAL_FUNC
+                    ? requirement->owner : nullptr;
+                if (!key || core_dict_contains(processed, key)) continue;
+                core_dict_put(processed, key, key);
+                core_list_t(n00bb_ir_func_ptr_t) *targets =
+                    n00bb_trait_implementations(analysis,
+                        selection->operands[0].name,
+                        selection->operands[1].name);
+                for (size_t i = 0; targets && i < targets->len; i++)
+                    core_list_push(*roots, targets->data[i]);
+                if (targets) {
+                    core_list_free(*targets);
+                    core_free(targets);
+                }
+            }
+        }
+    }
+}
+
 static bool
 build_emitted_functions(n00bb_link_analysis_t *analysis)
 {
@@ -866,9 +916,20 @@ build_emitted_functions(n00bb_link_analysis_t *analysis)
     for (size_t i = 0; i < analysis->reachable_functions.len; i++)
         core_list_push(roots, analysis->reachable_functions.data[i]);
     collect_emission_roots(analysis, &roots, true);
-    bool ok = walk_reachable_functions(analysis, &roots,
+    core_dict_t processed;
+    core_dict_init(&processed, nullptr, nullptr);
+    bool ok = true;
+    bool again = true;
+    while (ok && again) {
+        ok = walk_reachable_functions(analysis, &roots,
                                        &analysis->emitted_functions,
                                        &analysis->cached_functions);
+        size_t before = roots.len;
+        if (ok) collect_dynamic_implementations(analysis,
+            &analysis->emitted_functions, &roots, &processed);
+        again = roots.len != before;
+    }
+    core_dict_free(&processed);
     core_list_free(roots);
     return ok;
 }
@@ -911,12 +972,27 @@ attach_cached_initializers(n00bb_link_analysis_t *analysis,
     ir_module_t *cached = interface_body_module(analysis,
                                                 unit->module.identifier);
     ir_module_t *module = unit_module(state);
-    core_string_t name = CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME);
-    ir_func_t *function = cached && module ? ir_func_find(module, name)
-                                           : nullptr;
-    ir_func_t *body = function ? ir_func_find(cached, name) : nullptr;
-    if (function && !function->n_blocks && body && body->n_blocks
-        && !attach_cached_body(ir_context, function, body)) return false;
+    for (size_t i = 0; cached && module && i < ir_func_count(cached); i++) {
+        ir_func_t *body = ir_func_at(cached, i);
+        if (!body->n_blocks) continue;
+        bool initializer = core_string_eq(body->name,
+            CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME));
+        ir_annot_t *generated = ir_annot_get(&body->annots,
+            CORE_STRING_STATIC("n00bb.generated-value-method"));
+        bool adapter = generated && core_string_starts_with(body->name,
+            CORE_STRING_STATIC("__n00bb_dispatch_"));
+        if (!initializer && !adapter) continue;
+        ir_func_t *function = ir_func_find(module, body->name);
+        if (!function && adapter)
+            function = ir_func_add(module, body->name, body->type,
+                                   IR_LINK_EXTERN);
+        if (!function) {
+            if (adapter) return false;
+            continue;
+        }
+        if (!function->n_blocks
+            && !attach_cached_body(ir_context, function, body)) return false;
+    }
     for (size_t i = 0; cached && module && i < ir_global_count(module); i++) {
         ir_global_t *global = ir_global_at(module, i);
         ir_global_t *original = global && !global->has_static_initializer

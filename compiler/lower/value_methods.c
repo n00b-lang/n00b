@@ -672,7 +672,12 @@ n00bb_dispatch_adapter_body(core_translation_unit_t *unit,
             state.optional[state.optional_count++] = (uint32_t)i;
         }
         state.inputs[i] = value;
-        if (!ok || th_kind_of(th_resolve(parameter->type)) != TH_VAR)
+        const th_param *implemented = th_func_param(
+            th_resolve(target->type), i);
+        bool receiver_parameter = implemented
+            && th_hash(types, implemented->type) == th_hash(types, receiver);
+        if (!ok || !receiver_parameter
+            || th_kind_of(th_resolve(parameter->type)) != TH_VAR)
             continue;
         th_type *narrowed = by_reference ? th_ind(types, 0, receiver)
                                          : receiver;

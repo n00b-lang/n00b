@@ -7,13 +7,25 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 runs() {
-    "$compiler" build --output "$tmp/$1" "$program_dir/bitcode_raw_repr_$1.n" \
-        2>"$tmp/$1.compile.err" || {
-        cat "$tmp/$1.compile.err" >&2
-        exit 1
-    }
-    "$tmp/$1" >"$tmp/$1.stdout" 2>"$tmp/$1.stderr"
-    test ! -s "$tmp/$1.stdout"
+    for mode in specialized boxed; do
+        flags=
+        if test "$mode" = boxed; then flags=--no-specialize; fi
+        "$compiler" --cache "$tmp/cache-$mode" build $flags \
+            --output "$tmp/$1-$mode" "$program_dir/bitcode_raw_repr_$1.n" \
+            2>"$tmp/$1-$mode.compile.err" || {
+            cat "$tmp/$1-$mode.compile.err" >&2
+            exit 1
+        }
+        "$tmp/$1-$mode" >"$tmp/$1-$mode.stdout" \
+            2>"$tmp/$1-$mode.stderr"
+        test ! -s "$tmp/$1-$mode.stdout"
+    done
+    grep -Ev '^[[:xdigit:]]{16}$' "$tmp/$1-specialized.stderr" \
+        >"$tmp/$1-specialized.values"
+    grep -Ev '^[[:xdigit:]]{16}$' "$tmp/$1-boxed.stderr" \
+        >"$tmp/$1-boxed.values"
+    cmp "$tmp/$1-specialized.values" "$tmp/$1-boxed.values"
+    cp "$tmp/$1-boxed.stderr" "$tmp/$1.stderr"
 }
 
 case $3 in

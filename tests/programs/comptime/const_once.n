@@ -11,8 +11,8 @@ const answer: int = compute()
 
 func main() {
     if answer == 42 and runtime_calls == 0 {
-        __fd_write(2, "const baked, not recomputed\n")
+        raw_debug("const baked, not recomputed\n")
     } elif answer == 42 {
-        __fd_write(2, "const recomputed at runtime\n")
+        raw_debug("const recomputed at runtime\n")
     }
 }

@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || jj root 2>/dev/null)
+cd "$ROOT" || exit 0
+
+fail=0
+
+say() { printf '%s\n' "$*"; }
+
+if [ -x build/n00b ]; then
+    if ! out=$(python3 tools/check_comments.py --n00b=build/n00b 2>&1); then
+        say "pre-push: comment guardrail failed:"
+        say "$out" | grep -iE "would remove|comment" | head -20
+        fail=1
+    fi
+else
+    say "pre-push: build/n00b not found; skipping comment check (build first for full coverage)"
+fi
+
+if ! out=$(python3 tools/check_clones.py 2>&1); then
+    say "pre-push: clone guardrail failed:"
+    say "$out" | head -20
+    fail=1
+fi
+
+if ! out=$(python3 tools/check_change_budget.py . 2>&1); then
+    say "pre-push: change-budget guardrail failed:"
+    say "$out" | grep -iE "FAIL|net=" | head -20
+    fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+    say "pre-push: fix the above, or push with --no-verify to bypass."
+    exit 1
+fi
+exit 0

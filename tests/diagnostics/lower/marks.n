@@ -93,16 +93,16 @@ func listed() -> int {
     return open(items[0])
 }
 
-record Box {
+record Holder {
     path: string
 }
 
-func __init(modify self: Box, path: string) {
+func __init(modify self: Holder, path: string) {
     self.path = path
 }
 
 func boxed() -> int {
-    var box: Box = new[Box]("safe")
+    var box: Holder = new[Holder]("safe")
     box.path = read_env("Y")
     return open(box.path)
 }

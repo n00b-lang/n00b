@@ -39,9 +39,9 @@ builtin.containers.list.__iterator: (List['T]) -> Lease_Cursor['T]
   param self      reader, lends
   detail          may_collect allocates_direct
 sys.internal.fs.read_file: (string) -> Array[u8] fail: Errno
-  input           sys.internal.fs.open_read (30:19) -> sys.internal.os.open.open (8:12) -> sys.internal.os.__ffi_open___ffi_literal_27.open_variadic (142:28) -> sys.internal.os.__ffi_open___ffi_literal_27.open (7:19)
-  blocks          sys.internal.fs.open_read (30:19) -> sys.internal.os.open.open (8:12) -> sys.internal.os.__ffi_open___ffi_literal_27.open_variadic (142:28) -> sys.internal.os.__ffi_open___ffi_literal_27.open (7:19)
-  allocates       sys.internal.fs.open_read (30:19) -> sys.internal.os.open.open (8:12) -> here (105:28)
+  input           sys.internal.fs.open_read (24:30) -> sys.internal.io.open_read (5:12) -> sys.internal.io.open (215:12) -> sys.internal.os.open.open (208:19) -> sys.internal.os.__ffi_open___ffi_literal_27.open_variadic (129:28) -> sys.internal.os.__ffi_open___ffi_literal_27.open (7:19)
+  blocks          sys.internal.fs.open_read (24:30) -> sys.internal.io.open_read (5:12) -> sys.internal.io.open (215:12) -> sys.internal.os.open.open (208:19) -> sys.internal.os.__ffi_open___ffi_literal_27.open_variadic (129:28) -> sys.internal.os.__ffi_open___ffi_literal_27.open (7:19)
+  allocates       sys.internal.fs.open_read (24:30) -> sys.internal.io.open_read (5:12) -> sys.internal.io.open (215:12) -> sys.internal.os.open.open (208:19) -> here (93:28)
   panics          here (41:13)
   param path      reader
   detail          may_io may_collect allocates_direct reinterprets

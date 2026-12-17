@@ -2,11 +2,11 @@ trait Scaler {
     func scale(self: 'T, by: int) -> int
 }
 
-record Box {
+record Holder {
     n: int
 }
 
-func scale(self: Box, by: int) -> int {
+func scale(self: Holder, by: int) -> int {
     return self.n * by
 }
 
@@ -22,7 +22,7 @@ func twice(item: 'T) -> int {
     return item.scale(by = "two")
 }
 
-var b: Box = (n = 2)
+var b: Holder = (n = 2)
 require b.scale(1, 2) == 2
 require b.scale() == 2
 require b.scale(by = "two") == 4

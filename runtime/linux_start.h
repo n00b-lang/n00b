@@ -19,6 +19,8 @@ void *n00b_linux_realloc(void *memory, size_t size);
 void n00b_linux_free(void *memory);
 int n00b_linux_open(const char *path, int flags, int mode);
 int n00b_linux_close(int fd);
+int n00b_linux_dup(int fd);
+int n00b_linux_dup2(int from, int to);
 long n00b_linux_write(int fd, const void *bytes, size_t count);
 [[noreturn]] void n00b_linux_exit(int status);
 [[noreturn]] void n00b_linux_exit_program(int status);

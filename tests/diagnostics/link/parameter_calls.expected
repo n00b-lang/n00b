@@ -8,9 +8,8 @@ tests/diagnostics/link/parameter_calls.n:14:21: error N00B-T0009: `height` is pa
   help: pass every positional parameter by position, or every one by name:
     14 | let mixed = area(2, 3)
     14 | let mixed = area(width = 2, height = 3)
-tests/diagnostics/link/parameter_calls.n:15:30: error N00B-T0020: `rest` is the varargs parameter of `total`, so it cannot be passed by name
-  help: pass its items as extra positional arguments, after the positional ones
-  tests/diagnostics/link/parameter_calls.n:9:6: note: `total` is declared here
+tests/diagnostics/link/parameter_calls.n:15:5: warning N00B-N0024: `named_varargs` is never used
+  help: remove it
 tests/diagnostics/link/parameter_calls.n:16:5: warning N00B-N0024: `keyword_first` is never used
   help: remove it
 tests/diagnostics/link/parameter_calls.n:17:5: warning N00B-N0024: `all_named` is never used

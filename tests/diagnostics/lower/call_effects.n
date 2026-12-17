@@ -18,11 +18,11 @@ func fill(modify bytes: Array[u8]) {
     bytes[0] = 1
 }
 
-record Box {
+record Holder {
     private bytes: Array[u8]
 }
 
-func stamp(modify self: Box) {
+func stamp(modify self: Holder) {
     self.bytes[0] = 2
 }
 
@@ -33,6 +33,6 @@ require len(kept) == 1
 var buffer = new[Array[u8]](1)
 fill(buffer)
 require buffer[0] == 1
-var box: Box = (bytes = new[Array[u8]](1))
+var box: Holder = (bytes = new[Array[u8]](1))
 box.stamp()
 require box.bytes[0] == 2

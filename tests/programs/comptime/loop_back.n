@@ -4,5 +4,5 @@ if comptime() {
 }
 var next: int = count + 1
 func main() {
-    if next == 4 { __fd_write(2, "loop-back ok\n") }
+    if next == 4 { raw_debug("loop-back ok\n") }
 }
