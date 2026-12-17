@@ -21,11 +21,11 @@ func chunk_record() -> Ref[internal.abi.Type_Record] {
 }
 
 func pool_lock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.lock(ref heap.__value.pool)
+    internal.locks.lock(heap.__value.pool)
 }
 
 func pool_unlock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.unlock(ref heap.__value.pool)
+    internal.locks.unlock(heap.__value.pool)
 }
 
 func wake_workers(heap: Ref[internal.gc.core.Heap]) {
@@ -909,12 +909,12 @@ func drain_to_termination(marker: Ref[internal.gc.core.Marker]) {
             continue
         }
         spins = 0
-        internal.locks.condition_lock(ref heap.__value.mark_progress)
+        internal.locks.condition_lock(heap.__value.mark_progress)
         if !mark_quiescent(heap)
             and __volatile_load(ref heap.__value.pool_full) == nil {
-            internal.locks.condition_wait(ref heap.__value.mark_progress,
+            internal.locks.condition_wait(heap.__value.mark_progress,
                 timeout_ns = internal.gc.core.wait_slice_ns, unlock = false)
         }
-        internal.locks.unlock(ref heap.__value.mark_progress)
+        internal.locks.unlock(heap.__value.mark_progress)
     }
 }

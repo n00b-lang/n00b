@@ -87,11 +87,11 @@ func config_default(out config: internal.gc.core.Config) {
 }
 
 func lock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.lock(ref heap.__value.lock)
+    internal.locks.lock(heap.__value.lock)
 }
 
 func unlock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.unlock(ref heap.__value.lock)
+    internal.locks.unlock(heap.__value.lock)
     internal.gc.finalize.notify(heap)
 }
 
@@ -142,11 +142,11 @@ func get_stats(heap: Ref[internal.gc.core.Heap]) -> internal.gc.core.Stats {
     stats.hs_blocking = heap.__value.hs_blocking
     stats.hs_fallbacks = heap.__value.hs_fallbacks
     stats.hs_alloc_waits = __atomic_load(ref heap.__value.hs_alloc_waits)
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     stats.finalizers_pending = __atomic_load(ref heap.__value.finq_n) +
         heap.__value.running_n
     stats.finalizers_run = __atomic_load(ref heap.__value.finalizers_run)
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
     stats.phase = cast[i32](__atomic_load(ref heap.__value.phase))
     unlock(heap)
     return stats
@@ -185,22 +185,22 @@ func create(config: Ref[internal.gc.core.Config]?) -> Ref[internal.gc.core.Heap]
             heap.__value.cfg.world_timeout_ms = default_world_timeout_ms
         }
 
-        internal.locks.mutex_init(ref heap.__value.lock, collector = true)
-        internal.locks.mutex_init(ref heap.__value.fin, collector = true)
-        internal.locks.mutex_init(ref heap.__value.pool, collector = true)
-        internal.locks.lock_init(ref heap.__value.registry,
+        internal.locks.mutex_init(heap.__value.lock, collector = true)
+        internal.locks.mutex_init(heap.__value.fin, collector = true)
+        internal.locks.mutex_init(heap.__value.pool, collector = true)
+        internal.locks.lock_init(heap.__value.registry,
                                     collector = true)
-        internal.locks.condition_init(ref heap.__value.fin_progress,
+        internal.locks.condition_init(heap.__value.fin_progress,
                                       collector = true)
-        internal.locks.condition_init(ref heap.__value.fin_wake,
+        internal.locks.condition_init(heap.__value.fin_wake,
                                       collector = true)
-        internal.locks.condition_init(ref heap.__value.mark_progress,
+        internal.locks.condition_init(heap.__value.mark_progress,
                                       collector = true)
-        internal.locks.condition_init(ref heap.__value.work_progress,
+        internal.locks.condition_init(heap.__value.work_progress,
                                       collector = true)
-        internal.locks.condition_init(ref heap.__value.cycle_ended,
+        internal.locks.condition_init(heap.__value.cycle_ended,
                                       collector = true)
-        internal.locks.condition_init(ref heap.__value.hs_answered,
+        internal.locks.condition_init(heap.__value.hs_answered,
                                       collector = true)
         heap.__value.target_bytes = heap.__value.cfg.initial_heap_bytes
         heap.__value.alloc_budget = heap.__value.cfg.initial_heap_bytes

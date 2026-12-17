@@ -70,11 +70,11 @@ func park(heap: Ref[internal.gc.core.Heap]) {
         internal.threads.thread_capture_self(ref attached.__value.captured)
         internal.gc.handshake.enter_blocking(attached)
     }
-    internal.locks.condition_lock(ref heap.__value.fin_wake)
+    internal.locks.condition_lock(heap.__value.fin_wake)
     while !__atomic_load(ref heap.__value.shutdown) and pending(heap) == 0 {
-        internal.locks.condition_wait(ref heap.__value.fin_wake, unlock = false)
+        internal.locks.condition_wait(heap.__value.fin_wake, unlock = false)
     }
-    internal.locks.unlock(ref heap.__value.fin_wake)
+    internal.locks.unlock(heap.__value.fin_wake)
     internal.gc.alloc.attached_leave_blocking()
 }
 
@@ -105,7 +105,7 @@ func note_block(heap: Ref[internal.gc.core.Heap],
 
 func remove_block(heap: Ref[internal.gc.core.Heap],
                   block: Ref[internal.gc.core.Block_Metadata]) {
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     var previous: Ref[internal.gc.core.Block_Metadata]? = nil
     var candidate: Ref[internal.gc.core.Block_Metadata]? =
         __atomic_load(ref heap.__value.final_blocks)
@@ -127,14 +127,14 @@ func remove_block(heap: Ref[internal.gc.core.Heap],
     __atomic_store(ref block.__value.in_final, false)
     block.__value.final_next = nil
     __atomic_store(ref block.__value.nfinal, 0)
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
 }
 
 func remove_block_payloads(heap: Ref[internal.gc.core.Heap],
                            block: Ref[internal.gc.core.Block_Metadata]) {
     let base:  uint = __abi_ref_address(internal.gc.core.block_base(block))
     let limit: uint = base + internal.gc.core.block_bytes
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     let count: uint = __atomic_load(ref heap.__value.finq_n)
     let storage: Ref[byte]? = heap.__value.finq
     if storage != nil {
@@ -156,7 +156,7 @@ func remove_block_payloads(heap: Ref[internal.gc.core.Heap],
         }
         __atomic_store(ref heap.__value.finq_n, write)
     }
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
 }
 
 func final_entry_record() -> Ref[internal.abi.Type_Record] {
@@ -217,7 +217,7 @@ func dead_in_block(marker: Ref[internal.gc.core.Marker],
 
 func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
     let heap:   Ref[internal.gc.core.Heap]            = marker.__value.heap
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     let empty:  Ref[internal.gc.core.Block_Metadata]? = nil
     var blocks: Ref[internal.gc.core.Block_Metadata]? = __atomic_exchange(ref heap.__value.final_blocks, empty)
     let first:  uint                            = __atomic_load(ref heap.__value.finq_n)
@@ -264,13 +264,13 @@ func find_dead_locked(marker: Ref[internal.gc.core.Marker]) {
     if last != first {
         __atomic_store(ref heap.__value.fin_notify, true)
     }
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
 }
 
 func mark_locked(marker: Ref[internal.gc.core.Marker]) {
     let heap:    Ref[internal.gc.core.Heap] = marker.__value.heap
     let before:  uint                 = marker.__value.bytes
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     let count:   uint                 = __atomic_load(ref heap.__value.finq_n)
     let storage: Ref[byte]?           = heap.__value.finq
     if storage != nil {
@@ -296,7 +296,7 @@ func mark_locked(marker: Ref[internal.gc.core.Marker]) {
         }
         running = batch.__value.next
     }
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
     marker.__value.bytes = before
 }
 
@@ -310,7 +310,7 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
         if maximum != 0 and maximum - done < count {
             count = maximum - done
         }
-        internal.locks.lock(ref heap.__value.fin)
+        internal.locks.lock(heap.__value.fin)
         let queued: uint = __atomic_load(ref heap.__value.finq_n)
         if count > queued {
             count = queued
@@ -342,7 +342,7 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
                                           thread_running)
             }
         }
-        internal.locks.unlock(ref heap.__value.fin)
+        internal.locks.unlock(heap.__value.fin)
         if count == 0 {
             break
         }
@@ -361,7 +361,7 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
             index += 1
         }
 
-        internal.locks.lock(ref heap.__value.fin)
+        internal.locks.lock(heap.__value.fin)
         let previous:  Ref[internal.gc.core.Final_Batch]? = batch.prev
         let following: Ref[internal.gc.core.Final_Batch]? = batch.next
         if previous != nil {
@@ -374,7 +374,7 @@ func run(heap: Ref[internal.gc.core.Heap], maximum: uint) -> uint {
         }
         heap.__value.running_n -= count
         __atomic_fetch_add(ref heap.__value.finalizers_run, count)
-        internal.locks.unlock(ref heap.__value.fin)
+        internal.locks.unlock(heap.__value.fin)
         internal.gc.core.signal(ref heap.__value.fin_progress)
         done += count
     }
@@ -407,7 +407,7 @@ func backpressure(mutator: Ref[internal.gc.core.Mutator]) {
     var deadline: u64 = begun + stall_wait_ns
     internal.threads.thread_capture_self(ref mutator.__value.captured)
     internal.gc.handshake.enter_blocking(mutator)
-    internal.locks.condition_lock(ref heap.__value.fin_progress)
+    internal.locks.condition_lock(heap.__value.fin_progress)
     while pending(heap) > limit and completed(heap) == start {
         let now: u64 = __unobserved(internal.clock.now_ns())
         if __atomic_load(ref heap.__value.fin_thread) == thread_starting
@@ -418,9 +418,9 @@ func backpressure(mutator: Ref[internal.gc.core.Mutator]) {
             __atomic_store(ref heap.__value.fin_stalled, start + 1)
             break
         }
-        internal.locks.condition_wait(ref heap.__value.fin_progress,
+        internal.locks.condition_wait(heap.__value.fin_progress,
             timeout_ns = deadline - now, unlock = false)
     }
-    internal.locks.unlock(ref heap.__value.fin_progress)
+    internal.locks.unlock(heap.__value.fin_progress)
     internal.gc.handshake.leave_blocking(mutator)
 }

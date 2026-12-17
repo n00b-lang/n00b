@@ -178,52 +178,52 @@ var locked_total: int = 0
 var locks_finished: Atomic[int] = 0
 
 func signaller() {
-    sys.locks.condition_lock(ref signal)
+    sys.locks.condition_lock(signal)
     __atomic_store(ref ready, 1)
-    sys.locks.condition_notify(ref signal, all = true, unlock = true)
+    sys.locks.condition_notify(signal, all = true, unlock = true)
     __atomic_fetch_add(ref locks_finished, 1)
 }
 
 func worker() {
     var round: int = 0
     while round < 1000 {
-        sys.locks.lock(ref guard)
+        sys.locks.lock(guard)
         locked_total += 1
-        sys.locks.unlock(ref guard)
+        sys.locks.unlock(guard)
         round += 1
     }
-    sys.locks.write_lock(ref table)
-    sys.locks.read_lock(ref table)
-    sys.locks.unlock(ref table)
-    sys.locks.unlock(ref table)
+    sys.locks.write_lock(table)
+    sys.locks.read_lock(table)
+    sys.locks.unlock(table)
+    sys.locks.unlock(table)
     __atomic_fetch_add(ref locks_finished, 1)
 }
 
-sys.locks.lock_init(ref table)
+sys.locks.lock_init(table)
 require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
 require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
 while __atomic_load(ref locks_finished) < 2 {
     sys.threads.thread_yield()
 }
-sys.locks.lock(ref guard)
-sys.locks.lock(ref guard)
+sys.locks.lock(guard)
+sys.locks.lock(guard)
 require locked_total == 2000
-sys.locks.unlock(ref guard)
-sys.locks.unlock(ref guard)
-require sys.locks.mutex_try_lock(ref guard)
-sys.locks.unlock(ref guard)
-sys.locks.condition_lock(ref signal)
+sys.locks.unlock(guard)
+sys.locks.unlock(guard)
+require sys.locks.mutex_try_lock(guard)
+sys.locks.unlock(guard)
+sys.locks.condition_lock(signal)
 require sys.threads.thread_start(
     callback[sys.threads.Thread_Entry](ref signaller))
 while __atomic_load(ref ready) == 0 {
-    require sys.locks.condition_wait(ref signal, timeout_ns = 5_000_000_000,
+    require sys.locks.condition_wait(signal, timeout_ns = 5_000_000_000,
                                      unlock = false)
 }
-sys.locks.unlock(ref signal)
+sys.locks.unlock(signal)
 while __atomic_load(ref locks_finished) < 3 {
     sys.threads.thread_yield()
 }
-require !sys.locks.condition_wait(ref signal, timeout_ns = 1_000_000)
+require !sys.locks.condition_wait(signal, timeout_ns = 1_000_000)
 
 record Holder {
     count: uint

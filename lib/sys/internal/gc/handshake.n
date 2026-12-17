@@ -167,12 +167,12 @@ func enter_blocking(mutator: Ref[internal.gc.core.Mutator]) {
 
 func leave_blocking(mutator: Ref[internal.gc.core.Mutator]) {
     if !__atomic_compare_exchange(ref mutator.__value.blocking, 1, 0) {
-        internal.locks.condition_lock(ref mutator.__value.unblocked)
+        internal.locks.condition_lock(mutator.__value.unblocked)
         while !__atomic_compare_exchange(ref mutator.__value.blocking, 1, 0) {
-            internal.locks.condition_wait(ref mutator.__value.unblocked,
+            internal.locks.condition_wait(mutator.__value.unblocked,
                 timeout_ns = internal.gc.core.wait_slice_ns, unlock = false)
         }
-        internal.locks.unlock(ref mutator.__value.unblocked)
+        internal.locks.unlock(mutator.__value.unblocked)
     }
     safepoint(mutator)
 }
@@ -217,12 +217,12 @@ func wait_for_cycle(heap: Ref[internal.gc.core.Heap]) {
         enter_blocking(mutator)
         current = mutator.__value.wait_next
     }
-    internal.locks.condition_lock(ref heap.__value.cycle_ended)
+    internal.locks.condition_lock(heap.__value.cycle_ended)
     while cycle_pending(heap) {
-        internal.locks.condition_wait(ref heap.__value.cycle_ended,
+        internal.locks.condition_wait(heap.__value.cycle_ended,
             timeout_ns = internal.gc.core.wait_slice_ns, unlock = false)
     }
-    internal.locks.unlock(ref heap.__value.cycle_ended)
+    internal.locks.unlock(heap.__value.cycle_ended)
     current = mine
     while current != nil {
         let mutator: Ref[internal.gc.core.Mutator] = current
@@ -271,7 +271,7 @@ func handshake(heap: Ref[internal.gc.core.Heap], kind: internal.gc.core.Handshak
     internal.gc.heap.unlock(heap)
 
     let limit: u64 = cast[u64](heap.__value.cfg.handshake_timeout_us) * 1000
-    internal.locks.condition_lock(ref heap.__value.hs_answered)
+    internal.locks.condition_lock(heap.__value.hs_answered)
     while any_pending(heap) {
         let waited: u64 = __unobserved(internal.clock.now_ns()) - started
         if waited >= limit {
@@ -281,10 +281,10 @@ func handshake(heap: Ref[internal.gc.core.Heap], kind: internal.gc.core.Handshak
         if slice > internal.gc.core.wait_slice_ns {
             slice = internal.gc.core.wait_slice_ns
         }
-        internal.locks.condition_wait(ref heap.__value.hs_answered,
+        internal.locks.condition_wait(heap.__value.hs_answered,
             timeout_ns = slice, unlock = false)
     }
-    internal.locks.unlock(ref heap.__value.hs_answered)
+    internal.locks.unlock(heap.__value.hs_answered)
 
     internal.gc.heap.lock(heap)
     current = heap.__value.mutators
@@ -301,13 +301,13 @@ func handshake(heap: Ref[internal.gc.core.Heap], kind: internal.gc.core.Handshak
     while current != nil {
         let mutator: Ref[internal.gc.core.Mutator] = current
         if __atomic_load(ref mutator.__value.hs_state) == cast[u32](internal.gc.core.Handshake_State.busy) {
-            internal.locks.condition_lock(ref heap.__value.hs_answered)
+            internal.locks.condition_lock(heap.__value.hs_answered)
             while __atomic_load(ref mutator.__value.hs_state) == cast[u32](internal.gc.core.Handshake_State.busy) {
-                internal.locks.condition_wait(ref heap.__value.hs_answered,
+                internal.locks.condition_wait(heap.__value.hs_answered,
                     timeout_ns = internal.gc.core.wait_slice_ns,
                     unlock = false)
             }
-            internal.locks.unlock(ref heap.__value.hs_answered)
+            internal.locks.unlock(heap.__value.hs_answered)
         }
         current = mutator.__value.next
     }

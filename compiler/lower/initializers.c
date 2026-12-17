@@ -855,9 +855,11 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
                                 function->type))
                 core_list_push(*roots, function);
             else if (function && function->n_blocks && value_method
-                && !analysis->closed_world
                 && core_string_starts_with(function->name,
-                       CORE_STRING_STATIC("__n00bb_dispatch_")))
+                       CORE_STRING_STATIC("__n00bb_dispatch_"))
+                && (!analysis->closed_world
+                    || polymorphic_backup_lowerable(function->owner,
+                                                    function)))
                 core_list_push(*roots, function);
         }
         if (root || (generated && !generated_whole)) continue;
