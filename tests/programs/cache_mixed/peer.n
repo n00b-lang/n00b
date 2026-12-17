@@ -1,0 +1,7 @@
+import wrap_mod
+
+object Thing { }
+
+func peer_value() -> int {
+    return wrap_mod.base_value() + 1
+}

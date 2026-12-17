@@ -3,7 +3,7 @@ dev test 2
 pr wall 90
 pr test 20
 dev tests 214
-pr tests 97
+pr tests 98
 release lto-n00b
 release ffi
 release array-uint-index-n00b
@@ -21,6 +21,7 @@ exempt ffi-zlib 23
 exempt text-theme-builtin-immutable 25
 exempt incremental-cache 35
 exempt cache-matrix 75
+exempt cache-mixed-scc 55
 exempt install 23
 exempt gc-units-n00b 30
 exempt lang-suite-n00b 28
