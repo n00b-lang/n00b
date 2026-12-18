@@ -17,6 +17,5 @@ tests/diagnostics/lower/use_after_consume.n:28:12: error N00B-S0003: `other` is 
 tests/diagnostics/lower/use_after_consume.n:34:14: error N00B-S0003: `c` is used here after it may have been consumed
   tests/diagnostics/lower/use_after_consume.n:34:14: note: `c` is consumed here
   help: a consumed value cannot be used again; pass a copy to the `consume` parameter if you still need it
-tests/diagnostics/lower/use_after_consume.n:42:21: error N00B-S0003: `shared` is used here after it may have been consumed
-  tests/diagnostics/lower/use_after_consume.n:41:31: note: `b` is consumed here
-  help: a consumed value cannot be used again; pass a copy to the `consume` parameter if you still need it
+tests/diagnostics/lower/use_after_consume.n:38:6: warning N00B-N0019: function `buffer_alias` is never called
+  help: call it or delete it

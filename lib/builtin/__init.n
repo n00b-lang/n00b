@@ -239,6 +239,9 @@ package builtin {
     export io.debug.__debug_emit
     export io.debug.raw_debug
     export io.raw.Raw_Repr
+    export io.raw.to_buffer
+    export io.raw.to_string
+    export io.repr.Repr_Mode
     export io.raw.repr
     export io.raw.print
     export io.raw.format

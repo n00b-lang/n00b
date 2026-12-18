@@ -5,6 +5,10 @@ import io.format
 import io.core
 import sys.io
 
+enum Repr_Mode {
+    display = 0, literal
+}
+
 private const default_string_format: io.format.String_Repr = (
     common = io.format.default_repr_options, hex = false)
 
@@ -178,17 +182,22 @@ private func repr_rich_string_impl(s: string, w: io.core.Writer) -> uint fail: s
     return out
 }
 
-func raw_repr_string(s: string, w: io.core.Writer) -> uint
-    fail: sys.io.Errno {
-    var hex: bool = false
+func raw_repr_string(s: string, w: io.core.Writer, mode: Repr_Mode)
+    -> uint fail: sys.io.Errno {
     if string.style.is_rich(s) {
+        if mode == Repr_Mode.display {
+            io.core.print(w, s)!
+            return string.core.byte_len(s)
+        }
         return repr_rich_string_impl(s, w)!
     }
     let len: uint = string.core.byte_len(s)
-    if len != 0 and !string.core.is_text(s) {
-        hex = true
+    if len == 0 or string.core.is_text(s) {
+        return io.format.format_string(w, s,
+                                       literal = mode == Repr_Mode.literal)!
     }
     var bytes: Array[u8] = string.core.__text_byte_array(s)
-    return io.format.format_bytes(w, ref bytes, len, byte_literal = hex, force_hex = hex)!
+    return io.format.format_bytes(w, ref bytes, len, byte_literal = true,
+                                  force_hex = true)!
 }
 

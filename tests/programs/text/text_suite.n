@@ -84,8 +84,14 @@ func close_fd(fd: i32) {
     }
 }
 
-func repr_of(s: string) -> string {
-    return repr(s)
+func repr_of(value: Raw_Repr) -> string {
+    var rendered: string? = nil
+    try {
+        rendered = repr(value, mode = Repr_Mode.literal)!
+    } fail(failure) {
+        require false
+    }
+    return rendered.get_or_else("")
 }
 
 func check_encode(cp: char, want: string) {
@@ -2245,14 +2251,15 @@ func rich_literal_probe_main() {
 
 func rich_repr_probe_main() {
     let shrt: string = "hi"
-    check(repr_of(shrt) == "hi", "rich_repr_probe", "1")
+    check(to_string(shrt) == "hi" and repr_of(shrt) == "\"hi\"",
+          "rich_repr_probe", "1")
 
     let lng: string = "abcdefghijklmnopqrstuvwxyz"
     check(cast[u64](tag(lng)) == str_tag_long, "rich_repr_probe", "2")
-    check(repr_of(lng) == "abcdefghijklmnopqrstuvwxyz", "rich_repr_probe", "3")
+    check(repr_of(lng) == "\"abcdefghijklmnopqrstuvwxyz\"", "rich_repr_probe", "3")
 
     let slice: string = byte_slice(lng, 3, 8)
-    check(repr_of(slice) == "defgh", "rich_repr_probe", "4")
+    check(repr_of(slice) == "\"defgh\"", "rich_repr_probe", "4")
 
     let rich: string = "«b»example «#arg:>10»«/b» "'r
     check(repr_of(rich) == "r\"«b»example «#arg:>10»«/b» \"", "rich_repr_probe", "5")
@@ -2277,6 +2284,48 @@ func rich_repr_probe_main() {
     spans.append(under)
     let layered: string = text.rich_string("«b»alpha«/b»"'r, spans)
     check(repr_of(layered) == "r\"«u»«b»alpha«/b»«/u»\"", "rich_repr_probe", "14")
+
+    check(repr_of(["a", "b"]'array) == "[\"a\", \"b\"]",
+          "rich_repr_probe", "15")
+    check(repr_of("a\n") == "\"a\\n\"" and to_string("a\n") == "a\n",
+          "rich_repr_probe", "16")
+    check(to_string("world", fmt = "Hello «#0»"'r) == "Hello world",
+          "rich_repr_probe", "17")
+
+    var streamed: Buffer = new[Buffer]()
+    var produced: string? = "unexpected"
+    try {
+        produced = format("«#0»+«#1»"'r, "a", "b", file = streamed)!
+    } fail(failure) {
+        require false
+    }
+    check(produced == nil and to_string(streamed) == "a+b",
+          "rich_repr_probe", "18")
+    var allocated: string? = nil
+    try {
+        allocated = format("«#0»-«#1»"'r, "a", "b")!
+    } fail(failure) {
+        require false
+    }
+    check(allocated != nil and allocated == "a-b", "rich_repr_probe", "19")
+
+    var printed: Buffer = new[Buffer]()
+    try {
+        printf("«#0»*«#1»"'r, "a", "b", file = printed)!
+    } fail(failure) {
+        require false
+    }
+    check(to_string(printed) == "a*b", "rich_repr_probe", "20")
+    var literal_stream: Buffer = new[Buffer]()
+    var literal_result: string? = "unexpected"
+    try {
+        literal_result = repr("a", file = literal_stream,
+                              mode = Repr_Mode.literal)!
+    } fail(failure) {
+        require false
+    }
+    check(literal_result == nil and to_string(literal_stream) == "\"a\"",
+          "rich_repr_probe", "21")
 }
 
 func cell_is(t: text.Table, row: uint, col: uint, want: string) -> bool {

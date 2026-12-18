@@ -71,17 +71,6 @@ private func buffer_len(base: uint, spec: Int_Format) -> uint {
     return base
 }
 
-private func string_bytes(s: string) -> Array[u8] {
-    let n: uint = string.core.byte_len(s)
-    var bytes: Array[u8] = new[Array[u8]](cast[int] n)
-    var i: uint = 0
-    while i < n {
-        bytes[i] = string.core.byte_at(s, i)
-        i += 1
-    }
-    return bytes
-}
-
 func format_byte(w: io.core.Writer, c: u8) -> uint fail: sys.io.Errno {
     var buf: Array[u8] = new[Array[u8]](1)
     buf[0] = c
@@ -165,10 +154,40 @@ func format_bytes(w: io.core.Writer, bytes: Ref[Array[u8]], len: uint,
     return out
 }
 
-func format_string(w: io.core.Writer, s: string) -> uint
-    fail: sys.io.Errno {
-    var bytes: Array[u8] = string_bytes(s)
-    return format_bytes(w, ref bytes, string.core.byte_len(s))!
+func format_string(w: io.core.Writer, s: string, literal: bool = false)
+    -> uint fail: sys.io.Errno {
+    if !literal {
+        io.core.print(w, s)!
+        return string.core.byte_len(s)
+    }
+    var out: uint = format_byte(w, 0x22)!
+    for i from 0 until string.core.byte_len(s) {
+        let c: u8 = string.core.byte_at(s, i)
+        switch c {
+            case 0x5c, 0x22 {
+                out += write_escape(w, c)!
+            }
+            case 0x0a {
+                out += write_escape(w, 0x6e)!
+            }
+            case 0x0d {
+                out += write_escape(w, 0x72)!
+            }
+            case 0x09 {
+                out += write_escape(w, 0x74)!
+            }
+            else {
+                if c < 0x20 or c == 0x7f {
+                    out += write_byte_hex(w, c, true)!
+                }
+                else {
+                    out += format_byte(w, c)!
+                }
+            }
+        }
+    }
+    out += format_byte(w, 0x22)!
+    return out
 }
 
 private func hex_text(n: u128, spec: Int_Format, neg: bool,

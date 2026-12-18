@@ -11,16 +11,41 @@ import io.repr
 import panic
 
 trait Raw_Repr {
-    func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno
+    func raw_repr(self: 'T, w: io.core.Writer, mode: io.repr.Repr_Mode)
+        -> uint fail: sys.io.Errno
 }
 
-func repr(value: Raw_Repr) -> string {
+func repr(value: Raw_Repr, file: io.core.Writer? = nil,
+          mode: io.repr.Repr_Mode = io.repr.Repr_Mode.display)
+    -> string? fail: sys.io.Errno {
+    if file == nil {
+        var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
+        _ = value.raw_repr(b, mode)!
+        return containers.buffer.to_string(b)
+    }
+    let w: io.core.Writer = file
+    _ = value.raw_repr(w, mode)!
+    return nil
+}
+
+func to_buffer(value: Raw_Repr, fmt: string? = nil)
+    -> containers.buffer.Buffer {
     var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
     try {
-        _ = value.raw_repr(b)!
+        if fmt == nil {
+            _ = value.raw_repr(b, io.repr.Repr_Mode.display)!
+        }
+        else {
+            write_formatted(b, fmt, [], nil, value)!
+        }
     } fail(e) {
         panic.panic("a Buffer write cannot fail")
     }
+    return b
+}
+
+func to_string(value: Raw_Repr, fmt: string? = nil) -> string {
+    let b: containers.buffer.Buffer = to_buffer(value, fmt = fmt)
     return containers.buffer.to_string(b)
 }
 
@@ -31,7 +56,7 @@ private func write_values(w: io.core.Writer, values: Array[Box[Raw_Repr]],
         if i != 0 {
             io.core.print(w, sep)!
         }
-        _ = values[i].raw_repr(w)!
+        _ = values[i].raw_repr(w, io.repr.Repr_Mode.display)!
         i += 1
     }
 }
@@ -44,7 +69,8 @@ func print(*values: Box[Raw_Repr], file: io.core.Writer = sys.io.stdout,
 
 private func write_formatted(w: io.core.Writer, fmt: string,
                              values: Array[Box[Raw_Repr]],
-                             names: containers.dict.Dict[string, string])
+                             names: containers.dict.Dict[string, string]?,
+                             single: Raw_Repr?)
     -> nil fail: sys.io.Errno {
     if !string.style.is_rich(fmt) {
         io.core.print(w, fmt)!
@@ -66,8 +92,12 @@ private func write_formatted(w: io.core.Writer, fmt: string,
                         cast[int] cursor, cast[int] at))!
                 }
                 let ix: uint = cast[uint] sub.position
-                if ix < __array_length(values) {
-                    _ = values[ix].raw_repr(w)!
+                if ix == 0 and single != nil {
+                    let item: Raw_Repr = single
+                    _ = item.raw_repr(w, io.repr.Repr_Mode.display)!
+                }
+                elif ix < __array_length(values) {
+                    _ = values[ix].raw_repr(w, io.repr.Repr_Mode.display)!
                 }
                 cursor = at
             }
@@ -76,7 +106,11 @@ private func write_formatted(w: io.core.Writer, fmt: string,
                     io.core.print(w, string.core.byte_slice(text,
                         cast[int] cursor, cast[int] at))!
                 }
-                let found: string? = containers.dict.get(names, sub.argname)
+                var found: string? = nil
+                if names != nil {
+                    let table: containers.dict.Dict[string, string] = names
+                    found = containers.dict.get(table, sub.argname)
+                }
                 if found != nil {
                     io.core.print(w, found)!
                 }
@@ -93,24 +127,32 @@ private func write_formatted(w: io.core.Writer, fmt: string,
     }
 }
 
+private func format_values(fmt: string, values: Array[Box[Raw_Repr]],
+                           file: io.core.Writer?,
+                           names: containers.dict.Dict[string, string]?)
+    -> string? fail: sys.io.Errno {
+    if file == nil {
+        var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
+        write_formatted(b, fmt, values, names, nil)!
+        return containers.buffer.to_string(b)
+    }
+    let w: io.core.Writer = file
+    write_formatted(w, fmt, values, names, nil)!
+    return nil
+}
+
 func printf(fmt: string, *values: Box[Raw_Repr],
             file: io.core.Writer = sys.io.stdout,
-            names: containers.dict.Dict[string, string] =
-                new[containers.dict.Dict[string, string]]()) -> nil
+            names: containers.dict.Dict[string, string]? = nil) -> nil
     fail: sys.io.Errno {
-    write_formatted(file, fmt, values, names)!
+    _ = format_values(fmt, values, file, names)!
 }
 
 func format(fmt: string, *values: Box[Raw_Repr],
-            names: containers.dict.Dict[string, string] =
-                new[containers.dict.Dict[string, string]]()) -> string {
-    var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
-    try {
-        write_formatted(b, fmt, values, names)!
-    } fail(e) {
-        panic.panic("a Buffer write cannot fail")
-    }
-    return containers.buffer.to_string(b)
+            file: io.core.Writer? = nil,
+            names: containers.dict.Dict[string, string]? = nil)
+    -> string? fail: sys.io.Errno {
+    return format_values(fmt, values, file, names)!
 }
 
 private const signed_flag: u32 = 1
@@ -120,11 +162,13 @@ private func put(w: io.core.Writer, s: string) -> uint fail: sys.io.Errno {
     return string.core.byte_len(s)
 }
 
-func raw_repr(self: string, w: io.core.Writer) -> uint fail: sys.io.Errno {
-    return io.repr.raw_repr_string(self, w)!
+func raw_repr(self: string, w: io.core.Writer, mode: io.repr.Repr_Mode)
+    -> uint fail: sys.io.Errno {
+    return io.repr.raw_repr_string(self, w, mode)!
 }
 
-func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno {
+func raw_repr(self: 'T, w: io.core.Writer, mode: io.repr.Repr_Mode)
+    -> uint fail: sys.io.Errno {
     typecase self {
         case nil {
             return put(w, "nil")!
@@ -150,10 +194,10 @@ func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno {
             return emit_address(w, cast[u64] __abi_ref_address(self))!
         }
         case string {
-            return io.repr.raw_repr_string(self, w)!
+            return io.repr.raw_repr_string(self, w, mode)!
         }
         case Array['E] {
-            return emit_array(w, self)!
+            return emit_array(w, self, mode)!
         }
         else {
             return emit_default(w, self)!
@@ -161,9 +205,10 @@ func raw_repr(self: 'T, w: io.core.Writer) -> uint fail: sys.io.Errno {
     }
 }
 
-func __raw_repr_dispatch(value: Raw_Repr, w: io.core.Writer) -> uint
+func __raw_repr_dispatch(value: Raw_Repr, w: io.core.Writer,
+                         mode: io.repr.Repr_Mode) -> uint
     fail: sys.io.Errno {
-    return value.raw_repr(w)!
+    return value.raw_repr(w, mode)!
 }
 
 private func push(modify buf: Array[u8], modify at: uint, b: u8) {
@@ -321,7 +366,8 @@ private func emit_integer(w: io.core.Writer, bits: u128, width: uint,
     return 40 - start
 }
 
-private func emit_array(w: io.core.Writer, items: Array['E]) -> uint
+private func emit_array(w: io.core.Writer, items: Array['E],
+                        mode: io.repr.Repr_Mode) -> uint
     fail: sys.io.Errno {
     var written: uint = put(w, "[")!
     let count: uint = __array_length(items)
@@ -330,7 +376,7 @@ private func emit_array(w: io.core.Writer, items: Array['E]) -> uint
         if i != 0 {
             written += put(w, ", ")!
         }
-        written += __raw_repr_dispatch(items[i], w)!
+        written += __raw_repr_dispatch(items[i], w, mode)!
         i += 1
     }
     written += put(w, "]")!
