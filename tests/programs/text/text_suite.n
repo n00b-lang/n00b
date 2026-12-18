@@ -1498,8 +1498,6 @@ func rich_build_checks() {
     }
 }
 
-const max_runs = 16
-
 func yes(v: bool?) -> bool {
     if v == nil {
         return false
@@ -1516,33 +1514,10 @@ func styled(bold: bool?, italic: bool?) -> text.Text_Style {
             bg_rgb = nil, font_size = nil)
 }
 
-func run_list(s: string) -> List[text.Style_Run] {
-    var c: text.Cascade = new[text.Cascade](s)
-    var runs: List[text.Style_Run] = new[List[text.Style_Run]]()
-    while runs.len() < max_runs {
-        let run: text.Style_Run? = text.__next(c)
-        if run == nil {
-            break
-        }
-        runs.append(run)
-    }
-    return runs
-}
-
-func tiles(runs: List[text.Style_Run], len: u32) -> bool {
-    let n: int = cast[int] runs.len()
-    if n == 0 {
-        return len == 0
-    }
-    if runs[0].start != 0 or runs[n - 1].end != len {
-        return false
-    }
-    for i from 1 until n {
-        if runs[i].start != runs[i - 1].end {
-            return false
-        }
-    }
-    return true
+func style_at(s: string, pos: u32, inclusive: bool = false)
+    -> text.Text_Style {
+    return text.style_index(s, pos, text.default_theme().__value,
+                            inclusive = inclusive)
 }
 
 var outer_body: text.Rich_Body = (s = "",
@@ -1569,58 +1544,44 @@ func nested_spans() -> string {
 }
 
 func cascade_checks() {
-    var runs: List[text.Style_Run] = run_list("plain")
-    check(runs.len() == 1 and runs[0].start == 0 and runs[0].end == 5 and
-          text.is_empty(runs[0].style), "cascade_probe", "1")
+    check(text.is_empty(style_at("plain", 0)), "cascade_probe", "1")
+    check(yes(style_at("«b»hi«/b»"'r, 0).bold) and
+          !yes(style_at("«b»hi«/b»"'r, 2).bold), "cascade_probe", "2")
 
-    runs = run_list("«b»hi«/b»"'r)
-    check(runs.len() == 1 and runs[0].end == 2 and yes(runs[0].style.bold),
-          "cascade_probe", "2")
+    let nested: string = "«b»a«i»b«/i»c«/b»"'r
+    check(yes(style_at(nested, 0).bold) and
+          !yes(style_at(nested, 0).italic) and
+          yes(style_at(nested, 1).bold) and yes(style_at(nested, 1).italic) and
+          yes(style_at(nested, 2).bold) and
+          !yes(style_at(nested, 2).italic), "cascade_probe", "3")
 
-    runs = run_list("«b»a«i»b«/i»c«/b»"'r)
-    check(runs.len() == 3 and tiles(runs, 3), "cascade_probe", "3")
-    if runs.len() == 3 {
-        check(yes(runs[0].style.bold) and !yes(runs[0].style.italic) and
-              yes(runs[1].style.bold) and yes(runs[1].style.italic) and
-              yes(runs[2].style.bold) and !yes(runs[2].style.italic), "cascade_probe", "4")
-    }
-
-    runs = run_list("«u»a«b»b«/u»c«/b»"'r)
-    check(runs.len() == 3 and tiles(runs, 3), "cascade_probe", "5")
-    if runs.len() == 3 {
-        check(yes(runs[0].style.underline) and !yes(runs[0].style.bold) and
-              yes(runs[1].style.underline) and yes(runs[1].style.bold) and
-              !yes(runs[2].style.underline) and yes(runs[2].style.bold),
-              "cascade_probe", "6")
-    }
-
-    runs = run_list("«b»text"'r)
-    check(runs.len() == 1 and runs[0].end == 4 and yes(runs[0].style.bold),
-          "cascade_probe", "7")
+    let crossed: string = "«u»a«b»b«/u»c«/b»"'r
+    check(yes(style_at(crossed, 0).underline) and
+          !yes(style_at(crossed, 0).bold) and
+          yes(style_at(crossed, 1).underline) and
+          yes(style_at(crossed, 1).bold) and
+          !yes(style_at(crossed, 2).underline) and
+          yes(style_at(crossed, 2).bold), "cascade_probe", "4")
+    check(yes(style_at("«b»text"'r, 3).bold), "cascade_probe", "5")
 
     mid_body.base_style = styled(nil, true)
     mid_body.opaque = false
     outer_body.s = mid
     outer_body.base_style = styled(true, nil)
-    runs = run_list(outer)
-    check(runs.len() == 1 and yes(runs[0].style.bold) and
-          yes(runs[0].style.italic), "cascade_probe", "8")
+    check(yes(style_at(outer, 0).bold) and yes(style_at(outer, 0).italic),
+          "cascade_probe", "6")
 
     mid_body.opaque = true
-    runs = run_list(outer)
-    check(runs.len() == 1 and yes(runs[0].style.italic), "cascade_probe", "9")
-    check(runs.len() == 1 and !yes(runs[0].style.bold), "cascade_probe", "10")
+    check(yes(style_at(outer, 0).italic) and !yes(style_at(outer, 0).bold),
+          "cascade_probe", "7")
 
     let slotted: string = "«b»«#0»«/b»x"'r
-    check(byte_len(slotted) == 1, "cascade_probe", "11")
-    check(!yes(text.cascade_style_index(slotted, 0, inclusive = false).bold),
-          "cascade_probe", "12")
-    check(yes(text.cascade_style_index(slotted, 0, inclusive = true).bold),
-          "cascade_probe", "13")
-    check(yes(text.cascade_style_index("«b»hi«/b»"'r, 0).bold) and
-          !yes(text.cascade_style_index("«b»hi«/b»"'r, 2).bold), "cascade_probe", "14")
+    check(byte_len(slotted) == 1 and
+          !yes(style_at(slotted, 0, inclusive = false).bold) and
+          yes(style_at(slotted, 0, inclusive = true).bold),
+          "cascade_probe", "8")
 
-    let deep: text.Text_Style = text.cascade_style_index(nested_spans(), 0)
+    let deep: text.Text_Style = style_at(nested_spans(), 0)
     check(yes(deep.bold) and yes(deep.italic), "cascade_probe", "900")
 }
 
@@ -2656,150 +2617,65 @@ func table_checks() {
           spec_unchanged(scanned, 1), "table_probe", "900")
 }
 
-var override_theme: text.Theme = (
-    name = "", description = "",
-    palette = [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0
-    ],
-    styles = nil, roles = nil)
-
-func same_name(t: View[text.Theme], want: string) -> bool {
-    return t.__value.name == want
-}
-
-func is_yes(v: bool?) -> bool {
-    return v.get_or_else(false)
-}
-
-func ix_of(v: i8?) -> i8 {
-    return v.get_or_else(-1)
-}
-
-func slot(ix: text.Palette_Ix) -> i8 {
-    return cast[i8] ix
-}
-
-func pal(t: View[text.Theme], ix: text.Palette_Ix) -> text.Color {
-    let c: text.Color? = text.palette(t.__value, ix)
-    if c == nil {
-        return -1
-    }
-    return c
-}
-
-func style_of(bold: bool?, italic: bool?, dim: bool?,
-              fg: i8?) -> text.Text_Style {
-    return (bold = bold, italic = italic, underline = nil,
-            double_underline = nil, strikethrough = nil, reverse = nil,
-            dim = dim, blink = nil, text_case = text.Text_Case.none,
-            font_hint = text.Font_Hint.default, font_index = nil,
-            fg_palette_ix = fg, bg_palette_ix = nil, fg_rgb = nil,
-            bg_rgb = nil, font_size = nil)
-}
-
-func builtin_checks() {
-    check(text.theme_builtin_count() == 18, "theme_probe", "1")
-    var i: uint = 0
-    while i < text.theme_builtin_count() {
-        let t: View[text.Theme] = text.theme_builtin(i)
-        check(byte_len(t.__value.name) != 0 and byte_len(t.__value.description) != 0, "theme_probe", "2")
-        check(text.theme_lookup(t.__value.name) != nil, "theme_probe", "3")
-        var s: i8 = 0
-        while s < slot(text.Palette_Ix.palette_size) {
-            check(text.palette(t.__value, unsafe_cast[text.Palette_Ix] s) != nil, "theme_probe", "4")
-            s += 1
+func emit_themed(buffer: Buffer, mode: Style_Mode,
+                 view theme: text.Resolved_Theme? = nil) {
+    try {
+        if theme == nil {
+            print("«@error»bad«/@error»"'r, file = buffer, end = "",
+                  style = mode)!
         }
-        check(text.palette(t.__value, text.Palette_Ix.palette_size) == nil, "theme_probe", "5")
-        i += 1
+        else {
+            print("«@error»bad«/@error»"'r, file = buffer, end = "",
+                  style = mode, theme = theme)!
+        }
+    } fail(failure) {
+        require false
     }
 }
 
 func theme_probe_main() {
-    builtin_checks()
-    let dark: View[text.Theme]? = text.theme_lookup("n00b-dark")
-    check(dark != nil, "theme_probe", "6")
-    let d: View[text.Theme] = dark.get_or_else(text.theme_builtin(0))
-    check(pal(d, text.Palette_Ix.background) == 0x1a1b26 and
-          pal(d, text.Palette_Ix.error_tone) == 0xf7768e and
-          pal(d, text.Palette_Ix.text_primary) == 0xc0caf5, "theme_probe", "7")
-    check(text.theme_lookup("no-such-theme") == nil, "theme_probe", "8")
-    check(same_name(text.theme_current(), "n00b-classic"), "theme_probe", "9")
-    check(text.theme_set_current("dracula") and
-          same_name(text.theme_current(), "dracula"), "theme_probe", "10")
-    check(!text.theme_set_current("no-such-theme"), "theme_probe", "11")
-    check(same_name(text.theme_current(), "dracula"), "theme_probe", "12")
+    check(text.default_theme().__value.name == "n00b-classic" and
+          text.theme_dracula.name == "dracula", "theme_probe", "1")
+    var plain: Buffer = new[Buffer]()
+    emit_themed(plain, Style_Mode.never)
+    check(to_string(plain) == "bad", "theme_probe", "2")
 
-    override_theme.name = "n00b-dark"
-    override_theme.description = "registered override"
-    override_theme.palette[cast[uint] text.Palette_Ix.background] = 0x010203
-    text.install(ref override_theme)
-    let after: View[text.Theme]? = text.theme_lookup("n00b-dark")
-    check(after != nil and
-          pal(after, text.Palette_Ix.background) == 0x010203, "theme_probe", "13")
-    check(pal(d, text.Palette_Ix.background) == 0x1a1b26, "theme_probe", "14")
+    var automatic: Buffer = new[Buffer](styled = true)
+    emit_themed(automatic, Style_Mode.auto)
+    check(to_string(automatic) == "bad", "theme_probe", "3")
 
-    let cur: View[text.Theme] = text.theme_current()
-    check(is_yes(text.style_for_tag(cur.__value,"b").bold), "theme_probe", "15")
-    let err: text.Text_Style = text.style_for_tag(cur.__value,"@error")
-    check(is_yes(err.bold) and err.fg_palette_ix != nil and
-          ix_of(err.fg_palette_ix) == slot(text.Palette_Ix.error_tone), "theme_probe", "16")
-    let h1: text.Text_Style = text.style_for_tag(cur.__value,"h1")
-    check(is_yes(h1.bold) and h1.text_case == text.Text_Case.upper and
-          ix_of(h1.fg_palette_ix) == slot(text.Palette_Ix.primary), "theme_probe", "17")
-    check(text.style_for_tag(cur.__value,"@code").font_hint == text.Font_Hint.mono,
-          "theme_probe", "18")
-    check(text.is_empty(text.style_for_tag(cur.__value,"@nope")) and
-          text.is_empty(text.style_for_tag(cur.__value,"nope")) and
-          text.is_empty(text.style_for_tag(cur.__value,"")), "theme_probe", "19")
-    let coloured_roles: Array[string] = [
-        "@code",
-        "@heading",
-        "@body",
-        "@error",
-        "@success",
-        "@muted",
-        "@link",
-        "@label",
-        "@button",
-        "@input",
-    ]
-    var i: uint = 0
-    while i < coloured_roles.len() {
-        let rs: text.Text_Style = text.style_for_tag(cur.__value,coloured_roles[i])
-        if rs.fg_palette_ix == nil {
-            raw_debug(coloured_roles[i] + "\n")
-        }
-        check(rs.fg_palette_ix != nil, "theme_probe", "20")
-        i += 1
+    let classic: string =
+        "\x1b[0m\x1b[1m\x1b[38;2;255;8;0mbad\x1b[0m"
+    var rendered: Buffer = new[Buffer](styled = true)
+    emit_themed(rendered, Style_Mode.always)
+    check(to_string(rendered) == classic, "theme_probe", "4")
+
+    var dracula: Buffer = new[Buffer](styled = true)
+    emit_themed(dracula, Style_Mode.always, theme = text.theme_dracula)
+    check(to_string(dracula) ==
+        "\x1b[0m\x1b[1m\x1b[38;2;255;85;85mbad\x1b[0m",
+        "theme_probe", "5")
+
+    var formatted: Buffer = new[Buffer](styled = true)
+    try {
+        printf("«@error»bad «#0»«/@error»"'r, 42,
+               file = formatted, style = Style_Mode.always)!
+    } fail(failure) {
+        require false
     }
-    check(text.style_for_tag(cur.__value,"@mono").fg_palette_ix == nil, "theme_probe", "21")
+    check(to_string(formatted) ==
+        "\x1b[0m\x1b[1m\x1b[38;2;255;8;0mbad \x1b[0m" +
+        "\x1b[0m\x1b[1m\x1b[38;2;255;8;0m42\x1b[0m",
+        "theme_probe", "6")
 
-    let derived: Ref[text.Theme] = text.copy(cur.__value, "probe-derived")
-    text.set_role(derived, "@link",
-                  style_of(true, nil, nil, slot(text.Palette_Ix.accent)))
-    let dlink: text.Text_Style = text.style_for_tag(derived.__value,"@link")
-    check(is_yes(dlink.bold) and
-          ix_of(dlink.fg_palette_ix) == slot(text.Palette_Ix.accent), "theme_probe", "22")
-    let olink: text.Text_Style = text.style_for_tag(cur.__value,"@link")
-    check(!is_yes(olink.bold) and
-          ix_of(olink.fg_palette_ix) == slot(text.Palette_Ix.info), "theme_probe", "23")
-    text.set_role(derived, "@brandnew", style_of(nil, true, nil, nil))
-    check(is_yes(text.style_for_tag(derived.__value,"@brandnew").italic), "theme_probe", "24")
-    text.set_style(derived, "h1", style_of(nil, nil, true, nil))
-    check(is_yes(text.style_for_tag(derived.__value,"h1").dim) and
-          !is_yes(text.style_for_tag(cur.__value,"h1").dim), "theme_probe", "25")
-    text.install(derived)
-    check(text.theme_set_current("probe-derived") and
-          same_name(text.theme_current(), "probe-derived"), "theme_probe", "26")
-
-    text.set_role(ref override_theme, "@probe", style_of(nil, true, nil, nil))
-    let kept: text.Text_Style = text.style_for_tag(override_theme, "@error")
-    check(is_yes(kept.bold) and
-          ix_of(kept.fg_palette_ix) == slot(text.Palette_Ix.error_tone) and
-          is_yes(text.style_for_tag(override_theme, "@probe").italic), "theme_probe", "900")
-
-    require text.theme_set_current("dracula")
+    var allocated: string? = nil
+    try {
+        allocated = format("«@error»bad«/@error»"'r,
+                           style = Style_Mode.always)!
+    } fail(failure) {
+        require false
+    }
+    check(allocated != nil and allocated == classic, "theme_probe", "900")
 }
 
 func objects_allocated() -> u64 {

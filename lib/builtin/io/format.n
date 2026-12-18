@@ -2,6 +2,7 @@ import hex
 import string.core
 
 import io.core
+import io.style
 import sys.io
 record Repr_Options {
     min_width:  i16
@@ -154,10 +155,12 @@ func format_bytes(w: io.core.Writer, bytes: Ref[Array[u8]], len: uint,
     return out
 }
 
-func format_string(w: io.core.Writer, s: string, literal: bool = false)
+func format_string(w: io.core.Writer, s: string, literal: bool = false,
+                   state: io.style.Style_State? = nil,
+                   view theme: io.style.Resolved_Theme? = nil)
     -> uint fail: sys.io.Errno {
     if !literal {
-        io.core.print(w, s)!
+        io.style.write_text(w, s, state, theme)!
         return string.core.byte_len(s)
     }
     var out: uint = format_byte(w, 0x22)!

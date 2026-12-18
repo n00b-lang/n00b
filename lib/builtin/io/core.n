@@ -3,14 +3,24 @@ import sys.io
 
 alias Errno = sys.io.Errno
 
+record Writer_Capabilities {
+    styled:      bool
+    terminal_fd: i32
+}
+
 trait Writer {
     func write(self: 'T, at: Ref[byte], count: uint) -> uint
         fail: Errno
+    func writer_capabilities(self: 'T) -> Writer_Capabilities
 }
 
 func write(self: sys.io.Fd, at: Ref[byte], count: uint) -> uint
     fail: Errno {
     return sys.io.write(self, at, count)!
+}
+
+func writer_capabilities(self: sys.io.Fd) -> Writer_Capabilities {
+    return (styled = true, terminal_fd = self.handle)
 }
 
 func write_all(w: Writer, at: Ref[byte], count: uint) -> nil
@@ -26,13 +36,34 @@ func write_all(w: Writer, at: Ref[byte], count: uint) -> nil
     }
 }
 
-func print(w: Writer, s: string) -> nil fail: Errno {
+func print_raw(w: Writer, s: string) -> nil fail: Errno {
     var base: string = string.core.text(s)
     let len: uint = string.core.byte_len(base)
     if len == 0 {
         return
     }
     write_all(w, string.core.__text_bytes(ref base), len)!
+}
+
+func print_raw_range(w: Writer, s: string, start: uint, end: uint)
+    -> nil fail: Errno {
+    var base: string = string.core.text(s)
+    require start <= end and end <= string.core.byte_len(base)
+    if start == end {
+        return
+    }
+    let bytes: Ref[byte] = __gc_byte_offset(
+        string.core.__text_bytes(ref base), cast[int] start)
+    write_all(w, bytes, end - start)!
+}
+
+func print(w: Writer, s: string) -> nil fail: Errno {
+    print_raw(w, s)!
+}
+
+func print_range(w: Writer, s: string, start: uint, end: uint)
+    -> nil fail: Errno {
+    print_raw_range(w, s, start, end)!
 }
 
 func print_bytes(w: Writer, bytes: Array[u8], start: uint, end: uint)
@@ -43,4 +74,3 @@ func print_bytes(w: Writer, bytes: Array[u8], start: uint, end: uint)
     }
     write_all(w, unsafe_cast[Ref[byte]] ref bytes[start], end - start)!
 }
-

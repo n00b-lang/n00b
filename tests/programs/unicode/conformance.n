@@ -527,7 +527,7 @@ private func run_suite(which: string) -> i32 {
     if failed != 0 {
         raw_debug("FAIL conformance " + label + " ")
         try {
-            _ = failed.raw_repr(sys.io.stderr, Repr_Mode.display)!
+            _ = failed.raw_repr(sys.io.stderr, Repr_Mode.display, nil, nil)!
         } fail(e) {
         }
         raw_debug("\n")
