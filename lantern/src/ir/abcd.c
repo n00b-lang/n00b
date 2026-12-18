@@ -240,6 +240,20 @@ saturating_add(ir_int_t value, ir_int_t weight)
     return weight > 0 ? ir_int_max : ir_int_min;
 }
 
+static ir_int_t
+saturating_subtract(ir_int_t value, ir_int_t weight)
+{
+    ir_int_t difference;
+    if (!__builtin_sub_overflow(value, weight, &difference)) return difference;
+    return weight < 0 ? ir_int_max : ir_int_min;
+}
+
+static ir_int_t
+saturating_negate(ir_int_t value)
+{
+    return value == ir_int_min ? ir_int_max : -value;
+}
+
 static ir_abcd_range_t
 unknown_range(ir_interval_t type)
 {
@@ -1201,9 +1215,11 @@ instruction_edges(query_t *q, const ir_instr_t *in, const ir_instr_t *at,
         if (!left || !right || !exact_arithmetic(a, in)
             || !range_at(a, right, at, &other)) break;
         if (q->upper && other.seen.lo != ir_int_min)
-            push_edge(edges, value_node(left), -other.seen.lo, at, false);
+            push_edge(edges, value_node(left), saturating_negate(other.seen.lo),
+                      at, false);
         if (!q->upper && other.seen.hi != ir_int_max)
-            push_edge(edges, value_node(left), -other.seen.hi, at, false);
+            push_edge(edges, value_node(left), saturating_negate(other.seen.hi),
+                      at, false);
         break;
     case IR_OP_AND: {
         uint64_t width = 0;
@@ -1307,7 +1323,8 @@ inverse_edges(query_t *q, const ir_value_t *value, const ir_instr_t *at,
         else if (user->op == IR_OP_ADD
                  && ((left_is_value && constant_operand(a, user, 1, &k))
                      || (!left_is_value && constant_operand(a, user, 0, &k))))
-            push_edge(edges, value_node(user->dest), -k, user, false);
+            push_edge(edges, value_node(user->dest), saturating_negate(k),
+                      user, false);
     }
 }
 
@@ -1363,7 +1380,8 @@ zero_reaches(query_t *q, const ir_instr_t *at, ir_int_t needed)
     for (size_t i = 0; i < q->targets.len; i++) {
         ir_abcd_range_t range = {0};
         if (!range_at(a, q->targets.data[i], at, &range)) continue;
-        if (q->upper ? range.seen.lo >= -needed : range.seen.hi <= -needed)
+        if (q->upper ? saturating_add(range.seen.lo, needed) >= 0
+                     : saturating_add(range.seen.hi, needed) <= 0)
             return true;
     }
     return q->upper && q->length_target && needed >= 0;
@@ -1409,7 +1427,7 @@ prove(query_t *q, node_t node, const ir_instr_t *at, ir_int_t c)
     bool any_all = false, all_hold = true, proven = false;
     for (size_t i = 0; i < edges.len && !proven; i++) {
         edge_t edge = edges.data[i];
-        ir_int_t needed = c - edge.weight;
+        ir_int_t needed = saturating_subtract(c, edge.weight);
         if (edge.all) {
             any_all = true;
             continue;
@@ -1419,7 +1437,8 @@ prove(query_t *q, node_t node, const ir_instr_t *at, ir_int_t c)
     for (size_t i = 0; !proven && any_all && i < edges.len && all_hold; i++) {
         edge_t edge = edges.data[i];
         if (edge.all)
-            all_hold = prove(q, edge.from, edge.point, c - edge.weight);
+            all_hold = prove(q, edge.from, edge.point,
+                             saturating_subtract(c, edge.weight));
     }
     if (!proven && any_all && all_hold) proven = true;
     core_list_free(edges);
@@ -1938,9 +1957,13 @@ trip_count(ir_abcd_t *a, ir_block_t *header, ir_block_t *latch,
         bool rising = step.lo > 0;
         ir_int_t span = 0;
         if (rising && (op == IR_OP_LT || op == IR_OP_LE))
-            span = limit.seen.hi - start.seen.lo + (op == IR_OP_LE);
+            span = saturating_add(
+                saturating_subtract(limit.seen.hi, start.seen.lo),
+                op == IR_OP_LE);
         else if (!rising && (op == IR_OP_GT || op == IR_OP_GE))
-            span = start.seen.hi - limit.seen.lo + (op == IR_OP_GE);
+            span = saturating_add(
+                saturating_subtract(start.seen.hi, limit.seen.lo),
+                op == IR_OP_GE);
         else continue;
         if (step.lo == ir_int_min) continue;
         ir_int_t stride = rising ? step.lo : -step.lo;

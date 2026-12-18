@@ -744,9 +744,6 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
         convert_at(s, why.at);
         return flow(s, atomic, value, why);
     }
-    if (given && th_is_nil(given)) {
-        return flow_nil(s, slot, target, why);
-    }
     if (target && given && th_is_box_type(s->types, target)) {
         th_type *bound = th_builtin_item(s->types, th_resolve(target),
                                          TH_BUILTIN_BOX, 0);
@@ -778,6 +775,9 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
         }
         convert_at(s, why.at);
         return true;
+    }
+    if (given && th_is_nil(given)) {
+        return flow_nil(s, slot, target, why);
     }
     th_comb comb;
     if (target && given && th_kind_of(target) == TH_SUM

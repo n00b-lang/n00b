@@ -760,17 +760,28 @@ source_before(const ir_pdg_memory_t *m, uint32_t a, uint32_t b)
 }
 
 static void
+merge_sources(const ir_pdg_memory_t *m, uint32_t *ids, uint32_t *tmp,
+              size_t lo, size_t hi)
+{
+    if (hi - lo < 2) return;
+    size_t mid = lo + (hi - lo) / 2;
+    merge_sources(m, ids, tmp, lo, mid);
+    merge_sources(m, ids, tmp, mid, hi);
+    size_t i = lo, j = mid, k = lo;
+    while (i < mid && j < hi)
+        tmp[k++] = source_before(m, ids[j], ids[i]) ? ids[j++] : ids[i++];
+    while (i < mid) tmp[k++] = ids[i++];
+    while (j < hi) tmp[k++] = ids[j++];
+    for (i = lo; i < hi; i++) ids[i] = tmp[i];
+}
+
+static void
 sort_sources(const ir_pdg_memory_t *m, core_list_t(uint32_t) *ids)
 {
-    for (size_t i = 1; i < ids->len; i++) {
-        uint32_t id = ids->data[i];
-        size_t j = i;
-        while (j && source_before(m, id, ids->data[j - 1])) {
-            ids->data[j] = ids->data[j - 1];
-            j--;
-        }
-        ids->data[j] = id;
-    }
+    if (ids->len < 2) return;
+    uint32_t *tmp = core_alloc_array(uint32_t, ids->len);
+    merge_sources(m, ids->data, tmp, 0, ids->len);
+    core_free(tmp);
 }
 
 static bool

@@ -440,19 +440,17 @@ static bool memory_call(const ir_instr_t *in)
 typedef struct {
     ir_pdg_t   *g;
     ir_instr_t *to;
-    uint32_t    first;
+    core_dict_t seen;
 } memory_sink_t;
 
 static bool memory_source(void *context, ir_instr_t *from, bool exact)
 {
     memory_sink_t *sink = context;
 
-    for (uint32_t e = sink->first; e < sink->g->n_edges; e++) {
-        if (sink->g->edges[e].from == from
-            && sink->g->edges[e].kind == IR_DEP_MEMORY) {
-            return true;
-        }
+    if (core_dict_contains(&sink->seen, from)) {
+        return true;
     }
+    core_dict_put(&sink->seen, from, from);
     add_edge(sink->g, from, sink->to, IR_DEP_MEMORY,
              exact ? IR_DEP_EXACT : IR_DEP_MAY, nullptr);
 
@@ -475,11 +473,13 @@ static void memory_edges(ir_pdg_t *g)
         }
         for (uint32_t k = 0; k < block->n_instrs; k++) {
             ir_instr_t   *in   = block->instrs[k];
-            memory_sink_t sink = {.g = g, .to = in, .first = g->n_edges};
+            memory_sink_t sink = {.g = g, .to = in};
+            core_dict_init(&sink.seen, nullptr, nullptr);
 
             if (memory_call(in)) {
                 ir_pdg_memory_call_sources(g->memory, in, memory_source,
                                            &sink);
+                core_dict_free(&sink.seen);
                 continue;
             }
 
@@ -493,6 +493,7 @@ static void memory_edges(ir_pdg_t *g)
                                                memory_source, &sink);
                 }
             }
+            core_dict_free(&sink.seen);
         }
     }
 }

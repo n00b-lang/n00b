@@ -1,0 +1,104 @@
+func int_value(text: string) -> i128 fail: string {
+    return parse_int_literal(text)!
+}
+
+func float_value(text: string) -> f64 fail: string {
+    return parse_float_literal(text)!
+}
+
+func hex_value(text: string) -> i128 fail: string {
+    return parse_int_digits(text, 16)!
+}
+
+func expect_int_failure(text: string) {
+    try {
+        let unused = parse_int_literal(text)!
+        require false
+    } fail(e) {
+    }
+}
+
+func expect_float_failure(text: string) {
+    try {
+        let unused = parse_float_literal(text)!
+        require false
+    } fail(e) {
+    }
+}
+
+func check_ints() -> bool fail: string {
+    require int_value("0")! == 0
+    require int_value("-0")! == 0
+    require int_value("5")! == 5
+    require int_value("-5")! == -5
+    require int_value("1_000")! == 1000
+    require int_value("0x10")! == 16
+    require int_value("-0x10")! == -16
+    require int_value("0XfF")! == 255
+    require int_value("0b101")! == 5
+    require int_value("-0o17")! == -15
+    require int_value("170141183460469231731687303715884105727")! ==
+        170141183460469231731687303715884105727
+    require int_value("-170141183460469231731687303715884105728")! ==
+        -170141183460469231731687303715884105728
+    require hex_value("ff")! == 255
+    require hex_value("-ff")! == -255
+    return true
+}
+
+func check_floats() -> bool fail: string {
+    require float_value("0")! == 0.0
+    require float_value("-0")! == 0.0
+    require float_value("5.5")! == 5.5
+    require float_value("-5.5")! == -5.5
+    require float_value("1.5e3")! == 1500.0
+    require float_value("-1.5e-3")! == -0.0015
+    require float_value("1_000.5")! == 1000.5
+    require float_value(".5")! == 0.5
+    require float_value("5.")! == 5.0
+    require float_value("0.1")! == 0.1
+    require float_value("3.141592653589793")! == 3.141592653589793
+    require float_value("1e22")! == 1.0e22
+    require float_value("1e23")! == 1.0e23
+    require float_value("1.5e300")! == 1.5e300
+    require float_value("1e400")! > 1.0e308
+    require float_value("-1e400")! < -1.0e308
+    require float_value("1e-400")! == 0.0
+    return true
+}
+
+func check_failures() {
+    expect_int_failure("")
+    expect_int_failure("-")
+    expect_int_failure("0x")
+    expect_int_failure("12a")
+    expect_int_failure("--5")
+    expect_int_failure("+5")
+    expect_int_failure("170141183460469231731687303715884105728")
+    expect_int_failure("-170141183460469231731687303715884105729")
+    expect_float_failure("")
+    expect_float_failure(".")
+    expect_float_failure("1e")
+    expect_float_failure("1e+")
+    expect_float_failure("1.2.3")
+    expect_float_failure("abc")
+}
+
+if comptime() {
+    try {
+        require check_ints()!
+        require check_floats()!
+    } fail(e) {
+        require false
+    }
+}
+
+func run_test() {
+    try {
+        require check_ints()!
+        require check_floats()!
+    } fail(e) {
+        require false
+    }
+    check_failures()
+}
