@@ -521,6 +521,8 @@ global_string_ptr(LLVMBuilderRef builder, core_string_t text,
     return global;
 }
 
+static core_diag_location_t span_location(ir_span_t span);
+
 static void
 append_function_symbol(core_buffer_t *out, const ir_func_t *function)
 {
@@ -573,6 +575,26 @@ unsupported(lower_state_t *state, const ir_instr_t *instruction)
         core_string_t callee_module = ir_module_name(callee->owner);
         core_buffer_printf(&message, " (callee '%.*s.%.*s')",
             TEXT_ARGS(callee_module), TEXT_ARGS(callee->name));    }
+    if (instruction->op == IR_OP_CALL && callee) {
+        for (size_t o = 1; o < instruction->n_operands; o++) {
+            ir_value_t *argument = instruction->operands[o].kind == IR_OPD_VALUE
+                ? ir_operand_value(&instruction->operands[o]) : nullptr;
+            th_type *argument_type = argument
+                ? th_resolve(argument->type) : nullptr;
+            if (argument_type && th_kind_of(argument_type) != TH_VAR
+                && !th_is_closed(types, argument_type)) {
+                n00bb_report(state->diagnostics, nullptr,
+                    N00B_DIAG_GENERIC_UNRESOLVABLE_CALL,
+                    span_location(instruction->span),
+                    N00B_TEXT_CALL_TO_SO_HAS_AN,
+                    N00BB_ARGS(ARG_TEXT(callee->name)));
+                n00bb_report_help(state->diagnostics,
+                    N00B_TEXT_A_TRAIT_METHOD_TYPE_VARIABLE, N00BB_NO_ARGS);
+                core_buffer_release(&message);
+                return false;
+            }
+        }
+    }
     backend_internal_at(state->diagnostics, state->function->owner,
                         instruction->span, core_buffer_string(&message));
     core_buffer_release(&message);

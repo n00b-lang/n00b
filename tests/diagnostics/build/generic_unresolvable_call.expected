@@ -1,0 +1,2 @@
+error N00B-T1051: the type of this call to `variant_tag` cannot be resolved here
+  help: give the trait method a concrete signature, or bind the variable at the call

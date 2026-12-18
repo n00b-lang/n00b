@@ -424,6 +424,12 @@ N00B_DIAG(WRAP_SCOPE_ON_FUNCTION, "N00B-T0606", ERROR,
     "a wrap func clause has a `scope`",
     "`scope` chooses which calls a call-site wrap intercepts, so it is only\n"
     "meaningful on `wrap call`, not `wrap func`.")
+N00B_DIAG(GENERIC_UNRESOLVABLE_CALL, "N00B-T1051", ERROR,
+    "a generic call's type involves a type variable nothing here determines",
+    "This usually comes from calling a trait method whose contract has a type\n"
+    "variable that is not fixed by the receiver - such as an error variable -\n"
+    "inside another generic function.  The specialization has no way to know\n"
+    "that variable's type.")
 N00B_DIAG(TRAIT_METHOD_NOT_DISPATCHABLE, "N00B-T1050", ERROR,
     "a trait method's implementation cannot be called through the trait",
     "Dispatching a trait method requires a thunk whose signature matches the\n"
