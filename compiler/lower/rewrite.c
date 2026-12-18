@@ -1188,7 +1188,10 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
             if (!reads) continue;
             ok = in->op == IR_OP_VARIANT_TAG
                 || (in->op == IR_OP_VARIANT_PAYLOAD && in->n_operands == 2
-                    && in->operands[1].kind == IR_OPD_NAME);
+                    && in->operands[1].kind == IR_OPD_NAME)
+                || (in->op == IR_OP_PHI
+                    && ir_annot_get(&in->annots,
+                        CORE_STRING_STATIC("n00bb.wrap.proceed")));
             if (ok) core_list_push(uses, in);
         }
     if (!ok || (!shaped && !uses.len)) {
@@ -1215,6 +1218,10 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
     for (size_t u = 0; ok && u < uses.len; u++) {
         ir_instr_t *in = uses.data[u];
         ir_value_t *replacement = nullptr;
+        if (in->op == IR_OP_PHI) {
+            in->dest->type = call->dest->type;
+            continue;
+        }
         if (in->op == IR_OP_VARIANT_TAG) {
             replacement = settled_value(in, IR_OP_CONST, in->dest->type);
             ok = replacement && ir_instr_operand_uint(replacement->def,
@@ -1341,6 +1348,8 @@ n00bb_bind_caller_variables(th_ctx *types, th_type *site, th_type *bound)
         || !th_is_closed(types, bound))
         return;
     (void)th_match(th_func_ret(site), th_func_ret(bound));
+    if (th_func_error(site) && th_func_error(bound))
+        (void)th_match(th_func_error(site), th_func_error(bound));
     size_t count = th_func_nparams(site) < th_func_nparams(bound)
         ? th_func_nparams(site) : th_func_nparams(bound);
     for (size_t i = 0; i < count; i++)

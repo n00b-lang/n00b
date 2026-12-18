@@ -163,6 +163,12 @@ n00bb_cache_set_check_only(bool check_only)
     cache_check_only = check_only;
 }
 
+bool
+n00bb_cache_is_check_only(void)
+{
+    return cache_check_only;
+}
+
 static bool
 objects_optional(void)
 {
@@ -696,6 +702,8 @@ struct n00bb_cache_t {
     bool prepared;
     bool prepare_failed;
     bool ir_load_failed;
+    bool wrap_refresh;
+    core_list_t(core_string_t) wrap_refresh_modules;
     core_list_t(cache_instance_t) instances;
     n00bb_cache_locate_fn locate;
     void *locate_context;
@@ -708,6 +716,17 @@ struct n00bb_cache_t {
     core_buffer_t libraries;
     core_dict_t *types_by_hash;
 };
+
+void
+n00bb_cache_note_wrap_refresh(n00bb_cache_t *cache, core_string_t module)
+{
+    if (!cache) return;
+    cache->wrap_refresh = true;
+    for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
+        if (core_string_eq(cache->wrap_refresh_modules.data[i], module))
+            return;
+    core_list_push(cache->wrap_refresh_modules, core_string_dup(module));
+}
 
 static bool
 read_source(const n00bb_cache_t *cache, core_string_t path, uint8_t **data,
@@ -1578,6 +1597,7 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
     cache->entries = core_list_new(cache_entry_t);
     cache->interfaces = core_list_new(cache_environment_t);
     cache->snapshots = core_list_new(cache_snapshot_t);
+    cache->wrap_refresh_modules = core_list_new(core_string_t);
     cache->sccs = core_list_new(cache_scc_t);
     cache->instances = core_list_new(cache_instance_t);
     cache->recording = core_list_new(cache_section_t);
@@ -1671,6 +1691,9 @@ n00bb_cache_free(n00bb_cache_t *cache)
     for (size_t i = 0; i < cache->instances.len; i++)
         sections_release(&cache->instances.data[i].sections);
     core_list_free(cache->instances);
+    for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
+        core_free(cache->wrap_refresh_modules.data[i].data);
+    core_list_free(cache->wrap_refresh_modules);
     entry_release(&cache->record);
     sections_release(&cache->recording);
     th_type_writer_free(cache->recording_types);
@@ -3016,6 +3039,131 @@ take_fill_lock(n00bb_cache_t *cache)
     return waited;
 }
 
+typedef struct {
+    ir_value_t **slot;
+    ir_value_t *value;
+} cache_generic_ref_t;
+core_list_decl(cache_generic_ref_t);
+
+static ir_func_t *
+snapshot_generic(const n00bb_link_analysis_t *analysis, ir_func_t *instance)
+{
+    core_string_t module = instance && instance->owner
+        ? ir_module_name(instance->owner) : (core_string_t){0};
+    if (core_string_find(module, CORE_STRING_STATIC("$spec$")) < 0)
+        return nullptr;
+    for (size_t i = 0; analysis && i < analysis->specializations.len; i++)
+        if (analysis->specializations.data[i].instance == instance)
+            return analysis->specializations.data[i].generic;
+    return nullptr;
+}
+
+static void
+snapshot_generic_value(n00bb_link_analysis_t *analysis, ir_value_t **slot,
+                       core_list_t(cache_generic_ref_t) *refs)
+{
+    ir_value_t *value = slot ? *slot : nullptr;
+    if (!value || value->kind != IR_VAL_FUNC) return;
+    ir_func_t *generic = snapshot_generic(analysis, value->owner);
+    ir_value_t *address = generic
+        ? ir_func_address(generic->owner, generic) : nullptr;
+    if (!address) return;
+    core_list_push(*refs, ((cache_generic_ref_t){slot, value}));
+    *slot = address;
+}
+
+static void
+snapshot_generic_annots(n00bb_link_analysis_t *analysis, ir_annots_t *annots,
+                        core_list_t(cache_generic_ref_t) *refs)
+{
+    for (uint32_t i = 0; i < ir_annot_count(annots); i++) {
+        ir_annot_t *annot = ir_annot_at(annots, i);
+        if (annot && annot->kind == IR_ANNOT_VALUE)
+            snapshot_generic_value(analysis, &annot->v, refs);
+    }
+}
+
+static void
+snapshot_generic_modules(n00bb_link_analysis_t *analysis,
+                         const cache_snapshot_t *snapshot,
+                         core_list_t(cache_generic_ref_t) *refs)
+{
+    for (size_t m = 0; m < snapshot->modules.len; m++) {
+        ir_module_t *module = snapshot->modules.data[m];
+        for (size_t f = 0; module && f < ir_func_count(module); f++) {
+            ir_func_t *function = ir_func_at(module, f);
+            snapshot_generic_annots(analysis, &function->annots, refs);
+            for (uint32_t b = 0; b < function->n_blocks; b++) {
+                ir_block_t *block = function->blocks[b];
+                snapshot_generic_annots(analysis, &block->annots, refs);
+                for (uint32_t i = 0; i < block->n_instrs; i++) {
+                    ir_instr_t *in = block->instrs[i];
+                    snapshot_generic_annots(analysis, &in->annots, refs);
+                    for (uint32_t o = 0; o < in->n_operands; o++) {
+                        ir_operand_t *operand = &in->operands[o];
+                        if (operand->kind == IR_OPD_NAMED_ARG)
+                            snapshot_generic_value(analysis,
+                                &operand->named.value, refs);
+                        else if (operand->kind == IR_OPD_VALUE)
+                            snapshot_generic_value(analysis, &operand->value,
+                                                   refs);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static bool
+snapshot_needs_wrap_refresh(const n00bb_cache_t *cache,
+                            const cache_snapshot_t *snapshot)
+{
+    for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
+        for (size_t n = 0; n < snapshot->names.len; n++)
+            if (core_string_eq(cache->wrap_refresh_modules.data[i],
+                               snapshot->names.data[n]))
+                return true;
+    return false;
+}
+
+static bool
+refresh_snapshots(n00bb_cache_t *cache, n00bb_link_analysis_t *analysis)
+{
+    if (!cache || !cache->wrap_refresh || n00bb_cache_is_check_only())
+        return true;
+    for (size_t i = 0; cache && i < cache->snapshots.len; i++) {
+        cache_snapshot_t *snapshot = &cache->snapshots.data[i];
+        if (!snapshot_needs_wrap_refresh(cache, snapshot)) continue;
+        core_buffer_release(&snapshot->ir);
+        core_buffer_release(&snapshot->references);
+        core_list_t(cache_generic_ref_t) refs =
+            core_list_new(cache_generic_ref_t);
+        snapshot_generic_modules(analysis, snapshot, &refs);
+        bool saved = ir_modules_save_references(snapshot->modules.data,
+            snapshot->modules.len, &snapshot->ir, &snapshot->references,
+            snapshot->types);
+        for (size_t r = refs.len; r > 0; r--)
+            *refs.data[r - 1].slot = refs.data[r - 1].value;
+        core_list_free(refs);
+        if (!saved) return false;
+    }
+    return true;
+}
+
+bool
+n00bb_cache_refresh_snapshots(n00bb_cache_t *cache,
+                              n00bb_link_analysis_t *analysis)
+{
+    bool ok = refresh_snapshots(cache, analysis);
+    if (ok && cache) {
+        cache->wrap_refresh = false;
+        for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
+            core_free(cache->wrap_refresh_modules.data[i].data);
+        cache->wrap_refresh_modules.len = 0;
+    }
+    return ok;
+}
+
 bool
 n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
                   n00bb_link_analysis_t *analysis,
@@ -3031,7 +3179,8 @@ n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
     core_buffer_puts(&shared_directory, "/modules");
     bool ok = n00bb_make_directories(core_buffer_string(&modules_directory))
         && n00bb_make_directories(core_buffer_string(&shared_directory))
-        && prepare_sccs(cache, link, analysis);
+        && prepare_sccs(cache, link, analysis)
+        && refresh_snapshots(cache, analysis);
     core_buffer_release(&modules_directory);
     core_buffer_release(&shared_directory);
     core_list_t(cache_scc_t) *sccs = &cache->sccs;

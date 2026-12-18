@@ -407,12 +407,7 @@ instantiate(ir_ctx_t *context, ir_func_t *target, th_type *actual,
     th_type **to = core_alloc_array(th_type *, bindings->len);
     core_string_t clone_failure = {};
     ir_func_t *copy = nullptr;
-    for (int32_t file = 0; module; file++) {
-        core_string_t path = ir_file_path(target->owner, file);
-        if (!path.data) break;
-        (void)ir_file_add(module, path);
-    }
-    if (module && from && to) {
+    if (module && (!bindings->len || (from && to))) {
         for (size_t n = 0; n < bindings->len; n++) {
             from[n] = bindings->data[n].variable;
             to[n] = bindings->data[n].actual;
@@ -458,6 +453,7 @@ n00bb_specialize_generic_bound(ir_ctx_t *context, ir_func_t *generic,
         core_list_free(outcomes);
         return nullptr;
     }
+    copy->type = signature;
     *instance = (n00bb_specialization_t){generic, copy, signature, outcomes};
     return copy;
 }
@@ -965,6 +961,14 @@ bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
                 return false;
             n00bb_bind_caller_variables(types, site,
                                         ir_instr_call_signature(call));
+            th_type *bound_signature = ir_instr_call_signature(call);
+            th_type *outcome = call->dest && bound_signature
+                && th_is_closed(types, bound_signature)
+                    ? ir_call_outcome_type(caller->owner, bound_signature)
+                    : nullptr;
+            if (outcome && call->dest->type
+                && !th_is_closed(types, call->dest->type))
+                (void)th_match(call->dest->type, outcome);
             th_type *signature = closed ? nullptr
                 : ir_instr_call_signature(call);
             core_list_t(type_binding_t) bindings = {0};
@@ -1277,6 +1281,9 @@ bind_wrap_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
         ? target->s : (core_string_t){0};
     ir_value_t *receiver = call->n_operands > 1
         ? ir_operand_value(&call->operands[1]) : nullptr;
+    if (receiver && !th_is_closed(ir_module_types(caller->owner),
+                                 receiver->type))
+        return 0;
     ir_func_t *implementation = receiver && method.u8_bytes && binder
         && binder->wrap_method
         ? binder->wrap_method(binder->context, receiver->type, method)
@@ -1293,6 +1300,13 @@ bind_wrap_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
     if (!address) return -1;
     call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE, .value = address};
     ir_instr_use_added(call, 0);
+    if (!n00bb_bind_call_target(caller, call, implementation, true)) {
+        if (failure)
+            core_buffer_printf(failure,
+                "could not bind wrapped operation %.*s",
+                (int)method.u8_bytes, method.data);
+        return -1;
+    }
     return 1;
 }
 

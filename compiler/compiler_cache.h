@@ -101,6 +101,11 @@ void n00bb_cache_capture_summaries(n00bb_cache_t *cache,
                                    n00bb_link_analysis_t *analysis,
                                    uint8_t phase);
 void n00bb_cache_set_check_only(bool check_only);
+bool n00bb_cache_is_check_only(void);
+void n00bb_cache_note_wrap_refresh(n00bb_cache_t *cache,
+                                   core_string_t module);
+bool n00bb_cache_refresh_snapshots(n00bb_cache_t *cache,
+                                   n00bb_link_analysis_t *analysis);
 bool n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
                        n00bb_link_analysis_t *analysis,
                        const n00bb_cache_module_object_t *objects,

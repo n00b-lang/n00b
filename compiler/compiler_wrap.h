@@ -105,7 +105,7 @@ struct ir_lowerer_t;
 struct ir_ctx_t;
 struct ir_func_t;
 core_list_decl(core_translation_unit_ptr_t);
-void n00bb_wrap_lower_templates(struct ir_lowerer_t *lowerer,
+bool n00bb_wrap_lower_templates(struct ir_lowerer_t *lowerer,
     parse_grammar_t *grammar, struct n00bb_link_analysis_t *analysis,
     struct ir_ctx_t *ir_context);
 

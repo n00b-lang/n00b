@@ -352,6 +352,7 @@ core_list_decl(n00bb_lowered_field_use_t);
 typedef struct n00bb_link_analysis_t {
     parse_grammar_t *grammar;
     ir_ctx_t *ir_context;
+    void *wrapper_lowerer;
     core_target_desc_t target;
     core_list_t(core_translation_unit_ptr_t) units;
     core_dict_t unit_of_module;

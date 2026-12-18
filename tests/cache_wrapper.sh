@@ -24,3 +24,7 @@ build_and_run warm first first
 grep -q 'reuse scc .*sys.internal.locks' "$tmp/cache.log"
 build_and_run changed second second
 grep -q 'reuse scc .*sys.internal.locks' "$tmp/cache.log"
+export N00B_PATH="$programs"
+build_and_run forms-cold forms_main forms
+build_and_run forms-warm forms_main forms
+grep -q 'reuse scc forms$' "$tmp/cache.log"

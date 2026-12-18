@@ -653,8 +653,6 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
 {
     if (!wrapper || !out || !wrapper->symbol
         || !wrapper->symbol->type) return false;
-    uint64_t self = th_hash(state->types,
-        th_resolve(wrapper->symbol->type));
     bool ok = true;
     n00bb_wrap_archive_clause_t *clauses = wrapper->clause_count
         ? core_alloc_array(n00bb_wrap_archive_clause_t,
@@ -675,12 +673,6 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
             archived->target = first_token_text(clause->target);
         parse_sym_entry_t *receiver = wrap_archive_receiver(grammar,
             clause->signature);
-        th_type *declared = receiver ? receiver->type : nullptr;
-        if (!declared
-            || th_hash(state->types, th_resolve(declared)) != self) {
-            ok = false;
-            break;
-        }
         if (clause->predicate) {
             archived->predicate = wrap_archive_pred(grammar,
                 clause->predicate);
@@ -740,10 +732,32 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
         core_buffer_release(&single);
         if (!ok) break;
         declarations[d].name = core_string_dup(wrapper->symbol->name);
+        core_list_t(parse_sym_entry_ptr_t) fields =
+            core_list_new(parse_sym_entry_ptr_t);
+        ok = resolve_wrapper_fields(state->grammar, wrapper->unit, wrapper,
+                                    &fields);
+        n00bb_wrap_archive_field_t *stored_fields = ok && fields.len
+            ? core_alloc_array(n00bb_wrap_archive_field_t, fields.len) : nullptr;
+        if (ok && fields.len && !stored_fields) ok = false;
+        for (size_t f = 0; ok && f < fields.len; f++) {
+            parse_sym_entry_t *field = fields.data[f];
+            stored_fields[f] = (n00bb_wrap_archive_field_t){
+                .name = core_string_dup(field->name), .type = field->type,
+                .private = core_string_eq(field->visibility,
+                                         CORE_STRING_STATIC("private")),
+            };
+        }
+        declarations[d].fields = stored_fields;
+        declarations[d].field_count = fields.len;
+        core_list_free(fields);
+        if (!ok) break;
         declarations[d].clauses = parsed.clauses;
         declarations[d].clause_count = parsed.clause_count;
         for (size_t c = 0; c < parsed.clause_count; c++) {
             n00bb_wrap_archive_clause_t *clause = &parsed.clauses[c];
+            parse_sym_entry_t *receiver = wrap_archive_receiver(state->grammar,
+                wrapper->clauses[c].signature);
+            clause->receiver = receiver ? receiver->type : nullptr;
             size_t templates = 0;
             for (size_t t = 0; t < state->wrap_templates.len; t++)
                 if (state->wrap_templates.data[t].wrapper == wrapper
@@ -768,7 +782,9 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
                     .forward_count = source->forward_count,
                     .optional_mask = source->optional_mask,
                     .mode_bits = source->mode_bits,
+                    .layer = source->layer,
                     .record_inner = source->record_inner,
+                    .exact = source->exact,
                 };
             }
             clause->templates = items;
@@ -777,9 +793,79 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
         }
     }
     if (!usable_templates) ok = false;
-    if (ok) ok = n00bb_wrap_archive_module_write(out, declarations, count);
+    if (ok) ok = n00bb_wrap_archive_module_write(state->types, out,
+                                                  declarations, count);
     n00bb_wrap_archive_module_free(&module);
     if (!ok) core_buffer_release(out);
+    return ok;
+}
+
+static bool
+wrap_restore_fields(n00bb_tu_state_t *state, parse_sym_entry_t *symbol,
+                    const n00bb_wrap_archive_declaration_t *stored)
+{
+    parse_symtab_t *symtab = state->annotations
+        ? state->annotations->symtab : nullptr;
+    if (!symtab || !symbol) return false;
+    parse_scope_t *members = symbol->member_scope;
+    if (!members && stored->field_count) {
+        parse_scope_t *parent = symbol->scope;
+        if (!parent) return false;
+        parse_symtab_enter_scope_all(symtab, parent);
+        parse_symtab_push_scope_all(symtab, symbol->name);
+        members = parse_symtab_current_scope(symtab, CORE_STRING_STATIC(""));
+        parse_symtab_pop_scope_all(symtab);
+        parse_symtab_leave_scope_all(symtab);
+        if (!members) return false;
+        members->scope_tag = CORE_STRING_STATIC("object");
+        members->adt_kind = CORE_STRING_STATIC("object");
+        symbol->member_scope = members;
+    }
+    for (size_t f = 0; f < stored->field_count; f++) {
+        const n00bb_wrap_archive_field_t *field = &stored->fields[f];
+        if (!field->type || parse_symtab_lookup_in(members, field->name))
+            continue;
+        parse_symtab_enter_scope_all(symtab, members);
+        parse_sym_entry_t *entry = parse_symtab_add(symtab,
+            CORE_STRING_STATIC(""), field->name, PARSE_SYM_VARIABLE, nullptr);
+        parse_symtab_leave_scope_all(symtab);
+        if (!entry) return false;
+        entry->type = field->type;
+        entry->owner_type = symbol;
+        entry->is_field = true;
+        entry->mutability = PARSE_SYM_MUTABLE;
+        if (field->private) entry->visibility = CORE_STRING_STATIC("private");
+    }
+    symbol->adt_kind = CORE_STRING_STATIC("object");
+    if (members) {
+        members->scope_tag = CORE_STRING_STATIC("wrapper");
+        members->adt_kind = CORE_STRING_STATIC("object");
+    }
+    th_member *shape_members = stored->field_count
+        ? core_alloc_array(th_member, stored->field_count) : nullptr;
+    if (stored->field_count && !shape_members) return false;
+    for (size_t f = 0; f < stored->field_count; f++)
+        shape_members[f] = (th_member){
+            .name = stored->fields[f].name,
+            .type = stored->fields[f].type,
+        };
+    th_type *record = th_record(state->types, shape_members,
+                                stored->field_count);
+    core_string_t name = {0};
+    core_buffer_t shape_name = {0};
+    if (record && th_named_info(th_resolve(symbol->type), &name,
+                                nullptr, nullptr))
+        core_buffer_printf(&shape_name, "%.*s%s", (int)name.u8_bytes,
+                           name.data, n00bb_object_shape_suffix);
+    th_type *shape = record && shape_name.data
+        ? th_apply(state->types, core_buffer_string(&shape_name), nullptr, 0)
+        : nullptr;
+    bool ok = record && shape
+        && th_type_define(state->types, shape, record)
+        && th_type_define(state->types, symbol->type,
+                          th_ind(state->types, 0, shape));
+    core_buffer_release(&shape_name);
+    core_free(shape_members);
     return ok;
 }
 
@@ -798,7 +884,7 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
     n00bb_wrap_archive_module_t *archive =
         core_alloc(n00bb_wrap_archive_module_t);
     if (!archive) return false;
-    if (!n00bb_wrap_archive_module_parse(data, size, archive)) {
+    if (!n00bb_wrap_archive_module_parse(state->types, data, size, archive)) {
         core_free(archive);
         return false;
     }
@@ -821,6 +907,8 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
             .member_scope = symbol->member_scope,
             .clause_count = stored->clause_count,
         };
+        if (!wrap_restore_fields(state, symbol, stored)) return false;
+        wrapper->member_scope = symbol->member_scope;
         if (!parse_sym_set_binding(symbol, N00BB_WRAP_DECLARATION_KEY, wrapper))
             return false;
         n00bb_wrap_clause_t *clauses = stored->clause_count
@@ -836,7 +924,8 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
                 .attachment = (n00bb_wrap_attachment_t)source->attachment,
                 .ordinal = source->ordinal,
                 .archived_target = source->target,
-                .archived_receiver = symbol->type,
+                .archived_receiver = source->receiver
+                    ? source->receiver : symbol->type,
                 .archived_predicate = source->predicate,
                 .template_count = source->template_count,
                 .archived = true, .archived_body = source->has_body,
@@ -858,6 +947,7 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
                     .mode_bits = item->mode_bits,
                     .ordinal = source->ordinal,
                     .record_inner = item->record_inner, .usable = true,
+                    .layer = item->layer, .exact = item->exact,
                 };
             }
             clause->templates = templates;

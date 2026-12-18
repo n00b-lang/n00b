@@ -1,0 +1,51 @@
+import forms
+
+func main() {
+    let a = new[forms.Pass[forms.Calc]]()
+    a.base = 5
+    require a.compute() == 13
+    require a.compute(x = 4) == 23
+    require a.compute(y = 1) == 11
+    require a.seen == 3
+    require a.bump() == 6
+    try {
+        _ = a.fail_after_write()!
+        require false
+    } fail (e) {
+        require e == "stop"
+    }
+    require a.base == 7
+
+    let b = new[forms.Stamped[forms.Calc]]()
+    b.base = 5
+    require b.get() == 12
+    let c = new[forms.Stamped[forms.Calc]](tag = 2)
+    c.base = 5
+    require c.get() == 7
+
+    let d = new[forms.Labeled[forms.Stamped[forms.Calc]]](name = 9, tag = 2)
+    d.base = 5
+    require d.name == 9
+    require d.tag == 2
+    require d.get() == 7
+
+    let e = new[forms.Seeded[forms.Calc]](5)
+    require e.tag == 10
+
+    let f = new[forms.Read[forms.Calc]]()
+    f.base = 8
+    require f.get() == 8
+
+    let g = new[forms.Trait_Plus[forms.Calc]]()
+    g.base = 6
+    require g.get() == 7
+
+    let h = new[forms.Allocate[forms.Calc]]()
+    h.base = 9
+    require h.base == 9
+
+    let items = new[forms.Pass[List[int]]]()
+    require items.len() == 0
+    require items.seen == 1
+    raw_debug("forms")
+}

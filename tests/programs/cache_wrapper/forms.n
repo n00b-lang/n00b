@@ -1,0 +1,80 @@
+object Calc { base: uint }
+
+func compute(self: Calc, x: uint = 2, y: uint = 3) -> uint {
+    return self.base * x + y
+}
+func get(self: Calc) -> uint { return self.base }
+func bump(self: Calc, by: uint = 1) -> uint {
+    self.base += by
+    return self.base
+}
+func fail_after_write(self: Calc) -> uint fail: string {
+    self.base += 1
+    fail "stop"
+}
+
+wrapper Pass {
+    seen: uint
+    wrap func __init(self: Pass, ...) { proceed }
+    wrap func(self: Pass, ...) where may_write(self) {
+        proceed
+        return result
+    }
+    wrap func(self: Pass, ...) where may_read(self) and !may_write(self) {
+        self.seen += 1
+        proceed
+        return result
+    }
+}
+
+wrapper Stamped {
+    tag: uint
+    wrap func __init(self: Stamped, ..., ** + tag: uint = 7) {
+        self.tag = tag
+    }
+    wrap func get(self: Stamped, ...) {
+        proceed
+        return result + self.tag
+    }
+}
+
+wrapper Labeled {
+    name: uint
+    wrap func __init(self: Labeled, ..., ** + name: uint = 1) {
+        proceed
+        self.name = name
+    }
+}
+
+wrapper Seeded {
+    tag: uint
+    wrap func __init(self: Seeded, + seed: uint, ...) {
+        self.tag = seed * 2
+    }
+}
+
+wrapper Read {
+    wrap func __init(self: Read, ...) { }
+    wrap func get(self: Calc, ...) {
+        let inner = cast[Calc] self
+        return inner.base
+    }
+}
+
+trait Uint_Reader { func get(self: 'C) -> uint }
+wrapper Trait_Plus {
+    wrap func __init(self: Trait_Plus, ...) { }
+    wrap func get(self: Uint_Reader, ...) {
+        proceed
+        return result + 1
+    }
+}
+
+wrapper Allocate {
+    wrap func __init(self: Allocate, ...) { }
+    wrap func __allocate(size: uint, _kind: typespec, count: uint) {
+        require size > 0
+        require count == 1
+        return proceed
+    }
+}

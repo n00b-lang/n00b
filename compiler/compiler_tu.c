@@ -7122,6 +7122,8 @@ free_tu_state(void *data)
     core_dict_free(&state->declarations_typed_ahead);
     core_list_free(state->wrap_templates);
     core_list_free(state->wrap_pending_templates);
+    core_list_free(state->wrap_pending_exact);
+    core_dict_free(&state->wrap_exact_helpers);
     core_list_free(state->wrap_declarations);
     for (size_t i = 0; i < state->wrap_archives.len; i++) {
         n00bb_wrap_archive_module_t *archive = state->wrap_archives.data[i];

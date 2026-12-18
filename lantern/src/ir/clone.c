@@ -8,7 +8,27 @@ typedef struct {
     ir_func_t *copy;
     th_type_cloner_t *cloner;
     core_string_t *failure;
+    int32_t *file_map;
+    size_t file_count;
 } clone_t;
+
+static ir_span_t clone_span(clone_t *c, ir_span_t span)
+{
+    if (span.file >= 0 && (size_t)span.file < c->file_count)
+        span.file = c->file_map[span.file];
+    return span;
+}
+
+static ir_origin_t *clone_origin(clone_t *c, const ir_origin_t *origin)
+{
+    if (!origin) return nullptr;
+    ir_origin_t *copy = ir_alloc(c->copy->owner->ctx, sizeof(*copy));
+    if (!copy) return nullptr;
+    *copy = *origin;
+    copy->span = clone_span(c, origin->span);
+    copy->parent = clone_origin(c, origin->parent);
+    return origin->parent && !copy->parent ? nullptr : copy;
+}
 
 static th_type *clone_type(clone_t *c, th_type *type)
 {
@@ -124,8 +144,10 @@ static bool clone_annots(clone_t *c, ir_annots_t *destination,
                            CORE_STRING_STATIC("ir.callable_contract")))
             continue;
         if (annotation.kind == IR_ANNOT_TYPE) {
-            annotation.t = clone_type(c, annotation.t);
-            if (!annotation.t) return false;
+            if (annotation.t) {
+                annotation.t = clone_type(c, annotation.t);
+                if (!annotation.t) return false;
+            }
         } else if (annotation.kind == IR_ANNOT_VALUE && annotation.v) {
             annotation.v = clone_value(c, annotation.v);
             if (!annotation.v) return false;
@@ -183,16 +205,18 @@ static bool clone_operand(clone_t *c, ir_operand_t *operand)
 
 static ir_func_t *clone_function(ir_func_t *source, ir_module_t *module,
                                  core_string_t name, th_type_cloner_t *cloner,
+                                 int32_t *file_map, size_t file_count,
                                  core_string_t *failure)
 {
-    clone_t c = {.source = source, .cloner = cloner, .failure = failure};
+    clone_t c = {.source = source, .cloner = cloner, .failure = failure,
+                 .file_map = file_map, .file_count = file_count};
     if (failure) *failure = CORE_STRING_STATIC("function signature");
     th_type *signature = th_type_cloner_clone(cloner, source->type);
     if (!signature) return nullptr;
     c.copy = ir_func_add(module, name, signature, IR_LINK_INTERNAL);
     if (!c.copy) return nullptr;
-    c.copy->span = source->span;
-    c.copy->origin = source->origin;
+    c.copy->span = clone_span(&c, source->span);
+    c.copy->origin = clone_origin(&c, source->origin);
     if (failure) *failure = CORE_STRING_STATIC("parameters");
     for (uint32_t i = 0; i < source->n_params; i++) {
         ir_value_t *original = source->params[i];
@@ -262,8 +286,8 @@ static ir_func_t *clone_function(ir_func_t *source, ir_module_t *module,
         new->init_f = old->init_f;
         new->init_text = old->init_text;
         new->init_is_float = old->init_is_float;
-        new->span = old->span;
-        new->origin = old->origin;
+        new->span = clone_span(&c, old->span);
+        new->origin = clone_origin(&c, old->origin);
         new->shape = old->shape ? clone_shape(&c, old->shape) : nullptr;
         if ((old->shape && !new->shape)
             || !clone_annots(&c, &new->annots, &old->annots)) return nullptr;
@@ -275,15 +299,15 @@ static ir_func_t *clone_function(ir_func_t *source, ir_module_t *module,
     for (uint32_t b = 0; b < source->n_blocks; b++) {
         ir_block_t *old_block = source->blocks[b];
         ir_block_t *new_block = c.copy->blocks[b];
-        new_block->span = old_block->span;
-        new_block->origin = old_block->origin;
+        new_block->span = clone_span(&c, old_block->span);
+        new_block->origin = clone_origin(&c, old_block->origin);
         if (!clone_annots(&c, &new_block->annots, &old_block->annots))
             return nullptr;
         for (uint32_t i = 0; i < old_block->n_instrs; i++) {
             ir_instr_t *old = old_block->instrs[i];
             ir_instr_t *new = new_block->instrs[i];
-            new->span = old->span;
-            new->origin = old->origin;
+            new->span = clone_span(&c, old->span);
+            new->origin = clone_origin(&c, old->origin);
             new->shape_constraint = old->shape_constraint
                 ? clone_shape(&c, old->shape_constraint) : nullptr;
             if ((old->shape_constraint && !new->shape_constraint)
@@ -323,7 +347,32 @@ ir_func_t *ir_func_clone_into(ir_func_t *source, ir_module_t *module,
     th_type_cloner_t *cloner = th_type_cloner_new(
         ir_ctx_types(source->owner->ctx), from, to, count);
     if (!cloner) return nullptr;
-    ir_func_t *copy = clone_function(source, module, name, cloner, failure);
+    size_t file_count = source->owner->n_files;
+    int32_t *file_map = file_count
+        ? core_alloc_array(int32_t, file_count) : nullptr;
+    if (file_count && !file_map) {
+        th_type_cloner_free(cloner);
+        return nullptr;
+    }
+    for (size_t i = 0; i < file_count; i++) {
+        file_map[i] = ir_file_add(module, source->owner->files[i]);
+        if (file_map[i] < 0) {
+            core_free(file_map);
+            th_type_cloner_free(cloner);
+            return nullptr;
+        }
+    }
+    ir_func_t *existing = ir_func_find(module, name);
+    ir_func_t *copy = clone_function(source, module, name, cloner, file_map,
+                                     file_count, failure);
+    if (!copy && !existing) {
+        ir_func_t *partial = ir_func_find(module, name);
+        if (partial) {
+            partial->n_blocks = 0;
+            (void)ir_func_erase(partial);
+        }
+    }
+    core_free(file_map);
     th_type_cloner_free(cloner);
     return copy;
 }

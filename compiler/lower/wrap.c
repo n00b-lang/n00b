@@ -2,6 +2,7 @@
 
 #include "compiler_effects.h"
 #include "compiler_wrap.h"
+#include "interface_summaries.h"
 #include "specialize.h"
 
 static th_type *layer_inner_type(th_type *layer);
@@ -170,16 +171,27 @@ binding_is_ignored(parse_grammar_t *grammar, parse_tree_t *binding)
 }
 
 static bool
+wrap_tree_has_token(parse_tree_t *node, core_string_t token)
+{
+    if (!node) return false;
+    if (core_tree_is_leaf(node))
+        return core_string_eq(parse_tree_leaf_text(node), token);
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (wrap_tree_has_token(core_tree_child(node, i), token)) return true;
+    return false;
+}
+
+static bool
 clause_forwards_positional(parse_grammar_t *grammar,
                            const n00bb_wrap_clause_t *clause,
                            n00bb_tu_state_t *state)
 {
+    (void)state;
     if (!clause->signature) return false;
     parse_tree_t *positional = child_nt(grammar, clause->signature,
         CORE_STRING_STATIC("wrapper-positional"));
-    if (!positional) return false;
-    core_string_t text = source_text_of(state->unit, positional);
-    return core_string_ends_with(text, CORE_STRING_STATIC("..."));
+    return positional
+        && wrap_tree_has_token(positional, CORE_STRING_STATIC("..."));
 }
 
 static bool
@@ -341,6 +353,9 @@ wrap_lower_template(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     n00bb_tu_state_t *owner = wrapper && wrapper->unit
         ? tu_state(wrapper->unit) : nullptr;
     if (!owner || !owner->ir_module) return nullptr;
+    if (owner->wrap_templates_ready && owner->link_analysis)
+        n00bb_cache_note_wrap_refresh(owner->link_analysis->cache,
+                                      ir_module_name(owner->ir_module));
     for (size_t i = 0; i < owner->wrap_templates.len; i++) {
         const n00bb_wrap_template_record_t *item =
             &owner->wrap_templates.data[i];
@@ -497,6 +512,105 @@ wrap_specialize_template(ir_ctx_t *ir_context, ir_func_t *generic,
     return copy;
 }
 
+typedef struct {
+    core_list_t(n00bb_ir_func_ptr_t) copies;
+} wrap_template_group_t;
+
+static void
+wrap_template_groups_free(core_dict_t *groups)
+{
+    core_dict_foreach(groups, entry) {
+        wrap_template_group_t *group = entry->value;
+        core_list_free(group->copies);
+        core_free(group);
+    }
+    core_dict_free(groups);
+}
+
+static bool
+wrap_rebind_templates(n00bb_link_analysis_t *analysis)
+{
+    if (!analysis) return false;
+    core_dict_t groups;
+    core_dict_init(&groups, nullptr, nullptr);
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        n00bb_specialization_t *item = &analysis->specializations.data[i];
+        if (!item->generic || !item->instance
+            || !ir_annot_get(&item->generic->annots,
+                             CORE_STRING_STATIC("n00bb.wrap.target"))
+            || !th_is_closed(ir_module_types(item->instance->owner),
+                             item->instance->type))
+            continue;
+        wrap_template_group_t *group = core_dict_get(&groups, item->generic,
+                                                     nullptr);
+        if (!group) {
+            group = core_alloc(wrap_template_group_t);
+            if (!group) {
+                wrap_template_groups_free(&groups);
+                return false;
+            }
+            *group = (wrap_template_group_t){
+                .copies = core_list_new(n00bb_ir_func_ptr_t)};
+            core_dict_put(&groups, item->generic, group);
+        }
+        core_list_push(group->copies, item->instance);
+    }
+    core_list_t(n00bb_ir_func_ptr_t) callers =
+        core_list_new(n00bb_ir_func_ptr_t);
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        ir_module_t *module = unit_module(tu_state(analysis->units.data[u]));
+        for (size_t f = 0; module && f < ir_func_count(module); f++)
+            core_list_push(callers, ir_func_at(module, f));
+    }
+    for (size_t f = 0; f < analysis->emitted_functions.len; f++)
+        core_list_push(callers, analysis->emitted_functions.data[f]);
+    for (size_t f = 0; f < analysis->cached_functions.len; f++)
+        core_list_push(callers, analysis->cached_functions.data[f]);
+    for (size_t f = 0; f < callers.len; f++) {
+        ir_func_t *caller = callers.data[f];
+        for (uint32_t b = 0; caller && b < caller->n_blocks; b++) {
+            ir_block_t *block = caller->blocks[b];
+            for (uint32_t i = 0; block && i < block->n_instrs; i++) {
+                ir_instr_t *call = block->instrs[i];
+                ir_func_t *generic = call && call->op == IR_OP_CALL
+                    ? ir_call_function(call) : nullptr;
+                wrap_template_group_t *group = generic
+                    ? core_dict_get(&groups, generic, nullptr) : nullptr;
+                if (!group) continue;
+                th_type *site = ir_instr_call_signature(call);
+                if (!site || !th_is_closed(ir_module_types(caller->owner),
+                                          site))
+                    continue;
+                for (size_t c = 0; c < group->copies.len; c++) {
+                    ir_func_t *copy = group->copies.data[c];
+                    if (!th_same_type(th_resolve(site),
+                                      th_resolve(copy->type)))
+                        continue;
+                    ir_value_t *address = ir_func_address(copy->owner, copy);
+                    if (!address) {
+                        core_list_free(callers);
+                        wrap_template_groups_free(&groups);
+                        return false;
+                    }
+                    call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                                      .value = address};
+                    ir_instr_use_added(call, 0);
+                    if (!ir_instr_set_call_signature(call, copy->type)
+                        || !n00bb_bind_call_target(caller, call, copy, true)) {
+                        core_list_free(callers);
+                        wrap_template_groups_free(&groups);
+                        return false;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    core_list_free(callers);
+    wrap_template_groups_free(&groups);
+    return true;
+}
+
 static void
 wrap_close_instance_types(n00bb_tu_state_t *state, ir_func_t *function)
 {
@@ -533,6 +647,152 @@ wrap_close_instance_types(n00bb_tu_state_t *state, ir_func_t *function)
                 in->dest->type = in->op == IR_OP_FIELD
                     ? th_ind(types, 0, member) : member;
         }
+    for (size_t pass = 0; pass < 16; pass++) {
+        bool changed = false;
+        for (uint32_t b = 0; b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *in = function->blocks[b]->instrs[i];
+                if (in->op == IR_OP_COPY && in->n_operands == 1) {
+                    ir_value_t *source = ir_operand_value(&in->operands[0]);
+                    th_type *destination = in->dest ? in->dest->type
+                        : in->dest_local ? in->dest_local->type : nullptr;
+                    if (source && destination
+                        && !th_is_closed(types, destination)
+                        && th_is_closed(types, source->type)) {
+                        if (in->dest) in->dest->type = source->type;
+                        else in->dest_local->type = source->type;
+                        destination = source->type;
+                        changed = true;
+                    }
+                    if (source && destination
+                        && !th_is_closed(types, source->type)
+                        && th_is_closed(types, destination)) {
+                        source->type = destination;
+                        changed = true;
+                    }
+                }
+                if (in->op == IR_OP_LOAD && in->dest && in->n_operands == 1) {
+                    ir_value_t *source = ir_operand_value(&in->operands[0]);
+                    th_type *reference = source ? th_resolve(source->type) : nullptr;
+                    if (reference && th_kind_of(reference) == TH_INDIRECTION
+                        && !th_is_closed(types, in->dest->type)) {
+                        in->dest->type = th_ind_referent(reference);
+                        changed = true;
+                    }
+                }
+                if (in->op == IR_OP_STORE && in->n_operands == 2) {
+                    ir_value_t *place = ir_operand_value(&in->operands[0]);
+                    ir_value_t *source = ir_operand_value(&in->operands[1]);
+                    th_type *reference = place ? th_resolve(place->type) : nullptr;
+                    if (source && reference
+                        && th_kind_of(reference) == TH_INDIRECTION
+                        && !th_is_closed(types, source->type)) {
+                        source->type = th_ind_referent(reference);
+                        changed = true;
+                    }
+                }
+            }
+        if (!changed) break;
+    }
+}
+
+static ir_func_t *
+wrap_original_exact_helper(n00bb_link_analysis_t *analysis,
+                           core_string_t archived)
+{
+    core_string_t prefix = CORE_STRING_STATIC("$wrap_exact_helper_");
+    if (!core_string_starts_with(archived, prefix)) return nullptr;
+    size_t at = prefix.u8_bytes;
+    while (at < archived.u8_bytes && archived.data[at] != '_') at++;
+    if (at == archived.u8_bytes) return nullptr;
+    core_string_t name = core_string_slice(archived, at + 1,
+                                          archived.u8_bytes - at - 1);
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        ir_module_t *module = unit_module(tu_state(analysis->units.data[u]));
+        ir_func_t *found = module ? ir_func_find(module, name) : nullptr;
+        if (found) return found;
+    }
+    for (size_t f = 0; f < analysis->emitted_functions.len; f++) {
+        ir_func_t *found = analysis->emitted_functions.data[f];
+        if (found && core_string_eq(found->name, name)) return found;
+    }
+    return nullptr;
+}
+
+static bool
+wrap_rebind_archived_helpers(n00bb_link_analysis_t *analysis, ir_func_t *copy);
+
+static ir_func_t *
+wrap_exact_helper_instance(n00bb_link_analysis_t *analysis, ir_func_t *helper,
+                           ir_module_t *requester)
+{
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        n00bb_specialization_t *item = &analysis->specializations.data[i];
+        if (item->generic == helper
+            && th_same_type(th_resolve(item->signature),
+                            th_resolve(helper->type)))
+            return item->instance;
+    }
+    n00bb_specialization_t instance = {0};
+    ir_func_t *copy = n00bb_specialize_generic_bound(analysis->ir_context,
+        helper, helper->type, nullptr, nullptr, 0, &instance, nullptr);
+    if (!copy) return nullptr;
+    core_list_push(analysis->specializations, instance);
+    core_list_push(analysis->specialization_requests,
+        ((n00bb_specialization_request_t){requester, copy}));
+    core_list_push(analysis->emitted_functions, copy);
+    if (!wrap_rebind_archived_helpers(analysis, copy)) return nullptr;
+    return copy;
+}
+
+static bool
+wrap_rebind_archived_helpers(n00bb_link_analysis_t *analysis, ir_func_t *copy)
+{
+    for (uint32_t b = 0; copy && b < copy->n_blocks; b++) {
+        ir_block_t *block = copy->blocks[b];
+        for (uint32_t i = 0; block && i < block->n_instrs; i++) {
+            ir_instr_t *in = block->instrs[i];
+            for (uint32_t o = 0; in && o < in->n_operands; o++) {
+                ir_operand_t *operand = &in->operands[o];
+                ir_value_t *value = ir_operand_value(operand);
+                if (!value || value->kind != IR_VAL_FUNC || !value->owner)
+                    continue;
+                ir_func_t *original = wrap_original_exact_helper(analysis,
+                    value->owner->name);
+                if (!original && core_string_starts_with(value->owner->name,
+                        CORE_STRING_STATIC("$wrap_exact_helper_")))
+                    original = wrap_exact_helper_instance(analysis,
+                        value->owner, copy->owner);
+                ir_value_t *address = original
+                    ? ir_func_address(original->owner, original) : nullptr;
+                if (!address) continue;
+                if (operand->kind == IR_OPD_NAMED_ARG)
+                    operand->named.value = address;
+                else operand->value = address;
+                ir_instr_use_added(in, o);
+            }
+        }
+    }
+    return true;
+}
+
+static ir_func_t *
+wrap_finish_archived(n00bb_tu_state_t *state, th_type *layer,
+                     const n00bb_wrap_clause_t *clause, core_string_t tag,
+                     ir_func_t *copy, n00bb_specialization_t *instance,
+                     bool exact)
+{
+    n00bb_link_analysis_t *analysis = state->link_analysis;
+    if (copy && !wrap_rebind_archived_helpers(analysis, copy)) copy = nullptr;
+    if (!exact && copy) wrap_close_instance_types(state, copy);
+    if (!exact && copy && !wrap_instance_closed(copy)) copy = nullptr;
+    if (!copy) return nullptr;
+    core_list_push(analysis->specializations, *instance);
+    core_list_push(analysis->specialization_requests,
+        ((n00bb_specialization_request_t){unit_module(state), copy}));
+    core_list_push(analysis->emitted_functions, copy);
+    cache_clause_function(state, layer, clause->ordinal, tag, copy);
+    return copy;
 }
 
 static ir_func_t *
@@ -558,11 +818,18 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     const n00bb_wrap_template_record_t *selected = nullptr;
     for (size_t t = 0; t < clause->template_count; t++) {
         const n00bb_wrap_template_record_t *candidate = &clause->templates[t];
-        if (core_string_eq(candidate->method, tag)
-            && candidate->record_inner == record_inner) {
-            selected = candidate;
-            break;
+        if (!core_string_eq(candidate->method, tag)) continue;
+        if (candidate->exact) {
+            if (candidate->layer
+                && th_hash(state->types, candidate->layer)
+                    == th_hash(state->types, layer)) {
+                selected = candidate;
+                break;
+            }
+            continue;
         }
+        if (!selected && candidate->record_inner == record_inner)
+            selected = candidate;
     }
     ir_module_t *owner = selected
         ? interface_body_module(analysis, wrapper->unit->module.identifier)
@@ -570,6 +837,13 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     ir_func_t *generic = owner
         ? ir_func_find(owner, selected->function_name) : nullptr;
     if (!generic) return nullptr;
+    if (selected->exact) {
+        n00bb_specialization_t instance = {0};
+        ir_func_t *copy = n00bb_specialize_generic_bound(ir_context, generic,
+            generic->type, nullptr, nullptr, 0, &instance, nullptr);
+        return wrap_finish_archived(state, layer, clause, tag, copy, &instance,
+                                    true);
+    }
     th_type *op = inner_op_signature(state, inner, tag);
     op = op ? n00bb_wrap_close_inner_signature(state->types, op, inner) : nullptr;
     op = op ? th_resolve(op) : nullptr;
@@ -608,10 +882,7 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         ? wrap_specialize_template(ir_context, generic, signature, inner,
               selected->forward_start, selected->forward_count, &instance)
         : nullptr;
-    if (copy) wrap_close_instance_types(state, copy);
-    if (copy && !wrap_instance_closed(copy)) copy = nullptr;
-    if (!copy) return nullptr;
-    for (size_t i = 0; i < copy->n_params; i++) {
+    for (size_t i = 0; copy && i < copy->n_params; i++) {
         size_t forwarded = i >= selected->forward_start
             && i < selected->forward_start + selected->forward_count
                 ? i - selected->forward_start : SIZE_MAX;
@@ -620,13 +891,12 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             && !ir_param_set_optional(copy->params[i], true))
             return nullptr;
     }
-    core_list_push(analysis->specializations, instance);
-    core_list_push(analysis->specialization_requests,
-        ((n00bb_specialization_request_t){unit_module(state), copy}));
-    core_list_push(analysis->emitted_functions, copy);
-    cache_clause_function(state, layer, clause->ordinal, tag, copy);
-    return copy;
+    return wrap_finish_archived(state, layer, clause, tag, copy, &instance,
+                                false);
 }
+
+static void wrap_cache_exact(n00bb_tu_state_t *state,
+    const n00bb_wrap_template_record_t *pending);
 
 static ir_func_t *
 wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
@@ -662,7 +932,6 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         || receiverless_memory_hook(clause_target);
     bool ok = collect_clause_bindings_mode(grammar, clause->signature,
                                            &collected, storage_hook);
-    th_type *hook_layer_type = collected.layer_type;
     if (!ok || (!collected.receiver && !storage_hook)) {
         core_list_free(collected.positional);
         core_list_free(collected.keyword);
@@ -831,7 +1100,7 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             *generic = *formal;
             generic->type = forwarded_formals
                 ? forwarded_formals[forwarded].type : nullptr;
-            generic->decl_node = nullptr;
+            generic->decl_node = override_node;
             formal = generic;
         }
         core_list_push(parameters, formal);
@@ -905,7 +1174,7 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         template_eligible = false;
     bool template_supported = template_eligible;
     uint64_t optional_mask = 0, mode_bits = 0;
-    bool record_inner = false;
+    bool record_inner = n00bb_record_shape(state, inner) != nullptr;
     if (template_supported) {
         for (size_t i = 0; i < forwarded; i++) {
             const th_param *formal = th_func_param(signature,
@@ -916,8 +1185,8 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             if (formal)
                 mode_bits |= ((uint64_t)formal->mode & 7u) << (i * 3);
         }
-        record_inner = n00bb_record_shape(state, inner) != nullptr;
-        if (optional_mask && !core_string_eq(tag, CORE_STRING_STATIC("__init")))
+        if (optional_mask && !core_string_eq(tag, CORE_STRING_STATIC("__init"))
+            && n00bb_wrap_clause_target(clause).u8_bytes)
             template_supported = false;
     }
     template_eligible = template_supported;
@@ -1046,6 +1315,17 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     if (!ok) {
         return nullptr;
     }
+    if (!spec && !template_supported && wrapper->unit) {
+        n00bb_wrap_template_record_t pending = {
+            .layer = layer, .concrete = function, .wrapper = wrapper,
+            .method = tag, .function_name = function->name,
+            .forward_start = forward_start, .forward_count = forwarded,
+            .optional_mask = optional_mask, .mode_bits = mode_bits,
+            .ordinal = clause->ordinal, .record_inner = record_inner,
+        };
+        if (state->wrap_templates_ready) wrap_cache_exact(state, &pending);
+        else core_list_push(state->wrap_pending_exact, pending);
+    }
     if (!spec) cache_clause_function(state, layer, clause->ordinal, tag,
                                      function);
     return function;
@@ -1079,30 +1359,163 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         wrapper, clause, layer, ret, error, tag, nullptr);
 }
 
-void
+static ir_func_t *
+wrap_exact_helper(n00bb_tu_state_t *owner, ir_func_t *original)
+{
+    if (!owner->wrap_exact_helpers.buckets)
+        core_dict_init(&owner->wrap_exact_helpers, nullptr, nullptr);
+    ir_func_t *existing = core_dict_get(&owner->wrap_exact_helpers, original,
+                                        nullptr);
+    if (existing) return existing;
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$wrap_exact_helper_%llx_%.*s",
+        (unsigned long long)th_hash(owner->types, original->type),
+        (int)original->name.u8_bytes, original->name.data);
+    core_string_t failure = {0};
+    ir_func_t *copy = ir_func_clone_into(original, owner->ir_module,
+        core_buffer_string(&name), nullptr, nullptr, 0, &failure);
+    core_buffer_release(&name);
+    if (!copy) return nullptr;
+    (void)ir_annot_set(ir_module_ctx(owner->ir_module), &copy->annots,
+        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.template"),
+                     .kind = IR_ANNOT_BOOL, .b = true});
+    core_dict_put(&owner->wrap_exact_helpers, original, copy);
+    n00bb_wrap_template_record_t record = {
+        .concrete = original, .function_name = copy->name,
+        .ordinal = UINT32_MAX, .usable = true, .exact = true,
+    };
+    core_list_push(owner->wrap_templates, record);
+    return copy;
+}
+
+static void
+wrap_rebind_exact(n00bb_tu_state_t *owner)
+{
+    core_translation_unit_t *root = owner && owner->link
+        ? core_link_unit_root(owner->link, 0) : nullptr;
+    ir_module_t *root_module = root ? unit_module(tu_state(root)) : nullptr;
+    for (size_t i = 0; owner && i < owner->wrap_templates.len; i++) {
+        n00bb_wrap_template_record_t *item = &owner->wrap_templates.data[i];
+        if (!item->exact || !item->usable) continue;
+        ir_func_t *function = ir_func_find(owner->ir_module,
+                                           item->function_name);
+        for (uint32_t b = 0; function && b < function->n_blocks; b++)
+            for (uint32_t k = 0; k < function->blocks[b]->n_instrs; k++) {
+                ir_instr_t *in = function->blocks[b]->instrs[k];
+                for (uint32_t o = 0; o < in->n_operands; o++) {
+                    ir_value_t *value = ir_operand_value(&in->operands[o]);
+                    if (!value || value->kind != IR_VAL_FUNC || !value->owner)
+                        continue;
+                    ir_func_t *replacement = nullptr;
+                    for (size_t j = 0; j < owner->wrap_templates.len; j++) {
+                        const n00bb_wrap_template_record_t *target =
+                            &owner->wrap_templates.data[j];
+                        if (target->exact && target->usable
+                            && target->concrete == value->owner) {
+                            replacement = ir_func_find(owner->ir_module,
+                                                       target->function_name);
+                            break;
+                        }
+                    }
+                    if (!replacement && root_module
+                        && value->owner->owner == root_module)
+                        replacement = wrap_exact_helper(owner, value->owner);
+                    ir_value_t *address = replacement
+                        ? ir_func_address(replacement->owner, replacement)
+                        : nullptr;
+                    if (address) {
+                        in->operands[o].value = address;
+                        ir_instr_use_added(in, o);
+                    }
+                }
+            }
+    }
+}
+
+static void
+wrap_cache_exact(n00bb_tu_state_t *state,
+                 const n00bb_wrap_template_record_t *pending)
+{
+    if (n00bb_cache_is_check_only()) return;
+    n00bb_tu_state_t *owner = pending->wrapper
+        ? tu_state(pending->wrapper->unit) : nullptr;
+    if (!owner || !owner->ir_module || !pending->concrete) return;
+    if (state->wrap_templates_ready && state->link_analysis)
+        n00bb_cache_note_wrap_refresh(state->link_analysis->cache,
+                                      ir_module_name(owner->ir_module));
+    for (size_t i = 0; i < owner->wrap_templates.len; i++)
+        if (owner->wrap_templates.data[i].exact
+            && owner->wrap_templates.data[i].wrapper == pending->wrapper
+            && owner->wrap_templates.data[i].ordinal == pending->ordinal
+            && core_string_eq(owner->wrap_templates.data[i].method,
+                              pending->method)
+            && th_hash(state->types, owner->wrap_templates.data[i].layer)
+                == th_hash(state->types, pending->layer))
+            return;
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$wrap_exact_%.*s_%u_%.*s_%llx",
+        (int)pending->wrapper->symbol->name.u8_bytes,
+        pending->wrapper->symbol->name.data, pending->ordinal,
+        (int)pending->method.u8_bytes, pending->method.data,
+        (unsigned long long)th_hash(state->types, pending->layer));
+    core_string_t failure = {0};
+    ir_func_t *copy = ir_func_clone_into(pending->concrete, owner->ir_module,
+        core_buffer_string(&name), nullptr, nullptr, 0, &failure);
+    core_buffer_release(&name);
+    if (!copy || !wrap_instance_closed(copy)) return;
+    (void)ir_annot_set(ir_module_ctx(owner->ir_module), &copy->annots,
+        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.template"),
+                     .kind = IR_ANNOT_BOOL, .b = true});
+    n00bb_wrap_template_record_t record = *pending;
+    record.function_name = copy->name;
+    record.usable = true;
+    record.exact = true;
+    core_list_push(owner->wrap_templates, record);
+    wrap_rebind_exact(owner);
+}
+
+bool
 n00bb_wrap_lower_templates(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                            n00bb_link_analysis_t *analysis,
                            ir_ctx_t *ir_context)
 {
     (void)lowerer;
     (void)grammar;
-    (void)ir_context;
+    for (size_t u = 0; analysis && u < analysis->units.len; u++)
+        tu_state(analysis->units.data[u])->wrap_templates_ready = true;
     for (size_t u = 0; analysis && u < analysis->units.len; u++) {
         n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
         for (size_t p = 0; p < state->wrap_pending_templates.len; p++) {
             const n00bb_wrap_template_record_t *pending =
                 &state->wrap_pending_templates.data[p];
-            ir_func_t *copy = pending->concrete;
-            if (copy) wrap_close_instance_types(state, copy);
-            if (!copy || !wrap_instance_closed(copy)) continue;
             n00bb_tu_state_t *owner = tu_state(pending->wrapper->unit);
-            for (size_t i = 0; owner && i < owner->wrap_templates.len; i++)
-                if (core_string_eq(owner->wrap_templates.data[i].function_name,
-                                   pending->function_name))
-                    owner->wrap_templates.data[i].usable = true;
+            ir_func_t *generic = owner
+                ? ir_func_find(owner->ir_module, pending->function_name)
+                : nullptr;
+            th_type *inner = n00bb_wrap_layer_inner(state->types,
+                                                    pending->layer);
+            n00bb_specialization_t instance = {0};
+            ir_func_t *copy = generic
+                ? wrap_specialize_template(ir_context, generic,
+                      pending->concrete->type, inner, pending->forward_start,
+                      pending->forward_count, &instance) : nullptr;
+            if (copy) wrap_close_instance_types(state, copy);
+            if (copy && wrap_instance_closed(copy)) {
+                for (size_t i = 0; owner && i < owner->wrap_templates.len; i++)
+                    if (core_string_eq(
+                            owner->wrap_templates.data[i].function_name,
+                            pending->function_name))
+                        owner->wrap_templates.data[i].usable = true;
+            }
+            core_list_free(instance.outcomes);
         }
         state->wrap_pending_templates.len = 0;
+        for (size_t p = 0; p < state->wrap_pending_exact.len; p++)
+            wrap_cache_exact(state, &state->wrap_pending_exact.data[p]);
+        state->wrap_pending_exact.len = 0;
+        wrap_rebind_exact(state);
     }
+    return !analysis || wrap_rebind_templates(analysis);
 }
 
 static th_type *
@@ -1117,8 +1530,8 @@ base_inner_type(n00bb_tu_state_t *state, th_type *inner)
 }
 
 static bool
-inner_op_matches(th_ctx *types, parse_sym_entry_t *symbol,
-                 core_string_t method, th_type *inner)
+inner_op_matches(parse_sym_entry_t *symbol, core_string_t method,
+                 th_type *inner)
 {
     if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
         || !core_string_eq(symbol->name, method)) return false;
@@ -1147,7 +1560,7 @@ inner_op_symbol(n00bb_tu_state_t *state, th_type *inner,
         for (size_t s = 0; s < scopes.len && !found; s++) {
             for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
                  symbol; symbol = symbol->next_in_scope)
-                if (inner_op_matches(types, symbol, method, inner)) {
+                if (inner_op_matches(symbol, method, inner)) {
                     found = symbol;
                     break;
                 }
@@ -1201,12 +1614,23 @@ inner_op_self_role(n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state,
         }
         inner = next;
     }
+    op = n00bb_cached_body(op);
     if (!op || !op->n_blocks)
         return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
     ir_summaries_t *summaries = analysis->summaries;
-    if (!summaries || !ir_summary_known(summaries, op))
+    if (!summaries)
         return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
-    return n00bb_parameter_role(op, ir_summary_of(summaries, op), 0);
+    ir_summary_t *summary = nullptr;
+    uint8_t phase = analysis->summary_phase;
+    if (!ir_summary_known(summaries, op) && analysis->cache) {
+        if (!phase) analysis->summary_phase = N00BB_PHASE_MAIN;
+        summary = n00bb_stored_summary(analysis, summaries, op);
+        analysis->summary_phase = phase;
+    }
+    if (!summary) summary = ir_summary_of(summaries, op);
+    if (!summary)
+        return N00BB_ROLE_READS | N00BB_ROLE_WRITES | N00BB_ROLE_LENDS;
+    return n00bb_parameter_role(op, summary, 0);
 }
 
 static th_type *
@@ -1231,6 +1655,10 @@ candidate_layer_receiver(ir_instr_t *in)
     ir_value_t *receiver = ir_operand_value(&in->operands[1]);
     for (size_t depth = 0; receiver && receiver->kind == IR_VAL_INSTR
          && receiver->def && depth < 8; depth++) {
+        core_string_t name = {0};
+        if (th_named_info(th_resolve(receiver->type), &name, nullptr, nullptr)
+            && core_string_eq(name, N00BB_WRAP_LAYER_NAME))
+            break;
         ir_instr_t *def = receiver->def;
         if (def->op != IR_OP_NOMINAL_CAST && def->op != IR_OP_BITCAST
             && def->op != IR_OP_LOAD && def->op != IR_OP_FIELD)
@@ -1239,7 +1667,6 @@ candidate_layer_receiver(ir_instr_t *in)
         ir_value_t *next = ir_operand_value(&def->operands[0]);
         if (!next) break;
         receiver = next;
-        if (def->op == IR_OP_BITCAST || def->op == IR_OP_FIELD) break;
     }
     return receiver;
 }
@@ -1277,15 +1704,21 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
         : nullptr;
     if (!clause || n00bb_wrap_clause_target(clause).u8_bytes)
         return true;
+    if (clause->archived && n00bb_direct_call_target(in)) {
+        bool archived_method = false;
+        for (size_t t = 0; t < clause->template_count; t++)
+            archived_method |= core_string_eq(clause->templates[t].method,
+                                              method);
+        if (!archived_method) return true;
+    }
     ir_func_t *handler = nullptr;
     th_type *op = n00bb_wrap_close_inner_signature(state->types,
         inner_op_signature(state, inner, method), inner);
     th_type *ret = op ? th_func_ret(op) : nullptr;
     th_type *error = op ? th_func_error(op) : nullptr;
-    ir_lowerer_t *lowerer = nullptr;
-    (void)lowerer;
+    ir_lowerer_t *lowerer = analysis ? analysis->wrapper_lowerer : nullptr;
     if (ret && error)
-        handler = n00bb_wrap_lower_func_clause(nullptr, state->grammar, unit,
+        handler = n00bb_wrap_lower_func_clause(lowerer, state->grammar, unit,
             &analysis->units, analysis->ir_context, wrapper, clause, layer,
             ret, error, method);
     ir_value_t *handler_addr = handler
@@ -1331,7 +1764,7 @@ n00bb_wrap_route_effects(n00bb_link_analysis_t *analysis)
             }
         }
     }
-    return ok;
+    return ok && n00bb_cache_refresh_snapshots(analysis->cache, analysis);
 }
 
 static bool
@@ -1348,10 +1781,8 @@ wrap_effect_query(parse_grammar_t *grammar, parse_tree_t *node,
         CORE_STRING_STATIC("effect-query-word"));
     parse_tree_t *name = child_nt(grammar, node,
         CORE_STRING_STATIC("effect-query-name"));
-    core_string_t query = word ? source_text_of(state->unit, word)
-                               : (core_string_t){0};
-    core_string_t target = name ? source_text_of(state->unit, name)
-                                : (core_string_t){0};
+    core_string_t query = word ? first_token_text(word) : (core_string_t){0};
+    core_string_t target = name ? first_token_text(name) : (core_string_t){0};
     if (!core_string_eq(target, CORE_STRING_STATIC("self"))) return false;
     uint8_t role = inner_op_self_role(analysis, state, inner, method);
     if (core_string_eq(query, CORE_STRING_STATIC("may_write"))) {
@@ -1547,6 +1978,9 @@ n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
         n00bb_wrap_find_clause_for_inner(unit, wrapper, inner, method);
     if (named) return named;
     n00bb_tu_state_t *state = tu_state(unit);
+    const n00bb_wrap_clause_t *selected = nullptr;
+    const n00bb_wrap_clause_t *archived_method = nullptr;
+    bool selected_has_method = false, multiple_archived = false;
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         core_string_t target = n00bb_wrap_clause_target(clause);
@@ -1558,15 +1992,28 @@ n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
             || !receiver_matches_inner(state, wrapper, clause, inner))
             continue;
         bool satisfied = false;
+        bool has_method = false;
+        for (size_t t = 0; clause->archived && t < clause->template_count; t++)
+            has_method |= core_string_eq(clause->templates[t].method, method);
+        if (has_method) {
+            if (archived_method && archived_method != clause)
+                multiple_archived = true;
+            archived_method = clause;
+        }
         bool evaluated = clause->archived
             ? wrap_archive_predicate_eval(clause->archived_predicate, analysis,
                   state, inner, method, &satisfied)
             : wrap_predicate_eval(state->grammar, clause->predicate, analysis,
                   state, inner, method, &satisfied);
-        if (evaluated && satisfied)
-            return clause;
+        if (evaluated && satisfied && !selected) {
+            selected = clause;
+            selected_has_method = has_method;
+        }
     }
-    return nullptr;
+    if (archived_method && !multiple_archived
+        && (!selected || !selected_has_method))
+        return archived_method;
+    return selected;
 }
 
 static th_type *
@@ -2312,7 +2759,6 @@ n00bb_wrap_finalize_storage(ir_lower_context_t *context, ir_func_t *caller,
 {
     n00bb_lower_context_t *lower = context ? context->user : nullptr;
     core_translation_unit_t *unit = lower ? lower->unit : nullptr;
-    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
     ir_annot_t *layer_annot = caller
         ? ir_annot_get(&caller->annots, CORE_STRING_STATIC("n00bb.wrap.layer"))
         : nullptr;
@@ -2325,15 +2771,6 @@ n00bb_wrap_finalize_storage(ir_lower_context_t *context, ir_func_t *caller,
     ir_module_t *owner = nullptr;
     ir_func_t *function = has_finalizer
         ? n00bb_record_field_method(context, &finalizer, &owner) : nullptr;
-    th_type *shape = state && layer
-        ? n00bb_record_shape(state, layer) : nullptr;
-    th_type *storage = shape
-        ? th_ind(ir_module_types(context->module), 0, shape) : nullptr;
-    th_type *inner_shape = state && inner
-        ? n00bb_record_shape(state, inner) : nullptr;
-    th_type *inner_shape_reference = inner_shape
-        ? th_ind(ir_module_types(context->module), 0, inner_shape) : nullptr;
-    ir_value_t *consumed = raw;
     ir_value_t *callee = owner && function
         ? ir_func_address(owner, function) : nullptr;
     ir_instr_t *call = raw && callee
@@ -2580,12 +3017,14 @@ wrap_proceed_leaf_call(ir_lower_context_t *context, ir_func_t *target,
                        ir_value_t *const *operands, size_t operand_count,
                        const size_t *presence_positions, size_t presence_count,
                        uint64_t omissions, th_type *ret, ir_block_t *join,
-                       ir_span_t span)
+                       ir_instr_t *phi, ir_span_t span)
 {
     ir_instr_t *call = wrap_proceed_call(context, target, call_signature,
         operands, operand_count, presence_positions, presence_count, omissions,
         ret, span);
-    return call && n00bb_emit_jump(context, join, span);
+    return call && (!phi || ir_instr_operand_phi_arm(phi, context->block,
+                                                      call->dest))
+        && n00bb_emit_jump(context, join, span);
 }
 
 static bool
@@ -2596,13 +3035,13 @@ wrap_proceed_presence(ir_lower_context_t *context,
                       const size_t *presence_positions,
                       const uint32_t *presence_sources, size_t presence_count,
                       size_t level, uint64_t omissions, th_type *ret,
-                      ir_block_t *join, ir_span_t span)
+                      ir_block_t *join, ir_instr_t *phi, ir_span_t span)
 {
     if (level == presence_count)
         return wrap_proceed_leaf_call(context, target, call_signature,
                                       operands, operand_count,
                                       presence_positions, presence_count,
-                                      omissions, ret, join, span);
+                                      omissions, ret, join, phi, span);
     ir_value_t *parameter = ir_func_param_value(context->function,
                                                 presence_sources[level]);
     th_type *boolean = n00bb_ir_builtin_type(context->module,
@@ -2631,7 +3070,7 @@ wrap_proceed_presence(ir_lower_context_t *context,
                                operands, operand_count, presence_positions,
                                presence_sources, presence_count, level + 1,
                                omissions & ~(UINT64_C(1) << level), ret,
-                               join, span))
+                               join, phi, span))
         return false;
     context->block = omitted;
     context->reachable = true;
@@ -2639,7 +3078,7 @@ wrap_proceed_presence(ir_lower_context_t *context,
                                  operands, operand_count, presence_positions,
                                  presence_sources, presence_count, level + 1,
                                  omissions | (UINT64_C(1) << level), ret,
-                                 join, span);
+                                 join, phi, span);
 }
 
 static ir_value_t *
@@ -2831,12 +3270,20 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             ir_block_t *join = target && call_signature
                 ? n00bb_branch_block(context, lower, "wrap_proceed_join")
                 : nullptr;
-            presence_done = join
+            ir_instr_t *phi = join && !is_init
+                ? ir_instr_add(join, IR_OP_PHI) : nullptr;
+            bool result_ok = is_init || (phi
+                && ir_instr_set_fresh_dest(phi, "__n00bb_proceed", ret)
+                && ir_annot_set(ir_module_ctx(context->module), &phi->annots,
+                    (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
+                                 .kind = IR_ANNOT_BOOL, .b = true}));
+            presence_done = join && result_ok
                 && wrap_proceed_presence(context, lower, target,
                                          call_signature, operands, n_operands,
                                          presence_positions, presence_sources,
-                                         presence_count, 0, 0, ret, join,
+                                         presence_count, 0, 0, ret, join, phi,
                                          span);
+            if (presence_done && phi) proceed_result = phi->dest;
             if (join) {
                 context->block = join;
                 context->reachable = true;

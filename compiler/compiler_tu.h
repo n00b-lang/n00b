@@ -537,6 +537,7 @@ typedef struct {
     uint32_t ordinal;
     bool record_inner;
     bool usable;
+    bool exact;
 } n00bb_wrap_template_record_t;
 core_list_decl(n00bb_wrap_template_record_t);
 
@@ -584,11 +585,14 @@ typedef struct {
     core_dict_t wrap_layers;
     core_dict_t wrap_layer_types;
     core_dict_t wrap_clause_functions;
+    core_dict_t wrap_exact_helpers;
     core_list_t(n00bb_wrap_template_record_t) wrap_templates;
     core_list_t(n00bb_wrap_template_record_t) wrap_pending_templates;
+    core_list_t(n00bb_wrap_template_record_t) wrap_pending_exact;
     core_list_t(n00bb_wrap_declaration_ptr_t) wrap_declarations;
     core_list_t(n00bb_void_ptr_t) wrap_archives;
     bool declares_wrappers;
+    bool wrap_templates_ready;
     bool wrap_concrete_only;
     core_link_unit_t *link;
     n00bb_link_analysis_t *link_analysis;

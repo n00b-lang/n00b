@@ -277,6 +277,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     }
     ok = ok && n00bb_classify_calls(grammar, units.data, units.len);
     ir_lowerer_t *lowerer = ir_lowerer_new(ir_context);
+    if (analysis) analysis->wrapper_lowerer = lowerer;
     ok = ok && lowerer
         && ir_lowerer_register(lowerer, CORE_STRING_STATIC("binary"), n00bb_lower_binary,
                                nullptr)
@@ -477,7 +478,8 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     double rewrite_start = profile ? n00bb_profile_seconds() : 0;
     if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing, lowerer))
         ok = explained_by_errors(&units);
-    if (ok) n00bb_wrap_lower_templates(lowerer, grammar, analysis, ir_context);
+    if (ok)
+        ok = n00bb_wrap_lower_templates(lowerer, grammar, analysis, ir_context);
     ok = ok && reintern_unit_types(&units)
         && n00bb_generate_dispatch_adapters(analysis);
     if (ok && !n00bb_check_required_fields(analysis))
@@ -691,8 +693,7 @@ analyze_lowered_program(parse_grammar_t *grammar, core_link_unit_t *link,
     if (ok) ok = build_function_summaries(analysis, &initializer_functions,
                                           &runtime_init.entry_functions)
         && visit_effect_queries(analysis, nullptr);
-    if (ok && !n00bb_wrap_route_effects(analysis))
-        ok = false;
+    if (ok && !n00bb_wrap_route_effects(analysis)) ok = false;
     if (ok) {
         bool marks = check_marks(analysis);
         bool checks = evaluate_effect_checks(analysis);
