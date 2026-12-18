@@ -1,0 +1,35 @@
+import sys.io
+
+record Payload {
+    name: string
+}
+
+var seen: string = ""
+
+func show(*_values: Box[Raw_Repr], file: Writer = sys.io.stdout,
+          payload: Payload? = nil) {
+    if payload != nil {
+        seen = payload.name
+    }
+    else {
+        seen = "missing"
+    }
+}
+
+func shared(value: 'T, other: 'T? = nil) -> 'T {
+    if other != nil {
+        return other
+    }
+    return value
+}
+
+var buffer: Buffer = new[Buffer]()
+show("default-file")
+require seen == "missing"
+show("default-payload", file = buffer)
+require seen == "missing"
+show("explicit", file = buffer, payload = (name = "payload"))
+require seen == "payload"
+require shared(3) == 3
+require shared(3, other = 4) == 4
+raw_debug("ok\n")
