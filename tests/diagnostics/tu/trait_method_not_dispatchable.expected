@@ -1,0 +1,1 @@
+tests/diagnostics/tu/trait_method_not_dispatchable.n:7:1: error N00B-T1050: method `render` of trait `trait_method_not_dispatchable.Vary` for `ref[trait_method_not_dispatchable.Lamp]` has no dispatchable signature

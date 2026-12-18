@@ -1,0 +1,14 @@
+trait Vary {
+    func render(self: Vary) -> string fail: 'F
+}
+
+object Lamp { on: bool }
+
+func render(self: Ref[Lamp], **style: string = "plain") -> string fail: string {
+    return style
+}
+
+func main() {
+    var l: Lamp = (on = true)
+    require l.on
+}

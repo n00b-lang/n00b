@@ -4628,6 +4628,40 @@ adapter_contract_contained(th_ctx *types, th_type *contract,
     return true;
 }
 
+static size_t
+implemented_trait_methods(const trait_method_index_t *index, th_ctx *types,
+                          parse_grammar_t *grammar,
+                          core_translation_unit_t *unit,
+                          parse_sym_entry_t *symbol, th_type *receiver,
+                          const trait_method_ref_t **out, size_t capacity)
+{
+    core_string_t root = n00bb_function_root(symbol->name);
+    bool present = false;
+    uintptr_t first = (uintptr_t)core_dict_get(
+        (core_dict_t *)&index->by_method, &root, &present);
+    if (!present) return 0;
+    core_buffer_t qualified = {0};
+    bool named = append_environment_symbol_name(grammar, unit, symbol,
+                                                &qualified) && qualified.data;
+    size_t count = 0;
+    for (size_t r = first; named && r; r = index->refs.data[r - 1].next) {
+        const trait_method_ref_t *ref = &index->refs.data[r - 1];
+        th_env_method_t chosen = {0};
+        if (th_env_implements(types, receiver, ref->trait)
+            && th_env_method_resolve(types, receiver, ref->trait,
+                                     ref->method, &chosen)
+                == TH_ENV_METHOD_FOUND
+            && chosen.qualified_name.data
+            && core_string_eq(chosen.qualified_name,
+                              core_buffer_string(&qualified))) {
+            if (out && count < capacity) out[count] = ref;
+            count++;
+        }
+    }
+    core_buffer_release(&qualified);
+    return count;
+}
+
 bool
 register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
                            parse_grammar_t *grammar,
@@ -4663,38 +4697,76 @@ register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
                 core_list_push(targets, symbol);
             }
         }
-        for (size_t t = 0; t < targets.len; t++) {
+        bool ok = true;
+        for (size_t t = 0; ok && t < targets.len; t++) {
             parse_sym_entry_t *symbol = targets.data[t];
             th_type *signature = th_resolve(th_func_collect_rest(state->types,
                 n00bb_symbol_signature(symbol)));
             th_type *receiver = th_resolve(th_func_param(signature, 0)->type);
-            const trait_method_ref_t *method = receiver
-                ? implemented_trait_method(&index, state->types, grammar,
-                    unit, symbol, receiver)
+            size_t method_count = receiver
+                ? implemented_trait_methods(&index, state->types, grammar,
+                    unit, symbol, receiver, nullptr, 0)
+                : 0;
+            const trait_method_ref_t **methods = method_count
+                ? core_alloc_array(const trait_method_ref_t *, method_count)
                 : nullptr;
-            th_type *contract = method && method->contract
-                ? th_resolve(method->contract) : nullptr;
-            contract = contract && th_kind_of(contract) == TH_FUNCTION
-                ? th_resolve(th_func_collect_rest(state->types, contract))
-                : nullptr;
-            if (contract
-                && !adapter_contract_contained(state->types, contract,
-                       receiver, method->trait_type))
-                contract = nullptr;
-            if (!contract && th_func_nkw(signature)) continue;
-            th_type *adapter_type = contract
-                ? dispatch_adapter_signature(state->types, contract,
-                    receiver, method->trait_type, th_func_error(signature))
-                : dispatch_adapter_signature(state->types, signature,
-                    receiver, receiver, th_func_error(signature));
-            if (!adapter_type) continue;
-            core_buffer_t qualified = {0};
-            core_buffer_t name = {0};
-            if (append_environment_symbol_name(grammar, unit, symbol,
-                                               &qualified) && qualified.data)
-                n00bb_dispatch_adapter_name(&name,
-                                            core_buffer_string(&qualified));
-            core_buffer_release(&qualified);
+            if (method_count && !methods) {
+                core_list_free(targets);
+                trait_method_index_free(&index);
+                return false;
+            }
+            if (methods)
+                implemented_trait_methods(&index, state->types, grammar,
+                    unit, symbol, receiver, methods, method_count);
+            for (size_t m = 0; ok && m < method_count; m++) {
+                const trait_method_ref_t *method = methods[m];
+                th_type *contract = method->contract
+                    ? th_resolve(method->contract) : nullptr;
+                contract = contract && th_kind_of(contract) == TH_FUNCTION
+                    ? th_resolve(th_func_collect_rest(state->types, contract))
+                    : nullptr;
+                if (contract
+                    && !adapter_contract_contained(state->types, contract,
+                           receiver, method->trait_type))
+                    contract = nullptr;
+                if (!contract) {
+                    th_type *trait_contract = method->contract
+                        ? th_resolve(method->contract) : nullptr;
+                    trait_contract = trait_contract
+                        && th_kind_of(trait_contract) == TH_FUNCTION
+                        ? th_resolve(th_func_collect_rest(state->types,
+                               trait_contract))
+                        : nullptr;
+                    if (trait_contract
+                        && th_func_nparams(trait_contract)
+                            != th_func_nparams(signature)) {
+                        core_string_t printed = th_print(state->types,
+                                                         receiver);
+                        n00bb_report(core_translation_unit_diagnostics(unit),
+                            unit, N00B_DIAG_TRAIT_METHOD_NOT_DISPATCHABLE,
+                            link_source_location(symbol->decl_node),
+                            N00B_TEXT_METHOD_SO_OF_TRAIT_SO_FOR_SO_HAS,
+                            N00BB_ARGS(ARG_TEXT(symbol->name),
+                                       ARG_TEXT(method->trait),
+                                       ARG_TEXT(printed)));
+                        ok = false;
+                        break;
+                    }
+                }
+                th_type *adapter_type = contract
+                    ? dispatch_adapter_signature(state->types, contract,
+                        receiver, method->trait_type, th_func_error(signature))
+                    : dispatch_adapter_signature(state->types, signature,
+                        receiver, receiver, th_func_error(signature));
+                if (!adapter_type) continue;
+                core_buffer_t qualified = {0};
+                core_buffer_t name = {0};
+                if (append_environment_symbol_name(grammar, unit, symbol,
+                                                   &qualified) && qualified.data)
+                    n00bb_dispatch_adapter_name(&name,
+                                                core_buffer_string(&qualified),
+                                                method->trait);
+                core_buffer_release(&qualified);
             parse_symtab_enter_scope_all(symbols, module_scope(state));
             parse_sym_entry_t *adapter = name.data
                 ? parse_symtab_add(symbols, CORE_STRING_STATIC(""),
@@ -4718,12 +4790,19 @@ register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
                     CORE_STRING_STATIC("n00bb.dispatch-adapter"), symbol)
                 || !register_link_declaration(link, unit, grammar,
                     &analysis->declarations_by_symbol, adapter)) {
+                core_free(methods);
                 core_list_free(targets);
                 trait_method_index_free(&index);
                 return false;
             }
+            }
+            core_free(methods);
         }
         core_list_free(targets);
+        if (!ok) {
+            trait_method_index_free(&index);
+            return false;
+        }
     }
     trait_method_index_free(&index);
     return true;
