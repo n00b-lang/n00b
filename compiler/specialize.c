@@ -307,35 +307,58 @@ integer_arguments_as(ir_func_t *function, ir_instr_t *call, ir_func_t *target)
 
 typedef core_list_t(n00bb_ir_func_ptr_t) function_list_t;
 
+static bool
+has_bare_optional_default(ir_func_t *target, th_ctx *types)
+{
+    for (size_t i = 0; i < th_func_nparams(target->type); i++) {
+        const th_param *formal = th_func_param(target->type, i);
+        if (formal && ir_func_parameter_is_optional(target, i)
+            && !th_is_closed(types, formal->type)
+            && !th_builtin_applied(th_resolve(formal->type),
+                                   TH_BUILTIN_OPTION, 1)) return true;
+    }
+    return false;
+}
+
 static th_type *
 concrete_call_signature(ir_instr_t *call, ir_func_t *target, th_ctx *types,
                         bool from_operands)
 {
-    th_type *signature = from_operands ? target->type
-        : ir_instr_call_signature(call);
+    bool bare_default = has_bare_optional_default(target, types);
+    th_type *signature = from_operands || bare_default
+        ? target->type : ir_instr_call_signature(call);
     if (!signature || th_is_closed(types, signature)) return signature;
     size_t count = th_func_nparams(target->type);
     if (call->n_operands != count + 1) return signature;
     core_list_t(type_binding_t) bindings = {0};
     bool matched = true;
-    uint32_t position = 0;
-    for (size_t i = 0; matched && i < count; i++) {
-        ir_operand_t *operand = &call->operands[i + 1];
-        uint32_t index = UINT32_MAX;
-        ir_value_t *parameter = ir_call_param(target, operand, &position,
-                                              &index);
-        for (uint32_t p = 0; parameter && index == UINT32_MAX
-             && p < target->n_params; p++)
-            if (target->params[p] == parameter) index = p;
-        if (operand->kind == IR_OPD_MISSING) continue;
-        const th_param *formal = index < count
-            ? th_func_param(target->type, index) : nullptr;
-        ir_value_t *argument = operand->kind == IR_OPD_VALUE
-            || operand->kind == IR_OPD_NAMED_ARG
-            ? ir_operand_value(operand) : nullptr;
-        matched = formal && argument && match_type(types, formal->type,
-            formal_argument_type(formal, call_operand_type(argument, types)),
-            &bindings);
+    for (unsigned optional_pass = 0; optional_pass < 2 && matched;
+         optional_pass++) {
+        uint32_t position = 0;
+        for (size_t i = 0; matched && i < count; i++) {
+            ir_operand_t *operand = &call->operands[i + 1];
+            uint32_t index = UINT32_MAX;
+            ir_value_t *parameter = ir_call_param(target, operand, &position,
+                                                  &index);
+            for (uint32_t p = 0; parameter && index == UINT32_MAX
+                 && p < target->n_params; p++)
+                if (target->params[p] == parameter) index = p;
+            if (operand->kind == IR_OPD_MISSING) continue;
+            const th_param *formal = index < count
+                ? th_func_param(target->type, index) : nullptr;
+            bool optional = index < count
+                && ir_func_parameter_is_optional(target, index);
+            if (optional != (optional_pass != 0)) continue;
+            ir_value_t *argument = operand->kind == IR_OPD_VALUE
+                || operand->kind == IR_OPD_NAMED_ARG
+                ? ir_operand_value(operand) : nullptr;
+            size_t mark = bindings.len;
+            matched = formal && argument && match_type(types, formal->type,
+                formal_argument_type(formal, call_operand_type(argument, types)),
+                &bindings);
+            if (matched && optional_pass != 0 && bare_default)
+                bindings.len = mark;
+        }
     }
     if (matched && bindings.len) {
         const th_type **from = core_alloc_array(const th_type *,

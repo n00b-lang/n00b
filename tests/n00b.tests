@@ -39,6 +39,7 @@ llvm-stack-maps	dev	2	"$BUILD/llvm-stack-maps-test"
 lto-n00b	pr,lto	31	sh "$SRC/tests/lto_n00b.sh" "$BUILD/n00b" "$SRC/tests/programs/merged/lto.n"
 trait-dispatch	pr	15	sh "$SRC/tests/trait_dispatch.sh" "$BUILD/n00b" "$SRC/tests/programs/features/trait_dispatch.n"
 views-n00b	pr	20	sh "$SRC/tests/builtin_os_n00b.sh" "$BUILD/n00b" "$SRC/tests/programs/features/views.n"
+default-arguments-n00b	pr	20	sh "$SRC/tests/builtin_os_n00b.sh" "$BUILD/n00b" "$SRC/tests/programs/features/default_arguments.n"
 ref-parameters-n00b	pr	20	sh "$SRC/tests/builtin_os_n00b.sh" "$BUILD/n00b" "$SRC/tests/programs/features/ref_parameters.n"
 comptime-values	pr	20	sh "$SRC/tests/comptime.sh" "$BUILD/n00b" "$SRC/tests/programs/comptime" values
 comptime-graphs	pr	20	sh "$SRC/tests/comptime.sh" "$BUILD/n00b" "$SRC/tests/programs/comptime" graphs

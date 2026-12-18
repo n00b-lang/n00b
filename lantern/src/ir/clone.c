@@ -19,8 +19,17 @@ static th_type *clone_type(clone_t *c, th_type *type)
         return nullptr;
     }
     result = ir_type_intern(c->copy->owner, result);
-    if (!result || th_kind_of(th_resolve(type)) != TH_NAMED
-        || result == type) return result;
+    if (!result || th_kind_of(th_resolve(type)) != TH_NAMED)
+        return result;
+    size_t arguments = 0;
+    th_type *resolved = th_resolve(type);
+    (void)th_named_info(resolved, nullptr, nullptr, &arguments);
+    for (size_t i = 0; i < arguments; i++) {
+        const th_arg *argument = th_named_arg(resolved, i);
+        if (argument && argument->kind == TH_ARG_TYPE
+            && !clone_type(c, argument->type)) return nullptr;
+    }
+    if (result == type) return result;
     th_type *definition = ir_type_definition(c->source->owner, type);
     if (!definition) return result;
     th_type *bound = th_type_cloner_clone(c->cloner, definition);
