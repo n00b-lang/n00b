@@ -5494,6 +5494,7 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
     c->needs_packages = c->preprocess_command || c->show_symbols
         || (!c->locate_only && !c->lex_command && !c->parse_command
             && (!c->fmt_command || c->normalize_fmt));
+    errno = 0;
     if (c->scheduled && c->options_valid && c->needs_packages
         && !n00bb_resolver_prepare_packages(c->resolver)) {
         n00bb_report(c->cli_diagnostics, nullptr,

@@ -341,7 +341,10 @@ directory_contents(const core_snapshot_inventory_t *inventory,
 {
     directory_contents_t contents = {0};
     core_os_dir_t *dir = core_os_dir_open(absolute, nullptr);
-    if (!dir) return contents;
+    if (!dir) {
+        contents.files = true;
+        return contents;
+    }
     core_string_t name = {};
     core_os_kind_t kind = CORE_OS_KIND_OTHER;
     while (!contents.sources && core_os_dir_next(dir, &name, &kind)) {
@@ -407,7 +410,7 @@ scan_tree(refresh_context_t *refresh, size_t root_index,
     core_os_lookup_t status = CORE_OS_FAILED;
     core_os_dir_t *dir = core_os_dir_open(path, &status);
     core_free(path.data);
-    if (!dir) return status == CORE_OS_MISSING;
+    if (!dir) return relative.u8_bytes ? true : status == CORE_OS_MISSING;
     bool ok = true;
     core_string_t name = {};
     core_os_kind_t kind = CORE_OS_KIND_OTHER;
