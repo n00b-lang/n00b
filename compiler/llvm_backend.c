@@ -7054,8 +7054,7 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
     bool source_option = option_payload_type(source_type)
         && option_repr(state->function->owner, source_type, context,
                        &source_repr)
-        && source_repr.storage == LLVMTypeOf(value)
-        && source_repr.kind != OPTION_REPR_POINTER;
+        && source_repr.storage == LLVMTypeOf(value);
     bool target_any_option = option_payload_type(target_type)
         && option_repr(state->function->owner, target_type, context,
                        &target_repr);
@@ -7066,11 +7065,16 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
         && source_repr.kind == OPTION_REPR_PACKED;
     bool target_packed = target_option
         && target_repr.kind == OPTION_REPR_PACKED;
-    if (source_option && (target_pointer || (target_option
-        && !(source_packed && target_packed)
-        && !(!source_packed && !target_packed
-            && LLVMStructGetTypeAtIndex(source_repr.storage, 1)
-                != LLVMStructGetTypeAtIndex(target_repr.storage, 1))))) {
+    bool source_pointer = source_option
+        && source_repr.kind == OPTION_REPR_POINTER;
+    bool adapt_option = !source_option ? false
+        : source_pointer ? target_option
+        : (target_pointer || (target_option
+            && !(source_packed && target_packed)
+            && !(!source_packed && !target_packed
+                && LLVMStructGetTypeAtIndex(source_repr.storage, 1)
+                    != LLVMStructGetTypeAtIndex(target_repr.storage, 1))));
+    if (source_option && adapt_option) {
         th_type *source_payload = source_repr.payload_type;
         th_type *target_payload = target_repr.payload_type;
         LLVMValueRef presence = option_presence(state, &source_repr, value);

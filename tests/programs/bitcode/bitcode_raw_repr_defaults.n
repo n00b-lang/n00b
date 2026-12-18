@@ -9,7 +9,7 @@ record Sample {
 
 func emit(value: Raw_Repr) -> uint {
     try {
-        return value.raw_repr(sys.io.stderr)!
+        return value.raw_repr(sys.io.stderr, Repr_Mode.display)!
     } fail(e) {
         return 0
     }

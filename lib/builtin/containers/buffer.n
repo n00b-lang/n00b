@@ -556,9 +556,10 @@ func buffer_slice_end_if_held(held: Buffer?, text: string?) {
     }
 }
 
-func raw_repr(self: Buffer, w: io.core.Writer) -> uint fail: sys.io.Errno {
+func raw_repr(self: Buffer, w: io.core.Writer, mode: io.repr.Repr_Mode)
+    -> uint fail: sys.io.Errno {
     let text: string = self
-    return io.repr.raw_repr_string(text, w)!
+    return io.repr.raw_repr_string(text, w, mode)!
 }
 
 func write(self: Buffer, at: Ref[byte], count: uint) -> uint
