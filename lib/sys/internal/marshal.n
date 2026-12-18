@@ -78,12 +78,12 @@ func new_graph(copying: bool) -> Graph {
             failure = nil)
 }
 
-func order_position(graph: Ref[Graph], address: uint) -> int {
+func order_position(ref graph: Graph, address: uint) -> int {
     var low: int = 0
-    var high: int = cast[int]graph.__value.order.len()
+    var high: int = cast[int]graph.order.len()
     while low < high {
         let middle: int = (low + high) / 2
-        let node: Graph_Node = graph.__value.nodes[cast[int]graph.__value.order[middle]]
+        let node: Graph_Node = graph.nodes[cast[int]graph.order[middle]]
         if __abi_ref_address(node.base) <= address {
             low = middle + 1
         } else {
@@ -93,28 +93,28 @@ func order_position(graph: Ref[Graph], address: uint) -> int {
     return low
 }
 
-func node_containing(graph: Ref[Graph], address: uint) -> i64 {
+func node_containing(ref graph: Graph, address: uint) -> i64 {
     let at: int = order_position(graph, address)
     if at == 0 {
         return -1
     }
-    let index: u32 = graph.__value.order[at - 1]
-    let node: Graph_Node = graph.__value.nodes[cast[int]index]
+    let index: u32 = graph.order[at - 1]
+    let node: Graph_Node = graph.nodes[cast[int]index]
     if address < __abi_ref_address(node.base) + node.size {
         return cast[i64]index
     }
     return -1
 }
 
-func add_node(graph: Ref[Graph], base: Ref[byte], size: uint, alignment: u32,
+func add_node(ref graph: Graph, base: Ref[byte], size: uint, alignment: u32,
               type_index: u32, flags: u32, trace: bool) -> u32 {
-    let index: u32 = cast[u32]graph.__value.nodes.len()
+    let index: u32 = cast[u32]graph.nodes.len()
     var typehash: u64 = 0
     if type_index != 0 {
         typehash = type_row(type_index).__value.typehash
     }
     var copy: Ref[byte]? = nil
-    if graph.__value.copying and (flags & internal.abi.baked_immutable) == 0 {
+    if graph.copying and (flags & internal.abi.baked_immutable) == 0 {
         var descriptor: Ref[internal.abi.Array_Descriptor_Header]? = nil
         if (flags & internal.abi.baked_array_backing) != 0 {
             descriptor = internal.gc.core.array_descriptor_at(base)
@@ -128,19 +128,19 @@ func add_node(graph: Ref[Graph], base: Ref[byte], size: uint, alignment: u32,
                             typehash = typehash, type_index = type_index,
                             flags = flags, copy = copy, count = 1, merged_into = -1,
                             merged_offset = 0, parent = -1, parent_offset = 0)
-    graph.__value.nodes.append(node)
-    graph.__value.order.insert(order_position(graph, __abi_ref_address(base)), index)
-    if trace and (!graph.__value.copying or copy != nil) {
-        graph.__value.pending.append(index)
+    graph.nodes.append(node)
+    graph.order.insert(order_position(graph, __abi_ref_address(base)), index)
+    if trace and (!graph.copying or copy != nil) {
+        graph.pending.append(index)
     }
     return index
 }
 
-func heap_node(graph: Ref[Graph], address: uint) -> i64 {
-    internal.gc.registry.registry_read_lock(graph.__value.heap)
+func heap_node(ref graph: Graph, address: uint) -> i64 {
+    internal.gc.registry.registry_read_lock(graph.heap)
     let header: Ref[internal.gc.core.Object_Header]? = internal.gc.registry.find_object(
-        graph.__value.heap, address)
-    internal.gc.registry.registry_read_unlock(graph.__value.heap)
+        graph.heap, address)
+    internal.gc.registry.registry_read_unlock(graph.heap)
     if header == nil {
         return -1
     }
@@ -154,7 +154,7 @@ func heap_node(graph: Ref[Graph], address: uint) -> i64 {
         flags, true)
 }
 
-func baked_node(graph: Ref[Graph], address: uint) -> i64 {
+func baked_node(ref graph: Graph, address: uint) -> i64 {
     var index: u32 = 1
     while index < internal.abi.baked_node_count() {
         let row: Ref[internal.abi.Baked_Node_Record]? = internal.abi.baked_node_at(index)
@@ -176,7 +176,7 @@ func baked_node(graph: Ref[Graph], address: uint) -> i64 {
     return -1
 }
 
-func target_node(graph: Ref[Graph], pointer: Ref[byte]) -> i64 {
+func target_node(ref graph: Graph, pointer: Ref[byte]) -> i64 {
     let address: uint = __abi_ref_address(pointer)
     let existing: i64 = node_containing(graph, address)
     if existing >= 0 {
@@ -190,15 +190,15 @@ func target_node(graph: Ref[Graph], pointer: Ref[byte]) -> i64 {
 }
 
 
-func add_edge(graph: Ref[Graph], source: u32, slot: Ref[byte], target: u32,
+func add_edge(ref graph: Graph, source: u32, slot: Ref[byte], target: u32,
               pointer: Ref[byte]) {
-    let source_base: uint = __abi_ref_address(graph.__value.nodes[cast[int]source].base)
-    let target_base: uint = __abi_ref_address(graph.__value.nodes[cast[int]target].base)
+    let source_base: uint = __abi_ref_address(graph.nodes[cast[int]source].base)
+    let target_base: uint = __abi_ref_address(graph.nodes[cast[int]target].base)
     let edge: Graph_Edge = (source = source,
                             source_offset = __abi_ref_address(slot) - source_base,
                             target = target,
                             target_offset = __abi_ref_address(pointer) - target_base)
-    graph.__value.edges.append(edge)
+    graph.edges.append(edge)
 }
 
 func u32_at(address: Ref[byte]) -> u32 {
@@ -206,20 +206,20 @@ func u32_at(address: Ref[byte]) -> u32 {
     return word.__value
 }
 
-func add_slot(graph: Ref[Graph], source: u32, address: Ref[byte],
+func add_slot(ref graph: Graph, source: u32, address: Ref[byte],
               table: u32, kind: u32, index: u32) {
-    if graph.__value.copying {
+    if graph.copying {
         return
     }
-    let base: uint = __abi_ref_address(graph.__value.nodes[cast[int]source].base)
+    let base: uint = __abi_ref_address(graph.nodes[cast[int]source].base)
     let slot: Graph_Slot = (node = source,
                             offset = __abi_ref_address(address) - base,
                             table = table, kind = kind, index = index,
                             native = nil)
-    graph.__value.slots.append(slot)
+    graph.slots.append(slot)
 }
 
-func visit_box(graph: Ref[Graph], source: u32, address: Ref[byte]) {
+func visit_box(ref graph: Graph, source: u32, address: Ref[byte]) {
     let box: Ref[internal.abi.Box_Value] = unsafe_cast[Ref[internal.abi.Box_Value]] address
     let item_index: u32 = box.__value.type_field & 0x7fffffff
     if item_index == 0 {
@@ -236,7 +236,7 @@ func visit_box(graph: Ref[Graph], source: u32, address: Ref[byte]) {
     }
 }
 
-func visit_callback(graph: Ref[Graph], source: u32, address: Ref[byte]) {
+func visit_callback(ref graph: Graph, source: u32, address: Ref[byte]) {
     let handler: Ref[internal.abi.Callback_Value] = unsafe_cast[Ref[internal.abi.Callback_Value]] address
     if handler.__value.handler_function_index != 0 {
         add_slot(graph, source, address, internal.abi.table_function,
@@ -249,9 +249,9 @@ func visit_callback(graph: Ref[Graph], source: u32, address: Ref[byte]) {
                   handler.__value.environment)
 }
 
-func redirect(graph: Ref[Graph], slot: Ref[byte], target: u32,
+func redirect(ref graph: Graph, slot: Ref[byte], target: u32,
               pointer: Ref[byte]) {
-    let node: Graph_Node = graph.__value.nodes[cast[int]target]
+    let node: Graph_Node = graph.nodes[cast[int]target]
     if node.copy == nil {
         return
     }
@@ -268,21 +268,21 @@ func traced_base(node: Graph_Node) -> Ref[byte] {
     return node.base
 }
 
-func node_offset(graph: Ref[Graph], node: u32, address: Ref[byte]) -> uint {
-    return __abi_ref_address(address) - __abi_ref_address(traced_base(graph.__value.nodes[cast[int]node]))
+func node_offset(ref graph: Graph, node: u32, address: Ref[byte]) -> uint {
+    return __abi_ref_address(address) - __abi_ref_address(traced_base(graph.nodes[cast[int]node]))
 }
 
-func set_origin(graph: Ref[Graph], node: u32, parent: u32, slot: Ref[byte]) {
-    var entry: Graph_Node = graph.__value.nodes[cast[int]node]
+func set_origin(ref graph: Graph, node: u32, parent: u32, slot: Ref[byte]) {
+    var entry: Graph_Node = graph.nodes[cast[int]node]
     entry.parent = cast[i64]parent
     entry.parent_offset = node_offset(graph, parent, slot)
-    graph.__value.nodes[cast[int]node] = entry
+    graph.nodes[cast[int]node] = entry
 }
 
-func fail_capture(graph: Ref[Graph], source: u32, slot: Ref[byte],
+func fail_capture(ref graph: Graph, source: u32, slot: Ref[byte],
                   message: string) {
-    if graph.__value.failure == nil {
-        graph.__value.failure = (node = source, offset = node_offset(graph, source, slot),
+    if graph.failure == nil {
+        graph.failure = (node = source, offset = node_offset(graph, source, slot),
                          message = message)
     }
 }
@@ -336,7 +336,7 @@ func sentinel_count(pointer: Ref[byte], element: Ref[internal.abi.Type_Record],
     }
 }
 
-func foreign_node(graph: Ref[Graph], source: u32, slot: Ref[byte],
+func foreign_node(ref graph: Graph, source: u32, slot: Ref[byte],
                   pointer: Ref[byte], size: uint, element_index: u32) -> i64 {
     let start: uint = __abi_ref_address(pointer)
     let end:   uint = start + size
@@ -345,8 +345,8 @@ func foreign_node(graph: Ref[Graph], source: u32, slot: Ref[byte],
     var low_base: Ref[byte] = pointer
     var overlaps: List[u32] = new[List[u32]]()
     var index: int = 0
-    while index < cast[int]graph.__value.nodes.len() {
-        let node: Graph_Node = graph.__value.nodes[index]
+    while index < cast[int]graph.nodes.len() {
+        let node: Graph_Node = graph.nodes[index]
         if (node.flags & internal.abi.baked_foreign) != 0 and node.merged_into < 0 {
             let base: uint = __abi_ref_address(node.base)
             let top:  uint = base + node.size
@@ -370,7 +370,7 @@ func foreign_node(graph: Ref[Graph], source: u32, slot: Ref[byte],
     let stride: uint = internal.abi.size_bytes(element)
     var ordinal: int = 0
     while ordinal < cast[int]overlaps.len() {
-        let other: Graph_Node = graph.__value.nodes[cast[int]overlaps[ordinal]]
+        let other: Graph_Node = graph.nodes[cast[int]overlaps[ordinal]]
         if other.type_index != element_index or
             (__abi_ref_address(other.base) - low) % stride != 0 {
             fail_capture(graph, source, slot,
@@ -382,9 +382,9 @@ func foreign_node(graph: Ref[Graph], source: u32, slot: Ref[byte],
     let created: u32 = add_node(graph, low_base, high - low,
         cast[u32]internal.abi.alignment_bytes(element), element_index,
         internal.abi.baked_foreign, true)
-    var entry: Graph_Node = graph.__value.nodes[cast[int]created]
+    var entry: Graph_Node = graph.nodes[cast[int]created]
     entry.count = cast[u64]((high - low) / stride)
-    graph.__value.nodes[cast[int]created] = entry
+    graph.nodes[cast[int]created] = entry
     set_origin(graph, created, source, slot)
     ordinal = 0
     while ordinal < cast[int]overlaps.len() {
@@ -394,38 +394,38 @@ func foreign_node(graph: Ref[Graph], source: u32, slot: Ref[byte],
     return cast[i64]created
 }
 
-func absorb(graph: Ref[Graph], node: u32, into: u32) {
-    var entry: Graph_Node = graph.__value.nodes[cast[int]node]
+func absorb(ref graph: Graph, node: u32, into: u32) {
+    var entry: Graph_Node = graph.nodes[cast[int]node]
     entry.merged_into = cast[i64]into
     entry.merged_offset = __abi_ref_address(entry.base) -
-        __abi_ref_address(graph.__value.nodes[cast[int]into].base)
-    graph.__value.nodes[cast[int]node] = entry
+        __abi_ref_address(graph.nodes[cast[int]into].base)
+    graph.nodes[cast[int]node] = entry
     var edges: List[Graph_Edge] = new[List[Graph_Edge]]()
     var index: int = 0
-    while index < cast[int]graph.__value.edges.len() {
-        let edge: Graph_Edge = graph.__value.edges[index]
+    while index < cast[int]graph.edges.len() {
+        let edge: Graph_Edge = graph.edges[index]
         if edge.source != node {
             edges.append(edge)
         }
         index += 1
     }
-    graph.__value.edges = edges
+    graph.edges = edges
     var slots: List[Graph_Slot] = new[List[Graph_Slot]]()
     index = 0
-    while index < cast[int]graph.__value.slots.len() {
-        let slot: Graph_Slot = graph.__value.slots[index]
+    while index < cast[int]graph.slots.len() {
+        let slot: Graph_Slot = graph.slots[index]
         if slot.node != node {
             slots.append(slot)
         }
         index += 1
     }
-    graph.__value.slots = slots
+    graph.slots = slots
 }
 
-func visit_foreign(graph: Ref[Graph], source: u32, parent: Ref[byte],
+func visit_foreign(ref graph: Graph, source: u32, parent: Ref[byte],
                    slot: Ref[byte], foreign_index: u32,
                    child: Ref[internal.abi.Trace_Child_Record]?) {
-    if graph.__value.copying {
+    if graph.copying {
         return
     }
     let found: Ref[byte]? = __atomic_load(internal.gc.mark.pointer_word_at(slot))
@@ -452,7 +452,7 @@ func visit_foreign(graph: Ref[Graph], source: u32, parent: Ref[byte],
                                  offset = node_offset(graph, source, slot),
                                  table = internal.abi.table_native, kind = 0,
                                  index = 0, native = name)
-        graph.__value.slots.append(entry)
+        graph.slots.append(entry)
         return
     }
     if element.__value.alignment_bytes == 0 or element.__value.size_bits == 0 or
@@ -491,7 +491,7 @@ func visit_foreign(graph: Ref[Graph], source: u32, parent: Ref[byte],
     }
 }
 
-private func visit_active_arm(graph: Ref[Graph], source: u32,
+private func visit_active_arm(ref graph: Graph, source: u32,
                               address: Ref[byte],
                               trace: Ref[internal.abi.Trace_Record],
                               active: u64, required: bool) {
@@ -511,7 +511,7 @@ private func visit_active_arm(graph: Ref[Graph], source: u32,
     require !required
 }
 
-func visit_record_arm(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_record_arm(ref graph: Graph, source: u32, address: Ref[byte],
                       trace: Ref[internal.abi.Trace_Record]) {
     let found: Ref[internal.abi.Tag_Extractor_Record]? = internal.abi.tag_extractor_at(
         trace.__value.tag_extractor_index)
@@ -523,17 +523,17 @@ func visit_record_arm(graph: Ref[Graph], source: u32, address: Ref[byte],
     visit_active_arm(graph, source, address, trace, active, false)
 }
 
-func visit_pointer(graph: Ref[Graph], source: u32, slot: Ref[byte],
+func visit_pointer(ref graph: Graph, source: u32, slot: Ref[byte],
                    pointer: Ref[byte]?) {
     if pointer == nil {
         return
     }
-    let known: int = cast[int]graph.__value.nodes.len()
+    let known: int = cast[int]graph.nodes.len()
     let target: i64 = target_node(graph, pointer)
     if target >= cast[i64]known {
         set_origin(graph, cast[u32]target, source, slot)
     }
-    if graph.__value.copying {
+    if graph.copying {
         if target >= 0 {
             redirect(graph, slot, cast[u32]target, pointer)
         }
@@ -543,14 +543,14 @@ func visit_pointer(graph: Ref[Graph], source: u32, slot: Ref[byte],
     add_edge(graph, source, slot, cast[u32]target, pointer)
 }
 
-func visit_string(graph: Ref[Graph], source: u32, address: Ref[byte]) {
+func visit_string(ref graph: Graph, source: u32, address: Ref[byte]) {
     let tag: u64 = internal.abi.string_tag(address)
     if tag == 3 {
         visit_pointer(graph, source, address,
                       internal.abi.string_backing_at(address))
         return
     }
-    if tag == 0 or graph.__value.copying {
+    if tag == 0 or graph.copying {
         return
     }
     require tag == 1 or tag == 2
@@ -571,7 +571,7 @@ func visit_string(graph: Ref[Graph], source: u32, address: Ref[byte]) {
     add_edge(graph, source, address, cast[u32]target, backing)
 }
 
-func visit_children(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_children(ref graph: Graph, source: u32, address: Ref[byte],
                     children: internal.abi.Range) {
     var ordinal: u32 = 0
     while ordinal < children.count {
@@ -603,7 +603,7 @@ func visit_children(graph: Ref[Graph], source: u32, address: Ref[byte],
     }
 }
 
-func visit_elements(graph: Ref[Graph], source: u32, data: Ref[byte],
+func visit_elements(ref graph: Graph, source: u32, data: Ref[byte],
                     shape: Ref[internal.abi.Array_Descriptor_Header],
                     type_index: u32) {
     let child_type: u32 = internal.gc.core.array_flat_element_index(
@@ -623,7 +623,7 @@ func visit_elements(graph: Ref[Graph], source: u32, data: Ref[byte],
     }
 }
 
-func static_node(graph: Ref[Graph], base: Ref[byte], size: uint,
+func static_node(ref graph: Graph, base: Ref[byte], size: uint,
                  alignment: u32) -> u32 {
     let existing: i64 = node_containing(graph, __abi_ref_address(base))
     if existing >= 0 {
@@ -633,7 +633,7 @@ func static_node(graph: Ref[Graph], base: Ref[byte], size: uint,
                     internal.abi.baked_immutable, false)
 }
 
-func visit_static_array(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_static_array(ref graph: Graph, source: u32, address: Ref[byte],
                         data: Ref[byte],
                         shape: Ref[internal.abi.Array_Descriptor_Header],
                         type_index: u32) {
@@ -656,7 +656,7 @@ func visit_static_array(graph: Ref[Graph], source: u32, address: Ref[byte],
     }
 }
 
-func visit_array(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_array(ref graph: Graph, source: u32, address: Ref[byte],
                  type_index: u32) {
     let value: Ref[internal.abi.Array_Value] = unsafe_cast[Ref[internal.abi.Array_Value]] address
     let data: Ref[byte]? = value.__value.data
@@ -665,7 +665,7 @@ func visit_array(graph: Ref[Graph], source: u32, address: Ref[byte],
         require data == nil and descriptor == nil
         return
     }
-    if !graph.__value.copying and target_node(graph, data) < 0 {
+    if !graph.copying and target_node(graph, data) < 0 {
         visit_static_array(graph, source, address, data,
                            descriptor, type_index)
         return
@@ -675,7 +675,7 @@ func visit_array(graph: Ref[Graph], source: u32, address: Ref[byte],
                   unsafe_cast[Ref[byte]] descriptor)
 }
 
-func visit_variant(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_variant(ref graph: Graph, source: u32, address: Ref[byte],
                    trace: Ref[internal.abi.Trace_Record]) {
     let found: Ref[internal.abi.Tag_Extractor_Record]? = internal.abi.tag_extractor_at(
         trace.__value.tag_extractor_index)
@@ -691,7 +691,7 @@ func visit_variant(graph: Ref[Graph], source: u32, address: Ref[byte],
     visit_active_arm(graph, source, address, trace, active, true)
 }
 
-func visit_value(graph: Ref[Graph], source: u32, address: Ref[byte],
+func visit_value(ref graph: Graph, source: u32, address: Ref[byte],
                  type_index: u32) {
     let row: Ref[internal.abi.Type_Record] = type_row(type_index)
     if row.__value.tracing_index == 0 {
@@ -761,8 +761,8 @@ func visit_value(graph: Ref[Graph], source: u32, address: Ref[byte],
     require false
 }
 
-func trace_node(graph: Ref[Graph], index: u32) {
-    let node: Graph_Node = graph.__value.nodes[cast[int]index]
+func trace_node(ref graph: Graph, index: u32) {
+    let node: Graph_Node = graph.nodes[cast[int]index]
     let base: Ref[byte] = traced_base(node)
     if (node.flags & internal.abi.baked_foreign) != 0 {
         let element: Ref[internal.abi.Type_Record] = type_row(node.type_index)
@@ -790,9 +790,9 @@ func trace_node(graph: Ref[Graph], index: u32) {
     visit_value(graph, index, base, node.type_index)
 }
 
-func drain(graph: Ref[Graph]) {
-    while graph.__value.pending.len() != 0 {
-        let index: u32? = graph.__value.pending.pop()
+func drain(ref graph: Graph) {
+    while graph.pending.len() != 0 {
+        let index: u32? = graph.pending.pop()
         require index != nil
         trace_node(graph, index)
     }
@@ -805,12 +805,12 @@ func copy_literal(source: Ref[byte], destination: Ref[byte], type_index: u32) {
         return
     }
     var graph: Graph = new_graph(true)
-    let root: u32 = add_node(ref graph, destination,
+    let root: u32 = add_node(graph, destination,
         internal.abi.size_bytes(row),
         cast[u32]internal.abi.alignment_bytes(row), type_index,
         internal.abi.baked_immutable, false)
-    visit_value(ref graph, root, destination, type_index)
-    drain(ref graph)
+    visit_value(graph, root, destination, type_index)
+    drain(graph)
 }
 
 func write_word(value: u64, bytes: u32) {
@@ -841,39 +841,39 @@ func write_string(address: Ref[byte]) {
     }
 }
 
-func resolved_node(graph: Ref[Graph], node: u32) -> u32 {
+func resolved_node(ref graph: Graph, node: u32) -> u32 {
     var current: u32 = node
-    while graph.__value.nodes[cast[int]current].merged_into >= 0 {
-        current = cast[u32]graph.__value.nodes[cast[int]current].merged_into
+    while graph.nodes[cast[int]current].merged_into >= 0 {
+        current = cast[u32]graph.nodes[cast[int]current].merged_into
     }
     return current
 }
 
-func resolved_offset(graph: Ref[Graph], node: u32, offset: uint) -> uint {
+func resolved_offset(ref graph: Graph, node: u32, offset: uint) -> uint {
     var current: u32 = node
     var total: uint = offset
-    while graph.__value.nodes[cast[int]current].merged_into >= 0 {
-        total += graph.__value.nodes[cast[int]current].merged_offset
-        current = cast[u32]graph.__value.nodes[cast[int]current].merged_into
+    while graph.nodes[cast[int]current].merged_into >= 0 {
+        total += graph.nodes[cast[int]current].merged_offset
+        current = cast[u32]graph.nodes[cast[int]current].merged_into
     }
     return total
 }
 
-func write_graph(graph: Ref[Graph]) {
+func write_graph(ref graph: Graph) {
     var numbers: List[u32] = new[List[u32]]()
     var kept: u32 = 0
     var index: int = 0
-    while index < cast[int]graph.__value.nodes.len() {
+    while index < cast[int]graph.nodes.len() {
         numbers.append(kept)
-        if graph.__value.nodes[index].merged_into < 0 {
+        if graph.nodes[index].merged_into < 0 {
             kept += 1
         }
         index += 1
     }
     write_word(cast[u64]kept, 8)
     index = 0
-    while index < cast[int]graph.__value.nodes.len() {
-        let node: Graph_Node = graph.__value.nodes[index]
+    while index < cast[int]graph.nodes.len() {
+        let node: Graph_Node = graph.nodes[index]
         if node.merged_into < 0 {
             write_word(cast[u64]node.size, 8)
             write_word(cast[u64]node.alignment, 4)
@@ -883,29 +883,29 @@ func write_graph(graph: Ref[Graph]) {
         }
         index += 1
     }
-    write_word(cast[u64]graph.__value.edges.len(), 8)
+    write_word(cast[u64]graph.edges.len(), 8)
     index = 0
-    while index < cast[int]graph.__value.edges.len() {
-        let edge: Graph_Edge = graph.__value.edges[index]
+    while index < cast[int]graph.edges.len() {
+        let edge: Graph_Edge = graph.edges[index]
         write_word(cast[u64]numbers[cast[int]resolved_node(graph, edge.source)], 4)
         write_word(cast[u64]resolved_offset(graph, edge.source, edge.source_offset), 8)
         write_word(cast[u64]numbers[cast[int]resolved_node(graph, edge.target)], 4)
         write_word(cast[u64]resolved_offset(graph, edge.target, edge.target_offset), 8)
         index += 1
     }
-    write_word(cast[u64]graph.__value.roots.len(), 8)
+    write_word(cast[u64]graph.roots.len(), 8)
     index = 0
-    while index < cast[int]graph.__value.roots.len() {
-        let root: Graph_Root = graph.__value.roots[index]
+    while index < cast[int]graph.roots.len() {
+        let root: Graph_Root = graph.roots[index]
         write_string(root.module_path)
         write_string(root.name)
         write_word(cast[u64]numbers[cast[int]resolved_node(graph, root.node)], 4)
         index += 1
     }
-    write_word(cast[u64]graph.__value.slots.len(), 8)
+    write_word(cast[u64]graph.slots.len(), 8)
     index = 0
-    while index < cast[int]graph.__value.slots.len() {
-        var slot: Graph_Slot = graph.__value.slots[index]
+    while index < cast[int]graph.slots.len() {
+        var slot: Graph_Slot = graph.slots[index]
         slot.offset = resolved_offset(graph, slot.node, slot.offset)
         slot.node = numbers[cast[int]resolved_node(graph, slot.node)]
         write_slot(slot)
@@ -984,8 +984,8 @@ func write_field_path(type_index: u32, offset: uint) {
     }
 }
 
-func write_failure(graph: Ref[Graph]) {
-    let recorded: Capture_Failure? = graph.__value.failure
+func write_failure(ref graph: Graph) {
+    let recorded: Capture_Failure? = graph.failure
     require recorded != nil
     let failure: Capture_Failure = recorded
     var hops: List[u32] = new[List[u32]]()
@@ -993,7 +993,7 @@ func write_failure(graph: Ref[Graph]) {
     var node: u32 = failure.node
     var offset: uint = failure.offset
     while true {
-        let entry: Graph_Node = graph.__value.nodes[cast[int]node]
+        let entry: Graph_Node = graph.nodes[cast[int]node]
         hops.append(node)
         offsets.append(offset)
         if entry.parent < 0 {
@@ -1004,16 +1004,16 @@ func write_failure(graph: Ref[Graph]) {
     }
     write_word(0xffffffffffffffff, 8)
     var root_index: int = 0
-    while root_index < cast[int](graph.__value.roots.len()) and
-        graph.__value.roots[root_index].node != node {
+    while root_index < cast[int](graph.roots.len()) and
+        graph.roots[root_index].node != node {
         root_index += 1
     }
-    require root_index < cast[int]graph.__value.roots.len()
-    write_string(graph.__value.roots[root_index].module_path)
-    write_string(graph.__value.roots[root_index].name)
+    require root_index < cast[int]graph.roots.len()
+    write_string(graph.roots[root_index].module_path)
+    write_string(graph.roots[root_index].name)
     var hop: int = cast[int](hops.len()) - 1
     while hop >= 0 {
-        let entry: Graph_Node = graph.__value.nodes[cast[int]hops[hop]]
+        let entry: Graph_Node = graph.nodes[cast[int]hops[hop]]
         var at: uint = offsets[hop]
         if (entry.flags & internal.abi.baked_foreign) != 0 and entry.count > 1 {
             let stride: uint = internal.abi.size_bytes(type_row(entry.type_index))
@@ -1073,7 +1073,7 @@ func capture_consts() {
             require module != nil
             let type_record: Ref[internal.abi.Type_Record] = type_row(
                 row.__value.type_index)
-            let node: u32 = add_node(ref graph, address,
+            let node: u32 = add_node(graph, address,
                 cast[uint]row.__value.byte_length,
                 cast[u32]internal.abi.alignment_bytes(type_record),
                 row.__value.type_index, 0, false)
@@ -1087,14 +1087,14 @@ func capture_consts() {
     var root_index: int = 0
     while root_index < cast[int]graph.roots.len() {
         let node: Graph_Node = graph.nodes[cast[int]graph.roots[root_index].node]
-        visit_value(ref graph, graph.roots[root_index].node, node.base,
+        visit_value(graph, graph.roots[root_index].node, node.base,
                     node.type_index)
         root_index += 1
     }
-    drain(ref graph)
+    drain(graph)
     if graph.failure != nil {
-        write_failure(ref graph)
+        write_failure(graph)
         return
     }
-    write_graph(ref graph)
+    write_graph(graph)
 }

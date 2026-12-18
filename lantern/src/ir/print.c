@@ -97,6 +97,7 @@ static const char *param_mode_spelling(th_mode mode)
     case TH_INOUT:   return "inout";
     case TH_CONSUME: return "consume";
     case TH_VIEW:    return "view";
+    case TH_REF:     return "ref";
     case TH_IN:      return "in";
     }
     return "in";

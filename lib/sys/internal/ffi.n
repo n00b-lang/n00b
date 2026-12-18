@@ -43,18 +43,18 @@ func ffi_unwind_target() -> uint {
 }
 
 func ffi_acquire() {
-    internal.locks.lock(ref ffi_lock)
+    internal.locks.lock(ffi_lock)
 }
 
 func ffi_release() {
-    internal.locks.unlock(ref ffi_lock)
+    internal.locks.unlock(ffi_lock)
 }
 
 func ffi_next_hold_group() -> u64 {
-    internal.locks.lock(ref ffi_lock)
+    internal.locks.lock(ffi_lock)
     ffi_hold_groups += 1
     let group: u64 = ffi_hold_groups
-    internal.locks.unlock(ref ffi_lock)
+    internal.locks.unlock(ffi_lock)
     return group
 }
 
@@ -62,7 +62,7 @@ func ffi_hold(group: u64, token: u64, release: Ref[(u64) -> nil], event: string,
               consume keys: Array[u64], thread_id: uint) {
     let hold: Ffi_Hold = (group = group, token = token, release = release, event = event,
                           keys = keys, thread_id = thread_id)
-    internal.locks.lock(ref ffi_lock)
+    internal.locks.lock(ffi_lock)
     if ffi_hold_count == __array_length(ffi_holds) {
         var grown: Array[Ffi_Hold] = new[Array[Ffi_Hold]](cast[int](ffi_hold_count * 2 + 8))
         var position: uint = 0
@@ -74,7 +74,7 @@ func ffi_hold(group: u64, token: u64, release: Ref[(u64) -> nil], event: string,
     }
     ffi_holds[ffi_hold_count] = hold
     ffi_hold_count += 1
-    internal.locks.unlock(ref ffi_lock)
+    internal.locks.unlock(ffi_lock)
 }
 
 func ffi_drop_group(group: u64) {
@@ -112,9 +112,9 @@ func ffi_keys_match(expected: Array[u64], actual: Array[u64]) -> bool {
 }
 
 func ffi_release_holds(event: string, keys: Array[u64]?, key: u64, thread_id: uint) {
-    internal.locks.lock(ref ffi_lock)
+    internal.locks.lock(ffi_lock)
     ffi_release_holds_locked(event, keys, key, thread_id)
-    internal.locks.unlock(ref ffi_lock)
+    internal.locks.unlock(ffi_lock)
 }
 
 func ffi_release_holds_locked(event: string, keys: Array[u64]?, key: u64,

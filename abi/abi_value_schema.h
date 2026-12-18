@@ -51,7 +51,7 @@ static const n00bb_abi_value_column_t n00bb_abi_value_columns[] = {
         N00B_ABI_TAG_DIRECT_BITS, N00B_ABI_TAG_BITPTR_DEPTH),
     ABI_BITS(FUNCTION, function, flags, N00B_ABI_FUNCTION_FLAG_WRAPPABLE),
     ABI_VALUE(PARAMETER, parameter, passing_mode,
-        N00B_ABI_PASS_IN, N00B_ABI_PASS_VIEW),
+        N00B_ABI_PASS_IN, N00B_ABI_PASS_REF),
     ABI_BITS(PARAMETER, parameter, flags,
         N00B_ABI_PARAMETER_FLAG_VARIADIC),
     ABI_VALUE(SYMBOL, symbol, kind,

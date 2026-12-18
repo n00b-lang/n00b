@@ -1,0 +1,44 @@
+tests/diagnostics/lower/ref_parameters.n:10:5: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:9:17: note: `counter` is declared here
+tests/diagnostics/lower/ref_parameters.n:14:5: error N00B-S0019: `ref` parameter `value` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:13:19: note: `value` is declared here
+tests/diagnostics/lower/ref_parameters.n:17:6: warning N00B-N0019: function `replace` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:22:13: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:21:19: note: `counter` is declared here
+tests/diagnostics/lower/ref_parameters.n:25:6: warning N00B-N0019: function `initialize` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:29:6: warning N00B-N0019: function `destroy` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:33:16: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:32:23: note: `counter` is declared here
+tests/diagnostics/lower/ref_parameters.n:37:13: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:36:27: note: `counter` is declared here
+tests/diagnostics/lower/ref_parameters.n:40:6: warning N00B-N0019: function `destroy_method` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:44:5: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+tests/diagnostics/lower/ref_parameters.n:47:6: warning N00B-N0019: function `replace_method` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:52:5: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+tests/diagnostics/lower/ref_parameters.n:56:15: error N00B-S0016: `counter` is a `view` parameter, so it cannot be passed to `ref` parameter `counter` of `increment`
+  tests/diagnostics/lower/ref_parameters.n:55:21: note: `counter` is declared here
+  help: declare `counter` as `modify counter`, or copy it into a `var` and pass that
+tests/diagnostics/lower/ref_parameters.n:59:6: warning N00B-N0019: function `escape` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:63:6: warning N00B-N0019: function `escape_local` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_parameters.n:70:5: error N00B-S0019: `ref` parameter `counter` cannot be rebound; mutate its fields or elements, or declare it as `modify`
+  tests/diagnostics/lower/ref_parameters.n:68:19: note: `counter` is declared here
+tests/diagnostics/lower/ref_parameters.n:74:11: error N00B-S0016: `immutable` is a `let`, so it cannot be passed to `ref` parameter `counter` of `increment`
+  tests/diagnostics/lower/ref_parameters.n:73:5: note: `immutable` is declared here
+  help: declare `immutable` with `var`
+tests/diagnostics/lower/ref_parameters.n:75:11: error N00B-S0016: only a variable, field or element can be passed to `ref` parameter `counter` of `increment`
+tests/diagnostics/lower/ref_parameters.n:79:11: error N00B-T0005: expected `Counter`, found `Ref[Counter]`
+  help: read the referenced value with `.__value`
+tests/diagnostics/lower/ref_parameters.n:80:11: error N00B-T0005: expected `Counter`, found `Ref[Counter]`
+  help: remove `ref`; this parameter's `ref` mode borrows its argument automatically
+tests/diagnostics/lower/ref_parameters.n:83:11: error N00B-S0016: `constant` is a `const`, so it cannot be passed to `ref` parameter `counter` of `increment`
+  tests/diagnostics/lower/ref_parameters.n:82:7: note: `constant` is declared here
+  help: declare `constant` with `var`
+tests/diagnostics/lower/ref_parameters.n:85:11: error N00B-S0052: this initializer reads global `uninitialized` before it is guaranteed to be initialized through the call to `increment`
+  tests/diagnostics/lower/ref_parameters.n:84:5: note: `uninitialized` is declared here

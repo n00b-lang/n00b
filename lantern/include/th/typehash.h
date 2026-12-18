@@ -49,17 +49,18 @@ typedef enum : uint8_t {
     TH_INOUT,
     TH_CONSUME,
     TH_VIEW,
+    TH_REF,
 } th_mode;
 
 static inline bool th_mode_is_valid(th_mode mode)
 {
-    return mode <= TH_VIEW;
+    return mode <= TH_REF;
 }
 
 static inline bool th_mode_accepts_input(th_mode mode)
 {
     return mode == TH_IN || mode == TH_INOUT || mode == TH_CONSUME
-        || mode == TH_VIEW;
+        || mode == TH_VIEW || mode == TH_REF;
 }
 
 static inline bool th_mode_is_in(th_mode mode)
@@ -69,7 +70,12 @@ static inline bool th_mode_is_in(th_mode mode)
 
 static inline bool th_mode_by_reference(th_mode mode)
 {
-    return mode == TH_OUT || mode == TH_INOUT;
+    return mode == TH_OUT || mode == TH_INOUT || mode == TH_REF;
+}
+
+static inline bool th_mode_allows_rebind(th_mode mode)
+{
+    return mode == TH_OUT || mode == TH_INOUT || mode == TH_CONSUME;
 }
 
 static inline bool th_mode_is_input_only(th_mode mode)

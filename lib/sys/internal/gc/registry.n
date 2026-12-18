@@ -8,19 +8,19 @@ const los_scaled_from: u32  = 20
 const los_level_bits:  uint = 6
 
 func registry_read_lock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.read_lock(ref heap.__value.registry)
+    internal.locks.read_lock(heap.__value.registry)
 }
 
 func registry_read_unlock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.unlock(ref heap.__value.registry)
+    internal.locks.unlock(heap.__value.registry)
 }
 
 func write_lock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.write_lock(ref heap.__value.registry)
+    internal.locks.write_lock(heap.__value.registry)
 }
 
 func write_unlock(heap: Ref[internal.gc.core.Heap]) {
-    internal.locks.unlock(ref heap.__value.registry)
+    internal.locks.unlock(heap.__value.registry)
 }
 
 func widen_bounds(heap: Ref[internal.gc.core.Heap], start: uint, end: uint) {

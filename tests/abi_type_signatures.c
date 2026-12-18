@@ -23,6 +23,7 @@ main(void)
     th_param positional[] = {
         {.mode = TH_IN, .type = string},
         {.mode = TH_OUT, .type = number},
+        {.mode = TH_REF, .type = number},
     };
     th_param rest = {.mode = TH_CONSUME, .type = string};
     const core_string_t keyword_name =
@@ -31,7 +32,7 @@ main(void)
         .name = keyword_name, .mode = TH_INOUT, .type = number,
     }};
     th_type *failable = th_func_with_error(types, nil, string,
-        positional, 2, &rest, keywords, 1);
+        positional, 3, &rest, keywords, 1);
     th_type *infallible = th_func_with_error(types, string, nil,
         nullptr, 0, nullptr, nullptr, 0);
     n00bb_abi_type_index_t *index = n00bb_abi_type_index_new(module);
@@ -47,8 +48,8 @@ main(void)
     n00bb_abi_type_signatures_t rows = {0};
     assert(n00bb_abi_type_signatures_build(index, &types_rows, names, 7,
                                             &rows));
-    assert(rows.signature_count == 3 && rows.parameter_count == 5
-        && rows.parameter_index_count == 3);
+    assert(rows.signature_count == 3 && rows.parameter_count == 6
+        && rows.parameter_index_count == 4);
     uint32_t signature_index = types_rows.rows[failable_index].call_signature_index;
     assert(signature_index && rows.signatures[signature_index].type_index
         == failable_index);
@@ -60,15 +61,17 @@ main(void)
     assert(signature->success_type_index == 0
         && signature->failure_type_index == string_index
         && signature->positional_parameters.first == 7
-        && signature->positional_parameters.count == 2
-        && signature->keyword_parameters.first == 9
+        && signature->positional_parameters.count == 3
+        && signature->keyword_parameters.first == 10
         && signature->keyword_parameters.count == 1);
     const n00b_abi_parameter_v1 *first =
         &rows.parameters[rows.parameter_indexes[0]];
     const n00b_abi_parameter_v1 *second =
         &rows.parameters[rows.parameter_indexes[1]];
-    const n00b_abi_parameter_v1 *keyword =
+    const n00b_abi_parameter_v1 *third =
         &rows.parameters[rows.parameter_indexes[2]];
+    const n00b_abi_parameter_v1 *keyword =
+        &rows.parameters[rows.parameter_indexes[3]];
     const n00b_abi_parameter_v1 *variadic =
         &rows.parameters[signature->rest_parameter_index];
     assert(first->type_index == string_index
@@ -77,12 +80,15 @@ main(void)
         && second->type_index == number_index
         && second->passing_mode == N00B_ABI_PASS_OUT
         && second->declaration_ordinal == 1
+        && third->type_index == number_index
+        && third->passing_mode == N00B_ABI_PASS_REF
+        && third->declaration_ordinal == 2
         && keyword->type_index == number_index
         && keyword->passing_mode == N00B_ABI_PASS_MODIFY
-        && keyword->declaration_ordinal == 3
+        && keyword->declaration_ordinal == 4
         && variadic->type_index == string_index
         && variadic->passing_mode == N00B_ABI_PASS_CONSUME
-        && variadic->declaration_ordinal == 2
+        && variadic->declaration_ordinal == 3
         && variadic->flags == N00B_ABI_PARAMETER_FLAG_VARIADIC
         && !variadic->keyword_block_bit_offset);
     n00bb_abi_string_header_t decoded;
@@ -105,7 +111,7 @@ main(void)
         &relocations, &relocation_count));
     bool keyword_relocated = false;
     uint64_t keyword_offset = directory[1].file_offset
-        + (uint64_t)rows.parameter_indexes[2] * sizeof(n00b_abi_parameter_v1)
+        + (uint64_t)rows.parameter_indexes[3] * sizeof(n00b_abi_parameter_v1)
         + offsetof(n00b_abi_parameter_v1, name);
     for (size_t i = 0; i < relocation_count; i++) {
         if (relocations[i].section_offset != keyword_offset) continue;

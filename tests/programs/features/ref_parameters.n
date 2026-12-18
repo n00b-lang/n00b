@@ -1,0 +1,163 @@
+record Counter {
+    count: int
+}
+
+trait Ref_Bump {
+    func bump_ref(ref self) -> nil
+}
+
+func bump_ref(ref self: Counter) -> nil {
+    self.count += 1
+}
+
+func bump_bounded(ref value: 'T) where 'T: Ref_Bump {
+    value.bump_ref()
+}
+
+func bump_dynamic(ref value: Ref_Bump) {
+    value.bump_ref()
+}
+
+record Holder {
+    counter: Counter
+}
+
+record Counter_Callback {
+    function: Ref[(ref Counter) -> nil]
+}
+
+record Object_Callback {
+    function: Ref[(ref Object_Counter) -> int]
+}
+
+callback Ref_Callback {
+    call(ref value: Counter) -> nil
+    handler(ref value: Counter) -> nil
+}
+
+callback Object_Ref_Callback {
+    call(ref value: Object_Counter) -> int
+    handler(ref value: Object_Counter) -> int
+}
+
+object Object_Counter {
+    count: int
+}
+
+func bump_ref(ref self: Object_Counter) -> nil {
+    self.count += 1
+}
+
+record Generic_Counter {
+    count: int
+    payload: 'T
+}
+
+func choose(ref value: Counter) -> int {
+    return value.count
+}
+
+func choose(ref value: Object_Counter) -> int {
+    return value.count
+}
+
+func increment(ref counter: Counter) {
+    counter.count += 1
+}
+
+func increment_twice(ref counter: Counter) {
+    increment(counter)
+    increment(counter)
+}
+
+func increment_reborrow(ref counter: Counter) {
+    let pointer = ref counter
+    pointer.__value.count += 1
+}
+
+var counter: Counter = (count = 0)
+increment(counter)
+increment_twice(counter)
+require counter.count == 3
+
+let pointer: Ref[Counter] = ref counter
+increment(pointer.__value)
+var handler: Counter_Callback
+handler.function = ref increment
+handler.function.call(counter)
+require counter.count == 5
+
+var trait_counter: Counter = (count = 7)
+trait_counter.bump_ref()
+bump_bounded(trait_counter)
+bump_dynamic(trait_counter)
+require trait_counter.count == 10
+
+var holder: Holder = (counter = (count = 4))
+increment(holder.counter)
+require holder.counter.count == 5
+
+func increment_object(ref counter: Object_Counter) -> int {
+    counter.count += 1
+    return counter.count
+}
+
+var object_counter: Object_Counter = (count = 6)
+require increment_object(object_counter) == 7
+require object_counter.count == 7
+bump_bounded(object_counter)
+require object_counter.count == 8
+bump_dynamic(object_counter)
+require object_counter.count == 9
+let held_object: Object_Counter = (count = 8)
+require increment_object(held_object) == 9
+require held_object.count == 9
+require increment_object((count = 9)) == 10
+require choose(counter) == 5
+require choose(object_counter) == 9
+var object_handler: Object_Callback
+object_handler.function = ref increment_object
+require object_handler.function.call(held_object) == 10
+require object_handler.function.call((count = 20)) == 21
+let boxed_object: Object_Ref_Callback =
+    callback[Object_Ref_Callback](ref increment_object)
+require boxed_object.call(held_object) == 11
+
+func increment_generic(ref counter: Generic_Counter['T]) {
+    counter.count += 1
+}
+
+func forward_generic(ref counter: Generic_Counter['T]) {
+    increment_generic(counter)
+}
+
+func borrow_generic(ref _value: 'T) -> int {
+    return 1
+}
+
+var generic_int: Generic_Counter[int] = (count = 10, payload = 20)
+var generic_bool: Generic_Counter[bool] = (count = 30, payload = true)
+forward_generic(generic_int)
+forward_generic(generic_bool)
+require borrow_generic(generic_int) == 1
+var generic_pointer: Ref[Generic_Counter[int]] = ref generic_int
+require borrow_generic(generic_pointer) == 1
+require borrow_generic(object_counter) == 1
+require borrow_generic(held_object) == 1
+require generic_int.count == 11 and generic_int.payload == 20
+require generic_bool.count == 31 and generic_bool.payload
+
+func increment_first(ref values: Array[int]) {
+    values[0] += 1
+}
+
+var values: Array[int] = [10, 20]
+increment_first(values)
+require values[0] == 11 and values[1] == 20
+increment_reborrow(counter)
+require counter.count == 6
+let boxed_counter: Ref_Callback = callback[Ref_Callback](ref increment)
+boxed_counter.call(counter)
+require counter.count == 7
+
+raw_debug("ok")

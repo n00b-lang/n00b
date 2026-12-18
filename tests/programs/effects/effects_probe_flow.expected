@@ -42,9 +42,7 @@ builtin.containers.dict.len: (Dict['K, 'V]) -> uint
 builtin.containers.dict.get: (Dict['K, 'V], 'K) -> 'V?
   effects may_trap may_allocate may_collect allocates_direct reinterprets
   reads self.__value.entries
-  reads self.__value.index.ctrl
-  reads self.__value.index.hashes
-  reads self.__value.index.slots
+  reads self.__value.index
   reads self.__value.entries.__value.storage
   reads self.__value.index.ctrl.__value[]
   reads self.__value.index.hashes.__value[]
@@ -58,6 +56,7 @@ builtin.containers.dict.get: (Dict['K, 'V], 'K) -> 'V?
 builtin.containers.dict.put: (Dict['K, 'V], 'K, 'V) -> 'V?
   effects may_trap may_allocate may_collect allocates_direct reinterprets
   reads self.__value.entries
+  reads self.__value.index
   reads+writes self.__value.index.ctrl
   reads+writes self.__value.index.dead
   reads+writes self.__value.index.growth_left

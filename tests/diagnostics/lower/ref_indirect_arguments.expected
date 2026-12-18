@@ -1,0 +1,13 @@
+tests/diagnostics/lower/ref_indirect_arguments.n:2:5: warning N00B-N0021: field `count` of `Counter` is set but never read
+tests/diagnostics/lower/ref_indirect_arguments.n:5:6: warning N00B-N0019: function `increment` is never called
+  help: call it or delete it
+tests/diagnostics/lower/ref_indirect_arguments.n:9:5: warning N00B-N0024: `immutable` is never used
+  help: remove it
+tests/diagnostics/lower/ref_indirect_arguments.n:11:5: warning N00B-N0024: `pointer` is never used
+  help: remove it
+tests/diagnostics/lower/ref_indirect_arguments.n:14:5: error N00B-S0016: only a variable, field or element can be passed to a `ref` parameter
+tests/diagnostics/lower/ref_indirect_arguments.n:18:5: error N00B-T0017: no trait that `Ref[(ref Counter) -> nil]` implements provides `call`
+tests/diagnostics/lower/ref_indirect_arguments.n:18:5: error N00B-T0046: expected `ref_indirect_arguments.Counter`, found `ref[ref_indirect_arguments.Counter]`
+tests/diagnostics/lower/ref_indirect_arguments.n:22:18: error N00B-S0016: only a variable, field or element can be passed to a `ref` parameter
+tests/diagnostics/lower/ref_indirect_arguments.n:26:5: error N00B-T0017: no trait that `Ref[(ref Counter) -> nil]` implements provides `call`
+tests/diagnostics/lower/ref_indirect_arguments.n:26:5: error N00B-T0046: expected `ref_indirect_arguments.Counter`, found `ref[ref_indirect_arguments.Counter]`

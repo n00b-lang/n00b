@@ -8,10 +8,13 @@ func main() {
         nonrecursive = false,
         collector = false,
     )
-    sys.locks.lock_init(ref lock)
-    with sys.locks.locking(ref lock) { }
-    with sys.locks.writing(ref lock) { }
-    with sys.locks.reading(ref lock) { }
+    sys.locks.lock_init(lock)
+    with sys.locks.locking(lock) { }
+    var lock_reference: Ref[sys.locks.Rw_Lock] = ref lock
+    sys.locks.lock(lock_reference)
+    sys.locks.unlock(lock_reference)
+    with sys.locks.writing(lock) { }
+    with sys.locks.reading(lock) { }
 
     var mutex: sys.locks.Mutex = (
         state = 0,
@@ -20,6 +23,9 @@ func main() {
         nesting = 0,
         collector = false,
     )
-    sys.locks.mutex_init(ref mutex)
-    with sys.locks.locking(ref mutex) { }
+    sys.locks.mutex_init(mutex)
+    with sys.locks.locking(mutex) { }
+    var mutex_reference: Ref[sys.locks.Mutex] = ref mutex
+    sys.locks.lock(mutex_reference)
+    sys.locks.unlock(mutex_reference)
 }

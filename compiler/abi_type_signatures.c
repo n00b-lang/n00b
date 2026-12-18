@@ -18,6 +18,7 @@ passing_mode(th_mode mode, uint32_t *out)
     case TH_INOUT: *out = N00B_ABI_PASS_MODIFY; return true;
     case TH_CONSUME: *out = N00B_ABI_PASS_CONSUME; return true;
     case TH_VIEW: *out = N00B_ABI_PASS_VIEW; return true;
+    case TH_REF: *out = N00B_ABI_PASS_REF; return true;
     }
     return false;
 }

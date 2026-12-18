@@ -4530,7 +4530,8 @@ implemented_trait_method(const trait_method_index_t *index, th_ctx *types,
 
 static th_type *
 dispatch_adapter_signature(th_ctx *types, th_type *signature,
-                           th_type *receiver, th_type *trait)
+                           th_type *receiver, th_type *trait,
+                           th_type *failure)
 {
     uint64_t receiver_hash = th_hash(types, receiver);
     uint64_t trait_hash = trait ? th_hash(types, trait) : receiver_hash;
@@ -4569,10 +4570,9 @@ dispatch_adapter_signature(th_ctx *types, th_type *signature,
     if (valid && result && (th_hash(types, result) == receiver_hash
             || th_hash(types, result) == trait_hash))
         result = self;
-    th_type *error = th_func_error(signature);
     th_type *adapter = valid && result
         ? th_func_with_error(types, result,
-              error ? error : th_name(types, CORE_STRING_STATIC("nil")),
+              failure ? failure : th_name(types, CORE_STRING_STATIC("nil")),
               parameters, count, nullptr, keywords, kw_count)
         : nullptr;
     core_free(parameters);
@@ -4684,9 +4684,9 @@ register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
             if (!contract && th_func_nkw(signature)) continue;
             th_type *adapter_type = contract
                 ? dispatch_adapter_signature(state->types, contract,
-                    receiver, method->trait_type)
+                    receiver, method->trait_type, th_func_error(signature))
                 : dispatch_adapter_signature(state->types, signature,
-                    receiver, receiver);
+                    receiver, receiver, th_func_error(signature));
             if (!adapter_type) continue;
             core_buffer_t qualified = {0};
             core_buffer_t name = {0};

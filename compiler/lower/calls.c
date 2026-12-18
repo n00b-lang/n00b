@@ -95,18 +95,114 @@ fixed_reference_sizes_match(ir_lower_context_t *context, ir_value_t *address,
     return false;
 }
 
+static parse_tree_t *
+explicit_ref_operand(parse_visit_t *visit, parse_tree_t *argument)
+{
+    for (parse_tree_t *at = argument; visit && at && !core_tree_is_leaf(at);) {
+        if (nt_is(visit->grammar, at, CORE_STRING_STATIC("unary-expr"))
+            && core_tree_num_children(at) == 2
+            && parse_tree_leaf_is(core_tree_child(at, 0),
+                                  CORE_STRING_STATIC("ref")))
+            return core_tree_child(at, 1);
+        if (core_tree_num_children(at) != 1) break;
+        at = core_tree_child(at, 0);
+    }
+    return nullptr;
+}
+
+static bool
+n00bb_ref_delegation_allowed(ir_lower_context_t *context,
+                             parse_tree_t *argument, ir_value_t *value,
+                             th_mode mode)
+{
+    if (mode != TH_INOUT && mode != TH_OUT && mode != TH_CONSUME)
+        return true;
+    parse_sym_entry_t *source = value
+        ? ir_lower_read_variable(context, value) : nullptr;
+    if (!source || source->kind != PARSE_SYM_PARAM || !source->has_mode
+        || source->mode != TH_REF)
+        return true;
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_report(lower_diagnostics(context), lower->unit,
+        N00B_DIAG_NOT_WRITABLE, n00bb_node_span(argument),
+        N00B_TEXT_REF_PARAMETER_REBIND, N00BB_ARGS(ARG_TEXT(source->name)));
+    lower_declared_secondary(context, source, N00B_TEXT_IS_DECLARED_HERE,
+        N00BB_ARGS(ARG_TEXT(source->name)));
+    return false;
+}
+
 static ir_value_t *
 n00bb_reference_argument(ir_lower_context_t *context, parse_visit_t *visit,
                          parse_tree_t *argument, th_mode mode,
-                         parse_sym_entry_t *callee,
+                         th_type *expected_type, parse_sym_entry_t *callee,
                          core_string_t parameter_name,
                          ir_shape_t *required_shape,
                          core_list_t(n00bb_reference_argument_t) *places)
 {
-    (void)visit;
     n00bb_lower_context_t *lower = context->user;
     ir_span_t span = lower_span_for_tree(context, argument);
     ir_value_t *value = ir_lower_node_value(context, argument);
+    parse_tree_t *explicit_ref = mode == TH_REF
+        ? explicit_ref_operand(visit, argument) : nullptr;
+    th_type *actual_type = mode == TH_REF && value ? value->type : nullptr;
+    th_type *expected = expected_type ? th_resolve(expected_type) : nullptr;
+    if (explicit_ref && expected
+        && th_kind_of(th_resolve(actual_type)) != TH_INDIRECTION) {
+        th_type *operand_type = n00bb_node_type(context, explicit_ref);
+        ir_value_t *operand_value = ir_lower_node_value(context, explicit_ref);
+        if (operand_value
+            && th_kind_of(th_resolve(operand_type)) == TH_VAR)
+            operand_type = operand_value->type;
+        if (operand_type
+            && th_same_type(th_resolve(operand_type), expected))
+            actual_type = th_ind(ir_module_types(context->module), 0,
+                                 operand_type);
+    }
+    th_type *actual = th_resolve(actual_type);
+    if (mode == TH_REF && actual && expected
+        && th_kind_of(actual) == TH_INDIRECTION
+        && th_kind_of(expected) != TH_VAR
+        && !th_same_type(actual, expected)) {
+        core_string_t actual_text = lower_type_text(context, actual_type);
+        core_string_t expected_text = lower_type_text(context, expected_type);
+        lower_report(context, N00B_DIAG_CALL_ARGUMENT_TYPE, span,
+            N00B_TEXT_EXPECTED_FOUND,
+            N00BB_ARGS(ARG_TEXT(expected_text), ARG_TEXT(actual_text)));
+        core_free(actual_text.data);
+        core_free(expected_text.data);
+        if (explicit_ref)
+            lower_help(context, N00B_TEXT_REMOVE_REF_ARGUMENT, N00BB_NO_ARGS);
+        else if (th_same_type(th_resolve(th_ind_referent(actual)), expected))
+            lower_help(context, N00B_TEXT_READ_THE_REFERENCED_VALUE_WITH,
+                       N00BB_NO_ARGS);
+        return nullptr;
+    }
+    if (!n00bb_ref_delegation_allowed(context, argument, value, mode))
+        return nullptr;
+    if (mode == TH_REF && expected && th_kind_of(expected) == TH_VAR
+        && n00bb_object_type(ir_module_types(context->module), actual)) {
+        char buffer[48];
+        core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
+            "__n00bb_ref_object_%llu",
+            (unsigned long long)context->next_value_id++);
+        ir_local_t *local = ir_local_add(context->function, name, actual);
+        if (local) local->synthetic = true;
+        bool written = local
+            && n00bb_emit_local_write(context, local, value, span);
+        return written
+            ? n00bb_take_address(context, local, nullptr, actual, span)
+            : nullptr;
+    }
+    if (mode == TH_REF
+        && n00bb_object_type(ir_module_types(context->module), expected)) {
+        ir_instr_t *literal = value && value->kind == IR_VAL_INSTR
+            ? value->def : nullptr;
+        return literal && literal->op == IR_OP_AGGREGATE
+                && ir_annot_get(&literal->annots, N00BB_RECORD_LITERAL_KEY)
+                && !th_same_type(actual, expected)
+            ? n00bb_object_from_fields(context, value, expected, span)
+            : value;
+    }
     n00bb_reference_argument_t place = {
         .source_node = argument,
         .required_shape = required_shape,
@@ -118,7 +214,7 @@ n00bb_reference_argument(ir_lower_context_t *context, parse_visit_t *visit,
     ir_value_t *address = value ? n00bb_place_of(context, value, true, span)
                                 : nullptr;
     lower->write_back_open_index = saved;
-    if ((!address && !accessed)
+    if ((!address && !accessed) || (mode == TH_REF && !address)
         || (address && !n00bb_place_writable(address))) {
         ir_local_t *local = nullptr;
         ir_value_t *storage = nullptr;
@@ -153,7 +249,7 @@ n00bb_reference_argument(ir_lower_context_t *context, parse_visit_t *visit,
             return nullptr;
         }
         if (!whole) place.local = nullptr, place.storage = nullptr;
-        if (mode == TH_INOUT && place.required_shape) {
+        if ((mode == TH_INOUT || mode == TH_REF) && place.required_shape) {
             ir_value_t *current = n00bb_emit_indirect_read(context, address,
                 th_ind_referent(th_resolve(address->type)), span);
             if (!current || !n00bb_emit_sequence_shape_check(context,
@@ -1209,6 +1305,11 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                 break;
             }
             if (rest->mode == TH_CONSUME) {
+                if (!n00bb_ref_delegation_allowed(context, argument, value,
+                                                  TH_CONSUME)) {
+                    collected = false;
+                    break;
+                }
                 value = n00bb_emit_consume(context, visit->grammar,
                     lower ? lower->unit : nullptr, argument, value);
                 if (!value) {
@@ -1222,8 +1323,9 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         const th_param *parameter = th_func_param(signature, index);
         parse_tree_t *argument = actuals.data[i].node;
         th_mode mode = parameter ? parameter->mode : TH_IN;
-        function_parameter_info(visit->grammar, symbol, formal_params,
-            index, nullptr, nullptr,nullptr, &mode);
+        if (!callback_call)
+            function_parameter_info(visit->grammar, symbol, formal_params,
+                index, nullptr, nullptr,nullptr, &mode);
         if (!parameter || !argument) {
             collected = false;
             break;
@@ -1242,6 +1344,11 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                 break;
             }
             if (mode == TH_CONSUME) {
+                if (!n00bb_ref_delegation_allowed(context, argument, value,
+                                                  TH_CONSUME)) {
+                    collected = false;
+                    break;
+                }
                 value = n00bb_emit_consume(context, visit->grammar,
                     lower ? lower->unit : nullptr, argument, value);
                 if (!value) {
@@ -1260,8 +1367,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         function_parameter_info(visit->grammar, symbol, formal_params,
             index, nullptr, &parameter_name, nullptr, nullptr);
         value_by_parameter[index] = n00bb_reference_argument(context, visit,
-            argument, mode, symbol, parameter_name, required_shape,
-            &references);
+            argument, mode, parameter->type, symbol, parameter_name,
+            required_shape, &references);
         if (!value_by_parameter[index]) {
             collected = false;
             break;
@@ -1279,9 +1386,11 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             || atomic_rmw_builtin || atomic_cas_builtin
             || atomic_access_builtin
             || native_builtin
+            || callback_call
             || function_parameter_info(visit->grammar, symbol,
                 formal_params, i, &formal, nullptr, &flags, &mode);
         const th_param *parameter = th_func_param(signature, i);
+        if (callback_call && parameter) mode = parameter->mode;
         if (!has_formal || !parameter) {
             collected = false;
             break;
@@ -1467,7 +1576,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         for (size_t i = 0; signature_ok && i < parameter_count; i++) {
             const th_param *parameter = th_func_param(signature, i);
             th_mode mode = parameter ? parameter->mode : TH_IN;
-            if (!native_builtin
+            if (!native_builtin && !callback_call
                 && !function_parameter_info(visit->grammar, symbol,
                     formal_params, i, nullptr, nullptr,nullptr,
                     &mode)) {
@@ -1742,6 +1851,11 @@ n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
                 break;
             }
             if (mode == TH_CONSUME) {
+                if (!n00bb_ref_delegation_allowed(context, argument, value,
+                                                  TH_CONSUME)) {
+                    collected = false;
+                    break;
+                }
                 value = n00bb_emit_consume(context, visit->grammar,
                     lower->unit, argument, value);
                 if (!value) {
@@ -1760,8 +1874,8 @@ n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
         function_parameter_info(visit->grammar, symbol, formal_params, i,
             nullptr, &parameter_name, nullptr, nullptr);
         value_by_parameter[i] = n00bb_reference_argument(context, visit,
-            argument, mode, symbol, parameter_name, required_shape,
-            &references);
+            argument, mode, parameter->type, symbol, parameter_name,
+            required_shape, &references);
         if (!value_by_parameter[i]) collected = false;
     }
     for (size_t i = 1; collected && i < parameter_count; i++) {
@@ -1820,6 +1934,11 @@ n00bb_lower_constructor_new(ir_lower_context_t *context, parse_visit_t *visit,
             ir_value_t *value = ir_lower_node_value(context, argument);
             collected = value != nullptr;
             if (collected && rest->mode == TH_CONSUME) {
+                if (!n00bb_ref_delegation_allowed(context, argument, value,
+                                                  TH_CONSUME)) {
+                    collected = false;
+                    break;
+                }
                 value = n00bb_emit_consume(context, visit->grammar,
                     lower->unit, argument, value);
                 collected = value != nullptr;

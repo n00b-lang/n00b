@@ -388,6 +388,10 @@
     %"view" %IDENTIFIER
 <pos-param> @declares($1, "param") @direction($1, "view") @pass_by("view") @nospace($2) ::=
     %"view" %IDENTIFIER %":" <type-spec> <mark-annotation>*
+<pos-param> @declares($1, "param") @direction($1, "ref") @pass_by("ref") ::=
+    %"ref" %IDENTIFIER
+<pos-param> @declares($1, "param") @direction($1, "ref") @pass_by("ref") @nospace($2) ::=
+    %"ref" %IDENTIFIER %":" <type-spec> <mark-annotation>*
 <pos-param> @declares($1, "param") @direction($1, "out") @pass_by("out") ::=
     %"out" %IDENTIFIER
 <pos-param> @declares($1, "param") @direction($1, "out") @pass_by("out") @nospace($2) ::=
@@ -413,6 +417,10 @@
                 %"view" %IDENTIFIER <assign-op> <expression>
 <default-param> @declares($1, "param") @direction($1, "view") @pass_by("view") ::=
                 %"view" %IDENTIFIER %":" <type-spec> <assign-op> <expression>
+<default-param> @declares($1, "param") @direction($1, "ref") @pass_by("ref") ::=
+                %"ref" %IDENTIFIER <assign-op> <expression>
+<default-param> @declares($1, "param") @direction($1, "ref") @pass_by("ref") ::=
+                %"ref" %IDENTIFIER %":" <type-spec> <assign-op> <expression>
 <default-param> @declares($1, "param") @direction($1, "consume") @pass_by("consume") ::=
                 %"consume" %IDENTIFIER <assign-op> <expression>
 <default-param> @declares($1, "param") @direction($1, "consume") @pass_by("consume") ::=
@@ -438,6 +446,10 @@
     %"view" %"*" %IDENTIFIER %":" <type-spec>
 <vargs-param> @declares($2, "param") @direction($2, "view") @pass_by("view") ::=
     %"view" %"*" %IDENTIFIER
+<vargs-param> @declares($2, "param") @direction($2, "ref") @pass_by("ref") ::=
+    %"ref" %"*" %IDENTIFIER %":" <type-spec>
+<vargs-param> @declares($2, "param") @direction($2, "ref") @pass_by("ref") ::=
+    %"ref" %"*" %IDENTIFIER
 <vargs-param> @declares($2, "param") @direction($2, "modify") @pass_by("inout") ::=
     %"modify" %"*" %IDENTIFIER %":" <type-spec>
 <vargs-param> @declares($2, "param") @direction($2, "modify") @pass_by("inout") ::=
@@ -800,7 +812,7 @@
 <tspec-func-param> ::= <tspec-param-mode> <union-tspec>
 <tspec-func-param> ::= %IDENTIFIER %":" <union-tspec>
 
-<tspec-param-mode> ::= %"in" | %"view" | %"out" | %"modify" | %"consume"
+<tspec-param-mode> ::= %"in" | %"view" | %"out" | %"modify" | %"consume" | %"ref"
 
 <tspec-field> ::= %IDENTIFIER %":" <union-tspec>
 
@@ -935,12 +947,14 @@
 
 <trait-obj-tref> @declares($1, "param") @direction($1, "in") @pass_by("in") ::= %"in" %IDENTIFIER
 <trait-obj-tref> @declares($1, "param") @direction($1, "view") @pass_by("view") ::= %"view" %IDENTIFIER
+<trait-obj-tref> @declares($1, "param") @direction($1, "ref") @pass_by("ref") ::= %"ref" %IDENTIFIER
 <trait-obj-tref> @declares($1, "param") @direction($1, "out") @pass_by("out") ::= %"out" %IDENTIFIER
 <trait-obj-tref> @declares($1, "param") @direction($1, "modify") @pass_by("inout") ::= %"modify" %IDENTIFIER
 <trait-obj-tref> @declares($1, "param") @direction($1, "consume") @pass_by("consume") ::= %"consume" %IDENTIFIER
 <trait-obj-tref> @declares($0, "param") @direction($0, "in") @pass_by("in") ::= %IDENTIFIER
 <trait-obj-tref> @declares($1, "param") @direction($1, "in") @pass_by("in") @nospace($2) ::= %"in" %IDENTIFIER %":" <type-spec>
 <trait-obj-tref> @declares($1, "param") @direction($1, "view") @pass_by("view") @nospace($2) ::= %"view" %IDENTIFIER %":" <type-spec>
+<trait-obj-tref> @declares($1, "param") @direction($1, "ref") @pass_by("ref") @nospace($2) ::= %"ref" %IDENTIFIER %":" <type-spec>
 <trait-obj-tref> @declares($1, "param") @direction($1, "out") @pass_by("out") @nospace($2) ::= %"out" %IDENTIFIER %":" <type-spec>
 <trait-obj-tref> @declares($1, "param") @direction($1, "modify") @pass_by("inout") @nospace($2) ::= %"modify" %IDENTIFIER %":" <type-spec>
 <trait-obj-tref> @declares($1, "param") @direction($1, "consume") @pass_by("consume") @nospace($2) ::= %"consume" %IDENTIFIER %":" <type-spec>

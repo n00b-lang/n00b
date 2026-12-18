@@ -33,7 +33,7 @@ func create(heap: Ref[internal.gc.core.Heap]) -> Ref[internal.gc.core.Mutator]? 
     if mapped != nil {
         let mutator: Ref[internal.gc.core.Mutator] = unsafe_cast[Ref[internal.gc.core.Mutator]] mapped
         mutator.__value.heap = heap
-        internal.locks.condition_init(ref mutator.__value.unblocked,
+        internal.locks.condition_init(mutator.__value.unblocked,
                                       collector = true)
         mutator.__value.thread_id = thread_id
         mutator.__value.thread_control = thread_control

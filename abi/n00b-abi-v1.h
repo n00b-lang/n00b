@@ -293,6 +293,7 @@ typedef enum {
     N00B_ABI_PASS_MODIFY = 2,
     N00B_ABI_PASS_CONSUME = 3,
     N00B_ABI_PASS_VIEW = 4,
+    N00B_ABI_PASS_REF = 5,
 } n00b_abi_parameter_mode_v1;
 
 typedef enum {

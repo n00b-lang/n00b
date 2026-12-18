@@ -5624,6 +5624,8 @@ function_parameter_pack(parse_grammar_t *grammar, th_ctx *types,
                             spelling, CORE_STRING_STATIC("consume")) ? TH_CONSUME
                         : core_string_eq(
                             spelling, CORE_STRING_STATIC("view")) ? TH_VIEW
+                        : core_string_eq(
+                            spelling, CORE_STRING_STATIC("ref")) ? TH_REF
                         : TH_IN;
                     core_list_push(positional, ((th_param){
                         .mode = mode, .type = type,
@@ -6858,8 +6860,7 @@ initial_symbol_node(parse_visit_t *visit, bool entering, void *context)
             declared->is_variadic = NT_IS(visit->grammar, visit->node,
                                                 "vargs-param");
             if (declared->has_mode
-                && (th_mode_by_reference(declared->mode)
-                    || declared->mode == TH_CONSUME))
+                && th_mode_allows_rebind(declared->mode))
                 declared->mutability = PARSE_SYM_MUTABLE;
             parse_sym_set_storage_duration(declared,
                                            PARSE_SYM_STORAGE_AUTOMATIC);

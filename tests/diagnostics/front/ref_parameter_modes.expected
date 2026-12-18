@@ -1,0 +1,6 @@
+tests/diagnostics/front/ref_parameter_modes.n:5:19: error N00B-P0040: `ref` cannot be used on keyword parameter `value`
+  help: only positional parameters can be `modify`, `out` or `ref`; remove `ref`:
+    5 | func with_default(value: Counter = (count = 0)) {
+tests/diagnostics/front/ref_parameter_modes.n:9:19: error N00B-P0040: `ref` cannot be used on varargs parameter `values`
+  help: only positional parameters can be `modify`, `out` or `ref`; remove `ref`:
+    9 | func with_varargs(*values: Counter) {

@@ -1,0 +1,9 @@
+import ref_counter
+
+var counter: ref_counter.Counter = (count = 4)
+ref_counter.increment(counter)
+require counter.count == 5
+let handler: Ref[(ref ref_counter.Counter) -> nil] = ref ref_counter.increment
+handler.call(counter)
+require counter.count == 6
+raw_debug("ok")

@@ -8,10 +8,10 @@ func reading(lock: Ref[sys.locks.Rw_Lock]) -> Read_Request {
     return (lock = lock)
 }
 func __enter(self: Read_Request) {
-    sys.locks.read_lock(self.lock)
+    sys.locks.read_lock(self.lock.__value)
 }
 func __exit(self: Read_Request, value: nil, failure: 'E? = nil) {
-    sys.locks.unlock(self.lock)
+    sys.locks.unlock(self.lock.__value)
 }
 
 record Write_Request {
@@ -21,10 +21,10 @@ func writing(lock: Ref[sys.locks.Rw_Lock]) -> Write_Request {
     return (lock = lock)
 }
 func __enter(self: Write_Request) {
-    sys.locks.write_lock(self.lock)
+    sys.locks.write_lock(self.lock.__value)
 }
 func __exit(self: Write_Request, value: nil, failure: 'E? = nil) {
-    sys.locks.unlock(self.lock)
+    sys.locks.unlock(self.lock.__value)
 }
 
 object Counter {
@@ -48,7 +48,7 @@ func fail_after_write(self: Counter) -> uint fail: string {
 wrapper Lock {
     private gate: sys.locks.Rw_Lock
     wrap func __init(self: Lock, ...) {
-        sys.locks.lock_init(ref self.gate)
+        sys.locks.lock_init(self.gate)
     }
     wrap func(self: Lock, ...) where may_write(self) {
         with writing(ref self.gate) {

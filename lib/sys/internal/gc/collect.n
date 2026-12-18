@@ -22,7 +22,7 @@ const sweep_batch:          uint = 16
 
 func stop_world(heap: Ref[internal.gc.core.Heap]) {
     internal.gc.mark.wake_workers(heap)
-    internal.locks.lock(ref heap.__value.fin)
+    internal.locks.lock(heap.__value.fin)
     internal.gc.registry.write_lock(heap)
     internal.gc.mark.pool_lock(heap)
     __atomic_store(ref heap.__value.stw, true)
@@ -41,7 +41,7 @@ func start_world(heap: Ref[internal.gc.core.Heap]) {
         current = mutator.__value.next
     }
     __atomic_store(ref heap.__value.stw, false)
-    internal.locks.unlock(ref heap.__value.fin)
+    internal.locks.unlock(heap.__value.fin)
     heap.__value.last_pause_ns = __unobserved(internal.clock.now_ns()) - heap.__value.pause_start
     heap.__value.pauses += 1
     heap.__value.total_pause_ns += heap.__value.last_pause_ns
@@ -877,7 +877,7 @@ func worker(heap: Ref[internal.gc.core.Heap]) {
             cycle_done(heap)
             did += 1
         } elif !stopped and phase == cast[u32](internal.gc.core.Phase.sweeping) and
-            internal.locks.mutex_try_lock(ref heap.__value.lock,
+            internal.locks.mutex_try_lock(heap.__value.lock,
                                           timeout_ns = 0) {
             if sweep_some(heap, sweep_batch) {
                 did += 1
@@ -886,14 +886,14 @@ func worker(heap: Ref[internal.gc.core.Heap]) {
         }
 
         if did == 0 {
-            internal.locks.condition_lock(ref heap.__value.work_progress)
+            internal.locks.condition_lock(heap.__value.work_progress)
             if !__atomic_load(ref heap.__value.shutdown)
                 and !__atomic_load(ref heap.__value.cycle_requested) {
-                internal.locks.condition_wait(ref heap.__value.work_progress,
+                internal.locks.condition_wait(heap.__value.work_progress,
                     timeout_ns = internal.gc.core.wait_slice_ns,
                     unlock = false)
             }
-            internal.locks.unlock(ref heap.__value.work_progress)
+            internal.locks.unlock(heap.__value.work_progress)
         }
     }
 

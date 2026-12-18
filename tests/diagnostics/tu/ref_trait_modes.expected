@@ -1,0 +1,4 @@
+tests/diagnostics/tu/ref_trait_modes.n:6:5: warning N00B-N0021: field `count` of `Counter` is set but never read
+tests/diagnostics/tu/ref_trait_modes.n:17:1: error N00B-T0021: `Counter` does not implement `Ref_Bump`, which `use` requires
+  tests/diagnostics/tu/ref_trait_modes.n:12:6: note: `use` is declared here
+  help: implement `Ref_Bump` for `Counter`, or call a function that does not need it

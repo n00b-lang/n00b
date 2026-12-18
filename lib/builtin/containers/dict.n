@@ -62,7 +62,7 @@ func compact(self: Dict['K, 'V]) {
     var write: uint = 0
     var read:  uint = 0
     while read < used {
-        if !containers.hash_index.is_dead(ref self.index, read) {
+        if !containers.hash_index.is_dead(self.index, read) {
             if write != read {
                 self.entries[cast[int]write] = self.entries[cast[int]read]
             }
@@ -74,18 +74,18 @@ func compact(self: Dict['K, 'V]) {
         read -= 1
         __array_clear(containers.lease.writable(self.entries), read)
     }
-    containers.hash_index.compact(ref self.index)
+    containers.hash_index.compact(self.index)
 }
 
 inline func prepare(self: Dict['K, 'V]) {
     if self.index.used == containers.lease.len(self.entries) {
-        if containers.hash_index.should_compact(ref self.index) {
+        if containers.hash_index.should_compact(self.index) {
             compact(self)
         } else {
             ensure_entries(self, self.index.used + 1)
         }
     }
-    containers.hash_index.reserve(ref self.index, 1)
+    containers.hash_index.reserve(self.index, 1)
 }
 
 func __init(self: Dict['K, 'V], pairs : Array[Tuple['K, 'V]] = [])
@@ -103,7 +103,7 @@ func len(self: Dict['K, 'V]) -> uint {
 }
 
 inline func get(self: Dict['K, 'V], key: 'K) -> 'V? where 'K : hashing . Hash {
-    let entry: uint? = containers.hash_index.find(ref self.index, key_hash(key))
+    let entry: uint? = containers.hash_index.find(self.index, key_hash(key))
     if entry == nil {
         return nil
     }
@@ -111,13 +111,13 @@ inline func get(self: Dict['K, 'V], key: 'K) -> 'V? where 'K : hashing . Hash {
 }
 
 func contains(self: Dict['K, 'V], key: 'K) -> bool where 'K : hashing . Hash {
-    return containers.hash_index.find(ref self.index, key_hash(key)) != nil
+    return containers.hash_index.find(self.index, key_hash(key)) != nil
 }
 
 inline func insert_entry(self: Dict['K, 'V], key: 'K, value: 'V, hash: u128)
                         -> uint? {
     prepare(self)
-    let existing: uint? = containers.hash_index.insert(ref self.index, hash)
+    let existing: uint? = containers.hash_index.insert(self.index, hash)
     if existing != nil {
         return existing
     }
@@ -150,7 +150,7 @@ inline func add(self: Dict['K, 'V], key: 'K, value: 'V)
 
 func replace(self: Dict['K, 'V], key: 'K, value: 'V)
             -> bool where 'K : hashing . Hash {
-    let found: uint? = containers.hash_index.find(ref self.index, key_hash(key))
+    let found: uint? = containers.hash_index.find(self.index, key_hash(key))
     if found == nil {
         return false
     }
@@ -160,12 +160,12 @@ func replace(self: Dict['K, 'V], key: 'K, value: 'V)
 
 inline func remove(self: Dict['K, 'V], key: 'K)
                   -> bool where 'K : hashing . Hash {
-    let found: uint? = containers.hash_index.find_slot(ref self.index,
+    let found: uint? = containers.hash_index.find_slot(self.index,
                                                        key_hash(key))
     if found == nil {
         return false
     }
-    let removed: uint = containers.hash_index.remove_at(ref self.index,
+    let removed: uint = containers.hash_index.remove_at(self.index,
                                                         found)
     __array_clear(containers.lease.writable(self.entries), removed)
     return true
@@ -219,7 +219,7 @@ func snapshot_entries(self: Dict['K, 'V]) -> Array[Entry['K, 'V]] {
     var write: uint = 0
     var read:  uint = 0
     while read < self.index.used {
-        if !containers.hash_index.is_dead(ref self.index, read) {
+        if !containers.hash_index.is_dead(self.index, read) {
             entries[write] = self.entries[cast[int]read]
             write += 1
         }

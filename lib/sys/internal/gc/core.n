@@ -383,7 +383,7 @@ func set_marking(heap: Ref[Heap], on: bool) {
 }
 
 func signal(cv: Ref[internal.locks.Condition]) {
-    internal.locks.condition_notify(cv, all = true, unlock = true)
+    internal.locks.condition_notify(cv.__value, all = true, unlock = true)
 }
 
 inline func meta_payload_bytes(meta: uint) -> uint {

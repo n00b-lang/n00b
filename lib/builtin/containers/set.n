@@ -46,7 +46,7 @@ func __cleanup(consume self: Set_Cursor['T]) {
 }
 
 inline func holds(view self: Set['T], at: uint) -> bool {
-    return !containers.hash_index.is_dead(ref self.index, at)
+    return !containers.hash_index.is_dead(self.index, at)
 }
 
 inline func hash_at(view self: Set['T], at: uint) -> u128 {
@@ -58,12 +58,12 @@ inline func item_at(view self: Set['T], at: uint) -> 'T {
 }
 
 inline func has_hash(view self: Set['T], hash: u128) -> bool {
-    return containers.hash_index.find(ref self.index, hash) != nil
+    return containers.hash_index.find(self.index, hash) != nil
 }
 
 func reserve(self: Set['T], more: uint) {
     containers.dict.ensure_entries(self, self.index.used + more)
-    containers.hash_index.reserve(ref self.index, more)
+    containers.hash_index.reserve(self.index, more)
 }
 
 inline func add_hashed(self: Set['T], item: 'T, hash: u128) -> bool {
@@ -71,9 +71,9 @@ inline func add_hashed(self: Set['T], item: 'T, hash: u128) -> bool {
 }
 
 inline func remove_hashed(self: Set['T], hash: u128) {
-    let slot: uint? = containers.hash_index.find_slot(ref self.index, hash)
+    let slot: uint? = containers.hash_index.find_slot(self.index, hash)
     if slot != nil {
-        let removed: uint = containers.hash_index.remove_at(ref self.index,
+        let removed: uint = containers.hash_index.remove_at(self.index,
                                                             slot)
         __array_clear(containers.lease.writable(self.entries), removed)
     }

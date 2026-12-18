@@ -1,0 +1,10 @@
+record Counter {
+    count: int
+}
+
+func with_default(ref value: Counter = (count = 0)) {
+    value.count += 1
+}
+
+func with_varargs(ref *values: Counter) {
+}

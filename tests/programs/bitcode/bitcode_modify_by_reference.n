@@ -12,9 +12,9 @@ var lock: sys.locks.Mutex = (state = 0, should_wake = 0, owner = 0,
 var finished: Atomic[u64] = 0
 
 func bump(modify c: Counter) {
-    sys.locks.lock(ref lock)
+    sys.locks.lock(lock)
     c.count += 1
-    sys.locks.unlock(ref lock)
+    sys.locks.unlock(lock)
 }
 
 func hammer() {
@@ -33,9 +33,9 @@ func race_check() {
         callback[sys.threads.Thread_Entry](ref hammer))
     while __atomic_load(ref finished) < 2 {
     }
-    sys.locks.lock(ref lock)
+    sys.locks.lock(lock)
     let total: uint = shared.count
-    sys.locks.unlock(ref lock)
+    sys.locks.unlock(lock)
     require total == 400000
 }
 
