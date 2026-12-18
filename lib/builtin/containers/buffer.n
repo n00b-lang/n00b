@@ -6,6 +6,7 @@ import ascii
 import sys.io
 import sys.threads
 import io.core
+import io.style
 import io.repr
 
 object Buffer {
@@ -14,6 +15,7 @@ object Buffer {
     private byte_len:  uint
     private alloc_len: uint
     private shared:    bool
+    private styled:    bool
 }
 
 const empty_buffer_alloc: uint = 16
@@ -127,10 +129,11 @@ private func pow2_ceil(n: uint) -> uint {
 }
 
 func __init(self: Buffer, length: int = -1, hex: string = "",
-            ptr: Array[u8]? = nil, copy: bool = true) {
+            ptr: Array[u8]? = nil, copy: bool = true, styled: bool = false) {
     self.byte_len = 0
     self.alloc_len = 0
     self.shared = false
+    self.styled = styled
     __atomic_store(ref self.lock, 0)
     self.store = new[containers.lease.Leasable[u8]](
         fill(self, length, hex, ptr, copy))
@@ -556,10 +559,15 @@ func buffer_slice_end_if_held(held: Buffer?, text: string?) {
     }
 }
 
-func raw_repr(self: Buffer, w: io.core.Writer, mode: io.repr.Repr_Mode)
-    -> uint fail: sys.io.Errno {
+func raw_repr(self: Buffer, w: io.core.Writer, mode: io.repr.Repr_Mode,
+              state: io.style.Style_State?,
+              view theme: io.style.Resolved_Theme?) -> uint fail: sys.io.Errno {
     let text: string = self
-    return io.repr.raw_repr_string(text, w, mode)!
+    return io.repr.raw_repr_string(text, w, mode, state, theme)!
+}
+
+func writer_capabilities(self: Buffer) -> io.core.Writer_Capabilities {
+    return (styled = self.styled, terminal_fd = -1)
 }
 
 func write(self: Buffer, at: Ref[byte], count: uint) -> uint

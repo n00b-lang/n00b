@@ -3,6 +3,7 @@ import string.core
 import string.style
 import io.format
 import io.core
+import io.style
 import sys.io
 
 enum Repr_Mode {
@@ -182,11 +183,13 @@ private func repr_rich_string_impl(s: string, w: io.core.Writer) -> uint fail: s
     return out
 }
 
-func raw_repr_string(s: string, w: io.core.Writer, mode: Repr_Mode)
+func raw_repr_string(s: string, w: io.core.Writer, mode: Repr_Mode,
+                     state: io.style.Style_State?,
+                     view theme: io.style.Resolved_Theme?)
     -> uint fail: sys.io.Errno {
     if string.style.is_rich(s) {
         if mode == Repr_Mode.display {
-            io.core.print(w, s)!
+            io.style.write_text(w, s, state, theme)!
             return string.core.byte_len(s)
         }
         return repr_rich_string_impl(s, w)!
@@ -194,7 +197,8 @@ func raw_repr_string(s: string, w: io.core.Writer, mode: Repr_Mode)
     let len: uint = string.core.byte_len(s)
     if len == 0 or string.core.is_text(s) {
         return io.format.format_string(w, s,
-                                       literal = mode == Repr_Mode.literal)!
+                                       literal = mode == Repr_Mode.literal,
+                                       state = state, theme = theme)!
     }
     var bytes: Array[u8] = string.core.__text_byte_array(s)
     return io.format.format_bytes(w, ref bytes, len, byte_literal = true,

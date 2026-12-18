@@ -1,0 +1,484 @@
+import io.core
+import string.core
+import string.style
+import sys.env
+import sys.io
+import sys.term
+
+enum Style_Mode {
+    auto = 0, always, never
+}
+
+record Style_Binding {
+    name:  string
+    style: string.style.Text_Style
+}
+
+record Resolved_Theme {
+    name:        string
+    description: string
+    palette:     Array[string.style.Color][31]
+    styles:      List[Style_Binding]?
+    roles:       List[Style_Binding]?
+}
+
+private const classic: Resolved_Theme = (
+    name = "n00b-classic", description = "N00b classic dark",
+    palette = [
+        0x0b1221, 0x232937, 0x3c414d, 0x050610, 0xe6e2dc, 0xeeebe8,
+        0x6d717a, 0x0b1221, 0xbfff33, 0xcfff66, 0xb3ff00, 0x7561b3,
+        0xff59a1, 0xc7ff4c, 0xffbf00, 0xff0800, 0x00bfff, 0xbfff33,
+        0x3c414d, 0x232937, 0x232937, 0x3c414d, 0xbfff33, 0x050610,
+        0x3c414d, 0xe6e2dc, 0xfcfcfb, 0x232937, 0x3c414d, 0xbfff33,
+        0x6d717a
+    ], styles = nil, roles = nil)
+
+func default_theme() -> View[Resolved_Theme] {
+    return ref classic
+}
+
+private func empty_style() -> string.style.Text_Style {
+    return (bold = nil, italic = nil, underline = nil,
+        double_underline = nil, strikethrough = nil, reverse = nil,
+        dim = nil, blink = nil, text_case = string.style.Text_Case.none,
+        font_hint = string.style.Font_Hint.default, font_index = nil,
+        fg_palette_ix = nil, bg_palette_ix = nil, fg_rgb = nil, bg_rgb = nil,
+        font_size = nil)
+}
+
+private func style_spec(bold: bool? = nil, italic: bool? = nil,
+                        underline: bool? = nil, dim: bool? = nil,
+                        fg: i8 = -1, bg: i8 = -1)
+    -> string.style.Text_Style {
+    var out: string.style.Text_Style = empty_style()
+    out.bold = bold
+    out.italic = italic
+    out.underline = underline
+    out.dim = dim
+    if fg >= 0 { out.fg_palette_ix = fg }
+    if bg >= 0 { out.bg_palette_ix = bg }
+    return out
+}
+
+private func find_binding(bindings: List[Style_Binding]?, name: string)
+    -> string.style.Text_Style? {
+    if bindings == nil { return nil }
+    let items: List[Style_Binding] = bindings
+    for i from 0 until items.len() {
+        if items[cast[int] i].name == name {
+            return items[cast[int] i].style
+        }
+    }
+    return nil
+}
+
+private func default_named(tag: string) -> string.style.Text_Style {
+    if tag == "em" { return style_spec(italic = true, fg = 8) }
+    if tag == "em1" { return style_spec(italic = true) }
+    if tag == "em2" { return style_spec(bold = true, fg = 11) }
+    if tag == "em3" { return style_spec(bold = true, italic = true, fg = 12) }
+    if tag == "h1" or tag == "h2" or tag == "h3" {
+        return style_spec(bold = true, fg = 8)
+    }
+    return empty_style()
+}
+
+private func default_role(tag: string) -> string.style.Text_Style {
+    if tag == "@body" { return style_spec(fg = 4) }
+    if tag == "@heading" { return style_spec(bold = true, fg = 8) }
+    if tag == "@error" { return style_spec(bold = true, fg = 15) }
+    if tag == "@success" { return style_spec(bold = true, fg = 13) }
+    if tag == "@muted" { return style_spec(dim = true, fg = 6) }
+    if tag == "@link" { return style_spec(underline = true, fg = 16) }
+    if tag == "@code" {
+        var out: string.style.Text_Style = style_spec(fg = 11, bg = 2)
+        out.font_hint = string.style.Font_Hint.mono
+        return out
+    }
+    return empty_style()
+}
+
+private func resolve_style(view theme: Resolved_Theme,
+                           style: string.style.Text_Style)
+    -> string.style.Text_Style {
+    var out: string.style.Text_Style = style
+    if out.fg_palette_ix != nil {
+        let at: i8 = out.fg_palette_ix
+        if at >= 0 and cast[int](at) < 31 {
+            out.fg_rgb = theme.palette[cast[uint] at]
+        }
+        out.fg_palette_ix = nil
+    }
+    if out.bg_palette_ix != nil {
+        let at: i8 = out.bg_palette_ix
+        if at >= 0 and cast[int](at) < 31 {
+            out.bg_rgb = theme.palette[cast[uint] at]
+        }
+        out.bg_palette_ix = nil
+    }
+    return out
+}
+
+func style_for_tag(view theme: Resolved_Theme, tag: string)
+    -> string.style.Text_Style {
+    let intrinsic: string.style.Text_Style =
+        string.style.intrinsic_tag_style(tag)
+    if !string.style.is_empty(intrinsic) { return intrinsic }
+    if string.core.byte_len(tag) == 0 { return empty_style() }
+    let role: bool = string.core.byte_at(tag, 0) == 0x40
+    var base: string.style.Text_Style = if role {
+        -> default_role(tag)
+    } else {
+        -> default_named(tag)
+    }
+    let bindings: List[Style_Binding]? = if role {
+        -> theme.roles
+    } else {
+        -> theme.styles
+    }
+    let overlay: string.style.Text_Style? = find_binding(bindings, tag)
+    if overlay != nil { base = string.style.merge(base, overlay) }
+    return resolve_style(theme, base)
+}
+
+private record Style_Run {
+    start: u32
+    end:   u32
+    style: string.style.Text_Style
+}
+
+private record Style_Cascade {
+    s:     string
+    pos:   u32
+    len:   u32
+    theme: View[Resolved_Theme]
+}
+
+private func is_span(r: string.style.Style_Record) -> bool {
+    return r.start_ix != nil and r.end_ix != nil
+}
+
+private func record_end(r: string.style.Style_Record, len: u32) -> u32 {
+    let end: u32 = r.end_ix.get_or_else(string.style.index_extends)
+    if end == string.style.index_extends or end > len { return len }
+    return end
+}
+
+private func covers(r: string.style.Style_Record, pos: u32, len: u32,
+                    inclusive: bool) -> bool {
+    if !is_span(r) { return false }
+    let start: u32 = r.start_ix.get_or_else(0)
+    let end: u32 = record_end(r, len)
+    if start > pos { return false }
+    if inclusive { return pos <= end }
+    return pos < end
+}
+
+private func order_cover(modify cover: Array[uint], n: i32,
+                         records: List[string.style.Style_Record]) {
+    for i from 1 until n {
+        let key: uint = cover[cast[int] i]
+        var j: i32 = i - 1
+        while j >= 0 {
+            let at: uint = cover[cast[int] j]
+            let js: u32 = records[cast[int] at].start_ix.get_or_else(0)
+            let ks: u32 = records[cast[int] key].start_ix.get_or_else(0)
+            let je: u32 = records[cast[int] at].end_ix.get_or_else(0)
+            let ke: u32 = records[cast[int] key].end_ix.get_or_else(0)
+            if !(js > ks or (js == ks and je < ke)) { break }
+            cover[cast[int](j + 1)] = at
+            j -= 1
+        }
+        cover[cast[int](j + 1)] = key
+    }
+}
+
+private func level_style(body: Ref[string.style.Rich_Body], pos: u32,
+                         len: u32, start: string.style.Text_Style,
+                         inclusive: bool, view theme: Resolved_Theme)
+    -> string.style.Text_Style {
+    var acc: string.style.Text_Style = start
+    var fixed: Array[uint][32]
+    var cover: Array[uint] = fixed
+    var capacity: i32 = 32
+    var count: i32 = 0
+    for i from 0 until cast[int] body.__value.style_info.len() {
+        if !covers(body.__value.style_info[i], pos, len, inclusive) {
+            continue
+        }
+        if count == capacity {
+            var grown: Array[uint] = new[Array[uint]](
+                cast[int](capacity * 2))
+            for j from 0 until count {
+                grown[cast[int] j] = cover[cast[int] j]
+            }
+            cover = grown
+            capacity *= 2
+        }
+        cover[cast[int] count] = cast[uint] i
+        count += 1
+    }
+    order_cover(cover, count, body.__value.style_info)
+    var k: i32 = 0
+    while k < count {
+        let at: uint = cover[cast[int] k]
+        let tag: string? = body.__value.style_info[cast[int] at].style_tag
+        k += 1
+        if tag != nil {
+            acc = string.style.merge(acc, style_for_tag(theme, tag))
+        }
+    }
+    return acc
+}
+
+private func level_base(body: Ref[string.style.Rich_Body],
+                        start: string.style.Text_Style,
+                        view theme: Resolved_Theme)
+    -> string.style.Text_Style {
+    var out: string.style.Text_Style = start
+    if body.__value.opaque { out = empty_style() }
+    let base: string.style.Text_Style? = body.__value.base_style
+    if base != nil {
+        out = string.style.merge(out, resolve_style(theme, base))
+    }
+    return out
+}
+
+private func next_boundary(body: Ref[string.style.Rich_Body], pos: u32,
+                           len: u32, initial: u32) -> u32 {
+    var best: u32 = initial
+    for i from 0 until cast[int] body.__value.style_info.len() {
+        let r: string.style.Style_Record = body.__value.style_info[i]
+        if !is_span(r) { continue }
+        let start: u32 = r.start_ix.get_or_else(0)
+        let end: u32 = record_end(r, len)
+        if start > pos and start < best { best = start }
+        if end > pos and end < best { best = end }
+    }
+    return best
+}
+
+func style_index(s: string, pos: u32, view theme: Resolved_Theme,
+                 inclusive: bool = false)
+    -> string.style.Text_Style {
+    var acc: string.style.Text_Style = empty_style()
+    let len: u32 = unsafe_cast[u32] string.core.byte_len(s)
+    var current: string = s
+    while cast[u64](string.core.tag(current)) == string.core.str_tag_rich {
+        let body: Ref[string.style.Rich_Body] = string.style.rich_body(current)
+        acc = level_base(body, acc, theme)
+        acc = level_style(body, pos, len, acc, inclusive, theme)
+        current = body.__value.s
+    }
+    return acc
+}
+
+private func next_run(modify cascade: Style_Cascade) -> Style_Run? {
+    if cascade.pos >= cascade.len { return nil }
+    var acc: string.style.Text_Style = empty_style()
+    var next: u32 = cascade.len
+    var current: string = cascade.s
+    while cast[u64](string.core.tag(current)) == string.core.str_tag_rich {
+        let body: Ref[string.style.Rich_Body] = string.style.rich_body(current)
+        acc = level_base(body, acc, cascade.theme.__value)
+        acc = level_style(body, cascade.pos, cascade.len, acc, false,
+                          cascade.theme.__value)
+        next = next_boundary(body, cascade.pos, cascade.len, next)
+        current = body.__value.s
+    }
+    let run: Style_Run = (start = cascade.pos, end = next, style = acc)
+    cascade.pos = next
+    return run
+}
+
+private func truth(value: bool?) -> bool {
+    return value.get_or_else(false)
+}
+
+private func has_sgr(style: string.style.Text_Style) -> bool {
+    return truth(style.bold) or truth(style.italic) or
+        truth(style.underline) or truth(style.double_underline) or
+        truth(style.strikethrough) or truth(style.reverse) or
+        truth(style.dim) or truth(style.blink) or style.fg_rgb != nil or
+        style.bg_rgb != nil
+}
+
+private func write_number(w: 'W, value: u8) -> nil fail: sys.io.Errno
+    where 'W: io.core.Writer {
+    var digits: Array[u8] = new[Array[u8]](3)
+    var count: uint = 0
+    if value >= 100 {
+        digits[count] = 0x30 + value / 100
+        count += 1
+    }
+    if value >= 10 {
+        digits[count] = 0x30 + (value / 10) % 10
+        count += 1
+    }
+    digits[count] = 0x30 + value % 10
+    count += 1
+    io.core.print_bytes(w, digits, 0, count)!
+}
+
+private func write_channel(w: 'W, value: u8, last: bool)
+    -> nil fail: sys.io.Errno where 'W: io.core.Writer {
+    write_number(w, value)!
+    io.core.print_raw(w, if last { -> "m" } else { -> ";" })!
+}
+
+private func write_color(w: 'W, color: string.style.Color, background: bool)
+    -> nil fail: sys.io.Errno where 'W: io.core.Writer {
+    io.core.print_raw(w, if background { -> "\x1b[48;2;" }
+                         else { -> "\x1b[38;2;" })!
+    write_channel(w, cast[u8]((unsafe_cast[u32](color) >> 16) & 0xff), false)!
+    write_channel(w, cast[u8]((unsafe_cast[u32](color) >> 8) & 0xff), false)!
+    write_channel(w, cast[u8](unsafe_cast[u32](color) & 0xff), true)!
+}
+
+private func write_prefix(w: 'W, style: string.style.Text_Style)
+    -> nil fail: sys.io.Errno where 'W: io.core.Writer {
+    io.core.print_raw(w, "\x1b[0m")!
+    if truth(style.bold) { io.core.print_raw(w, "\x1b[1m")! }
+    if truth(style.dim) { io.core.print_raw(w, "\x1b[2m")! }
+    if truth(style.italic) { io.core.print_raw(w, "\x1b[3m")! }
+    if truth(style.underline) { io.core.print_raw(w, "\x1b[4m")! }
+    if truth(style.blink) { io.core.print_raw(w, "\x1b[5m")! }
+    if truth(style.reverse) { io.core.print_raw(w, "\x1b[7m")! }
+    if truth(style.strikethrough) { io.core.print_raw(w, "\x1b[9m")! }
+    if truth(style.double_underline) { io.core.print_raw(w, "\x1b[21m")! }
+    if style.fg_rgb != nil { write_color(w, style.fg_rgb, false)! }
+    if style.bg_rgb != nil { write_color(w, style.bg_rgb, true)! }
+}
+
+private func write_suffix(w: 'W) -> nil fail: sys.io.Errno
+    where 'W: io.core.Writer {
+    io.core.print_raw(w, "\x1b[0m")!
+}
+
+object Style_State {
+    private active:     string.style.Text_Style
+    private active_sgr: bool
+}
+
+func __init(self: Style_State) {
+    self.active = empty_style()
+    self.active_sgr = false
+}
+
+private func render_range(w: 'W, state: Style_State,
+                          view theme: Resolved_Theme, s: string,
+                          start: uint, end: uint) -> nil fail: sys.io.Errno
+    where 'W: io.core.Writer {
+    var cascade: Style_Cascade = (s = s, pos = unsafe_cast[u32] start,
+        len = unsafe_cast[u32] end, theme = ref theme)
+    while true {
+        let next: Style_Run? = next_run(cascade)
+        if next == nil { break }
+        let run: Style_Run = next
+        let sgr: bool = has_sgr(run.style)
+        if sgr { write_prefix(w, run.style)! }
+        io.core.print_raw_range(w, s, cast[uint] run.start,
+                                cast[uint] run.end)!
+        if sgr { write_suffix(w)! }
+    }
+    state.active_sgr = false
+}
+
+func write_text(w: 'W, s: string, state: Style_State?,
+                view theme: Resolved_Theme?) -> nil fail: sys.io.Errno
+    where 'W: io.core.Writer {
+    if state == nil {
+        io.core.print_raw(w, s)!
+        return
+    }
+    let active: Style_State = state
+    if !string.style.is_rich(s) and active.active_sgr {
+        write_prefix(w, active.active)!
+        io.core.print_raw(w, s)!
+        write_suffix(w)!
+        return
+    }
+    require theme != nil
+    render_range(w, active, theme, s, 0, string.core.byte_len(s))!
+}
+
+func write_range(w: 'W, s: string, start: uint, end: uint,
+                 state: Style_State?, view theme: Resolved_Theme?)
+    -> nil fail: sys.io.Errno where 'W: io.core.Writer {
+    if state == nil {
+        io.core.print_raw_range(w, s, start, end)!
+        return
+    }
+    require theme != nil
+    let active: Style_State = state
+    render_range(w, active, theme, s, start, end)!
+}
+
+func write_bytes(w: 'W, bytes: Array[u8], start: uint, end: uint,
+                 state: Style_State?) -> nil fail: sys.io.Errno
+    where 'W: io.core.Writer {
+    if state == nil {
+        io.core.print_bytes(w, bytes, start, end)!
+        return
+    }
+    let active: Style_State = state
+    if !active.active_sgr or start == end {
+        io.core.print_bytes(w, bytes, start, end)!
+        return
+    }
+    write_prefix(w, active.active)!
+    io.core.print_bytes(w, bytes, start, end)!
+    write_suffix(w)!
+}
+
+func set_style_at(state: Style_State?, view theme: Resolved_Theme?,
+                  s: string, pos: u32) {
+    if state == nil { return }
+    require theme != nil
+    let active: Style_State = state
+    active.active = style_index(s, pos, theme, inclusive = true)
+    active.active_sgr = has_sgr(active.active)
+}
+
+private func env_value(name: string) -> string? {
+    let count: uint = sys.env.count()
+    for i from 0 until count {
+        let entry: string = sys.env.at(i).get_or_else("")
+        let n: uint = string.core.byte_len(name)
+        if string.core.byte_len(entry) <= n or
+            string.core.byte_at(entry, n) != 0x3d { continue }
+        var same: bool = true
+        for j from 0 until n {
+            if string.core.byte_at(entry, j) != string.core.byte_at(name, j) {
+                same = false
+                break
+            }
+        }
+        if same {
+            return string.core.byte_slice(entry, cast[int](n) + 1,
+                cast[int] string.core.byte_len(entry))
+        }
+    }
+    return nil
+}
+
+private func terminal_enabled(fd: i32) -> bool {
+    let disabled: string? = env_value("NO_COLOR")
+    if disabled != nil and string.core.byte_len(disabled) > 0 { return false }
+    let term: string? = env_value("TERM")
+    if term == nil or term == "dumb" { return false }
+    try {
+        return sys.term.fd_is_tty(fd)!
+    } fail(failure) {
+        return false
+    }
+    return false
+}
+
+func style_enabled(w: io.core.Writer, mode: Style_Mode) -> bool {
+    if mode == Style_Mode.always { return true }
+    if mode == Style_Mode.never { return false }
+    let capabilities: io.core.Writer_Capabilities = w.writer_capabilities()
+    return capabilities.styled and capabilities.terminal_fd >= 0
+        and __unobserved(terminal_enabled(capabilities.terminal_fd))
+}

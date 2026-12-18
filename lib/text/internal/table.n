@@ -1,4 +1,3 @@
-import internal.theme
 import internal.border
 import internal.layout
 import internal.string
@@ -151,25 +150,25 @@ private func shaded_style(theme: View[internal.border.Border_Theme])
     -> Table_Style {
     let frame: Box_Props = table_frame(theme,
         palette_style(
-            cast[i8] internal.theme.Palette_Ix.border_light,
-            cast[i8] internal.theme.Palette_Ix.surface, false, Text_Case.none),
+            cast[i8] Palette_Ix.border_light,
+            cast[i8] Palette_Ix.surface, false, Text_Case.none),
         internal.border.Border_Set.all)
     var cell: Box_Props = cell_shape(internal.string.Align.left)
     cell.text_style = palette_style(
-        cast[i8] internal.theme.Palette_Ix.text_primary, -1, false,
+        cast[i8] Palette_Ix.text_primary, -1, false,
         Text_Case.none)
     cell.fill_style = palette_style(
-        -1, cast[i8] internal.theme.Palette_Ix.surface, false, Text_Case.none)
+        -1, cast[i8] Palette_Ix.surface, false, Text_Case.none)
     var head: Box_Props = cell_shape(internal.string.Align.center)
     head.text_style = palette_style(
-        cast[i8] internal.theme.Palette_Ix.text_inverse, -1, true,
+        cast[i8] Palette_Ix.text_inverse, -1, true,
         Text_Case.upper)
     head.fill_style = palette_style(
-        -1, cast[i8] internal.theme.Palette_Ix.primary, false, Text_Case.none)
+        -1, cast[i8] Palette_Ix.primary, false, Text_Case.none)
     var alt: Box_Props = cell_shape(internal.string.Align.left)
     alt.text_style = cell.text_style
     alt.fill_style = palette_style(
-        -1, cast[i8] internal.theme.Palette_Ix.surface_dark, false,
+        -1, cast[i8] Palette_Ix.surface_dark, false,
         Text_Case.none)
     return (table_props = box_props_new(frame),
             cell_props = box_props_new(cell),
@@ -188,7 +187,7 @@ private func bare_style(frame: Box_Props) -> Table_Style {
 }
 
 private func border_tone() -> Text_Style {
-    return palette_style(cast[i8] internal.theme.Palette_Ix.border, -1, false,
+    return palette_style(cast[i8] Palette_Ix.border, -1, false,
                          Text_Case.none)
 }
 
@@ -203,11 +202,11 @@ func table_style_simple() -> Table_Style {
             internal.border.Border_Set.interior_h)
     var cell: Box_Props = cell_shape(internal.string.Align.left)
     cell.text_style = palette_style(
-        cast[i8] internal.theme.Palette_Ix.text_primary, -1, false,
+        cast[i8] Palette_Ix.text_primary, -1, false,
         Text_Case.none)
     var head: Box_Props = cell_shape(internal.string.Align.center)
     head.text_style = palette_style(
-        cast[i8] internal.theme.Palette_Ix.primary, -1, true, Text_Case.none)
+        cast[i8] Palette_Ix.primary, -1, true, Text_Case.none)
     return (table_props = box_props_new(frame),
             cell_props = box_props_new(cell),
             header_props = box_props_new(head),

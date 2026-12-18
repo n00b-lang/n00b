@@ -1,2 +1,3 @@
-tests/diagnostics/coercion/theme_builtin_view.n:10:15: error N00B-T0005: parameter 1 (`self`) of `set_role` is `Ref[Theme]`, but this argument is `View[Theme]`
-  lib/text/internal/theme.n:675:6: note: `set_role` is declared here
+tests/diagnostics/coercion/theme_builtin_view.n:3:14: note N00B-S0064: parameter `theme` could be `view`: `replace` never writes anything reachable from it
+tests/diagnostics/coercion/theme_builtin_view.n:4:9: error N00B-T0005: parameter 1 (`theme`) of `replace` is `Ref[Resolved_Theme]`, but this argument is `View[Resolved_Theme]`
+  tests/diagnostics/coercion/theme_builtin_view.n:3:6: note: `replace` is declared here

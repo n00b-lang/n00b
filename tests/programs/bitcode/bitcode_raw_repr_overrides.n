@@ -1,23 +1,29 @@
 import sys.io
 
-func raw_repr(self: bool, w: Writer, _mode: Repr_Mode) -> uint fail: sys.io.Errno {
+func raw_repr(self: bool, w: Writer, _mode: Repr_Mode,
+              _state: Style_State?, view _theme: Resolved_Theme?)
+    -> uint fail: sys.io.Errno {
     print("bool", file = w)!
     return 5
 }
 
-func raw_repr(self: u8, w: Writer, _mode: Repr_Mode) -> uint fail: sys.io.Errno {
+func raw_repr(self: u8, w: Writer, _mode: Repr_Mode,
+              _state: Style_State?, view _theme: Resolved_Theme?)
+    -> uint fail: sys.io.Errno {
     print("item", file = w, end = "")!
     return 4
 }
 
-func raw_repr(self: Array[int][], w: Writer, _mode: Repr_Mode) -> uint fail: sys.io.Errno {
+func raw_repr(self: Array[int][], w: Writer, _mode: Repr_Mode,
+              _state: Style_State?, view _theme: Resolved_Theme?)
+    -> uint fail: sys.io.Errno {
     print("inner", file = w, end = "")!
     return 5
 }
 
 func emit(value: Raw_Repr) -> uint {
     try {
-        return value.raw_repr(sys.io.stderr, Repr_Mode.display)!
+        return value.raw_repr(sys.io.stderr, Repr_Mode.display, nil, nil)!
     } fail(e) {
         return 0
     }

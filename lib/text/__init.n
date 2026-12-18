@@ -1,9 +1,8 @@
 import internal.color
 import internal.capability
-import internal.theme
+import internal.presets
 import internal.border
 import internal.rich
-import internal.cascade
 import internal.layout
 import internal.string
 import internal.table
@@ -22,13 +21,16 @@ package text {
     export builtin.__equal
     export builtin.is_empty
     export builtin.intrinsic_tag_style
+    export builtin.Resolved_Theme
+    export builtin.Palette_Ix
+    export builtin.style_index
+    export builtin.default_theme
     export internal.color
     export internal.capability
-    export internal.theme
+    export internal.presets
     export internal.border
     export internal.rich.Style_Span
     export internal.rich.rich_string
-    export internal.cascade
     export internal.layout
     export internal.string
     export internal.table
