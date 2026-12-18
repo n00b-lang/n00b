@@ -1,5 +1,7 @@
 #include "compiler_wrap.h"
 
+#include "wrap_archive.h"
+
 static bool
 wrap_error(core_translation_unit_t *unit, parse_tree_t *node,
            n00bb_diag_t id, n00bb_text_t message)
@@ -471,6 +473,201 @@ n00bb_wrap_find_clause(const n00bb_wrap_declaration_t *wrapper,
             return clause;
     }
     return nullptr;
+}
+
+typedef struct {
+    n00bb_wrap_pred_t **items;
+    size_t len;
+    bool failed;
+} wrap_pred_list_t;
+
+static n00bb_wrap_pred_t *
+wrap_archive_pred(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    if (!node) return nullptr;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("effect-query"))) {
+        core_string_t word = clause_word(grammar, node,
+            CORE_STRING_STATIC("effect-query-word"));
+        core_string_t target = clause_word(grammar, node,
+            CORE_STRING_STATIC("effect-query-name"));
+        uint8_t op = !core_string_eq(target, CORE_STRING_STATIC("self"))
+            ? UINT8_MAX
+            : core_string_eq(word, CORE_STRING_STATIC("may_write"))
+                ? N00BB_WRAP_PRED_MAY_WRITE
+            : core_string_eq(word, CORE_STRING_STATIC("may_read"))
+                ? N00BB_WRAP_PRED_MAY_READ : UINT8_MAX;
+        if (op == UINT8_MAX) return nullptr;
+        n00bb_wrap_pred_t *query = core_alloc(n00bb_wrap_pred_t);
+        if (query) *query = (n00bb_wrap_pred_t){.op = op};
+        return query;
+    }
+    parse_tree_t *not_op = nt_is(grammar, node,
+        CORE_STRING_STATIC("unary-expr"))
+        ? child_nt(grammar, node, CORE_STRING_STATIC("not-op")) : nullptr;
+    bool is_and = !not_op
+        && nt_is(grammar, node, CORE_STRING_STATIC("and-expr"))
+        && child_nt(grammar, node, CORE_STRING_STATIC("and-op"));
+    bool is_or = !not_op && !is_and
+        && nt_is(grammar, node, CORE_STRING_STATIC("or-expr"))
+        && child_nt(grammar, node, CORE_STRING_STATIC("or-op"));
+    if (not_op || is_and || is_or) {
+        wrap_pred_list_t collected = {0};
+        for (size_t i = 0; i < core_tree_num_children(node); i++) {
+            parse_tree_t *child = core_tree_child(node, i);
+            if (child == not_op || core_tree_is_leaf(child)) continue;
+            n00bb_wrap_pred_t *converted = wrap_archive_pred(grammar, child);
+            if (!converted) continue;
+            n00bb_wrap_pred_t **grown = realloc(collected.items,
+                (collected.len + 1) * sizeof(*grown));
+            if (!grown) {
+                collected.failed = true;
+                break;
+            }
+            collected.items = grown;
+            collected.items[collected.len++] = converted;
+            if (not_op) break;
+        }
+        if (not_op && collected.len > 1) collected.failed = true;
+        if (collected.failed
+            || (!collected.len && (not_op || is_and || is_or))) {
+            for (size_t i = 0; i < collected.len; i++)
+                core_free(collected.items[i]);
+            free(collected.items);
+            return nullptr;
+        }
+        n00bb_wrap_pred_t *combined = core_alloc(n00bb_wrap_pred_t);
+        if (!combined) {
+            for (size_t i = 0; i < collected.len; i++)
+                core_free(collected.items[i]);
+            free(collected.items);
+            return nullptr;
+        }
+        *combined = (n00bb_wrap_pred_t){
+            .op = (uint8_t)(not_op ? N00BB_WRAP_PRED_NOT
+                : is_and ? N00BB_WRAP_PRED_AND : N00BB_WRAP_PRED_OR),
+            .children = collected.items,
+            .child_count = collected.len,
+        };
+        return combined;
+    }
+    if (core_tree_is_leaf(node)) return nullptr;
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        n00bb_wrap_pred_t *found = wrap_archive_pred(grammar,
+            core_tree_child(node, i));
+        if (found) return found;
+    }
+    return nullptr;
+}
+
+static void
+wrap_archive_pred_release(n00bb_wrap_pred_t *predicate)
+{
+    if (!predicate) return;
+    for (size_t i = 0; i < predicate->child_count; i++)
+        wrap_archive_pred_release(predicate->children[i]);
+    free((void *)predicate->children);
+    core_free(predicate);
+}
+
+static bool
+wrap_archive_added_keyword(parse_grammar_t *grammar, parse_tree_t *node,
+                           core_string_t **names, size_t *count)
+{
+    if (!node) return true;
+    if (!core_tree_is_leaf(node)
+        && nt_is(grammar, node, CORE_STRING_STATIC("wrapper-key-binding"))
+        && core_string_eq(first_token_text(node), CORE_STRING_STATIC("+"))) {
+        core_string_t name = added_keyword_name(grammar, node);
+        if (!name.u8_bytes) return false;
+        core_string_t *grown = realloc(*names,
+            (*count + 1) * sizeof(*grown));
+        if (!grown) return false;
+        *names = grown;
+        (*names)[(*count)++] = name;
+        return true;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (!wrap_archive_added_keyword(grammar, core_tree_child(node, i),
+                names, count))
+            return false;
+    return true;
+}
+
+bool
+n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
+    n00bb_tu_state_t *state, const n00bb_wrap_declaration_t *wrapper,
+    core_buffer_t *out)
+{
+    if (!wrapper || !out || !wrapper->symbol
+        || !wrapper->symbol->type) return false;
+    uint64_t self = th_hash(state->types,
+        th_resolve(wrapper->symbol->type));
+    bool ok = true;
+    n00bb_wrap_archive_clause_t *clauses = wrapper->clause_count
+        ? core_alloc_array(n00bb_wrap_archive_clause_t,
+              wrapper->clause_count)
+        : nullptr;
+    if (wrapper->clause_count && !clauses) return false;
+    memset(clauses, 0, wrapper->clause_count * sizeof(*clauses));
+    for (size_t c = 0; ok && c < wrapper->clause_count; c++) {
+        const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        n00bb_wrap_archive_clause_t *archived = &clauses[c];
+        archived->ordinal = clause->ordinal;
+        archived->attachment = (uint8_t)clause->attachment;
+        archived->has_body = clause->body != nullptr;
+        archived->has_target = clause->target != nullptr;
+        archived->scope = clause->scope;
+        if (clause->target)
+            archived->target = first_token_text(clause->target);
+        wrap_clause_params_t collected = {
+            .layer_type = nullptr,
+            .receiver = nullptr,
+            .positional = core_list_new(wrap_clause_param_t),
+            .keyword = core_list_new(wrap_clause_param_t),
+        };
+        bool gathered = collect_clause_bindings(grammar, clause->signature,
+                                                &collected);
+        th_type *declared = gathered && collected.receiver
+            ? collected.receiver->type : nullptr;
+        core_list_free(collected.positional);
+        core_list_free(collected.keyword);
+        if (!declared
+            || th_hash(state->types, th_resolve(declared)) != self) {
+            ok = false;
+            break;
+        }
+        if (clause->predicate) {
+            archived->predicate = wrap_archive_pred(grammar,
+                clause->predicate);
+            if (!archived->predicate) {
+                ok = false;
+                break;
+            }
+            archived->has_predicate = true;
+        }
+        if (clause->signature
+            && !wrap_archive_added_keyword(grammar, clause->signature,
+                (core_string_t **)&archived->keywords,
+                &archived->keyword_count)) {
+            ok = false;
+            break;
+        }
+    }
+    core_buffer_t buffer = {0};
+    if (ok) ok = n00bb_wrap_archive_write(&buffer, clauses,
+        wrapper->clause_count);
+    for (size_t c = 0; c < wrapper->clause_count; c++) {
+        wrap_archive_pred_release(
+            (n00bb_wrap_pred_t *)clauses[c].predicate);
+        free((void *)clauses[c].keywords);
+    }
+    core_free(clauses);
+    if (!ok) {
+        core_buffer_release(&buffer);
+        return false;
+    }
+    *out = buffer;
+    return true;
 }
 
 th_type *
