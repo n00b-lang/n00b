@@ -6,11 +6,21 @@
 #include "lib/alloc.h"
 #include "lib/byteorder.h"
 
+#define N00BB_WRAP_MODULE_MAGIC UINT32_C(0x31415257)
+
 static void
 put_u32(core_buffer_t *buffer, uint32_t value)
 {
     uint8_t bytes[4];
     core_le_store_u32(bytes, value);
+    core_buffer_append(buffer, (const char *)bytes, sizeof(bytes));
+}
+
+static void
+put_u64(core_buffer_t *buffer, uint64_t value)
+{
+    uint8_t bytes[8];
+    core_le_store_u64(bytes, value);
     core_buffer_append(buffer, (const char *)bytes, sizeof(bytes));
 }
 
@@ -37,28 +47,56 @@ put_predicate(core_buffer_t *buffer, const n00bb_wrap_pred_t *predicate)
         put_predicate(buffer, predicate->children[i]);
 }
 
+static void
+put_clause(core_buffer_t *out, const n00bb_wrap_archive_clause_t *clause)
+{
+    uint8_t flags = (uint8_t)((clause->has_target ? 1u : 0u)
+        | (clause->has_predicate ? 2u : 0u) | (clause->has_body ? 4u : 0u)
+        | (clause->proceeds ? 8u : 0u));
+    core_buffer_putc(out, (char)clause->attachment);
+    core_buffer_putc(out, (char)flags);
+    put_u32(out, clause->ordinal);
+    put_text(out, clause->has_target ? clause->target : (core_string_t){0});
+    put_text(out, clause->scope);
+    put_u32(out, (uint32_t)clause->keyword_count);
+    for (size_t k = 0; k < clause->keyword_count; k++)
+        put_text(out, clause->keywords[k]);
+    if (clause->has_predicate) put_predicate(out, clause->predicate);
+    put_u32(out, (uint32_t)clause->template_count);
+    for (size_t t = 0; t < clause->template_count; t++) {
+        const n00bb_wrap_archive_template_t *item = &clause->templates[t];
+        put_text(out, item->method);
+        put_text(out, item->function_name);
+        put_u64(out, item->forward_start);
+        put_u64(out, item->forward_count);
+        put_u64(out, item->optional_mask);
+        put_u64(out, item->mode_bits);
+        core_buffer_putc(out, item->record_inner ? 1 : 0);
+    }
+}
+
 bool
 n00bb_wrap_archive_write(core_buffer_t *out,
     const n00bb_wrap_archive_clause_t *clauses, size_t clause_count)
 {
     if (!out || (!clauses && clause_count)) return false;
     put_u32(out, (uint32_t)clause_count);
-    for (size_t i = 0; i < clause_count; i++) {
-        const n00bb_wrap_archive_clause_t *clause = &clauses[i];
-        uint8_t flags = (uint8_t)((clause->has_target ? 1u : 0u)
-            | (clause->has_predicate ? 2u : 0u)
-            | (clause->has_body ? 4u : 0u));
-        core_buffer_putc(out, (char)clause->attachment);
-        core_buffer_putc(out, (char)flags);
-        put_u32(out, clause->ordinal);
-        put_text(out, clause->has_target ? clause->target
-                                         : (core_string_t){0});
-        put_text(out, clause->scope);
-        put_u32(out, (uint32_t)clause->keyword_count);
-        for (size_t k = 0; k < clause->keyword_count; k++)
-            put_text(out, clause->keywords[k]);
-        if (clause->has_predicate)
-            put_predicate(out, clause->predicate);
+    for (size_t i = 0; i < clause_count; i++) put_clause(out, &clauses[i]);
+    return true;
+}
+
+bool
+n00bb_wrap_archive_module_write(core_buffer_t *out,
+    const n00bb_wrap_archive_declaration_t *declarations, size_t count)
+{
+    if (!out || (!declarations && count)) return false;
+    put_u32(out, N00BB_WRAP_MODULE_MAGIC);
+    put_u32(out, (uint32_t)count);
+    for (size_t d = 0; d < count; d++) {
+        put_text(out, declarations[d].name);
+        put_u32(out, (uint32_t)declarations[d].clause_count);
+        for (size_t c = 0; c < declarations[d].clause_count; c++)
+            put_clause(out, &declarations[d].clauses[c]);
     }
     return true;
 }
@@ -79,6 +117,18 @@ take_u32(wrap_cursor_t *cursor)
     }
     uint32_t value = core_le_load_u32(cursor->data + cursor->at);
     cursor->at += 4;
+    return value;
+}
+
+static uint64_t
+take_u64(wrap_cursor_t *cursor)
+{
+    if (cursor->size - cursor->at < 8) {
+        cursor->failed = true;
+        return 0;
+    }
+    uint64_t value = core_le_load_u64(cursor->data + cursor->at);
+    cursor->at += 8;
     return value;
 }
 
@@ -129,6 +179,7 @@ take_predicate(wrap_cursor_t *cursor)
         cursor->failed = true;
         return predicate;
     }
+    memset(children, 0, count * sizeof(*children));
     for (size_t i = 0; i < count; i++) {
         children[i] = cursor->failed ? nullptr : take_predicate(cursor);
         if (cursor->failed) break;
@@ -148,6 +199,97 @@ predicate_free(n00bb_wrap_pred_t *predicate)
     core_free(predicate);
 }
 
+static void
+take_clause(wrap_cursor_t *cursor, n00bb_wrap_archive_clause_t *clause)
+{
+    if (cursor->size - cursor->at < 2) {
+        cursor->failed = true;
+        return;
+    }
+    clause->attachment = cursor->data[cursor->at++];
+    uint8_t flags = cursor->data[cursor->at++];
+    clause->has_target = (flags & 1u) != 0;
+    clause->has_predicate = (flags & 2u) != 0;
+    clause->has_body = (flags & 4u) != 0;
+    clause->proceeds = (flags & 8u) != 0;
+    clause->ordinal = take_u32(cursor);
+    clause->target = take_text(cursor);
+    clause->scope = take_text(cursor);
+    uint32_t keywords = take_u32(cursor);
+    core_string_t *names = keywords
+        ? core_alloc_array(core_string_t, keywords) : nullptr;
+    if (keywords && !names) {
+        cursor->failed = true;
+        return;
+    }
+    for (uint32_t k = 0; k < keywords && !cursor->failed; k++)
+        names[k] = take_text(cursor);
+    clause->keywords = names;
+    clause->keyword_count = keywords;
+    if (clause->has_predicate) clause->predicate = take_predicate(cursor);
+    uint32_t templates = take_u32(cursor);
+    n00bb_wrap_archive_template_t *items = templates
+        ? core_alloc_array(n00bb_wrap_archive_template_t, templates) : nullptr;
+    if (templates && !items) {
+        cursor->failed = true;
+        return;
+    }
+    memset(items, 0, templates * sizeof(*items));
+    for (uint32_t t = 0; t < templates && !cursor->failed; t++) {
+        items[t].method = take_text(cursor);
+        items[t].function_name = take_text(cursor);
+        items[t].forward_start = (size_t)take_u64(cursor);
+        items[t].forward_count = (size_t)take_u64(cursor);
+        items[t].optional_mask = take_u64(cursor);
+        items[t].mode_bits = take_u64(cursor);
+        if (cursor->size - cursor->at < 1) {
+            cursor->failed = true;
+            break;
+        }
+        items[t].record_inner = cursor->data[cursor->at++] != 0;
+    }
+    clause->templates = items;
+    clause->template_count = templates;
+}
+
+static void
+clause_free(n00bb_wrap_archive_clause_t *clause)
+{
+    core_free(clause->target.data);
+    core_free(clause->scope.data);
+    for (size_t k = 0; k < clause->keyword_count; k++)
+        core_free(clause->keywords[k].data);
+    core_free((void *)clause->keywords);
+    predicate_free((n00bb_wrap_pred_t *)clause->predicate);
+    for (size_t t = 0; t < clause->template_count; t++) {
+        core_free(clause->templates[t].method.data);
+        core_free(clause->templates[t].function_name.data);
+    }
+    core_free((void *)clause->templates);
+}
+
+static n00bb_wrap_archive_clause_t *
+take_clauses(wrap_cursor_t *cursor, uint32_t count)
+{
+    n00bb_wrap_archive_clause_t *clauses = count
+        ? core_alloc_array(n00bb_wrap_archive_clause_t, count) : nullptr;
+    if (count && !clauses) {
+        cursor->failed = true;
+        return nullptr;
+    }
+    memset(clauses, 0, count * sizeof(*clauses));
+    for (uint32_t i = 0; i < count && !cursor->failed; i++)
+        take_clause(cursor, &clauses[i]);
+    return clauses;
+}
+
+static void
+free_clauses(n00bb_wrap_archive_clause_t *clauses, size_t count)
+{
+    for (size_t i = 0; i < count; i++) clause_free(&clauses[i]);
+    core_free(clauses);
+}
+
 bool
 n00bb_wrap_archive_parse(const uint8_t *data, size_t size,
                          n00bb_wrap_archive_t *out)
@@ -156,43 +298,10 @@ n00bb_wrap_archive_parse(const uint8_t *data, size_t size,
     *out = (n00bb_wrap_archive_t){0};
     wrap_cursor_t cursor = {.data = data, .size = size};
     uint32_t count = take_u32(&cursor);
-    n00bb_wrap_archive_clause_t *clauses = count
-        ? core_alloc_array(n00bb_wrap_archive_clause_t, count) : nullptr;
-    if (count && !clauses) return false;
-    memset(clauses, 0, count * sizeof(*clauses));
-    for (uint32_t i = 0; i < count && !cursor.failed; i++) {
-        n00bb_wrap_archive_clause_t *clause = &clauses[i];
-        if (cursor.size - cursor.at < 2) {
-            cursor.failed = true;
-            break;
-        }
-        clause->attachment = cursor.data[cursor.at++];
-        uint8_t flags = cursor.data[cursor.at++];
-        clause->has_target = (flags & 1u) != 0;
-        clause->has_predicate = (flags & 2u) != 0;
-        clause->has_body = (flags & 4u) != 0;
-        clause->ordinal = take_u32(&cursor);
-        clause->target = take_text(&cursor);
-        clause->scope = take_text(&cursor);
-        uint32_t keywords = take_u32(&cursor);
-        core_string_t *names = keywords
-            ? core_alloc_array(core_string_t, keywords) : nullptr;
-        if (keywords && !names) {
-            cursor.failed = true;
-            break;
-        }
-        for (uint32_t k = 0; k < keywords && !cursor.failed; k++)
-            names[k] = take_text(&cursor);
-        clause->keywords = names;
-        clause->keyword_count = keywords;
-        if (clause->has_predicate)
-            clause->predicate = take_predicate(&cursor);
-    }
+    n00bb_wrap_archive_clause_t *clauses = take_clauses(&cursor, count);
     bool ok = !cursor.failed && cursor.at == cursor.size;
     if (!ok) {
-        n00bb_wrap_archive_t partial = {
-            .clauses = clauses, .clause_count = count};
-        n00bb_wrap_archive_free(&partial);
+        free_clauses(clauses, count);
         return false;
     }
     out->clauses = clauses;
@@ -204,15 +313,57 @@ void
 n00bb_wrap_archive_free(n00bb_wrap_archive_t *archive)
 {
     if (!archive) return;
-    for (size_t i = 0; i < archive->clause_count; i++) {
-        n00bb_wrap_archive_clause_t *clause = &archive->clauses[i];
-        core_free(clause->target.data);
-        core_free(clause->scope.data);
-        for (size_t k = 0; k < clause->keyword_count; k++)
-            core_free(clause->keywords[k].data);
-        core_free((void *)clause->keywords);
-        predicate_free((n00bb_wrap_pred_t *)clause->predicate);
-    }
-    core_free(archive->clauses);
+    free_clauses(archive->clauses, archive->clause_count);
     *archive = (n00bb_wrap_archive_t){0};
+}
+
+bool
+n00bb_wrap_archive_module_supported(const uint8_t *data, size_t size)
+{
+    return size >= 8 && data
+        && core_le_load_u32(data) == N00BB_WRAP_MODULE_MAGIC;
+}
+
+bool
+n00bb_wrap_archive_module_parse(const uint8_t *data, size_t size,
+                                n00bb_wrap_archive_module_t *out)
+{
+    if (!out || !n00bb_wrap_archive_module_supported(data, size)) return false;
+    *out = (n00bb_wrap_archive_module_t){0};
+    wrap_cursor_t cursor = {.data = data, .size = size, .at = 4};
+    uint32_t count = take_u32(&cursor);
+    n00bb_wrap_archive_declaration_t *declarations = count
+        ? core_alloc_array(n00bb_wrap_archive_declaration_t, count) : nullptr;
+    if (count && !declarations) return false;
+    memset(declarations, 0, count * sizeof(*declarations));
+    for (uint32_t d = 0; d < count && !cursor.failed; d++) {
+        declarations[d].name = take_text(&cursor);
+        uint32_t clauses = take_u32(&cursor);
+        declarations[d].clauses = take_clauses(&cursor, clauses);
+        declarations[d].clause_count = clauses;
+    }
+    bool ok = !cursor.failed && cursor.at == cursor.size;
+    if (!ok) {
+        n00bb_wrap_archive_module_t partial = {
+            .declarations = declarations, .declaration_count = count};
+        n00bb_wrap_archive_module_free(&partial);
+        return false;
+    }
+    out->declarations = declarations;
+    out->declaration_count = count;
+    return true;
+}
+
+void
+n00bb_wrap_archive_module_free(n00bb_wrap_archive_module_t *archive)
+{
+    if (!archive) return;
+    for (size_t d = 0; d < archive->declaration_count; d++) {
+        n00bb_wrap_archive_declaration_t *declaration =
+            &archive->declarations[d];
+        core_free(declaration->name.data);
+        free_clauses(declaration->clauses, declaration->clause_count);
+    }
+    core_free(archive->declarations);
+    *archive = (n00bb_wrap_archive_module_t){0};
 }

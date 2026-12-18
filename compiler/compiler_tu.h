@@ -517,6 +517,29 @@ typedef struct {
 } n00bb_mark_annotation_t;
 core_list_decl(n00bb_mark_annotation_t);
 
+typedef void *n00bb_void_ptr_t;
+core_list_decl(n00bb_void_ptr_t);
+
+struct n00bb_wrap_declaration_t;
+typedef struct n00bb_wrap_declaration_t *n00bb_wrap_declaration_ptr_t;
+core_list_decl(n00bb_wrap_declaration_ptr_t);
+
+typedef struct {
+    th_type *layer;
+    ir_func_t *concrete;
+    const struct n00bb_wrap_declaration_t *wrapper;
+    core_string_t method;
+    core_string_t function_name;
+    size_t forward_start;
+    size_t forward_count;
+    uint64_t optional_mask;
+    uint64_t mode_bits;
+    uint32_t ordinal;
+    bool record_inner;
+    bool usable;
+} n00bb_wrap_template_record_t;
+core_list_decl(n00bb_wrap_template_record_t);
+
 typedef struct {
     core_translation_unit_t *unit;
     n00bb_lex_result_t *lex;
@@ -561,7 +584,12 @@ typedef struct {
     core_dict_t wrap_layers;
     core_dict_t wrap_layer_types;
     core_dict_t wrap_clause_functions;
+    core_list_t(n00bb_wrap_template_record_t) wrap_templates;
+    core_list_t(n00bb_wrap_template_record_t) wrap_pending_templates;
+    core_list_t(n00bb_wrap_declaration_ptr_t) wrap_declarations;
+    core_list_t(n00bb_void_ptr_t) wrap_archives;
     bool declares_wrappers;
+    bool wrap_concrete_only;
     core_link_unit_t *link;
     n00bb_link_analysis_t *link_analysis;
     th_ctx *types;

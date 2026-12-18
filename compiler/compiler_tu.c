@@ -9,6 +9,7 @@
 #include "compiler_axioms.h"
 #include "compiler_system.h"
 #include "compiler_tu.h"
+#include "wrap_archive.h"
 #include "compiler_link.h"
 #include "compiler_wrap.h"
 #include "driver.h"
@@ -7119,6 +7120,15 @@ free_tu_state(void *data)
     }
     core_dict_free(&state->overload_sites);
     core_dict_free(&state->declarations_typed_ahead);
+    core_list_free(state->wrap_templates);
+    core_list_free(state->wrap_pending_templates);
+    core_list_free(state->wrap_declarations);
+    for (size_t i = 0; i < state->wrap_archives.len; i++) {
+        n00bb_wrap_archive_module_t *archive = state->wrap_archives.data[i];
+        n00bb_wrap_archive_module_free(archive);
+        core_free(archive);
+    }
+    core_list_free(state->wrap_archives);
     free_type_symbol_index(state);
     core_buffer_release(&state->declaration_sites);
     core_buffer_release(&state->unused_facts);

@@ -25,6 +25,7 @@ double n00bb_profile_seconds(void);
 #include "compiler_native_roots.h"
 #include "compiler_tu.h"
 #include "cached_body.h"
+#include "compiler_wrap.h"
 #include "compiler_link.h"
 #include "compiler_ir_setup.h"
 #include "compiler_lower.h"
@@ -1085,7 +1086,10 @@ process_locate_job(locate_worker_context_t *context, core_work_job_t *job)
         && n00bb_cache_module_section(context->cache, module->identifier,
                                       CORE_STRING_STATIC("wrap"), &wrap_marker,
                                       &wrap_marker_bytes, &wrap_types);
-    bool interface_allowed = !declares_wrappers && (!context->cache
+    bool wrappers_cached = declares_wrappers
+        && n00bb_wrap_archive_module_supported(wrap_marker, wrap_marker_bytes);
+    bool interface_allowed = (!declares_wrappers || wrappers_cached)
+        && (!context->cache
         || (module && (n00bb_cache_has_module(context->cache,
                                               module->identifier)
                        || n00bb_cache_library_module(context->cache,
@@ -4819,6 +4823,14 @@ instance_order(const void *left, const void *right)
                            ir_module_name(b->instance->owner));
 }
 
+static ir_func_t *
+wrap_method_implementation(void *context, th_type *receiver,
+                           core_string_t method)
+{
+    trait_binder_state_t *state = context;
+    return n00bb_wrap_inner_method(state->analysis, receiver, method);
+}
+
 static bool
 specialize_emitted(n00bb_link_analysis_t *analysis,
                    const n00bb_specialization_seed_t *seeds,
@@ -4829,6 +4841,7 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
     core_dict_init(&binder_state.found, nullptr, nullptr);
     n00bb_trait_binder_t binder = {
         .implementation = trait_implementation,
+        .wrap_method = wrap_method_implementation,
         .comparison = comparison_members, .flagset = flagset_type,
         .context = &binder_state,
     };

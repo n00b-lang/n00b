@@ -1654,7 +1654,7 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                   ret, error, method)
             : nullptr;
         ir_value_t *handler_addr = handler
-            ? ir_func_address(rewrite->context.module, handler) : nullptr;
+            ? ir_func_address(handler->owner, handler) : nullptr;
         if (!handler_addr) {
             return false;
         }
@@ -1677,8 +1677,11 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         for (size_t c = 0; delegate_wrapper && c < delegate_wrapper->clause_count;
              c++) {
             const n00bb_wrap_clause_t *cl = &delegate_wrapper->clauses[c];
-            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION && !cl->target
-                && cl->predicate && cl->body) {
+            bool predicate = cl->archived ? cl->archived_predicate != nullptr
+                                          : cl->predicate != nullptr;
+            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION
+                && !n00bb_wrap_clause_target(cl).u8_bytes && predicate
+                && n00bb_wrap_clause_has_body(cl)) {
                 has_catchall = true;
                 break;
             }

@@ -20,6 +20,7 @@
 #include "builtin_types.h"
 #include "n00bb_version.h"
 #include "cached_body.h"
+#include "compiler_wrap.h"
 #include "interface_summaries.h"
 #include "ir/analyses.h"
 #include "ir/archive.h"
@@ -2609,7 +2610,11 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
         }
         if (ok && state->declares_wrappers) {
             module_section_name(&name, CORE_STRING_STATIC("wrap"), module);
-            ok = sections_set(&sections, core_buffer_string(&name), "", 0);
+            core_buffer_t wrappers = {0};
+            bool archived = n00bb_wrap_archive_module(state, &wrappers);
+            ok = sections_set(&sections, core_buffer_string(&name),
+                archived ? wrappers.data : "", archived ? wrappers.byte_len : 0);
+            core_buffer_release(&wrappers);
         }
         core_buffer_release(&warnings);
     }

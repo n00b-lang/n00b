@@ -621,6 +621,11 @@ key	n00bb.wrap.candidate	a delegated wrap-layer call records its layer-type hash
 key	n00bb.wrap.proceed	a proceed result lets the unwrap operator accept proceed! for an infallible inner operation while preserving normal failure propagation for a failable one
 key	n00bb.wrap.layer	a receiverless storage-hook function records the composed layer type it allocates
 key	n00bb.wrap.forwarded	a wrapper constructor handler records its forwarded inner-initializer parameter range so proceed passes those arguments while erasing the layer's own `+` arguments
+key	n00bb.wrap.inner-call	a generic clause marks only its proceed call for receiver-directed late binding during specialization
+key	n00bb.wrap.proceed-target	a generic clause retains its synthetic proceed declaration so lowering can emit the annotated late-bound call
+key	n00bb.wrap.template	a generic clause identifies itself as an uninstantiated wrapper body
+key	n00bb.wrap.template-proceed	a synthetic proceed declaration identifies calls that specialization must retarget to the concrete inner operation
+key	n00bb.wrap.template-record	a generic clause records which inner-view layout its bitcast sequence represents
 key	n00bb.wrap.release	a wrapped raw-storage call records its release hook for frame cleanup and escape-driven storage placement
 key	n00bb.type-bounds	existing
 key	n00bb.type_index.static	existing

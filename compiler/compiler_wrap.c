@@ -1,6 +1,7 @@
 #include "compiler_wrap.h"
 
 #include "wrap_archive.h"
+#include "compiler_cache.h"
 
 static bool
 wrap_error(core_translation_unit_t *unit, parse_tree_t *node,
@@ -21,6 +22,22 @@ n00bb_wrap_declaration(const parse_sym_entry_t *symbol)
     parse_sym_entry_t *origin = symbol ? canonical_symbol(symbol) : nullptr;
     return origin && origin != symbol
         ? parse_sym_binding(origin, N00BB_WRAP_DECLARATION_KEY) : nullptr;
+}
+
+core_string_t
+n00bb_wrap_clause_target(const n00bb_wrap_clause_t *clause)
+{
+    if (!clause) return (core_string_t){0};
+    return clause->archived ? clause->archived_target
+        : clause->target ? first_token_text(clause->target)
+                         : (core_string_t){0};
+}
+
+bool
+n00bb_wrap_clause_has_body(const n00bb_wrap_clause_t *clause)
+{
+    return clause && (clause->archived ? clause->archived_body
+                                      : clause->body != nullptr);
 }
 
 bool
@@ -275,12 +292,14 @@ n00bb_wrap_collect(parse_grammar_t *grammar, core_translation_unit_t *unit,
     if (!wrapper) return false;
     state->declares_wrappers = true;
     *wrapper = (n00bb_wrap_declaration_t){
+        .unit = unit,
         .symbol = symbol,
         .declaration = node,
         .member_scope = symbol->member_scope,
     };
     if (!parse_sym_set_binding(symbol, N00BB_WRAP_DECLARATION_KEY, wrapper))
         return false;
+    core_list_push(state->wrap_declarations, wrapper);
 
     parse_tree_t *body = child_nt(grammar, node,
         CORE_STRING_STATIC("wrapper-body"));
@@ -468,8 +487,8 @@ n00bb_wrap_find_clause(const n00bb_wrap_declaration_t *wrapper,
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->target) continue;
-        if (core_string_eq(first_token_text(clause->target), target))
+            || !n00bb_wrap_clause_target(clause).u8_bytes) continue;
+        if (core_string_eq(n00bb_wrap_clause_target(clause), target))
             return clause;
     }
     return nullptr;
@@ -593,6 +612,40 @@ wrap_archive_added_keyword(parse_grammar_t *grammar, parse_tree_t *node,
     return true;
 }
 
+static parse_sym_entry_t *
+wrap_archive_receiver(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    if (!node || core_tree_is_leaf(node)) return nullptr;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("wrapper-pos-binding"))
+        && !core_string_eq(first_token_text(node), CORE_STRING_STATIC("+"))) {
+        if (parse_tree_sym(node)) return parse_tree_sym(node);
+        for (size_t i = 0; i < core_tree_num_children(node); i++) {
+            parse_sym_entry_t *symbol = wrap_archive_receiver(grammar,
+                core_tree_child(node, i));
+            if (symbol) return symbol;
+        }
+        return nullptr;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++) {
+        parse_sym_entry_t *symbol = wrap_archive_receiver(grammar,
+            core_tree_child(node, i));
+        if (symbol) return symbol;
+    }
+    return nullptr;
+}
+
+static bool
+wrap_archive_proceeds(parse_tree_t *node)
+{
+    if (!node) return false;
+    if (core_tree_is_leaf(node))
+        return core_string_eq(parse_tree_leaf_text(node),
+                              CORE_STRING_STATIC("proceed"));
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (wrap_archive_proceeds(core_tree_child(node, i))) return true;
+    return false;
+}
+
 bool
 n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
     n00bb_tu_state_t *state, const n00bb_wrap_declaration_t *wrapper,
@@ -615,22 +668,14 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
         archived->ordinal = clause->ordinal;
         archived->attachment = (uint8_t)clause->attachment;
         archived->has_body = clause->body != nullptr;
+        archived->proceeds = wrap_archive_proceeds(clause->body);
         archived->has_target = clause->target != nullptr;
         archived->scope = clause->scope;
         if (clause->target)
             archived->target = first_token_text(clause->target);
-        wrap_clause_params_t collected = {
-            .layer_type = nullptr,
-            .receiver = nullptr,
-            .positional = core_list_new(wrap_clause_param_t),
-            .keyword = core_list_new(wrap_clause_param_t),
-        };
-        bool gathered = collect_clause_bindings(grammar, clause->signature,
-                                                &collected);
-        th_type *declared = gathered && collected.receiver
-            ? collected.receiver->type : nullptr;
-        core_list_free(collected.positional);
-        core_list_free(collected.keyword);
+        parse_sym_entry_t *receiver = wrap_archive_receiver(grammar,
+            clause->signature);
+        th_type *declared = receiver ? receiver->type : nullptr;
         if (!declared
             || th_hash(state->types, th_resolve(declared)) != self) {
             ok = false;
@@ -667,6 +712,160 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
         return false;
     }
     *out = buffer;
+    return true;
+}
+
+bool
+n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
+{
+    if (!state || !out || !state->wrap_declarations.len) return false;
+    size_t count = state->wrap_declarations.len;
+    n00bb_wrap_archive_declaration_t *declarations =
+        core_alloc_array(n00bb_wrap_archive_declaration_t, count);
+    if (!declarations) return false;
+    memset(declarations, 0, count * sizeof(*declarations));
+    n00bb_wrap_archive_module_t module = {
+        .declarations = declarations, .declaration_count = count};
+    bool ok = true;
+    size_t usable_templates = 0;
+    for (size_t d = 0; ok && d < count; d++) {
+        const n00bb_wrap_declaration_t *wrapper =
+            state->wrap_declarations.data[d];
+        core_buffer_t single = {0};
+        n00bb_wrap_archive_t parsed = {0};
+        ok = n00bb_wrap_archive_declaration(state->grammar, state, wrapper,
+                                            &single)
+            && n00bb_wrap_archive_parse((const uint8_t *)single.data,
+                                        single.byte_len, &parsed);
+        core_buffer_release(&single);
+        if (!ok) break;
+        declarations[d].name = core_string_dup(wrapper->symbol->name);
+        declarations[d].clauses = parsed.clauses;
+        declarations[d].clause_count = parsed.clause_count;
+        for (size_t c = 0; c < parsed.clause_count; c++) {
+            n00bb_wrap_archive_clause_t *clause = &parsed.clauses[c];
+            size_t templates = 0;
+            for (size_t t = 0; t < state->wrap_templates.len; t++)
+                if (state->wrap_templates.data[t].wrapper == wrapper
+                    && state->wrap_templates.data[t].ordinal == clause->ordinal
+                    && state->wrap_templates.data[t].usable)
+                    templates++;
+            n00bb_wrap_archive_template_t *items = templates
+                ? core_alloc_array(n00bb_wrap_archive_template_t, templates)
+                : nullptr;
+            if (templates && !items) { ok = false; break; }
+            size_t at = 0;
+            for (size_t t = 0; t < state->wrap_templates.len; t++) {
+                const n00bb_wrap_template_record_t *source =
+                    &state->wrap_templates.data[t];
+                if (source->wrapper != wrapper
+                    || source->ordinal != clause->ordinal || !source->usable)
+                    continue;
+                items[at++] = (n00bb_wrap_archive_template_t){
+                    .method = core_string_dup(source->method),
+                    .function_name = core_string_dup(source->function_name),
+                    .forward_start = source->forward_start,
+                    .forward_count = source->forward_count,
+                    .optional_mask = source->optional_mask,
+                    .mode_bits = source->mode_bits,
+                    .record_inner = source->record_inner,
+                };
+            }
+            clause->templates = items;
+            clause->template_count = templates;
+            usable_templates += templates;
+        }
+    }
+    if (!usable_templates) ok = false;
+    if (ok) ok = n00bb_wrap_archive_module_write(out, declarations, count);
+    n00bb_wrap_archive_module_free(&module);
+    if (!ok) core_buffer_release(out);
+    return ok;
+}
+
+bool
+n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
+                             core_translation_unit_t *unit)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    const uint8_t *data = nullptr;
+    size_t size = 0;
+    const th_type_reader_t *types = nullptr;
+    if (!state || !state->interface_module || !cache) return true;
+    if (!n00bb_cache_module_section(cache, unit->module.identifier,
+            CORE_STRING_STATIC("wrap"), &data, &size, &types))
+        return true;
+    n00bb_wrap_archive_module_t *archive =
+        core_alloc(n00bb_wrap_archive_module_t);
+    if (!archive) return false;
+    if (!n00bb_wrap_archive_module_parse(data, size, archive)) {
+        core_free(archive);
+        return false;
+    }
+    core_list_push(state->wrap_archives, archive);
+    parse_scope_t *module = module_scope(state);
+    parse_scope_t *scope = module && state->annotations
+        ? parse_symtab_scope_in_namespace(state->annotations->symtab, module,
+            CORE_STRING_STATIC("type")) : nullptr;
+    if (!scope) return false;
+    for (size_t d = 0; d < archive->declaration_count; d++) {
+        const n00bb_wrap_archive_declaration_t *stored =
+            &archive->declarations[d];
+        parse_sym_entry_t *symbol = parse_symtab_lookup_in(scope, stored->name);
+        if (!symbol || n00bb_wrap_declaration(symbol)) return false;
+        n00bb_wrap_declaration_t *wrapper = core_arena_alloc(
+            &state->semantic_values, sizeof(*wrapper));
+        if (!wrapper) return false;
+        *wrapper = (n00bb_wrap_declaration_t){
+            .unit = unit, .symbol = symbol,
+            .member_scope = symbol->member_scope,
+            .clause_count = stored->clause_count,
+        };
+        if (!parse_sym_set_binding(symbol, N00BB_WRAP_DECLARATION_KEY, wrapper))
+            return false;
+        n00bb_wrap_clause_t *clauses = stored->clause_count
+            ? core_arena_alloc(&state->semantic_values,
+                  stored->clause_count * sizeof(*clauses)) : nullptr;
+        if (stored->clause_count && !clauses) return false;
+        memset(clauses, 0, stored->clause_count * sizeof(*clauses));
+        for (size_t c = 0; c < stored->clause_count; c++) {
+            const n00bb_wrap_archive_clause_t *source = &stored->clauses[c];
+            n00bb_wrap_clause_t *clause = &clauses[c];
+            *clause = (n00bb_wrap_clause_t){
+                .scope = source->scope,
+                .attachment = (n00bb_wrap_attachment_t)source->attachment,
+                .ordinal = source->ordinal,
+                .archived_target = source->target,
+                .archived_receiver = symbol->type,
+                .archived_predicate = source->predicate,
+                .template_count = source->template_count,
+                .archived = true, .archived_body = source->has_body,
+                .archived_proceeds = source->proceeds,
+            };
+            n00bb_wrap_template_record_t *templates = source->template_count
+                ? core_arena_alloc(&state->semantic_values,
+                      source->template_count * sizeof(*templates)) : nullptr;
+            if (source->template_count && !templates) return false;
+            for (size_t t = 0; t < source->template_count; t++) {
+                const n00bb_wrap_archive_template_t *item =
+                    &source->templates[t];
+                templates[t] = (n00bb_wrap_template_record_t){
+                    .wrapper = wrapper, .method = item->method,
+                    .function_name = item->function_name,
+                    .forward_start = item->forward_start,
+                    .forward_count = item->forward_count,
+                    .optional_mask = item->optional_mask,
+                    .mode_bits = item->mode_bits,
+                    .ordinal = source->ordinal,
+                    .record_inner = item->record_inner, .usable = true,
+                };
+            }
+            clause->templates = templates;
+        }
+        wrapper->clauses = clauses;
+        state->declares_wrappers = true;
+        core_list_push(state->wrap_declarations, wrapper);
+    }
     return true;
 }
 

@@ -1,0 +1,11 @@
+import sys.locks
+
+func main() {
+    var values = new[sys.locks.Lock[Dict[string, int]]]()
+    _ = values.put("answer", 42)
+    let answer = values.get("answer")
+    require answer != nil
+    require answer == 42
+    require values.len() == 1
+    raw_debug("first")
+}

@@ -2,8 +2,12 @@
 
 #include "compiler_effects.h"
 #include "compiler_wrap.h"
+#include "specialize.h"
 
 static th_type *layer_inner_type(th_type *layer);
+static bool clause_body_proceeds(parse_grammar_t *grammar, parse_tree_t *body);
+static bool wrap_body_has_cast(parse_tree_t *node);
+static bool wrap_body_has_arithmetic(parse_tree_t *node);
 static th_type *inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
                                    core_string_t method);
 static parse_sym_entry_t *inner_op_symbol(n00bb_tu_state_t *state,
@@ -53,8 +57,8 @@ find_target_clause(core_translation_unit_t *unit,
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->target) continue;
-        if (core_string_eq(first_token_text(clause->target), target))
+            || !n00bb_wrap_clause_target(clause).u8_bytes) continue;
+        if (core_string_eq(n00bb_wrap_clause_target(clause), target))
             return n00bb_wrap_clause_matches_inner(unit, wrapper, clause,
                                                    inner)
                 ? clause : nullptr;
@@ -262,21 +266,387 @@ wrap_check_added_params_used(parse_grammar_t *grammar,
     }
 }
 
+typedef struct {
+    th_type *layer;
+    th_type *inner;
+    th_type *op;
+    th_type *ret;
+    th_type *error;
+    ir_func_t *proceed;
+    parse_sym_entry_t *formal;
+    bool record_inner;
+} wrap_template_spec_t;
+
+static ir_func_t *wrap_lower_clause(ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, core_translation_unit_t *unit,
+    core_list_t(core_translation_unit_ptr_t) *units, ir_ctx_t *ir_context,
+    const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause, th_type *layer, th_type *ret,
+    th_type *error, core_string_t tag, wrap_template_spec_t *spec);
+
+static th_type *
+wrap_template_layer(n00bb_tu_state_t *state,
+                    const n00bb_wrap_declaration_t *wrapper, th_type *inner)
+{
+    core_list_t(parse_sym_entry_ptr_t) fields =
+        core_list_new(parse_sym_entry_ptr_t);
+    bool ok = state && wrapper && wrapper->symbol && inner
+        && (!wrapper->member_scope
+            || record_fields_in_source_order(wrapper->member_scope, &fields));
+    size_t count = fields.len + 1;
+    th_member *members = ok ? core_alloc_array(th_member, count) : nullptr;
+    if (ok && !members) ok = false;
+    if (ok) members[0] = (th_member){.name = N00BB_WRAP_EMBED_INNER,
+                                     .type = inner};
+    for (size_t i = 0; ok && i < fields.len; i++) {
+        th_type *type = fields.data[i]->type;
+        if (!type) ok = false;
+        else members[i + 1] = (th_member){.name = fields.data[i]->name,
+                                          .type = type};
+    }
+    core_list_free(fields);
+    th_type *record = ok ? th_record(state->types, members, count) : nullptr;
+    core_free(members);
+    th_arg identity[2] = {
+        {.kind = TH_ARG_TYPE, .type = inner},
+        {.kind = TH_ARG_TYPE, .type = wrapper->symbol->type},
+    };
+    th_type *shape = record ? th_apply(state->types,
+        CORE_STRING_STATIC("__wrap_Layer.__fields"), identity, 2) : nullptr;
+    th_type *layer = shape ? th_apply(state->types, N00BB_WRAP_LAYER_NAME,
+                                      identity, 2) : nullptr;
+    ok = shape && layer
+        && th_type_define(state->types, shape, record)
+        && th_type_define(state->types, layer, th_ind(state->types, 0, shape));
+    if (ok) {
+        if (!state->wrap_layers.buckets)
+            core_dict_init(&state->wrap_layers, nullptr, nullptr);
+        core_dict_put(&state->wrap_layers,
+            (void *)(uintptr_t)th_hash(state->types, layer), (void *)wrapper);
+    }
+    return ok ? layer : nullptr;
+}
+
 static ir_func_t *
-n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+wrap_lower_template(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                    core_translation_unit_t *unit,
+                    core_list_t(core_translation_unit_ptr_t) *units,
+                    ir_ctx_t *ir_context,
+                    const n00bb_wrap_declaration_t *wrapper,
+                    const n00bb_wrap_clause_t *clause, th_type *layer,
+                    core_string_t tag, size_t forward_start,
+                    size_t forward_count, uint64_t optional_mask,
+                    uint64_t mode_bits, bool record_inner)
+{
+    n00bb_tu_state_t *owner = wrapper && wrapper->unit
+        ? tu_state(wrapper->unit) : nullptr;
+    if (!owner || !owner->ir_module) return nullptr;
+    for (size_t i = 0; i < owner->wrap_templates.len; i++) {
+        const n00bb_wrap_template_record_t *item =
+            &owner->wrap_templates.data[i];
+        if (item->wrapper == wrapper && item->ordinal == clause->ordinal
+            && core_string_eq(item->method, tag)
+            && item->forward_start == forward_start
+            && item->forward_count == forward_count
+            && item->optional_mask == optional_mask
+            && item->mode_bits == mode_bits
+            && item->record_inner == record_inner)
+            return ir_func_find(owner->ir_module, item->function_name);
+    }
+    th_type *inner = layer_inner_type(layer);
+    n00bb_tu_state_t *site = tu_state(unit);
+    th_type *actual_op = inner_op_signature(site, inner, tag);
+    parse_sym_entry_t *formal = inner_op_symbol(site, inner, tag);
+    actual_op = actual_op ? th_resolve(actual_op) : nullptr;
+    size_t actual_count = actual_op && th_kind_of(actual_op) == TH_FUNCTION
+        ? th_func_nparams(actual_op) : 0;
+    size_t count = actual_count ? actual_count : 1;
+    th_param *params = core_alloc_array(th_param, count);
+    th_type *variable = th_var(owner->types);
+    if (!params || !variable) {
+        core_free(params);
+        return nullptr;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const th_param *source = i < actual_count
+            ? th_func_param(actual_op, (uint32_t)i) : nullptr;
+        params[i] = (th_param){
+            .mode = source ? source->mode : TH_IN,
+            .type = i ? th_var(owner->types) : variable,
+        };
+        if (!params[i].type) {
+            core_free(params);
+            return nullptr;
+        }
+    }
+    th_type *ret = core_string_eq(tag, CORE_STRING_STATIC("__init"))
+        ? th_name(owner->types, CORE_STRING_STATIC("nil")) : th_var(owner->types);
+    th_type *error = core_string_eq(tag, CORE_STRING_STATIC("__init"))
+        ? th_name(owner->types, CORE_STRING_STATIC("nil")) : th_var(owner->types);
+    th_type *op = ret && error ? th_func_with_error(owner->types, ret, error,
+        params, count, nullptr, nullptr, 0) : nullptr;
+    core_free(params);
+    th_type *generic_layer = op
+        ? wrap_template_layer(owner, wrapper, variable) : nullptr;
+    if (!generic_layer) return nullptr;
+    core_buffer_t name = {0};
+    core_buffer_printf(&name, "$wrap_template_%.*s_%u_%.*s_%zx_%zx_%llx_%llx_%u",
+        (int)wrapper->symbol->name.u8_bytes, wrapper->symbol->name.data,
+        clause->ordinal, (int)tag.u8_bytes, tag.data, forward_start,
+        forward_count, (unsigned long long)optional_mask,
+        (unsigned long long)mode_bits, record_inner ? 1u : 0u);
+    core_buffer_t proceed_name = {0};
+    core_buffer_printf(&proceed_name, "%.*s$proceed", (int)name.byte_len,
+                       name.data);
+    ir_func_t *proceed = ir_func_add(owner->ir_module,
+        core_buffer_string(&proceed_name), op, IR_LINK_EXTERN);
+    if (proceed)
+        (void)ir_annot_set(ir_module_ctx(owner->ir_module), &proceed->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.template-proceed"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
+    wrap_template_spec_t spec = {
+        .layer = generic_layer, .inner = variable, .op = op, .ret = ret,
+        .error = error, .proceed = proceed, .formal = formal,
+        .record_inner = record_inner,
+    };
+    ir_func_t *function = proceed
+        ? wrap_lower_clause(lowerer, grammar, wrapper->unit, units, ir_context,
+              wrapper, clause, generic_layer, ret, error, tag, &spec)
+        : nullptr;
+    if (function) {
+        n00bb_wrap_template_record_t record = {
+            .wrapper = wrapper, .method = tag,
+            .function_name = function->name,
+            .forward_start = forward_start, .forward_count = forward_count,
+            .optional_mask = optional_mask, .mode_bits = mode_bits,
+            .ordinal = clause->ordinal, .record_inner = record_inner,
+        };
+        core_list_push(owner->wrap_templates, record);
+    }
+    core_buffer_release(&proceed_name);
+    core_buffer_release(&name);
+    return function;
+}
+
+static bool
+wrap_instance_closed(ir_func_t *function)
+{
+    th_ctx *types = ir_module_types(function->owner);
+    if (!th_is_closed(types, function->type)) return false;
+    for (uint32_t i = 0; i < function->n_locals; i++)
+        if (!th_is_closed(types, function->locals[i]->type)) return false;
+    for (uint32_t b = 0; b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_value_t *dest = function->blocks[b]->instrs[i]->dest;
+            if (dest && !th_is_closed(types, dest->type)) return false;
+        }
+    return true;
+}
+
+static ir_func_t *
+wrap_specialize_template(ir_ctx_t *ir_context, ir_func_t *generic,
+                         th_type *signature, th_type *inner,
+                         size_t forward_start, size_t forward_count,
+                         n00bb_specialization_t *instance)
+{
+    size_t capacity = forward_count + 3;
+    const th_type **from = core_alloc_array(const th_type *, capacity);
+    th_type **to = core_alloc_array(th_type *, capacity);
+    size_t bindings = 0;
+    th_type *generic_type = th_resolve(generic->type);
+    const th_param *self = th_func_nparams(generic_type)
+        ? th_func_param(generic_type, 0) : nullptr;
+    th_type *generic_layer = self ? th_resolve(self->type) : nullptr;
+    const th_arg *argument = generic_layer
+        && th_kind_of(generic_layer) == TH_NAMED
+            ? th_named_arg(generic_layer, 0) : nullptr;
+    if (from && to && argument && argument->kind == TH_ARG_TYPE) {
+        from[bindings] = argument->type;
+        to[bindings++] = inner;
+    }
+    for (size_t i = 0; from && to && i < forward_count; i++) {
+        const th_param *formal = th_func_param(generic_type,
+            (uint32_t)(forward_start + i));
+        const th_param *actual = th_func_param(signature,
+            (uint32_t)(forward_start + i));
+        th_type *variable = formal ? th_resolve(formal->type) : nullptr;
+        if (!variable || th_kind_of(variable) != TH_VAR || !actual) {
+            bindings = 0;
+            break;
+        }
+        from[bindings] = variable;
+        to[bindings++] = actual->type;
+    }
+    th_type *generic_ret = th_func_ret(generic_type);
+    th_type *generic_error = th_func_error(generic_type);
+    if (from && to && generic_ret
+        && th_kind_of(th_resolve(generic_ret)) == TH_VAR) {
+        from[bindings] = th_resolve(generic_ret);
+        to[bindings++] = th_func_ret(signature);
+    }
+    if (from && to && generic_error
+        && th_kind_of(th_resolve(generic_error)) == TH_VAR) {
+        from[bindings] = th_resolve(generic_error);
+        to[bindings++] = th_func_error(signature);
+    }
+    ir_func_t *copy = bindings && from && to
+        ? n00bb_specialize_generic_bound(ir_context, generic, signature, from,
+              to, bindings, instance, nullptr) : nullptr;
+    core_free(from);
+    core_free(to);
+    return copy;
+}
+
+static void
+wrap_close_instance_types(n00bb_tu_state_t *state, ir_func_t *function)
+{
+    th_ctx *types = ir_module_types(function->owner);
+    const th_param *self = th_func_nparams(function->type)
+        ? th_func_param(function->type, 0) : nullptr;
+    th_type *layer = self ? self->type : nullptr;
+    th_type *shape = n00bb_record_shape(state, layer);
+    if (!shape || th_kind_of(th_resolve(shape)) != TH_RECORD) return;
+    for (uint32_t b = 0; b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            ir_instr_t *in = function->blocks[b]->instrs[i];
+            if (in->dest && !th_is_closed(types, in->dest->type)
+                && in->op == IR_OP_CALL) {
+                th_type *signature = ir_instr_call_signature(in);
+                ir_func_t *callee = n00bb_direct_call_target(in);
+                th_type *declared = callee
+                    ? ir_func_callable_contract(callee) : nullptr;
+                if (declared && th_is_closed(types, declared))
+                    signature = declared;
+                else if (callee && th_is_closed(types, callee->type))
+                    signature = callee->type;
+                th_type *result = signature && th_is_closed(types, signature)
+                    ? ir_call_outcome_type(function->owner, signature) : nullptr;
+                if (result && th_is_closed(types, result)) in->dest->type = result;
+            }
+            if (!in->dest || th_is_closed(types, in->dest->type)
+                || (in->op != IR_OP_FIELD && in->op != IR_OP_EXTRACT)
+                || in->n_operands < 2)
+                continue;
+            th_type *member = th_record_lookup(th_resolve(shape),
+                                               in->operands[1].name);
+            if (member)
+                in->dest->type = in->op == IR_OP_FIELD
+                    ? th_ind(types, 0, member) : member;
+        }
+}
+
+static ir_func_t *
+wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                    core_translation_unit_t *unit,
+                    core_list_t(core_translation_unit_ptr_t) *units,
+                    ir_ctx_t *ir_context,
+                    const n00bb_wrap_declaration_t *wrapper,
+                    const n00bb_wrap_clause_t *clause, th_type *layer,
+                    th_type *ret, th_type *error, core_string_t tag)
+{
+    (void)lowerer;
+    (void)grammar;
+    (void)units;
+    n00bb_tu_state_t *state = tu_state(unit);
+    n00bb_link_analysis_t *analysis = state ? state->link_analysis : nullptr;
+    th_type *inner = layer_inner_type(layer);
+    if (!state || !analysis || !inner || !layer) return nullptr;
+    ir_func_t *cached = cached_clause_function(state, layer, clause->ordinal,
+                                               tag);
+    if (cached) return cached;
+    bool record_inner = n00bb_record_shape(state, inner) != nullptr;
+    const n00bb_wrap_template_record_t *selected = nullptr;
+    for (size_t t = 0; t < clause->template_count; t++) {
+        const n00bb_wrap_template_record_t *candidate = &clause->templates[t];
+        if (core_string_eq(candidate->method, tag)
+            && candidate->record_inner == record_inner) {
+            selected = candidate;
+            break;
+        }
+    }
+    ir_module_t *owner = selected
+        ? interface_body_module(analysis, wrapper->unit->module.identifier)
+        : nullptr;
+    ir_func_t *generic = owner
+        ? ir_func_find(owner, selected->function_name) : nullptr;
+    if (!generic) return nullptr;
+    th_type *op = inner_op_signature(state, inner, tag);
+    op = op ? n00bb_wrap_close_inner_signature(state->types, op, inner) : nullptr;
+    op = op ? th_resolve(op) : nullptr;
+    size_t op_count = op && th_kind_of(op) == TH_FUNCTION
+        ? th_func_nparams(op) : 0;
+    if (selected->forward_count + 1 > op_count
+        && !(selected->forward_count == 0 && op_count == 0))
+        return nullptr;
+    th_type *nil = n00bb_ir_builtin_type(unit_module(state),
+        CORE_STRING_STATIC("nil"));
+    th_type *generic_type = th_resolve(generic->type);
+    size_t count = th_func_nparams(generic_type);
+    th_param *params = core_alloc_array(th_param, count);
+    bool valid = params != nullptr;
+    for (size_t p = 0; valid && p < count; p++) {
+        const th_param *formal = th_func_param(generic_type, (uint32_t)p);
+        if (p == 0)
+            params[p] = (th_param){.mode = formal->mode, .type = layer};
+        else if (p >= selected->forward_start
+                 && p < selected->forward_start + selected->forward_count) {
+            size_t i = p - selected->forward_start;
+            const th_param *actual = th_func_param(op, (uint32_t)(i + 1));
+            if (!actual) valid = false;
+            else params[p] = *actual;
+        }
+        else params[p] = *formal;
+        if (valid && !params[p].type) valid = false;
+    }
+    th_type *signature = valid
+        ? th_func_with_error(state->types, ret ? ret : nil, error ? error : nil,
+              params, count, nullptr, nullptr, 0)
+        : nullptr;
+    core_free(params);
+    n00bb_specialization_t instance = {0};
+    ir_func_t *copy = signature
+        ? wrap_specialize_template(ir_context, generic, signature, inner,
+              selected->forward_start, selected->forward_count, &instance)
+        : nullptr;
+    if (copy) wrap_close_instance_types(state, copy);
+    if (copy && !wrap_instance_closed(copy)) copy = nullptr;
+    if (!copy) return nullptr;
+    for (size_t i = 0; i < copy->n_params; i++) {
+        size_t forwarded = i >= selected->forward_start
+            && i < selected->forward_start + selected->forward_count
+                ? i - selected->forward_start : SIZE_MAX;
+        if (forwarded != SIZE_MAX
+            && (selected->optional_mask >> forwarded & 1u)
+            && !ir_param_set_optional(copy->params[i], true))
+            return nullptr;
+    }
+    core_list_push(analysis->specializations, instance);
+    core_list_push(analysis->specialization_requests,
+        ((n00bb_specialization_request_t){unit_module(state), copy}));
+    core_list_push(analysis->emitted_functions, copy);
+    cache_clause_function(state, layer, clause->ordinal, tag, copy);
+    return copy;
+}
+
+static ir_func_t *
+wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                          core_translation_unit_t *unit,
                          core_list_t(core_translation_unit_ptr_t) *units,
                          ir_ctx_t *ir_context,
                          const n00bb_wrap_declaration_t *wrapper,
                          const n00bb_wrap_clause_t *clause, th_type *layer,
-                         th_type *ret, th_type *error, core_string_t tag)
+                         th_type *ret, th_type *error, core_string_t tag,
+                         wrap_template_spec_t *spec)
 {
     n00bb_tu_state_t *state = tu_state(unit);
     ir_module_t *module = unit_module(state);
+    if (clause && clause->archived)
+        return wrap_lower_archived(lowerer, grammar, unit, units, ir_context,
+            wrapper, clause, layer, ret, error, tag);
     if (!state || !module || !clause->body || !layer) return nullptr;
 
-    ir_func_t *cached = cached_clause_function(state, layer, clause->ordinal,
-                                               tag);
+    ir_func_t *cached = spec ? nullptr : cached_clause_function(state, layer,
+        clause->ordinal, tag);
     if (cached) return cached;
 
     core_list_t(parse_sym_entry_ptr_t) parameters =
@@ -287,8 +657,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         .positional = core_list_new(wrap_clause_param_t),
         .keyword = core_list_new(wrap_clause_param_t),
     };
-    core_string_t clause_target = clause->target
-        ? first_token_text(clause->target) : (core_string_t){0};
+    core_string_t clause_target = n00bb_wrap_clause_target(clause);
     bool storage_hook = receiverless_memory_hook(tag)
         || receiverless_memory_hook(clause_target);
     bool ok = collect_clause_bindings_mode(grammar, clause->signature,
@@ -310,14 +679,14 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     for (size_t i = 0; i < collected.positional.len; i++)
         core_list_push(parameters, collected.positional.data[i].symbol);
 
-    th_type *inner = layer_inner_type(layer);
-    th_type *inner_op = nullptr;
+    th_type *inner = spec ? spec->inner : layer_inner_type(layer);
+    th_type *inner_op = spec ? spec->op : nullptr;
     size_t forwarded = 0;
     const n00bb_wrap_clause_t *inner_init_clause = nullptr;
     const n00bb_wrap_declaration_t *inner_wrapper = nullptr;
     ir_func_t *inner_init_handler = nullptr;
-    if (!storage_hook && clause_forwards_positional(grammar, clause, state)
-        && inner) {
+    if (!storage_hook && !spec
+        && clause_forwards_positional(grammar, clause, state) && inner) {
         if (core_string_eq(tag, CORE_STRING_STATIC("__init"))) {
             inner_wrapper = n00bb_wrap_layer_declaration(unit, inner);
             th_type *inner_inner = inner_wrapper
@@ -331,13 +700,15 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         }
         inner_op = inner_init_handler
             ? th_resolve(inner_init_handler->type)
+            : spec ? spec->op
             : n00bb_wrap_close_inner_signature(state->types,
                   inner_op_signature(state, inner, tag), inner);
     }
     core_list_t(parse_sym_entry_ptr_t) inner_params =
         core_list_new(parse_sym_entry_ptr_t);
-    parse_sym_entry_t *inner_op_symbol_entry = inner_op && !inner_init_handler
-        ? inner_op_symbol(state, inner, tag) : nullptr;
+    parse_sym_entry_t *inner_op_symbol_entry = spec ? spec->formal
+        : inner_op && !inner_init_handler
+            ? inner_op_symbol(state, inner, tag) : nullptr;
     bool clauseless_layer = inner_wrapper && !inner_init_clause;
     size_t interface_param_total = inner_op_symbol_entry
         && !inner_op_symbol_entry->decl_node
@@ -443,7 +814,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         if (forwarded_formals) {
             th_type *closed_type = formal->type;
             th_mode closed_mode = formal->has_mode ? formal->mode : TH_IN;
-            if (!interface_param_total) {
+            if (!interface_param_total || spec) {
                 const th_param *closed = th_func_param(th_resolve(inner_op),
                                                        (uint32_t)(i + 1));
                 if (!closed || !closed->type) { ok = false; break; }
@@ -453,6 +824,15 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
             if (!closed_type) { ok = false; break; }
             forwarded_formals[forwarded] = (th_param){
                 .mode = closed_mode, .type = closed_type};
+        }
+        if (spec) {
+            parse_sym_entry_t *generic = core_alloc(parse_sym_entry_t);
+            if (!generic) { ok = false; break; }
+            *generic = *formal;
+            generic->type = forwarded_formals
+                ? forwarded_formals[forwarded].type : nullptr;
+            generic->decl_node = nullptr;
+            formal = generic;
         }
         core_list_push(parameters, formal);
         forwarded++;
@@ -501,11 +881,94 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         wrap_check_added_params_used(grammar, unit, clause, &collected);
     core_free(params);
     core_free(forwarded_formals);
+    bool added_parameters = collected.keyword.len != 0;
+    for (size_t i = 0; i < collected.positional.len; i++)
+        if (binding_is_added(grammar, collected.positional.data[i].binding))
+            added_parameters = true;
     core_list_free(collected.positional);
     core_list_free(collected.keyword);
     if (!signature) {
         core_list_free(parameters);
         return nullptr;
+    }
+
+    bool nested = inner && n00bb_wrap_layer_declaration(unit, inner);
+    bool concrete_cast = !spec && wrap_body_has_cast(clause->body);
+    bool template_eligible = !spec && !state->wrap_concrete_only && !storage_hook
+        && !nested && !concrete_cast && !added_parameters
+        && !wrap_body_has_arithmetic(clause->body)
+        && wrapper->unit && inner && th_is_closed(state->types, inner)
+        && forwarded <= 21;
+    if (template_eligible && core_string_eq(tag, CORE_STRING_STATIC("__init"))
+        && clause_body_proceeds(grammar, clause->body)
+        && !inner_op_symbol(state, inner, CORE_STRING_STATIC("__init")))
+        template_eligible = false;
+    bool template_supported = template_eligible;
+    uint64_t optional_mask = 0, mode_bits = 0;
+    bool record_inner = false;
+    if (template_supported) {
+        for (size_t i = 0; i < forwarded; i++) {
+            const th_param *formal = th_func_param(signature,
+                (uint32_t)(forward_start + i));
+            size_t source = forward_start + i;
+            if (source < parameters.len && parameters.data[source]->is_optional)
+                optional_mask |= UINT64_C(1) << i;
+            if (formal)
+                mode_bits |= ((uint64_t)formal->mode & 7u) << (i * 3);
+        }
+        record_inner = n00bb_record_shape(state, inner) != nullptr;
+        if (optional_mask && !core_string_eq(tag, CORE_STRING_STATIC("__init")))
+            template_supported = false;
+    }
+    template_eligible = template_supported;
+    if (template_eligible) {
+        ir_func_t *generic = wrap_lower_template(lowerer, grammar, unit,
+            units, ir_context, wrapper, clause, layer, tag, forward_start,
+            forwarded, optional_mask, mode_bits, record_inner);
+        n00bb_specialization_t instance = {0};
+        ir_func_t *copy = generic
+            ? wrap_specialize_template(ir_context, generic, signature, inner,
+                  forward_start, forwarded, &instance) : nullptr;
+        if (copy) {
+            for (size_t i = 0; i < copy->n_params && i < parameters.len; i++) {
+                core_string_t pname = parameters.data[i]->name;
+                copy->params[i]->name = ir_strdup(ir_module_ctx(copy->owner),
+                                                  pname);
+                if (parameters.data[i]->is_optional
+                    && !ir_param_set_optional(copy->params[i], true)) {
+                    copy = nullptr;
+                    break;
+                }
+            }
+        }
+        if (copy) {
+            wrap_close_instance_types(state, copy);
+            if (wrap_instance_closed(copy)) {
+                n00bb_tu_state_t *owner = tu_state(wrapper->unit);
+                for (size_t i = 0; owner && i < owner->wrap_templates.len; i++)
+                    if (core_string_eq(
+                            owner->wrap_templates.data[i].function_name,
+                            generic->name))
+                        owner->wrap_templates.data[i].usable = true;
+            }
+            else core_list_push(state->wrap_pending_templates,
+                ((n00bb_wrap_template_record_t){
+                    .layer = layer, .concrete = copy, .wrapper = wrapper,
+                    .method = tag, .function_name = generic->name,
+                    .forward_start = forward_start,
+                    .forward_count = forwarded,
+                    .optional_mask = optional_mask, .mode_bits = mode_bits,
+                    .ordinal = clause->ordinal, .record_inner = record_inner,
+                }));
+            n00bb_link_analysis_t *analysis = state->link_analysis;
+            core_list_push(analysis->specializations, instance);
+            core_list_push(analysis->specialization_requests,
+                ((n00bb_specialization_request_t){module, copy}));
+            core_list_push(analysis->emitted_functions, copy);
+            cache_clause_function(state, layer, clause->ordinal, tag, copy);
+            core_list_free(parameters);
+            return copy;
+        }
     }
 
     core_buffer_t name = {0};
@@ -516,7 +979,7 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         (int)tag.u8_bytes, tag.data, clause->ordinal,
         (unsigned long long)inner_hash);
     ir_func_t *function = ir_func_add(module, core_buffer_string(&name),
-                                      signature, IR_LINK_INTERNAL);
+        signature, spec ? IR_LINK_EXTERN : IR_LINK_INTERNAL);
     core_buffer_release(&name);
     if (!function) {
         core_list_free(parameters);
@@ -526,7 +989,19 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.target"),
                      .kind = IR_ANNOT_STR,
                      .s = tag.u8_bytes ? tag
-                                       : first_token_text(clause->target)});
+                                       : n00bb_wrap_clause_target(clause)});
+    if (spec) {
+        (void)ir_annot_set(ir_module_ctx(module), &function->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.template"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
+        (void)ir_annot_set(ir_module_ctx(module), &function->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.template-record"),
+                         .kind = IR_ANNOT_BOOL, .b = spec->record_inner});
+        (void)ir_annot_set(ir_module_ctx(module), &function->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed-target"),
+                         .kind = IR_ANNOT_VALUE,
+                         .v = ir_func_address(module, spec->proceed)});
+    }
     for (size_t i = 1; i < parameters.len; i++)
         if (parameters.data[i]->is_optional
             && !ir_func_set_parameter_optional(function, (uint32_t)i, true)) {
@@ -571,7 +1046,8 @@ n00bb_wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     if (!ok) {
         return nullptr;
     }
-    cache_clause_function(state, layer, clause->ordinal, tag, function);
+    if (!spec) cache_clause_function(state, layer, clause->ordinal, tag,
+                                     function);
     return function;
 }
 
@@ -583,9 +1059,9 @@ n00bb_wrap_lower_init_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                               const n00bb_wrap_declaration_t *wrapper,
                               const n00bb_wrap_clause_t *clause, th_type *layer)
 {
-    return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
+    return wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
         wrapper, clause, layer, nullptr, nullptr,
-        CORE_STRING_STATIC("__init"));
+        CORE_STRING_STATIC("__init"), nullptr);
 }
 
 ir_func_t *
@@ -598,9 +1074,35 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                               th_type *ret, th_type *error, core_string_t method)
 {
     core_string_t tag = method.u8_bytes ? method
-                                        : first_token_text(clause->target);
-    return n00bb_wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
-        wrapper, clause, layer, ret, error, tag);
+                                        : n00bb_wrap_clause_target(clause);
+    return wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
+        wrapper, clause, layer, ret, error, tag, nullptr);
+}
+
+void
+n00bb_wrap_lower_templates(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+                           n00bb_link_analysis_t *analysis,
+                           ir_ctx_t *ir_context)
+{
+    (void)lowerer;
+    (void)grammar;
+    (void)ir_context;
+    for (size_t u = 0; analysis && u < analysis->units.len; u++) {
+        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
+        for (size_t p = 0; p < state->wrap_pending_templates.len; p++) {
+            const n00bb_wrap_template_record_t *pending =
+                &state->wrap_pending_templates.data[p];
+            ir_func_t *copy = pending->concrete;
+            if (copy) wrap_close_instance_types(state, copy);
+            if (!copy || !wrap_instance_closed(copy)) continue;
+            n00bb_tu_state_t *owner = tu_state(pending->wrapper->unit);
+            for (size_t i = 0; owner && i < owner->wrap_templates.len; i++)
+                if (core_string_eq(owner->wrap_templates.data[i].function_name,
+                                   pending->function_name))
+                    owner->wrap_templates.data[i].usable = true;
+        }
+        state->wrap_pending_templates.len = 0;
+    }
 }
 
 static th_type *
@@ -663,40 +1165,15 @@ inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
     return symbol ? th_resolve(symbol->type) : nullptr;
 }
 
-static void
-inner_op_symbols(n00bb_tu_state_t *state, th_type *inner,
-                 core_list_t(parse_sym_entry_ptr_t) *out)
+ir_func_t *
+n00bb_wrap_inner_method(n00bb_link_analysis_t *analysis, th_type *receiver,
+                        core_string_t method)
 {
-    th_ctx *types = state ? state->types : nullptr;
-    n00bb_link_analysis_t *analysis = state ? state->link_analysis : nullptr;
-    if (!types || !analysis || !inner) return;
-    inner = base_inner_type(state, inner);
-    for (size_t u = 0; u < analysis->units.len; u++) {
-        core_list_t(parse_scope_ptr_t) scopes =
-            module_scopes(tu_state(analysis->units.data[u]));
-        for (size_t s = 0; s < scopes.len; s++) {
-            for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
-                 symbol; symbol = symbol->next_in_scope) {
-                if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
-                    || n00bb_injected_member(symbol)
-                    || core_string_starts_with(symbol->name,
-                                               CORE_STRING_STATIC("__"))
-                    || core_string_eq(symbol->name,
-                                      CORE_STRING_STATIC("__init")))
-                    continue;
-                th_type *signature = th_resolve(symbol->type);
-                const th_param *self = th_kind_of(signature) == TH_FUNCTION
-                    && th_func_nparams(signature)
-                    ? th_func_param(signature, 0) : nullptr;
-                if (self && self->type
-                    && th_env_type_pattern_subsumes(self->type, inner)
-                    && n00bb_same_type_constructor(th_resolve(self->type),
-                                                   th_resolve(inner)))
-                    core_list_push(*out, symbol);
-            }
-        }
-        core_list_free(scopes);
-    }
+    n00bb_tu_state_t *state = analysis && analysis->units.len
+        ? tu_state(analysis->units.data[0]) : nullptr;
+    parse_sym_entry_t *symbol = state
+        ? inner_op_symbol(state, receiver, method) : nullptr;
+    return symbol ? link_ir_function_for_symbol(analysis, symbol) : nullptr;
 }
 
 static uint8_t
@@ -772,6 +1249,10 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
                 ir_func_t *caller, ir_instr_t *in, core_string_t evidence)
 {
     n00bb_tu_state_t *state = tu_state(unit);
+    ir_func_t *bound = n00bb_direct_call_target(in);
+    if (bound && ir_annot_get(&bound->annots,
+            CORE_STRING_STATIC("n00bb.wrap.target")))
+        return true;
     if (!state || !evidence.u8_bytes) return true;
     uint64_t inner_hash = 0;
     size_t at = 0;
@@ -794,7 +1275,7 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
     const n00bb_wrap_clause_t *clause = wrapper && inner
         ? n00bb_wrap_select_clause(analysis, unit, wrapper, inner, method)
         : nullptr;
-    if (!clause || clause->target)
+    if (!clause || n00bb_wrap_clause_target(clause).u8_bytes)
         return true;
     ir_func_t *handler = nullptr;
     th_type *op = n00bb_wrap_close_inner_signature(state->types,
@@ -808,7 +1289,7 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
             &analysis->units, analysis->ir_context, wrapper, clause, layer,
             ret, error, method);
     ir_value_t *handler_addr = handler
-        ? ir_func_address(tu_state(unit)->ir_module, handler) : nullptr;
+        ? ir_func_address(handler->owner, handler) : nullptr;
     ir_value_t *layer_receiver = candidate_layer_receiver(in);
     if (!handler_addr || !layer_receiver) return false;
     in->op = IR_OP_CALL;
@@ -949,10 +1430,10 @@ receiver_matches_inner(n00bb_tu_state_t *state,
         .positional = core_list_new(wrap_clause_param_t),
         .keyword = core_list_new(wrap_clause_param_t),
     };
-    bool gathered = collect_clause_bindings(state->grammar, clause->signature,
-                                            &collected);
-    core_string_t clause_target = clause->target
-        ? first_token_text(clause->target) : (core_string_t){0};
+    bool gathered = clause->archived
+        || collect_clause_bindings(state->grammar, clause->signature,
+                                   &collected);
+    core_string_t clause_target = n00bb_wrap_clause_target(clause);
     bool storage_hook = core_string_eq(clause_target,
         CORE_STRING_STATIC("__allocate"));
     if (storage_hook) {
@@ -960,13 +1441,12 @@ receiver_matches_inner(n00bb_tu_state_t *state,
         core_list_free(collected.keyword);
         return true;
     }
-    th_type *declared = gathered && collected.receiver
-        ? collected.receiver->type : nullptr;
+    th_type *declared = clause->archived ? clause->archived_receiver
+        : gathered && collected.receiver ? collected.receiver->type : nullptr;
     core_list_free(collected.positional);
     core_list_free(collected.keyword);
     if (!declared) {
-        core_string_t target = clause->target
-            ? first_token_text(clause->target) : (core_string_t){0};
+        core_string_t target = n00bb_wrap_clause_target(clause);
         return core_string_eq(target, CORE_STRING_STATIC("__allocate"));
     }
     th_ctx *types = state->types;
@@ -1014,13 +1494,46 @@ n00bb_wrap_find_clause_for_inner(core_translation_unit_t *unit,
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->target
-            || !core_string_eq(first_token_text(clause->target), target)
+            || !core_string_eq(n00bb_wrap_clause_target(clause), target)
             || !receiver_matches_inner(tu_state(unit), wrapper, clause, inner))
             continue;
         return clause;
     }
     return nullptr;
+}
+
+static bool
+wrap_archive_predicate_eval(const n00bb_wrap_pred_t *predicate,
+    n00bb_link_analysis_t *analysis, n00bb_tu_state_t *state, th_type *inner,
+    core_string_t method, bool *value)
+{
+    if (!predicate) return false;
+    if (predicate->op == N00BB_WRAP_PRED_MAY_WRITE
+        || predicate->op == N00BB_WRAP_PRED_MAY_READ) {
+        uint8_t role = inner_op_self_role(analysis, state, inner, method);
+        *value = predicate->op == N00BB_WRAP_PRED_MAY_WRITE
+            ? (role & N00BB_ROLE_WRITES) != 0
+            : (role & N00BB_ROLE_READS) != 0;
+        return true;
+    }
+    if (predicate->op == N00BB_WRAP_PRED_NOT) {
+        return predicate->child_count == 1
+            && wrap_archive_predicate_eval(predicate->children[0], analysis,
+                state, inner, method, value)
+            && (*value = !*value, true);
+    }
+    if (predicate->op != N00BB_WRAP_PRED_AND
+        && predicate->op != N00BB_WRAP_PRED_OR) return false;
+    bool combined = predicate->op == N00BB_WRAP_PRED_AND;
+    for (size_t i = 0; i < predicate->child_count; i++) {
+        bool operand = false;
+        if (!wrap_archive_predicate_eval(predicate->children[i], analysis,
+                state, inner, method, &operand)) return false;
+        combined = predicate->op == N00BB_WRAP_PRED_AND
+            ? combined && operand : combined || operand;
+    }
+    *value = combined;
+    return true;
 }
 
 const n00bb_wrap_clause_t *
@@ -1036,17 +1549,153 @@ n00bb_wrap_select_clause(n00bb_link_analysis_t *analysis,
     n00bb_tu_state_t *state = tu_state(unit);
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
+        core_string_t target = n00bb_wrap_clause_target(clause);
+        bool predicate = clause->archived
+            ? clause->archived_predicate != nullptr : clause->predicate != nullptr;
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || clause->target || !clause->predicate || !clause->body
+            || target.u8_bytes || !predicate
+            || !n00bb_wrap_clause_has_body(clause)
             || !receiver_matches_inner(state, wrapper, clause, inner))
             continue;
         bool satisfied = false;
-        if (wrap_predicate_eval(state->grammar, clause->predicate, analysis,
-                                state, inner, method, &satisfied)
-            && satisfied)
+        bool evaluated = clause->archived
+            ? wrap_archive_predicate_eval(clause->archived_predicate, analysis,
+                  state, inner, method, &satisfied)
+            : wrap_predicate_eval(state->grammar, clause->predicate, analysis,
+                  state, inner, method, &satisfied);
+        if (evaluated && satisfied)
             return clause;
     }
     return nullptr;
+}
+
+static th_type *
+wrap_dispatch_receiver_type(ir_instr_t *in)
+{
+    ir_value_t *value = in && in->n_operands > 1
+        ? ir_operand_value(&in->operands[1]) : nullptr;
+    for (size_t depth = 0; value && depth < 8; depth++) {
+        if (value->kind == IR_VAL_LOCAL && value->local)
+            return value->local->type;
+        if (value->kind == IR_VAL_GLOBAL && value->global)
+            return value->global->type;
+        if (value->kind == IR_VAL_PARAM) return value->type;
+        if (value->kind != IR_VAL_INSTR || !value->def
+            || !value->def->n_operands)
+            break;
+        ir_op_t op = value->def->op;
+        if (op == IR_OP_ALLOC && value->def->operands[0].kind == IR_OPD_TYPE)
+            return value->def->operands[0].type;
+        if (op != IR_OP_COPY && op != IR_OP_LOAD && op != IR_OP_FIELD
+            && op != IR_OP_NOMINAL_CAST && op != IR_OP_BITCAST
+            && op != IR_OP_ADDRESS_OF)
+            break;
+        value = ir_operand_value(&value->def->operands[0]);
+    }
+    return value ? value->type : nullptr;
+}
+
+static bool
+wrap_operation_optional(parse_grammar_t *grammar, parse_sym_entry_t *symbol)
+{
+    if (!symbol) return false;
+    size_t count = function_interface_parameter_count(symbol);
+    for (size_t i = 1; i < count; i++) {
+        core_string_t name = {0};
+        uint8_t flags = 0, mode = 0;
+        if (function_interface_parameter(symbol, i, &name, &flags, &mode)
+            && (flags & 1u)) return true;
+    }
+    if (!symbol->decl_node) return false;
+    parse_tree_t *signature = child_nt(grammar, symbol->decl_node,
+        CORE_STRING_STATIC("func-type-signature"));
+    parse_tree_t *decl = signature
+        ? child_nt(grammar, signature, CORE_STRING_STATIC("param-decl"))
+        : child_nt(grammar, symbol->decl_node,
+                   CORE_STRING_STATIC("param-decl"));
+    core_list_t(parse_sym_entry_ptr_t) params =
+        core_list_new(parse_sym_entry_ptr_t);
+    if (decl) collect_ir_parameters(grammar, decl, &params, nullptr);
+    bool optional = false;
+    for (size_t i = 1; i < params.len; i++)
+        if (params.data[i] && params.data[i]->is_optional) optional = true;
+    core_list_free(params);
+    return optional;
+}
+
+static bool
+wrap_lower_used_catchall(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
+    core_translation_unit_t *unit,
+    core_list_t(core_translation_unit_ptr_t) *units, ir_ctx_t *ir_context,
+    th_type *layer, const n00bb_wrap_declaration_t *wrapper,
+    const n00bb_wrap_clause_t *clause)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    th_type *inner = n00bb_wrap_layer_inner(state->types, layer);
+    uint64_t wanted = th_hash(state->types, th_resolve(layer));
+    ir_module_t *module = unit_module(state);
+    bool concrete = n00bb_wrap_layer_declaration(unit, inner)
+        || wrap_body_has_cast(clause->body)
+        || wrap_body_has_arithmetic(clause->body);
+    for (size_t f = 0; !concrete && module && f < ir_func_count(module); f++) {
+        ir_func_t *function = ir_func_at(module, f);
+        for (uint32_t b = 0; function && b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *in = function->blocks[b]->instrs[i];
+                if (in->op != IR_OP_DISPATCH || in->n_operands < 2
+                    || core_string_starts_with(in->operands[0].name,
+                        CORE_STRING_STATIC("__")))
+                    continue;
+                th_type *type = wrap_dispatch_receiver_type(in);
+                type = type ? th_resolve(type) : nullptr;
+                if (type && th_kind_of(type) == TH_INDIRECTION)
+                    type = th_resolve(th_ind_referent(type));
+                if (!type || (th_is_closed(state->types, type)
+                    && th_hash(state->types, type) != wanted))
+                    continue;
+                parse_sym_entry_t *operation = inner_op_symbol(state, inner,
+                    in->operands[0].name);
+                if (wrap_operation_optional(grammar, operation)) {
+                    concrete = true;
+                    break;
+                }
+            }
+    }
+    state->wrap_concrete_only = concrete;
+    for (size_t f = 0; module && f < ir_func_count(module); f++) {
+        ir_func_t *function = ir_func_at(module, f);
+        for (uint32_t b = 0; function && b < function->n_blocks; b++)
+            for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+                ir_instr_t *in = function->blocks[b]->instrs[i];
+                if (in->op != IR_OP_DISPATCH || in->n_operands < 2)
+                    continue;
+                th_type *type = wrap_dispatch_receiver_type(in);
+                type = type ? th_resolve(type) : nullptr;
+                if (type && th_kind_of(type) == TH_INDIRECTION)
+                    type = th_resolve(th_ind_referent(type));
+                if (!type || (th_is_closed(state->types, type)
+                    && th_hash(state->types, type) != wanted))
+                    continue;
+                core_string_t method = in->operands[0].name;
+                if (core_string_starts_with(method, CORE_STRING_STATIC("__")))
+                    continue;
+                th_type *op = n00bb_wrap_close_inner_signature(state->types,
+                    inner_op_signature(state, inner, method), inner);
+                if (!op) continue;
+                if (!concrete) continue;
+                th_type *ret = th_func_ret(op);
+                th_type *error = th_func_error(op);
+                if (!ret || !error
+                    || !wrap_lower_clause(lowerer, grammar, unit, units,
+                        ir_context, wrapper, clause, layer, ret, error,
+                        method, nullptr)) {
+                    state->wrap_concrete_only = false;
+                    return false;
+                }
+            }
+    }
+    state->wrap_concrete_only = false;
+    return true;
 }
 
 bool
@@ -1063,33 +1712,19 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         CORE_STRING_STATIC("nil"));
     if (!nil) return false;
     th_type *inner = n00bb_wrap_layer_inner(types, layer);
-    core_list_t(parse_sym_entry_ptr_t) inner_ops =
-        core_list_new(parse_sym_entry_ptr_t);
     for (size_t c = 0; c < wrapper->clause_count; c++) {
         const n00bb_wrap_clause_t *clause = &wrapper->clauses[c];
         if (clause->attachment != N00BB_WRAP_ATTACHMENT_FUNCTION
-            || !clause->body
+            || !n00bb_wrap_clause_has_body(clause)
             || !receiver_matches_inner(state, wrapper, clause, inner))
             continue;
-        if (!clause->target) {
-            if (!clause->predicate) continue;
-            if (!inner_ops.len && inner)
-                inner_op_symbols(state, inner, &inner_ops);
-            for (size_t m = 0; m < inner_ops.len; m++) {
-                parse_sym_entry_t *op_symbol = inner_ops.data[m];
-                th_type *op = n00bb_wrap_close_inner_signature(types,
-                    th_resolve(op_symbol->type), inner);
-                th_type *ret = op ? th_func_ret(op) : nullptr;
-                th_type *error = op ? th_func_error(op) : nullptr;
-                if (!ret || !error
-                    || !n00bb_wrap_lower_clause(lowerer, grammar, unit,
-                            units, ir_context, wrapper, clause, layer, ret,
-                            error, op_symbol->name))
-                    return false;
-            }
+        if (!n00bb_wrap_clause_target(clause).u8_bytes) {
+            if (!wrap_lower_used_catchall(lowerer, grammar, unit, units,
+                    ir_context, layer, wrapper, clause))
+                return false;
             continue;
         }
-        core_string_t target = first_token_text(clause->target);
+        core_string_t target = n00bb_wrap_clause_target(clause);
         if (core_string_eq(target, CORE_STRING_STATIC("__init"))) {
             if (!n00bb_wrap_lower_init_clause(lowerer, grammar, unit, units,
                     ir_context, wrapper, clause, layer))
@@ -1101,9 +1736,9 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                 CORE_STRING_STATIC("__allocate"))
                 ? th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte")))
                 : nil;
-            if (!ret || !n00bb_wrap_lower_clause(lowerer, grammar, unit,
+            if (!ret || !wrap_lower_clause(lowerer, grammar, unit,
                     units, ir_context, wrapper, clause, layer, ret, nil,
-                    target))
+                    target, nullptr))
                 return false;
             continue;
         }
@@ -1113,11 +1748,11 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         th_type *ret = th_func_ret(op);
         th_type *error = th_func_error(op);
         if (!ret || !error
-            || !n00bb_wrap_lower_clause(lowerer, grammar, unit, units,
-                    ir_context, wrapper, clause, layer, ret, error, target))
+            || !wrap_lower_clause(lowerer, grammar, unit, units,
+                    ir_context, wrapper, clause, layer, ret, error, target,
+                    nullptr))
             return false;
     }
-    core_list_free(inner_ops);
     return true;
 }
 
@@ -1165,7 +1800,7 @@ emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
     bool requested = emit_storage_request(context, layer, shape, span,
                                           &size, &type, &count);
     ir_value_t *callee = allocator
-        ? ir_func_address(context->module, allocator) : nullptr;
+        ? ir_func_address(allocator->owner, allocator) : nullptr;
     ir_instr_t *call = requested && callee
         ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
     bool ok = requested && call
@@ -1179,6 +1814,42 @@ emit_storage_call(ir_lower_context_t *context, ir_func_t *allocator,
         && n00bb_bind_call_target(context->function, call, allocator, true);
     if (ok && storage) *storage = call->dest;
     return ok;
+}
+
+static bool
+wrap_body_has_cast(parse_tree_t *node)
+{
+    if (!node) return false;
+    if (core_tree_is_leaf(node)) {
+        core_string_t text = parse_tree_leaf_text(node);
+        return core_string_eq(text, CORE_STRING_STATIC("cast"))
+            || core_string_eq(text, CORE_STRING_STATIC("unsafe_cast"));
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (wrap_body_has_cast(core_tree_child(node, i))) return true;
+    return false;
+}
+
+static bool
+wrap_body_has_arithmetic(parse_tree_t *node)
+{
+    if (!node) return false;
+    if (core_tree_is_leaf(node)) {
+        core_string_t text = parse_tree_leaf_text(node);
+        static const core_string_t operators[] = {
+            CORE_STRING_STATIC("+"), CORE_STRING_STATIC("-"),
+            CORE_STRING_STATIC("*"), CORE_STRING_STATIC("/"),
+            CORE_STRING_STATIC("+="), CORE_STRING_STATIC("-="),
+            CORE_STRING_STATIC("*="), CORE_STRING_STATIC("/="),
+            CORE_STRING_STATIC("="),
+        };
+        for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); i++)
+            if (core_string_eq(text, operators[i])) return true;
+        return false;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        if (wrap_body_has_arithmetic(core_tree_child(node, i))) return true;
+    return false;
 }
 
 static bool
@@ -1408,7 +2079,7 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
             || !ir_annot_set(lower->ir_context, &storage->def->annots,
                 (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.release"),
                              .kind = IR_ANNOT_VALUE,
-                             .v = ir_func_address(context->module, release)}))))
+                             .v = ir_func_address(release->owner, release)}))))
         return lower_internal(context, span,
             "could not lower the wrapper release hook");
     ir_instr_t *storage_view = storage
@@ -1433,8 +2104,9 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
                                                          inner);
     if (!clause)
         return wrap_delegate_construction(context, visit, object, span);
-    if (!clause_body_proceeds(visit->grammar, clause->body)
-        && wrap_inner_needs_construction(unit, inner))
+    bool proceeds = clause->archived ? clause->archived_proceeds
+        : clause_body_proceeds(visit->grammar, clause->body);
+    if (!proceeds && wrap_inner_needs_construction(unit, inner))
         return lower_report(context,
             N00B_DIAG_WRAP_CONSTRUCTOR_PROCEED_REQUIRED, span,
             N00B_TEXT_INNER_CONSTRUCTOR_NEVER_RUNS, N00BB_NO_ARGS);
@@ -1446,7 +2118,7 @@ n00bb_wrap_construct_layer(ir_lower_context_t *context, parse_visit_t *visit,
         return lower_internal(context, span,
             "could not lower the wrapper constructor");
 
-    ir_value_t *callee = ir_func_address(context->module, init);
+    ir_value_t *callee = ir_func_address(init->owner, init);
     ir_instr_t *call = callee
         ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
     parse_tree_t *args = child_nt(visit->grammar, visit->node,
@@ -1593,7 +2265,7 @@ n00bb_wrap_emit_release(ir_lower_context_t *context, ir_func_t *release,
     bool requested = shape && emit_storage_request(context, layer, shape,
         span, &size, &type, &count);
     ir_value_t *callee = release
-        ? ir_func_address(context->module, release) : nullptr;
+        ? ir_func_address(release->owner, release) : nullptr;
     ir_instr_t *call = requested && callee
         ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
     return call
@@ -1793,11 +2465,16 @@ n00bb_wrap_inner_view(ir_lower_context_t *context, ir_value_t *source,
     core_translation_unit_t *unit = lower ? lower->unit : nullptr;
     n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
     th_type *inner = source ? layer_inner_type(source->type) : nullptr;
-    th_type *shape = state && inner
+    ir_annot_t *record_template = context->function
+        ? ir_annot_get(&context->function->annots,
+              CORE_STRING_STATIC("n00bb.wrap.template-record")) : nullptr;
+    bool force_record = record_template
+        && record_template->kind == IR_ANNOT_BOOL && record_template->b;
+    th_type *shape = state && inner && !force_record
         ? n00bb_record_shape(state, inner) : nullptr;
     ir_value_t *reference = source
         ? n00bb_reference_view(context, source, span) : nullptr;
-    if (reference && !shape) {
+    if (reference && !shape && !force_record) {
         ir_instr_t *field = ir_lower_emit_instruction(context, IR_OP_FIELD,
                                                       span);
         bool embedded_ok = field
@@ -1810,8 +2487,10 @@ n00bb_wrap_inner_view(ir_lower_context_t *context, ir_value_t *source,
             ? n00bb_emit_indirect_read(context, field->dest, inner, span)
             : nullptr;
     }
-    th_type *inner_ref = reference && shape
-        ? n00bb_indirect_type(ir_module_types(context->module), shape)
+    th_type *inner_ref = reference && (shape || force_record)
+        ? force_record ? th_ind(ir_module_types(context->module), 0, inner)
+                       : n00bb_indirect_type(ir_module_types(context->module),
+                                             shape)
         : nullptr;
     ir_instr_t *cast = reference && inner_ref
         ? ir_lower_emit_instruction(context, IR_OP_BITCAST, span) : nullptr;
@@ -1856,13 +2535,12 @@ constructor_proceed_leaves_required_params(parse_grammar_t *grammar,
     return required;
 }
 
-static bool
-wrap_proceed_leaf_call(ir_lower_context_t *context, ir_func_t *target,
-                       th_type *call_signature,
-                       ir_value_t *const *operands, size_t operand_count,
-                       const size_t *presence_positions, size_t presence_count,
-                       uint64_t omissions, th_type *ret, ir_block_t *join,
-                       ir_span_t span)
+static ir_instr_t *
+wrap_proceed_call(ir_lower_context_t *context, ir_func_t *target,
+                  th_type *call_signature, ir_value_t *const *operands,
+                  size_t operand_count, const size_t *presence_positions,
+                  size_t presence_count, uint64_t omissions, th_type *ret,
+                  ir_span_t span)
 {
     ir_value_t *callee = target->owner
         ? ir_func_address(target->owner, target) : nullptr;
@@ -1879,15 +2557,35 @@ wrap_proceed_leaf_call(ir_lower_context_t *context, ir_func_t *target,
                 presence = e;
                 break;
             }
-        if (presence < presence_count && (omissions >> presence & 1u))
-            ok = ir_instr_operand_missing(call);
-        else
-            ok = ir_instr_operand_value(call, operands[p]);
+        ok = presence < presence_count && (omissions >> presence & 1u)
+            ? ir_instr_operand_missing(call)
+            : ir_instr_operand_value(call, operands[p]);
     }
-    return ok
-        && ir_instr_set_call_signature(call, call_signature)
-        && n00bb_bind_call_target(context->function, call, target, true)
-        && n00bb_emit_jump(context, join, span);
+    bool late = ir_annot_get(&target->annots,
+        CORE_STRING_STATIC("n00bb.wrap.template-proceed")) != nullptr;
+    ok = ok && ir_instr_set_call_signature(call, call_signature)
+        && (!late || (ir_annot_set(ir_module_ctx(context->module), &call->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.inner-call"),
+                         .kind = IR_ANNOT_BOOL, .b = true})
+            && ir_annot_set(ir_module_ctx(context->module), &call->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
+                         .kind = IR_ANNOT_BOOL, .b = true})))
+        && n00bb_bind_call_target(context->function, call, target, true);
+    return ok ? call : nullptr;
+}
+
+static bool
+wrap_proceed_leaf_call(ir_lower_context_t *context, ir_func_t *target,
+                       th_type *call_signature,
+                       ir_value_t *const *operands, size_t operand_count,
+                       const size_t *presence_positions, size_t presence_count,
+                       uint64_t omissions, th_type *ret, ir_block_t *join,
+                       ir_span_t span)
+{
+    ir_instr_t *call = wrap_proceed_call(context, target, call_signature,
+        operands, operand_count, presence_positions, presence_count, omissions,
+        ret, span);
+    return call && n00bb_emit_jump(context, join, span);
 }
 
 static bool
@@ -1944,6 +2642,16 @@ wrap_proceed_presence(ir_lower_context_t *context,
                                  join, span);
 }
 
+static ir_value_t *
+wrap_template_proceed_call(ir_lower_context_t *context, ir_func_t *target,
+                           ir_value_t *const *operands, size_t operand_count,
+                           th_type *ret, ir_span_t span)
+{
+    ir_instr_t *call = wrap_proceed_call(context, target, target->type,
+        operands, operand_count, nullptr, 0, 0, ret, span);
+    return call ? call->dest : nullptr;
+}
+
 ir_lower_result_t
 n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                          ir_span_t span)
@@ -1961,6 +2669,12 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         CORE_STRING_STATIC("n00bb.wrap.target"));
     core_string_t target = target_annot && target_annot->kind == IR_ANNOT_STR
         ? target_annot->s : CORE_STRING_STATIC("__init");
+    ir_annot_t *template_annot = ir_annot_get(&context->function->annots,
+        CORE_STRING_STATIC("n00bb.wrap.proceed-target"));
+    ir_func_t *template_proceed = template_annot
+        && template_annot->kind == IR_ANNOT_VALUE && template_annot->v
+        && template_annot->v->kind == IR_VAL_FUNC
+            ? template_annot->v->owner : nullptr;
     bool is_allocate = core_string_eq(target, CORE_STRING_STATIC("__allocate"));
     if (is_allocate) {
         ir_annot_t *layer_annot = ir_annot_get(&context->function->annots,
@@ -2065,12 +2779,15 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             : nullptr;
     }
     bool presence_done = false;
-    if (is_init && operands_ok && forward_count && ret) {
+    size_t operation_count = is_init ? forward_count
+        : template_proceed && n_operands ? n_operands - 1 : 0;
+    if ((is_init || template_proceed) && operands_ok && operation_count && ret) {
         size_t presence_positions[64];
         uint32_t presence_sources[64];
         size_t presence_count = 0;
-        for (size_t k = 0; k < forward_count && presence_count < 64; k++) {
-            uint32_t source = (uint32_t)(forward_start + k);
+        for (size_t k = 0; k < operation_count && presence_count < 64; k++) {
+            uint32_t source = is_init ? (uint32_t)(forward_start + k)
+                                      : (uint32_t)(k + 1);
             if (!ir_func_parameter_is_optional(context->function, source))
                 continue;
             bool has_default = false;
@@ -2090,9 +2807,13 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         }
         if (presence_count) {
             n00bb_tu_state_t *state = tu_state(unit);
-            ir_func_t *target = inner_init;
+            ir_func_t *target = is_init ? inner_init : template_proceed;
             th_type *call_signature = target
                 ? th_resolve(target->type) : nullptr;
+            if (!target && template_proceed) {
+                target = template_proceed;
+                call_signature = th_resolve(target->type);
+            }
             if (!target) {
                 parse_sym_entry_t *init_symbol = inner_op_symbol(state, inner,
                     CORE_STRING_STATIC("__init"));
@@ -2126,7 +2847,7 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
         }
     }
     if (is_init && !presence_done && inner_init && ret) {
-        ir_value_t *callee = ir_func_address(context->module, inner_init);
+        ir_value_t *callee = ir_func_address(inner_init->owner, inner_init);
         ir_instr_t *call = callee
             ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
         bool call_ok = call
@@ -2141,9 +2862,14 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                                       true);
         if (call_ok) proceed_result = call->dest;
     }
-    if (!presence_done && !proceed_result && ret && operands_ok)
-        proceed_result = n00bb_dispatch(context, target, operands, n_operands,
-                                        ret, span);
+    if (!presence_done && !proceed_result && ret && operands_ok) {
+        if (template_proceed)
+            proceed_result = wrap_template_proceed_call(context,
+                template_proceed, operands, n_operands, ret, span);
+        else
+            proceed_result = n00bb_dispatch(context, target, operands,
+                                            n_operands, ret, span);
+    }
     core_free(operands);
     if (!presence_done && !proceed_result)
         return lower_internal(context, span,
