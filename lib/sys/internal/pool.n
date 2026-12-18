@@ -85,7 +85,7 @@ func allocate(bytes: uint) -> Ref[byte]? {
         return allocate_large(bytes)
     }
     let class: uint = class_for(bytes)
-    internal.locks.mutex_lock(lock())
+    internal.locks.lock(lock())
     var taken: Ref[byte]? = head(class).__value
     if taken == nil and refill(class) {
         taken = head(class).__value
@@ -94,7 +94,7 @@ func allocate(bytes: uint) -> Ref[byte]? {
         let block: Ref[byte] = taken
         head(class).__value = link(block).__value
     }
-    internal.locks.mutex_unlock(lock())
+    internal.locks.unlock(lock())
     if taken == nil {
         return nil
     }
@@ -124,10 +124,10 @@ func release(memory: Ref[byte]?) {
         return
     }
     let class: uint = cast[uint](tag)
-    internal.locks.mutex_lock(lock())
+    internal.locks.lock(lock())
     link(block).__value = head(class).__value
     head(class).__value = block
-    internal.locks.mutex_unlock(lock())
+    internal.locks.unlock(lock())
 }
 
 func resize(memory: Ref[byte]?, bytes: uint) -> Ref[byte]? {

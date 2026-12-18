@@ -1,0 +1,3 @@
+tests/diagnostics/front/keyword_parameter_skin.n:4:23: warning N00B-P0011: inconsistent spelling for keyword parameter separators: `none` here, but `**` elsewhere in this file
+  tests/diagnostics/front/keyword_parameter_skin.n:1:23: note: `**` is used here
+  help: use one spelling for keyword parameter separators throughout the file

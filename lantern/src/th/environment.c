@@ -576,10 +576,16 @@ th_env_compose_diagnose_in_context(const th_env *const *environments,
     }
     for (size_t j = 0; j < source->metadata.len; j++) {
       const th_env_metadata_record_t *metadata = &source->metadata.data[j];
-      if (!th_env_register_metadata(
-              composed, metadata->owner_kind, metadata->owner_name,
-              metadata->key, metadata->version, metadata->data,
-              metadata->size)) {
+      bool copied = th_env_register_metadata(
+          composed, metadata->owner_kind, metadata->owner_name,
+          metadata->key, metadata->version, metadata->data, metadata->size);
+      if (!copied && metadata->owner_kind == TH_ENV_METADATA_FUNCTION
+          && core_string_eq(metadata->key,
+              CORE_STRING_STATIC("n00b.function-typevars")))
+        copied = th_env_replace_metadata(
+            composed, metadata->owner_kind, metadata->owner_name,
+            metadata->key, metadata->version, metadata->data, metadata->size);
+      if (!copied) {
         if (error)
           *error = (th_env_compose_error_t){
               .status = TH_ENV_COMPOSE_METADATA_CONFLICT,
@@ -833,13 +839,19 @@ bool th_env_register_function_contract(
   th_type *signature = nullptr, *error_type = nullptr;
   if (!th_env_signature_channels(env->types, contract, &signature,
                                  &error_type)) return false;
-  for (size_t i = 0; i < env->functions.len; i++)
-    if (core_string_eq(env->functions.data[i].qualified_name, qualified_name))
-      return core_string_eq(env->functions.data[i].root_name, root_name) &&
-             core_string_eq(env->functions.data[i].module, module) &&
-             core_string_eq(env->functions.data[i].package, package) &&
-             env->functions.data[i].visibility == visibility &&
-             same_type_pattern(env->functions.data[i].contract, contract);
+  for (size_t i = 0; i < env->functions.len; i++) {
+    th_env_function_t *existing = &env->functions.data[i];
+    if (!core_string_eq(existing->qualified_name, qualified_name)) continue;
+    if (!core_string_eq(existing->root_name, root_name) ||
+        !core_string_eq(existing->module, module) ||
+        !core_string_eq(existing->package, package) ||
+        existing->visibility != visibility)
+      return false;
+    if (same_type_pattern(existing->contract, contract)) return true;
+    if (receiver_subsumes(existing->contract, contract))
+      return th_env_replace_function_contract(env, qualified_name, contract);
+    return receiver_subsumes(contract, existing->contract);
+  }
   core_list_push(
       env->functions,
       ((th_env_function_t){
@@ -1112,7 +1124,7 @@ static th_type *fitted_with_requirements(th_ctx *ctx,
 static bool requirement_holds(th_ctx *ctx, th_trait_requirement requirement) {
   th_type *subject = requirement.subject
       ? th_resolve(requirement.subject) : nullptr;
-  if (!subject || th_kind_of(subject) == TH_VAR) return true;
+  if (!subject || !th_is_closed(ctx, subject)) return true;
   if (requirement.kind == TH_CON_IMPLEMENTS)
     return th_env_implements(ctx, subject, requirement.iface);
   if (requirement.kind != TH_CON_ONE_OF || !requirement.target) return true;

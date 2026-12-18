@@ -1645,12 +1645,8 @@ append_scc_input(core_buffer_t *buffer, core_string_t text)
 static bool
 append_scc_source(core_buffer_t *buffer, const core_source_file_t *source)
 {
-    core_string_t contents = core_source_file_contents(source);
-    size_t size = core_source_file_size(source);
-    if (size && !contents.data) return false;
     uint8_t digest[8];
-    core_le_store_u64(digest, core_hash_raw(
-        contents.data ? contents.data : "", size));
+    core_le_store_u64(digest, core_source_file_identity(source));
     core_buffer_append(buffer, (const char *)digest, sizeof(digest));
     return true;
 }

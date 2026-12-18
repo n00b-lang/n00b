@@ -4450,6 +4450,8 @@ register_builtin_value_defaults(th_env *defaults, const th_env *base,
 typedef struct {
     core_string_t method;
     core_string_t trait;
+    th_type      *contract;
+    th_type      *trait_type;
     size_t        next;
 } trait_method_ref_t;
 core_list_decl(trait_method_ref_t);
@@ -4473,7 +4475,9 @@ trait_method_index_build(const th_env *environment,
             const th_member *method = th_trait_method(trait.contract, m);
             if (method && method->name.data)
                 core_list_push(index->refs, ((trait_method_ref_t){
-                    .method = method->name, .trait = trait.qualified_name}));
+                    .method = method->name, .trait = trait.qualified_name,
+                    .contract = method->type,
+                    .trait_type = trait.contract}));
         }
     }
     core_dict_init_string(&index->by_method);
@@ -4492,32 +4496,33 @@ trait_method_index_free(trait_method_index_t *index)
     core_list_free(index->refs);
 }
 
-static bool
-implements_trait_method(const trait_method_index_t *index, th_ctx *types,
-                        parse_grammar_t *grammar,
-                        core_translation_unit_t *unit,
-                        parse_sym_entry_t *symbol, th_type *receiver)
+static const trait_method_ref_t *
+implemented_trait_method(const trait_method_index_t *index, th_ctx *types,
+                         parse_grammar_t *grammar,
+                         core_translation_unit_t *unit,
+                         parse_sym_entry_t *symbol, th_type *receiver)
 {
     core_string_t root = n00bb_function_root(symbol->name);
     bool present = false;
     uintptr_t first = (uintptr_t)core_dict_get(
         (core_dict_t *)&index->by_method, &root, &present);
-    if (!present) return false;
+    if (!present) return nullptr;
     core_buffer_t qualified = {0};
     bool named = append_environment_symbol_name(grammar, unit, symbol,
                                                 &qualified) && qualified.data;
-    bool found = false;
+    const trait_method_ref_t *found = nullptr;
     for (size_t r = first; named && !found && r;
          r = index->refs.data[r - 1].next) {
         const trait_method_ref_t *ref = &index->refs.data[r - 1];
         th_env_method_t chosen = {0};
-        found = th_env_implements(types, receiver, ref->trait)
+        if (th_env_implements(types, receiver, ref->trait)
             && th_env_method_resolve(types, receiver, ref->trait,
                                      ref->method, &chosen)
                 == TH_ENV_METHOD_FOUND
             && chosen.qualified_name.data
             && core_string_eq(chosen.qualified_name,
-                              core_buffer_string(&qualified));
+                              core_buffer_string(&qualified)))
+            found = ref;
     }
     core_buffer_release(&qualified);
     return found;
@@ -4525,35 +4530,102 @@ implements_trait_method(const trait_method_index_t *index, th_ctx *types,
 
 static th_type *
 dispatch_adapter_signature(th_ctx *types, th_type *signature,
-                           th_type *receiver)
+                           th_type *receiver, th_type *trait)
 {
     uint64_t receiver_hash = th_hash(types, receiver);
+    uint64_t trait_hash = trait ? th_hash(types, trait) : receiver_hash;
     th_type *self = th_var(types);
     size_t count = th_func_nparams(signature);
+    size_t kw_count = th_func_nkw(signature);
     th_param *parameters = count ? core_alloc_array(th_param, count)
                                  : nullptr;
-    bool valid = self && (!count || parameters);
+    th_kwparam *keywords = kw_count ? core_alloc_array(th_kwparam, kw_count)
+                                    : nullptr;
+    bool valid = self && (!count || parameters) && (!kw_count || keywords);
     for (size_t i = 0; valid && i < count; i++) {
         const th_param *parameter = th_func_param(signature, i);
         valid = parameter && parameter->type;
         if (!valid) break;
-        bool is_self = th_hash(types, parameter->type) == receiver_hash;
+        bool is_self = th_hash(types, parameter->type) == receiver_hash
+            || th_hash(types, parameter->type) == trait_hash;
         parameters[i] = (th_param){
             .mode = parameter->mode,
             .type = is_self ? self : parameter->type,
         };
     }
+    for (size_t i = 0; valid && i < kw_count; i++) {
+        const th_kwparam *keyword = th_func_kw(signature, i);
+        valid = keyword && keyword->name.data && keyword->type;
+        if (!valid) break;
+        bool is_self = th_hash(types, keyword->type) == receiver_hash
+            || th_hash(types, keyword->type) == trait_hash;
+        keywords[i] = (th_kwparam){
+            .name = keyword->name,
+            .mode = keyword->mode,
+            .type = is_self ? self : keyword->type,
+        };
+    }
     th_type *result = th_func_ret(signature);
-    if (valid && result && th_hash(types, result) == receiver_hash)
+    if (valid && result && (th_hash(types, result) == receiver_hash
+            || th_hash(types, result) == trait_hash))
         result = self;
     th_type *error = th_func_error(signature);
     th_type *adapter = valid && result
         ? th_func_with_error(types, result,
               error ? error : th_name(types, CORE_STRING_STATIC("nil")),
-              parameters, count, nullptr, nullptr, 0)
+              parameters, count, nullptr, keywords, kw_count)
         : nullptr;
     core_free(parameters);
+    core_free(keywords);
     return adapter;
+}
+
+static bool
+adapter_contract_contained(th_ctx *types, th_type *contract,
+                           th_type *receiver, th_type *trait)
+{
+    uint64_t receiver_hash = th_hash(types, receiver);
+    uint64_t trait_hash = trait ? th_hash(types, trait) : receiver_hash;
+    size_t count = th_func_nparams(contract);
+    for (size_t i = 0; i < count; i++) {
+        const th_param *parameter = th_func_param(contract, i);
+        th_type *resolved = parameter
+            ? th_resolve(parameter->type) : nullptr;
+        if (!resolved) return false;
+        uint64_t hash = th_hash(types, resolved);
+        if (hash == receiver_hash || hash == trait_hash) continue;
+        if (i == 0 && th_kind_of(resolved) == TH_VAR) continue;
+        if (!th_is_closed(types, resolved)) return false;
+    }
+    for (size_t i = 0; i < th_func_nkw(contract); i++) {
+        const th_kwparam *keyword = th_func_kw(contract, i);
+        th_type *resolved = keyword ? th_resolve(keyword->type) : nullptr;
+        if (!resolved) return false;
+        uint64_t hash = th_hash(types, resolved);
+        if (hash == receiver_hash || hash == trait_hash) continue;
+        if (!th_is_closed(types, resolved)) return false;
+    }
+    const th_param *rest = th_func_rest(contract);
+    if (rest) {
+        th_type *resolved = th_resolve(rest->type);
+        uint64_t hash = resolved ? th_hash(types, resolved) : 0;
+        if (!resolved || (hash != receiver_hash && hash != trait_hash
+                && !th_is_closed(types, resolved)))
+            return false;
+    }
+    th_type *result = th_resolve(th_func_ret(contract));
+    if (!result) return false;
+    uint64_t result_hash = th_hash(types, result);
+    if (result_hash != receiver_hash && result_hash != trait_hash
+        && th_kind_of(result) != TH_VAR
+        && !th_is_closed(types, result))
+        return false;
+    th_type *error = th_func_error(contract);
+    if (error) {
+        th_type *resolved = th_resolve(error);
+        if (!resolved || !th_is_closed(types, resolved)) return false;
+    }
+    return true;
 }
 
 bool
@@ -4578,14 +4650,14 @@ register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
                     ? th_resolve(n00bb_symbol_signature(symbol))
                     : nullptr;
                 if (!signature || th_kind_of(signature) != TH_FUNCTION
-                    || !th_func_nparams(signature) || th_func_nkw(signature)
+                    || !th_func_nparams(signature)
                     || parse_sym_binding(symbol,
                         CORE_STRING_STATIC("n00bb.dispatch-adapter")))
                     continue;
                 th_type *receiver = th_resolve(
                     th_func_param(signature, 0)->type);
                 if (!receiver || !th_is_closed(state->types, receiver)
-                    || !implements_trait_method(&index, state->types,
+                    || !implemented_trait_method(&index, state->types,
                            grammar, unit, symbol, receiver))
                     continue;
                 core_list_push(targets, symbol);
@@ -4596,8 +4668,25 @@ register_dispatch_adapters(const th_env *environment, core_link_unit_t *link,
             th_type *signature = th_resolve(th_func_collect_rest(state->types,
                 n00bb_symbol_signature(symbol)));
             th_type *receiver = th_resolve(th_func_param(signature, 0)->type);
-            th_type *adapter_type = dispatch_adapter_signature(state->types,
-                signature, receiver);
+            const trait_method_ref_t *method = receiver
+                ? implemented_trait_method(&index, state->types, grammar,
+                    unit, symbol, receiver)
+                : nullptr;
+            th_type *contract = method && method->contract
+                ? th_resolve(method->contract) : nullptr;
+            contract = contract && th_kind_of(contract) == TH_FUNCTION
+                ? th_resolve(th_func_collect_rest(state->types, contract))
+                : nullptr;
+            if (contract
+                && !adapter_contract_contained(state->types, contract,
+                       receiver, method->trait_type))
+                contract = nullptr;
+            if (!contract && th_func_nkw(signature)) continue;
+            th_type *adapter_type = contract
+                ? dispatch_adapter_signature(state->types, contract,
+                    receiver, method->trait_type)
+                : dispatch_adapter_signature(state->types, signature,
+                    receiver, receiver);
             if (!adapter_type) continue;
             core_buffer_t qualified = {0};
             core_buffer_t name = {0};

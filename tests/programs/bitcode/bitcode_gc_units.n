@@ -324,13 +324,13 @@ func check_barrier_queue(heap: Ref[sys.gc.core.Heap],
             let slot: Ref[Ref[byte]?] = ref mutator.__value.write_buffer [0]
             slot.__value = target
             mutator.__value.write_buffer_count = 1
-            sys.locks.mutex_lock(ref heap.__value.lock)
+            sys.locks.lock(ref heap.__value.lock)
             sys.gc.mark.barrier_flush_locked(mutator)
             assert mutator.__value.write_buffer_count == 0
             assert heap.__value.barrier_queue_count == 1
             sys.gc.mark.barrier_queue_drain(marker)
             assert heap.__value.barrier_queue_count == 0
-            sys.locks.mutex_unlock(ref heap.__value.lock)
+            sys.locks.unlock(ref heap.__value.lock)
             assert sys.gc.mark.is_marked(heap, target)
             sys.memory.unmap(marker_map,
                 sys.abi.size_bytes(marker_row))
@@ -2396,9 +2396,9 @@ func gc_finalize() {
                         if marker_map != nil {
                             let marker: Ref[sys.gc.core.Marker] = unsafe_cast[Ref[sys.gc.core.Marker]] marker_map
                             sys.gc.mark.marker_init(marker.__value, heap, false)
-                            sys.locks.mutex_lock(ref heap.__value.lock)
+                            sys.locks.lock(ref heap.__value.lock)
                             sys.gc.finalize.find_dead_locked(marker)
-                            sys.locks.mutex_unlock(ref heap.__value.lock)
+                            sys.locks.unlock(ref heap.__value.lock)
                             assert __atomic_load(ref heap.__value.fin_notify)
                             assert __atomic_load(ref heap.__value.fin_thread) == 0
                             assert __atomic_load(ref heap.__value.finq_n) == 1
@@ -2433,9 +2433,9 @@ func gc_finalize() {
                                 mutator, ref mutator.__value.small, cast[u32] type_index, 8,
                                 sys.gc.core.granule_bytes, true)
                             require third != nil
-                            sys.locks.mutex_lock(ref heap.__value.lock)
+                            sys.locks.lock(ref heap.__value.lock)
                             sys.gc.finalize.find_dead_locked(marker)
-                            sys.locks.mutex_unlock(ref heap.__value.lock)
+                            sys.locks.unlock(ref heap.__value.lock)
                             assert __atomic_load(ref heap.__value.finq_n) == 2
                             sys.gc.finalize.backpressure(mutator)
                             wait_finalized(3)
@@ -2447,7 +2447,7 @@ func gc_finalize() {
                                 mutator, ref mutator.__value.small, cast[u32] type_index, 8,
                                 sys.gc.core.granule_bytes, true)
                             require fourth != nil
-                            sys.locks.mutex_lock(ref heap.__value.lock)
+                            sys.locks.lock(ref heap.__value.lock)
                             sys.gc.finalize.find_dead_locked(marker)
                             sys.gc.heap.unlock(heap)
                             wait_blocked()
@@ -2459,7 +2459,7 @@ func gc_finalize() {
                                 mutator, ref mutator.__value.small, cast[u32] type_index, 8,
                                 sys.gc.core.granule_bytes, true)
                             require sixth != nil
-                            sys.locks.mutex_lock(ref heap.__value.lock)
+                            sys.locks.lock(ref heap.__value.lock)
                             sys.gc.finalize.find_dead_locked(marker)
                             sys.gc.heap.unlock(heap)
                             assert __atomic_load(ref heap.__value.finq_n) == 2
@@ -2522,9 +2522,9 @@ func gc_finalizer_cycle() {
 
     var marker: sys.gc.core.Marker
     sys.gc.mark.marker_init(marker, heap, false)
-    sys.locks.mutex_lock(ref heap.__value.lock)
+    sys.locks.lock(ref heap.__value.lock)
     sys.gc.finalize.find_dead_locked(ref marker)
-    sys.locks.mutex_unlock(ref heap.__value.lock)
+    sys.locks.unlock(ref heap.__value.lock)
     require __atomic_load(ref heap.__value.finq_n) == 2
     require sys.gc.finalize.run(heap, 0) == 2
     require twin_finalized == 2
@@ -2682,9 +2682,9 @@ func gc_destroy_blocked_finalizer() {
                         if marker_map != nil {
                             let marker: Ref[sys.gc.core.Marker] = unsafe_cast[Ref[sys.gc.core.Marker]] marker_map
                             sys.gc.mark.marker_init(marker.__value, heap, false)
-                            sys.locks.mutex_lock(ref heap.__value.lock)
+                            sys.locks.lock(ref heap.__value.lock)
                             sys.gc.finalize.find_dead_locked(marker)
-                            sys.locks.mutex_unlock(ref heap.__value.lock)
+                            sys.locks.unlock(ref heap.__value.lock)
                             __atomic_store(ref gate_closed, true)
                             sys.gc.finalize.wake(heap)
                             wait_blocked()

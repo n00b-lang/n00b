@@ -2071,8 +2071,15 @@ record_type_bound(n00bb_tu_state_t *state, parse_sym_entry_t *owner,
                                               bounds)) return false;
         *bounds = core_list_new(th_trait_requirement);
     }
-    for (size_t i = 0; i < bounds->len; i++)
-        if (bounds->data[i].subject == bound.subject) return true;
+    for (size_t i = 0; i < bounds->len; i++) {
+        th_trait_requirement *existing = &bounds->data[i];
+        if (existing->kind != bound.kind
+            || !core_string_eq(existing->iface, bound.iface))
+            continue;
+        if (existing->subject == bound.subject
+            || th_same_type(existing->subject, bound.subject))
+            return true;
+    }
     core_list_push(*bounds, bound);
     return true;
 }
@@ -2134,7 +2141,8 @@ n00bb_trait_qualified_name(core_translation_unit_t *declaration_unit,
 }
 
 static bool
-box_application_head(parse_grammar_t *grammar, parse_tree_t *application)
+application_head(parse_grammar_t *grammar, parse_tree_t *application,
+                 core_string_t wanted)
 {
     parse_tree_t *core = parse_tree_parent(application);
     while (core && !NT_IS(grammar, core, "base-tspec-core")
@@ -2144,17 +2152,18 @@ box_application_head(parse_grammar_t *grammar, parse_tree_t *application)
     parse_tree_t *chain = CHILD_NT(grammar, core, "member-chain");
     core_string_t name = {0};
     return chain && simple_member_chain_name(grammar, chain, &name)
-        && core_string_eq(name, CORE_STRING_STATIC("Box"));
+        && core_string_eq(name, wanted);
 }
 
 static bool
-trait_ref_is_box_argument(parse_grammar_t *grammar, parse_tree_t *reference)
+trait_ref_is_application(parse_grammar_t *grammar, parse_tree_t *reference,
+                         core_string_t wanted)
 {
     for (parse_tree_t *at = reference; at; at = parse_tree_parent(at)) {
         parse_tree_t *up = parse_tree_parent(at);
         if (!up) return false;
         if (NT_IS(grammar, up, "tspec-application"))
-            return box_application_head(grammar, up);
+            return application_head(grammar, up, wanted);
         if (NT_IS(grammar, up, "func-def")) return false;
     }
     return false;
@@ -2169,7 +2178,8 @@ trait_type_reference(parse_grammar_t *grammar,
     n00bb_tu_state_t *state = tu_state(use_unit);
     if (state && state->types && declaration_unit && symbol
         && is_trait_type_symbol(grammar, symbol) && reference
-        && trait_ref_is_box_argument(grammar, reference)) {
+        && trait_ref_is_application(grammar, reference,
+                                    CORE_STRING_STATIC("Box"))) {
         core_buffer_t qualified = {0};
         n00bb_trait_qualified_name(declaration_unit, symbol, &qualified);
         th_type *bound = qualified.data
@@ -2197,20 +2207,17 @@ trait_type_reference(parse_grammar_t *grammar,
         || !is_trait_type_symbol(grammar, symbol)) return nullptr;
     core_buffer_t qualified = {0};
     n00bb_trait_qualified_name(declaration_unit, symbol, &qualified);
-    core_diag_location_t at = n00bb_node_span(reference);
-    core_buffer_t name = {0};
-    core_buffer_printf(&name, "%.*s@%u:%u", (int)symbol->name.u8_bytes,
-                       symbol->name.data, at.line, at.column);
-    th_type *type = owner_typevar(state, owner,
-        store_semantic_string(state, core_buffer_string(&name)), nullptr);
-    bool recorded = type && qualified.data
+    th_type *type = owner_typevar(state, owner, symbol->name, nullptr);
+    th_type *subject = type && trait_ref_is_application(grammar, reference,
+            CORE_STRING_STATIC("Ref"))
+        ? th_ind(state->types, 0, type) : type;
+    bool recorded = type && subject && qualified.data
         && record_type_bound(state, owner, (th_trait_requirement){
-            .subject = type,
+            .subject = subject,
             .kind = TH_CON_IMPLEMENTS,
             .iface = store_semantic_string(state,
                                            core_buffer_string(&qualified)),
         });
-    core_buffer_release(&name);
     core_buffer_release(&qualified);
     return recorded ? type : nullptr;
 }
@@ -4067,10 +4074,30 @@ explicit_trait_method_signature(parse_grammar_t *grammar,
     if (!params || !receiver) return nullptr;
     core_list_t(th_param) parameters = core_list_new(th_param);
     parse_tree_t *receiver_type_node = CHILD_NT(grammar, receiver,
-                                                 "tspec-tvar");
+                                                 "type-spec");
     th_type *receiver_type = receiver_type_node
         ? parse_tree_type(receiver_type_node) : nullptr;
+    if (!receiver_type_node) {
+        parse_tree_t *declaration = method;
+        while (declaration && !NT_IS(grammar, declaration, "trait-decl"))
+            declaration = parse_tree_parent(declaration);
+        parse_sym_entry_t *owner = declaration
+            ? parse_tree_sym(declaration) : nullptr;
+        receiver_type = owner
+            ? owner_typevar(tu_state(unit), owner, CORE_STRING_STATIC("T"),
+                            receiver)
+            : nullptr;
+    }
     parse_sym_entry_t *receiver_symbol = parse_tree_sym(receiver);
+    th_type *receiver_pattern = receiver_type
+        ? th_resolve(receiver_type) : nullptr;
+    if (receiver_pattern && th_kind_of(receiver_pattern) != TH_VAR) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_PARAMETER_TYPE_CONFLICT,
+            n00bb_node_span(receiver_type_node),
+            N00B_TEXT_A_DECLARED_TYPE_PARAMETER_MUST, N00BB_NO_ARGS);
+        return nullptr;
+    }
     if (receiver_symbol && receiver_type) {
         th_type *bound = receiver_symbol->type
             ? th_fill(receiver_symbol->type, receiver_type)
@@ -4094,7 +4121,17 @@ explicit_trait_method_signature(parse_grammar_t *grammar,
     n00bb_function_parameter_facts_t *parameter_facts = method_symbol
         ? parse_sym_binding(method_symbol,
             N00BB_PARAMETER_FACTS_KEY) : nullptr;
-    collected = collected && resolve_function_parameter_facts(grammar,
+    bool parameter_types = true;
+    for (size_t i = 0; parameter_facts && i < parameter_facts->param_count; i++) {
+        n00bb_function_parameter_ref_t *fact = &parameter_facts->params[i];
+        if (fact->has_type_node) continue;
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_PARAMETER_TYPE_CONFLICT, n00bb_node_span(fact->node),
+            N00B_TEXT_A_TYPE_IS_REQUIRED_HERE, N00BB_NO_ARGS);
+        parameter_types = false;
+    }
+    collected = collected && parameter_types
+        && resolve_function_parameter_facts(grammar,
         tu_state(unit), parameter_facts, &parameters, &rest, &has_rest);
     th_type *return_type = success
         ? parse_tree_type(CHILD_NT(grammar, success, "union-tspec"))
@@ -6814,7 +6851,10 @@ initial_symbol_node(parse_visit_t *visit, bool entering, void *context)
              || NT_IS(visit->grammar, visit->node, "vargs-param")) {
         if (declared) {
             declared->is_optional = NT_IS(visit->grammar, visit->node,
-                                                "default-param");
+                                                "default-param")
+                || (NT_IS(visit->grammar, visit->node, "pos-param")
+                    && NT_IS(visit->grammar, parse_tree_parent(visit->node),
+                             "marked-keyword-param"));
             declared->is_variadic = NT_IS(visit->grammar, visit->node,
                                                 "vargs-param");
             if (declared->has_mode

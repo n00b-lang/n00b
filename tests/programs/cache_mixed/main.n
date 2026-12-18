@@ -1,0 +1,8 @@
+import peer
+import wrap_mod
+
+func main() {
+    let c = new[wrap_mod.Counter[peer.Thing]]()
+    require c.ticks == 0
+    require peer.peer_value() == 42
+}

@@ -187,31 +187,31 @@ func signaller() {
 func worker() {
     var round: int = 0
     while round < 1000 {
-        sys.locks.mutex_lock(ref guard)
+        sys.locks.lock(ref guard)
         locked_total += 1
-        sys.locks.mutex_unlock(ref guard)
+        sys.locks.unlock(ref guard)
         round += 1
     }
-    sys.locks.rw_write_lock(ref table)
-    sys.locks.rw_read_lock(ref table)
-    sys.locks.rw_unlock(ref table)
-    sys.locks.rw_unlock(ref table)
+    sys.locks.write_lock(ref table)
+    sys.locks.read_lock(ref table)
+    sys.locks.unlock(ref table)
+    sys.locks.unlock(ref table)
     __atomic_fetch_add(ref locks_finished, 1)
 }
 
-sys.locks.rw_lock_init(ref table)
+sys.locks.lock_init(ref table)
 require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
 require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
 while __atomic_load(ref locks_finished) < 2 {
     sys.threads.thread_yield()
 }
-sys.locks.mutex_lock(ref guard)
-sys.locks.mutex_lock(ref guard)
+sys.locks.lock(ref guard)
+sys.locks.lock(ref guard)
 require locked_total == 2000
-sys.locks.mutex_unlock(ref guard)
-sys.locks.mutex_unlock(ref guard)
+sys.locks.unlock(ref guard)
+sys.locks.unlock(ref guard)
 require sys.locks.mutex_try_lock(ref guard)
-sys.locks.mutex_unlock(ref guard)
+sys.locks.unlock(ref guard)
 sys.locks.condition_lock(ref signal)
 require sys.threads.thread_start(
     callback[sys.threads.Thread_Entry](ref signaller))
@@ -219,7 +219,7 @@ while __atomic_load(ref ready) == 0 {
     require sys.locks.condition_wait(ref signal, timeout_ns = 5_000_000_000,
                                      unlock = false)
 }
-sys.locks.condition_unlock(ref signal)
+sys.locks.unlock(ref signal)
 while __atomic_load(ref locks_finished) < 3 {
     sys.threads.thread_yield()
 }

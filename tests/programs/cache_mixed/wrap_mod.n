@@ -1,0 +1,13 @@
+import peer
+
+wrapper Counter {
+    private ticks: int
+
+    wrap func __init(self: Counter, ...) {
+        self.ticks = 0
+    }
+}
+
+func base_value() -> int {
+    return 41
+}

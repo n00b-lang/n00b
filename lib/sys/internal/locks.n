@@ -58,7 +58,7 @@ func futex_park(word: Ref[Atomic[u32]], expected: u32, timeout_ns: uint,
     __gc_leave_blocking()
 }
 
-func mutex_init(mutex: Ref[Mutex], collector: bool = false) {
+func mutex_init(mutex: Ref[Mutex], **collector: bool = false) {
     __atomic_store(ref mutex.__value.state, mutex_unlocked)
     __atomic_store(ref mutex.__value.should_wake, 0)
     __atomic_store(ref mutex.__value.owner, 0)
@@ -66,7 +66,7 @@ func mutex_init(mutex: Ref[Mutex], collector: bool = false) {
     mutex.__value.collector = collector
 }
 
-func condition_init(cv: Ref[Condition], collector: bool = false) {
+func condition_init(cv: Ref[Condition], **collector: bool = false) {
     mutex_init(ref cv.__value.mutex, collector = collector)
     __atomic_store(ref cv.__value.epoch, 0)
     __atomic_store(ref cv.__value.waiters, 0)
@@ -94,7 +94,7 @@ func mutex_fast(mutex: Ref[Mutex], me: u64) -> bool {
     return false
 }
 
-func mutex_lock(mutex: Ref[Mutex]) {
+func lock(mutex: Ref[Mutex]) {
     let me: u64 = self_tag()
     if mutex_fast(mutex, me) {
         return
@@ -110,7 +110,7 @@ func mutex_lock(mutex: Ref[Mutex]) {
     }
 }
 
-func mutex_try_lock(mutex: Ref[Mutex], timeout_ns: u64 = 100_000)
+func mutex_try_lock(mutex: Ref[Mutex], **timeout_ns: u64 = 100_000)
                           -> bool {
     let me: u64 = self_tag()
     if mutex_fast(mutex, me) {
@@ -129,7 +129,7 @@ func mutex_try_lock(mutex: Ref[Mutex], timeout_ns: u64 = 100_000)
     return false
 }
 
-func mutex_unlock(mutex: Ref[Mutex]) {
+func unlock(mutex: Ref[Mutex]) {
     require mutex_owned(mutex)
     if mutex.__value.nesting != 0 {
         mutex.__value.nesting -= 1
@@ -146,11 +146,15 @@ func condition_lock(cv: Ref[Condition]) {
     if mutex_owned(ref cv.__value.mutex) {
         return
     }
-    mutex_lock(ref cv.__value.mutex)
+    lock(ref cv.__value.mutex)
 }
 
-func condition_unlock(cv: Ref[Condition]) {
-    mutex_unlock(ref cv.__value.mutex)
+func unlock(cv: Ref[Condition]) {
+    unlock(ref cv.__value.mutex)
+}
+
+private func condition_release(cv: Ref[Condition]) {
+    unlock(cv)
 }
 
 func condition_leave(cv: Ref[Condition], unlock: bool) {
@@ -159,11 +163,11 @@ func condition_leave(cv: Ref[Condition], unlock: bool) {
         __atomic_store(ref cv.__value.wake_slots, waiters)
     }
     if unlock {
-        condition_unlock(cv)
+        condition_release(cv)
     }
 }
 
-func condition_wait(cv: Ref[Condition], timeout_ns: u64 = 0,
+func condition_wait(cv: Ref[Condition], **timeout_ns: u64 = 0,
                            unlock: bool = true) -> bool {
     var deadline: u64 = 0
     if timeout_ns != 0 {
@@ -172,7 +176,7 @@ func condition_wait(cv: Ref[Condition], timeout_ns: u64 = 0,
     condition_lock(cv)
     var seen: u32 = __atomic_load(ref cv.__value.epoch)
     __atomic_fetch_add(ref cv.__value.waiters, 1)
-    condition_unlock(cv)
+    condition_release(cv)
     while true {
         var remaining: u64 = 0
         if deadline != 0 {
@@ -196,11 +200,11 @@ func condition_wait(cv: Ref[Condition], timeout_ns: u64 = 0,
             return true
         }
         seen = __atomic_load(ref cv.__value.epoch)
-        condition_unlock(cv)
+        condition_release(cv)
     }
 }
 
-func condition_notify(cv: Ref[Condition], all: bool = false,
+func condition_notify(cv: Ref[Condition], **all: bool = false,
                              max: u32 = 1, unlock: bool = false) {
     condition_lock(cv)
     let waiters: u32 = __atomic_load(ref cv.__value.waiters)
@@ -218,11 +222,11 @@ func condition_notify(cv: Ref[Condition], all: bool = false,
         internal.threads.futex_wake_all(ref cv.__value.epoch)
     }
     if unlock {
-        condition_unlock(cv)
+        condition_release(cv)
     }
 }
 
-func rw_lock_init(lock: Ref[Rw_Lock], recursive: bool = true,
+func lock_init(lock: Ref[Rw_Lock], **recursive: bool = true,
                   collector: bool = false) {
     __atomic_store(ref lock.__value.state, 0)
     __atomic_store(ref lock.__value.owner, 0)
@@ -231,7 +235,7 @@ func rw_lock_init(lock: Ref[Rw_Lock], recursive: bool = true,
     lock.__value.collector = collector
 }
 
-func rw_backoff(lock: Ref[Rw_Lock], seen: u32, round: u32) {
+func backoff(lock: Ref[Rw_Lock], seen: u32, round: u32) {
     if round < spin_limit {
         internal.threads.cpu_relax()
         return
@@ -242,13 +246,13 @@ func rw_backoff(lock: Ref[Rw_Lock], seen: u32, round: u32) {
     __atomic_fetch_sub(ref lock.__value.parked, 1)
 }
 
-func rw_wake(lock: Ref[Rw_Lock]) {
+func wake(lock: Ref[Rw_Lock]) {
     if __atomic_load(ref lock.__value.parked) != 0 {
         internal.threads.futex_wake_all(ref lock.__value.state)
     }
 }
 
-func rw_find(lock: Ref[Rw_Lock]) -> uint {
+func find_held(lock: Ref[Rw_Lock]) -> uint {
     let address: uint = __abi_ref_address(lock)
     var slot: uint = 0
     while slot < rw_records {
@@ -260,7 +264,7 @@ func rw_find(lock: Ref[Rw_Lock]) -> uint {
     return rw_records
 }
 
-func rw_record(lock: Ref[Rw_Lock], write: bool) {
+func record_held(lock: Ref[Rw_Lock], write: bool) {
     var slot: uint = 0
     while slot < rw_records and held_rw[slot] != 0 {
         slot += 1
@@ -275,7 +279,7 @@ func rw_record(lock: Ref[Rw_Lock], write: bool) {
     held_reader[slot] = !write
 }
 
-func rw_readers_adjust(lock: Ref[Rw_Lock], up: bool) {
+func readers_adjust(lock: Ref[Rw_Lock], up: bool) {
     while true {
         let current: u32 = __atomic_load(ref lock.__value.state)
         let readers: u32 = current & rw_readers
@@ -294,8 +298,8 @@ func rw_readers_adjust(lock: Ref[Rw_Lock], up: bool) {
     }
 }
 
-func rw_reenter(lock: Ref[Rw_Lock], write: bool) -> u32 {
-    let slot: uint = rw_find(lock)
+func reenter(lock: Ref[Rw_Lock], write: bool) -> u32 {
+    let slot: uint = find_held(lock)
     if slot == rw_records {
         return 0
     }
@@ -311,40 +315,40 @@ func rw_reenter(lock: Ref[Rw_Lock], write: bool) -> u32 {
     return 1
 }
 
-func rw_read_lock(lock: Ref[Rw_Lock]) {
-    if rw_reenter(lock, false) != 0 {
+func read_lock(lock: Ref[Rw_Lock]) {
+    if reenter(lock, false) != 0 {
         return
     }
     var round: u32 = 0
     while true {
         let current: u32 = __atomic_load(ref lock.__value.state)
         if current & rw_writer != 0 {
-            rw_backoff(lock, current, round)
+            backoff(lock, current, round)
             round += 1
             continue
         }
         require current & rw_readers != rw_readers
         if __atomic_compare_exchange(ref lock.__value.state, current, current + 1) {
-            rw_record(lock, false)
+            record_held(lock, false)
             return
         }
     }
 }
 
-func rw_try_write_lock(lock: Ref[Rw_Lock]) -> bool {
-    let held: u32 = rw_reenter(lock, true)
+func try_write_lock(lock: Ref[Rw_Lock]) -> bool {
+    let held: u32 = reenter(lock, true)
     if held == 2 {
         return true
     }
     let upgrading: bool = held == 1
     if upgrading {
-        rw_readers_adjust(lock, false)
+        readers_adjust(lock, false)
     }
     while true {
         let current: u32 = __atomic_load(ref lock.__value.state)
         if current & rw_writer != 0 {
             if upgrading {
-                rw_readers_adjust(lock, true)
+                readers_adjust(lock, true)
             }
             return false
         }
@@ -360,31 +364,35 @@ func rw_try_write_lock(lock: Ref[Rw_Lock]) -> bool {
         if current & rw_readers == 0 {
             break
         }
-        rw_backoff(lock, current, round)
+        backoff(lock, current, round)
         round += 1
     }
     if upgrading {
-        rw_readers_adjust(lock, true)
-        let slot: uint = rw_find(lock)
+        readers_adjust(lock, true)
+        let slot: uint = find_held(lock)
         held_total[slot] += 1
         held_write[slot] += 1
     }
     else {
-        rw_record(lock, true)
+        record_held(lock, true)
     }
     return true
 }
 
-func rw_write_lock(lock: Ref[Rw_Lock]) {
+func write_lock(lock: Ref[Rw_Lock]) {
     var round: u32 = 0
-    while !rw_try_write_lock(lock) {
-        rw_backoff(lock, __atomic_load(ref lock.__value.state), round)
+    while !try_write_lock(lock) {
+        backoff(lock, __atomic_load(ref lock.__value.state), round)
         round += 1
     }
 }
 
-func rw_unlock(lock: Ref[Rw_Lock], all: bool = false) {
-    let slot: uint = rw_find(lock)
+func lock(lock: Ref[Rw_Lock]) {
+    write_lock(lock)
+}
+
+func unlock(lock: Ref[Rw_Lock], **all: bool = false) {
+    let slot: uint = find_held(lock)
     require slot < rw_records
     if all {
         held_write[slot] = 0
@@ -405,7 +413,61 @@ func rw_unlock(lock: Ref[Rw_Lock], all: bool = false) {
         __atomic_fetch_and(ref lock.__value.state, ~rw_writer)
     }
     if held_reader[slot] {
-        rw_readers_adjust(lock, false)
+        readers_adjust(lock, false)
     }
-    rw_wake(lock)
+    wake(lock)
+}
+
+trait RW_Lockable {
+    func write_lock(self: RW_Lockable)
+    func read_lock(self)
+    func unlock(self: RW_Lockable, **all: bool)
+}
+
+trait Simple_Lock {
+    func lock(self: Simple_Lock)
+    func unlock(self: Simple_Lock)
+}
+
+record __R_Lock_Ctx { lock: Ref[Rw_Lock] }
+record __W_Lock_Ctx { lock: Ref[Rw_Lock] }
+
+func reading(lock: Ref[Rw_Lock])     -> __R_Lock_Ctx { return (lock = lock) }
+func writing(lock: Ref[Rw_Lock])     -> __W_Lock_Ctx { return (lock = lock) }
+func locking(lock: Ref[Simple_Lock]) -> Ref[Simple_Lock] { return lock }
+
+func __enter(self: __R_Lock_Ctx) { self.lock.read_lock() }
+func __enter(self: __W_Lock_Ctx) { self.lock.write_lock() }
+func __enter(self: Ref[Simple_Lock]) { self.lock() }
+
+func __exit(self: __R_Lock_Ctx, value: nil, **failure: 'E? = nil) {
+    self.lock.unlock()
+}
+
+func __exit(self: __W_Lock_Ctx, value: nil, **failure: 'E? = nil) {
+    self.lock.unlock()
+}
+
+func __exit(self: Ref[Simple_Lock], value: nil, **failure: 'E? = nil) {
+    self.unlock()
+}
+
+wrapper Lock {
+    private gate: Rw_Lock
+
+    wrap func __init(self: Lock, ...) {
+        lock_init(ref self.gate)
+    }
+
+    wrap func(self: Lock, ...) where may_write(self) {
+        with writing(ref self.gate) {
+            proceed!
+        }
+    }
+
+    wrap func(self: Lock, ...) where may_read(self) and !may_write(self) {
+        with reading(ref self.gate) {
+            proceed!
+        }
+    }
 }
