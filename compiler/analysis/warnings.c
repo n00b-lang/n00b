@@ -506,7 +506,12 @@ condition_fact(ir_abcd_t *ranges, const ir_value_t *value,
                                                       depth + 1);
         comparison_fact_t inner_right = condition_fact(ranges, right, at,
                                                        depth + 1);
-        if (inner_left != COMPARISON_UNKNOWN
+        ir_module_t *module = test->block ? test->block->owner
+            ? test->block->owner->owner : nullptr : nullptr;
+        bool boolean_operands = left && right && module
+            && ir_machine_of(module, left->type).class == IR_CLASS_BOOL
+            && ir_machine_of(module, right->type).class == IR_CLASS_BOOL;
+        if (boolean_operands && inner_left != COMPARISON_UNKNOWN
             && inner_right != COMPARISON_UNKNOWN
             && (test->op == IR_OP_EQ || test->op == IR_OP_NE))
             return (inner_left == inner_right) == (test->op == IR_OP_EQ)
