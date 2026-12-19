@@ -648,6 +648,56 @@ register_builtin_unsafe_arithmetic(parse_symtab_t *symtab, th_ctx *types,
 }
 
 static bool
+register_builtin_vector_symbols(parse_symtab_t *symtab, th_ctx *types,
+                                th_type *nil_type)
+{
+    th_type *u8_type = th_name(types, CORE_STRING_STATIC("u8"));
+    th_type *u16_type = th_name(types, CORE_STRING_STATIC("u16"));
+    th_type *u128_type = th_name(types, CORE_STRING_STATIC("u128"));
+    th_type *byte = th_name(types, CORE_STRING_STATIC("byte"));
+    th_type *byte_ref = byte ? th_ind(types, 0, byte) : nullptr;
+    if (!u8_type || !u16_type || !u128_type || !byte_ref) return false;
+    const struct {
+        core_string_t name;
+        th_type *result;
+        th_type *arguments[3];
+        size_t count;
+    } ops[] = {
+        {CORE_STRING_STATIC("__vector_load"), u128_type,
+         {byte_ref}, 1},
+        {CORE_STRING_STATIC("__vector_splat"), u128_type,
+         {u8_type}, 1},
+        {CORE_STRING_STATIC("__vector_eq"), u128_type,
+         {u128_type, u8_type}, 2},
+        {CORE_STRING_STATIC("__vector_lt"), u128_type,
+         {u128_type, u8_type}, 2},
+        {CORE_STRING_STATIC("__vector_and"), u128_type,
+         {u128_type, u128_type}, 2},
+        {CORE_STRING_STATIC("__vector_or"), u128_type,
+         {u128_type, u128_type}, 2},
+        {CORE_STRING_STATIC("__vector_xor"), u128_type,
+         {u128_type, u128_type}, 2},
+        {CORE_STRING_STATIC("__vector_andnot"), u128_type,
+         {u128_type, u128_type}, 2},
+        {CORE_STRING_STATIC("__vector_sat_sub"), u128_type,
+         {u128_type, u128_type}, 2},
+        {CORE_STRING_STATIC("__vector_shr"), u128_type,
+         {u128_type, u8_type}, 2},
+        {CORE_STRING_STATIC("__vector_prev"), u128_type,
+         {u128_type, u128_type, u8_type}, 3},
+        {CORE_STRING_STATIC("__vector_to_bitmask"), u16_type,
+         {u128_type}, 1},
+        {CORE_STRING_STATIC("__vector_lookup16"), u128_type,
+         {u128_type, u128_type}, 2},
+    };
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++)
+        if (!builtin_native_symbol(symtab, types, nil_type, ops[i].name,
+                ops[i].result, ops[i].arguments, ops[i].count))
+            return false;
+    return true;
+}
+
+static bool
 register_builtin_bit_counts(parse_symtab_t *symtab, th_ctx *types,
                             th_type *nil_type)
 {
@@ -989,6 +1039,8 @@ register_builtin_symbols(parse_annot_result_t *annotations,
         symtab, types, nil_type);
     bool bit_counts_registered = register_builtin_bit_counts(symtab, types,
                                                               nil_type);
+    bool vector_builtins_registered = register_builtin_vector_symbols(symtab,
+        types, nil_type);
     th_type *array_length_item = th_var(types);
     th_type *array_length_type = array_length_item
         ? th_array(types, array_length_item) : nullptr;
@@ -1033,7 +1085,8 @@ register_builtin_symbols(parse_annot_result_t *annotations,
     return registered
         && os_builtins_registered && abi_builtins_registered
         && gc_builtins_registered && unsafe_arithmetic_registered
-        && bit_counts_registered && array_length_registered
+        && bit_counts_registered && vector_builtins_registered
+        && array_length_registered
         && array_prefix_registered && array_clear_registered
         && borrow_registered
         && register_builtin_comparison_symbols(symtab, state, types);

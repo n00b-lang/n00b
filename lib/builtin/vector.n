@@ -1,0 +1,118 @@
+record V16u8 {
+    bits: u128
+}
+
+func lanes_bits(lanes: Array[u8][16]) -> u128 {
+    var bits: u128 = 0
+    var i: uint = 0
+    while i < 16 {
+        bits = bits | (cast[u128](lanes[i]) << (8 * i))
+        i += 1
+    }
+    return bits
+}
+
+const v_zero: V16u8 = (bits = 0)
+
+const v_bit7: V16u8 = (bits = lanes_bits([
+    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+]))
+
+const v_lonib: V16u8 = (bits = lanes_bits([
+    0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
+    0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
+]))
+
+inline func lane(self: V16u8, i: uint) -> u8 {
+    return cast[u8]((self.bits >> (8 * i)) & 0xff)
+}
+
+inline func splat(b: u8) -> V16u8 {
+    return (bits = __vector_splat(b))
+}
+
+inline func load(at: Ref[byte]) -> V16u8 {
+    return (bits = __vector_load(at))
+}
+
+func load_tail(at: Ref[byte], avail: uint) -> Tuple[V16u8, uint] {
+    var bits: u128 = __vector_splat(0x20)
+    var i: uint = 0
+    var n: uint = avail
+    if n > 16 {
+        n = 16
+    }
+    while i < n {
+        let b: u128 = cast[u128](
+            cast[u8] __gc_byte_offset(at, cast[int] i).__value)
+        bits = (bits & ~(cast[u128](0xff) << (8 * i))) | (b << (8 * i))
+        i += 1
+    }
+    var mask: uint = 0xffff
+    if n < 16 {
+        mask = (1 << n) - 1
+    }
+    let made: V16u8 = (bits = bits)
+    return (made, mask)
+}
+
+inline func shr(self: V16u8, n: u8) -> V16u8 {
+    return (bits = __vector_shr(self.bits, n))
+}
+
+inline func bit_and(self: V16u8, b: V16u8) -> V16u8 {
+    return (bits = __vector_and(self.bits, b.bits))
+}
+
+inline func bit_or(self: V16u8, b: V16u8) -> V16u8 {
+    return (bits = __vector_or(self.bits, b.bits))
+}
+
+inline func bit_xor(self: V16u8, b: V16u8) -> V16u8 {
+    return (bits = __vector_xor(self.bits, b.bits))
+}
+
+inline func andnot(self: V16u8, b: V16u8) -> V16u8 {
+    return (bits = __vector_andnot(self.bits, b.bits))
+}
+
+inline func eq(self: V16u8, b: u8) -> V16u8 {
+    return (bits = __vector_eq(self.bits, b))
+}
+
+inline func lt(self: V16u8, b: u8) -> V16u8 {
+    return (bits = __vector_lt(self.bits, b))
+}
+
+inline func sat_sub(self: V16u8, b: V16u8) -> V16u8 {
+    return (bits = __vector_sat_sub(self.bits, b.bits))
+}
+
+inline func lookup16(self: V16u8, table: V16u8) -> V16u8 {
+    when target_feature("ssse3") or target_feature("neon") {
+        return (bits = __vector_lookup16(table.bits, self.bits))
+    } else {
+        var r: u128 = 0
+        var i: uint = 0
+        while i < 16 {
+            let idx: uint = cast[uint]((self.bits >> (8 * i)) & 0x0f)
+            let t: u128 = (table.bits >> (8 * idx)) & 0xff
+            r = r | (t << (8 * i))
+            i += 1
+        }
+        return (bits = r)
+    }
+}
+
+inline func prev(self: V16u8, prior: V16u8, n: uint) -> V16u8 {
+    return (bits = __vector_prev(self.bits, prior.bits, cast[u8] n))
+}
+
+inline func any_nonzero(self: V16u8) -> bool {
+    return __vector_to_bitmask(self.bits) != 0
+}
+
+inline func to_bitmask(self: V16u8) -> uint {
+    return cast[uint] __vector_to_bitmask(self.bits)
+}

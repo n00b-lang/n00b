@@ -22,10 +22,19 @@ n00bb_output_target_profile(core_target_desc_t *target)
         if (!core_target_host(&host)) return false;
         selected = host.triple;
     }
+    uint64_t features = 0;
     bool wide = n00bb_setting_bool(N00BB_KEY_BUILD_ATOMIC128)
         && core_string_starts_with(selected, CORE_STRING_STATIC("x86_64"));
-    return core_target_profile(selected,
-        wide ? CORE_TARGET_FEATURE_NATIVE_ATOMIC128 : 0, target);
+    if (wide) features |= CORE_TARGET_FEATURE_NATIVE_ATOMIC128;
+    size_t feature_count = n00bb_setting_count(N00BB_KEY_BUILD_CPU_FEATURES);
+    for (size_t i = 0; i < feature_count; i++) {
+        core_string_t name = n00bb_setting_at(N00BB_KEY_BUILD_CPU_FEATURES,
+                                              i);
+        uint64_t bit = 0;
+        if (!core_target_feature_named(name, &bit)) return false;
+        features |= bit;
+    }
+    return core_target_profile(selected, features, target);
 }
 
 bool

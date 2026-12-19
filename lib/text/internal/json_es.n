@@ -1,0 +1,274 @@
+import internal.json
+import sort
+
+bring Json from internal.json
+
+private func dec_mul_small(digits: List[u8], mul: u8) {
+    var carry: u32 = 0
+    var i: uint = 0
+    while i < len(digits) {
+        let v: u32 = (cast[u32](digits[cast[int] i]) - 0x30) * cast[u32](mul) + carry
+        digits[cast[int] i] = 0x30 + cast[u8](v % 10)
+        carry = v / 10
+        i += 1
+    }
+    while carry != 0 {
+        digits.append(0x30 + cast[u8](carry % 10))
+        carry = carry / 10
+    }
+}
+
+private func round_to(msb: string, total: uint, p: uint) -> Tuple[string, int] {
+    if p >= total {
+        return (msb, 0)
+    }
+    var out: Array[u8] = new[Array[u8]](cast[int] p)
+    var i: uint = 0
+    while i < p {
+        out[cast[int] i] = byte_at(msb, cast[int] i)
+        i += 1
+    }
+    var bump = false
+    if p < total {
+        let next: u8 = byte_at(msb, cast[int] p)
+        if next > 0x35 {
+            bump = true
+        }
+        elif next == 0x35 {
+            var rest = false
+            var j: uint = p + 1
+            while j < total {
+                if byte_at(msb, cast[int] j) != 0x30 {
+                    rest = true
+                }
+                j += 1
+            }
+            if rest or (cast[uint](out[cast[int](p - 1)]) & 1) == 1 {
+                bump = true
+            }
+        }
+    }
+    if bump {
+        var k: uint = p
+        while k > 0 {
+            k -= 1
+            if out[cast[int] k] != 0x39 {
+                out[cast[int] k] = out[cast[int] k] + 1
+                bump = false
+                break
+            }
+            out[cast[int] k] = 0x30
+        }
+        if bump {
+            return ("1", 1)
+        }
+    }
+    return (from_raw(ref out, cast[int] p, copy = false), 0)
+}
+
+private func es_format(s: string, k: int, n: int, negative: bool) -> string {
+    var body: string = ""
+    if k <= n and n <= 21 {
+        body = s
+        var i: int = n - k
+        while i > 0 {
+            body = body + "0"
+            i -= 1
+        }
+    }
+    elif n > 0 and n <= 21 {
+        body = byte_slice(s, 0, n) + "." + byte_slice(s, n, k)
+    }
+    elif n > -6 and n <= 0 {
+        body = "0."
+        var i: int = -n
+        while i > 0 {
+            body = body + "0"
+            i -= 1
+        }
+        body = body + s
+    }
+    else {
+        body = byte_slice(s, 0, 1)
+        if k > 1 {
+            body = body + "." + byte_slice(s, 1, k)
+        }
+        body = body + "e"
+        if n - 1 >= 0 {
+            body = body + "+"
+        }
+        body = body + decimal(n - 1)
+    }
+    if negative {
+        return "-" + body
+    }
+    return body
+}
+
+func es_float_text(f: f64) -> string {
+    let bits: u64 = unsafe_cast[u64](f)
+    let negative: bool = (bits >> 63) != 0
+    let exp_field: u64 = (bits >> 52) & 0x7ff
+    let frac: u64 = bits & 0xfffffffffffff
+    if exp_field == 0x7ff {
+        return "null"
+    }
+    if exp_field == 0 and frac == 0 {
+        return "0"
+    }
+    var m: u64 = frac
+    var e: int = cast[int](exp_field) - 1075
+    if exp_field != 0 {
+        m = m | 0x10000000000000
+    }
+    else {
+        e = -1074
+    }
+    let digits: List[u8] = {}
+    while m != 0 {
+        digits.append(0x30 + cast[u8](m % 10))
+        m = m / 10
+    }
+    var e10: int = 0
+    if e >= 0 {
+        var i: int = 0
+        while i < e {
+            dec_mul_small(digits, 2)
+            i += 1
+        }
+    }
+    else {
+        var i: int = 0
+        let k: int = -e
+        while i < k {
+            dec_mul_small(digits, 5)
+            i += 1
+        }
+        e10 = -k
+    }
+    let total: uint = len(digits)
+    var msb: Array[u8] = new[Array[u8]](cast[int] total)
+    var i: uint = 0
+    while i < total {
+        msb[cast[int] i] = digits[cast[int](total - 1 - i)]
+        i += 1
+    }
+    let all: string = from_raw(ref msb, cast[int] total, copy = false)
+    let n: int = cast[int](total) + e10
+    var p: uint = 1
+    while p <= 17 {
+        let rounded: Tuple[string, int] = round_to(all, total, p)
+        let s: string = rounded[0]
+        let n_here: int = n + rounded[1]
+        let k_here: int = cast[int] byte_len(s)
+        var probe: string = s + "e" + decimal(n_here - k_here)
+        try {
+            let back: f64 = parse_float_literal(probe)!
+            if unsafe_cast[u64](back) == (bits & 0x7fffffffffffffff) {
+                return es_format(s, k_here, n_here, negative)
+            }
+        } fail(parse_error) {
+            let debug: string = probe + " -> " + parse_error
+            require debug == "unreachable"
+        }
+        p += 1
+    }
+    let last: Tuple[string, int] = round_to(all, total, 17)
+    return es_format(last[0], 17 + last[1], n + last[1], negative)
+}
+
+private func next_cp(s: string, modify at: uint) -> u32 {
+    let b0: u8 = byte_at(s, at)
+    at += 1
+    if b0 < 0x80 {
+        return cast[u32] b0
+    }
+    if b0 < 0xe0 {
+        let cp: u32 = (cast[u32](b0 & 0x1f) << 6) |
+            cast[u32](byte_at(s, at) & 0x3f)
+        at += 1
+        return cp
+    }
+    if b0 < 0xf0 {
+        let cp: u32 = (cast[u32](b0 & 0x0f) << 12) |
+            (cast[u32](byte_at(s, at) & 0x3f) << 6) |
+            cast[u32](byte_at(s, at + 1) & 0x3f)
+        at += 2
+        return cp
+    }
+    let cp: u32 = (cast[u32](b0 & 0x07) << 18) |
+        (cast[u32](byte_at(s, at) & 0x3f) << 12) |
+        (cast[u32](byte_at(s, at + 1) & 0x3f) << 6) |
+        cast[u32](byte_at(s, at + 2) & 0x3f)
+    at += 3
+    return cp
+}
+
+func utf16_compare(left: string, right: string) -> Comparison {
+    let ln: uint = byte_len(left)
+    let rn: uint = byte_len(right)
+    var li: uint = 0
+    var ri: uint = 0
+    while li < ln and ri < rn {
+        let lc: u32 = next_cp(left, li)
+        let rc: u32 = next_cp(right, ri)
+        if lc == rc {
+            continue
+        }
+        var lk: u32 = lc
+        if lc >= 0x10000 {
+            lk = 0xd800 + ((lc - 0x10000) >> 10)
+        }
+        var rk: u32 = rc
+        if rc >= 0x10000 {
+            rk = 0xd800 + ((rc - 0x10000) >> 10)
+        }
+        if lk < rk {
+            return Comparison.less
+        }
+        if lk > rk {
+            return Comparison.greater
+        }
+        let lt: u32 = 0xdc00 + (lc & 0x3ff)
+        let rt: u32 = 0xdc00 + (rc & 0x3ff)
+        if lt < rt {
+            return Comparison.less
+        }
+        if lt > rt {
+            return Comparison.greater
+        }
+    }
+    if li < ln {
+        return Comparison.greater
+    }
+    if ri < rn {
+        return Comparison.less
+    }
+    return Comparison.equal
+}
+
+private func key_compare(left: string, right: string) -> Comparison {
+    return utf16_compare(left, right)
+}
+
+func jcs_items(o: List[Tuple[string, Json]]) -> Tuple[Array[string],
+                                                      Dict[string, Json]] {
+    let values: Dict[string, Json] = {}
+    let keys: List[string] = {}
+    for (k, v) in o {
+        if !values.contains(k) {
+            keys.append(k)
+        }
+        values[k] = v
+    }
+    var arr: Array[string] = new[Array[string]](cast[int] len(keys))
+    var i: uint = 0
+    for k in keys {
+        arr[cast[int] i] = k
+        i += 1
+    }
+    let by: sort.Comparator[string] =
+        callback[sort.Comparator](ref key_compare)
+    sort.sort_by(arr, by)
+    return (arr, values)
+}

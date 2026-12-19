@@ -1031,7 +1031,7 @@ register_package_export_declaration(n00bb_link_analysis_t *analysis,
     th_env_metadata_owner_t metadata_kind =
         package_export_metadata_kind(source);
     bool ok = external.data != nullptr
-        && append_function_contract_identity(source_unit, binding, &external);
+        && append_function_contract_identity(source_unit, source, &external);
     if (ok && source->kind == PARSE_SYM_TYPEDEF) {
         if ((source->decl_node && nt_is(analysis->grammar, source->decl_node,
                                        CORE_STRING_STATIC("trait-decl")))

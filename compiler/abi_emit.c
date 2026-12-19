@@ -1201,7 +1201,9 @@ publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
                         .name = field->name, .type = child,
                         .ordinal = (uint32_t)j,
                         .packed = n00bb_abi_layout_packable(layout)
-                            && !layout->n_reserved,
+                            && !layout->n_reserved
+                            && th_builtin_kind_of(child)
+                                != TH_BUILTIN_ATOMIC,
                     };
             }
             if (ready) {

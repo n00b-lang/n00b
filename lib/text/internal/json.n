@@ -1,0 +1,261 @@
+import sys.io
+import internal.json_es
+
+bring es_float_text from internal.json_es
+bring jcs_items from internal.json_es
+
+variant Json {
+    b:     bool
+    i:     i128
+    f:     float
+    s:     string
+    l:     List[Json]
+    o:     List[Tuple[string, Json]]
+    n:     nil
+}
+
+const invalid = "Invalid type for Json literal"
+
+private func to_json(item: Any) -> Json fail: string {
+        typecase item {
+            case bool:
+                return (b = item)
+            case int:
+                return (i = item)
+            case float:
+                return (f = item)
+            case string:
+                return (s = item)
+            case nil:
+                return (n = nil)
+            case Array[Any]:
+                return array_to_json(item)!
+            case Array[Tuple[string, Any]]:
+                return tup_to_json(item)!
+            else:
+                fail invalid
+        }
+}
+
+private func array_to_json(a: Array[Any]) -> Json fail: string {
+    let l: List[Json] = {}
+
+    for item in a {
+      l.append(to_json(item)!)
+    }
+
+    return (l = l)
+}
+
+private func tup_to_json(a: Array[Tuple[string, Any]]) -> Json fail: string {
+    let o: List[Tuple[string, Json]] = {}
+
+    for (k, v) in a {
+       o.append((k, to_json(v)!))
+    }
+
+    return (o = o)
+}
+
+bool litmod json(val: bool) -> Json fail: string {
+    return (b = val)
+}
+
+int litmod json(val: string) -> Json fail: string {
+    return (i = parse_int_literal(val)!)
+}
+
+hex litmod json(val: string) -> Json fail: string {
+    return (i = parse_int_literal(val)!)
+}
+
+float litmod json(val: string) -> Json fail: string {
+    return (f = parse_float_literal(val)!)
+}
+
+quotes litmod json(val: string) -> Json fail: string {
+    return (s = val)
+}
+
+nil litmod json() -> Json fail: string {
+    return (n = nil)
+}
+
+sequence litmod json(val: Array[Any]) -> Json fail: string {
+    return array_to_json(val)!
+}
+
+record litmod json(val: Array[Tuple[string, Any]]) -> Json fail: string {
+    return tup_to_json(val)!
+}
+
+private const JCS_Mode: Repr_Mode = Repr_Mode.literal
+private const JCS_Spc     = ""
+private const Display_Spc = " "
+private const Item_Sep    = ","
+private const Obj_Start   = "{"
+private const Obj_Map     = ":"
+private const Obj_End     = "}"
+private const List_Start  = "["
+private const List_End    = "]"
+
+private func emit(w: Writer, s: string) -> uint fail: sys.io.Errno {
+    var base: string = text(s)
+    let n: uint = byte_len(base)
+    if n != 0 {
+        write_all(w, __text_bytes(ref base), n)!
+    }
+    return n
+}
+
+private func emit_repr(w: Writer, value: Raw_Repr) -> uint
+    fail: sys.io.Errno {
+    let rendered: string? = repr(value, mode = JCS_Mode)!
+    require rendered != nil
+    let text_out: string = rendered
+    return emit(w, text_out)!
+}
+
+private func ctrl_esc(b: u8) -> string {
+    const digits = "0123456789abcdef"
+    let hi: int = cast[int](b >> 4)
+    let lo: int = cast[int](b & 0x0f)
+    return "\\u00" + byte_slice(digits, hi, hi + 1) +
+        byte_slice(digits, lo, lo + 1)
+}
+
+private func emit_json_string(w: Writer, s: string) -> uint
+    fail: sys.io.Errno {
+    result = emit(w, "\"")!
+    let base: string = text(s)
+    let n: uint = byte_len(base)
+    var seg_start: uint = 0
+    var i: uint = 0
+    while i < n {
+        let b: u8 = byte_at(base, i)
+        var esc: string? = nil
+        if b == 0x22 {
+            esc = "\\\""
+        }
+        elif b == 0x5c {
+            esc = "\\\\"
+        }
+        elif b == 0x08 {
+            esc = "\\b"
+        }
+        elif b == 0x09 {
+            esc = "\\t"
+        }
+        elif b == 0x0a {
+            esc = "\\n"
+        }
+        elif b == 0x0c {
+            esc = "\\f"
+        }
+        elif b == 0x0d {
+            esc = "\\r"
+        }
+        elif b < 0x20 {
+            esc = ctrl_esc(b)
+        }
+        if esc != nil {
+            result += emit(w,
+                byte_slice(base, cast[int] seg_start, cast[int] i))!
+            result += emit(w, esc)!
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    result += emit(w, byte_slice(base, cast[int] seg_start, cast[int] n))!
+    result += emit(w, "\"")!
+    return result
+}
+
+func raw_repr(self: Json, w: Writer, mode: Repr_Mode,
+              state: Style_State?, view theme: Resolved_Theme?) -> uint
+    fail: sys.io.Errno {
+    result     = 0
+    let jcs    = mode == JCS_Mode
+    let spc    = if jcs { -> JCS_Spc } else { -> Display_Spc }
+
+    switch self {
+        case n:
+            result += emit(w, "null")!
+        case b:
+            let word = if self.b { -> "true" } else { -> "false" }
+            result += emit(w, word)!
+        case i:
+            if jcs and (self.i > 9007199254740991 or
+                self.i < -9007199254740991) {
+                result += emit(w, es_float_text(cast[f64](self.i)))!
+            }
+            else {
+                result += emit(w, decimal(self.i))!
+            }
+        case f:
+            result += emit(w, es_float_text(self.f))!
+        case s:
+            result += emit_json_string(w, self.s)!
+        case l:
+            result += emit(w, List_Start + spc)!
+
+            let l = len(self.l)
+            if l != 0 {
+                result += raw_repr(self.l[0], w, mode, state, theme)!
+
+                for i from 1:l {
+                    result += emit(w, Item_Sep + spc)!
+                    result += raw_repr(self.l[i], w, mode, state, theme)!
+                }
+                result += emit(w, spc + List_End)!
+            }
+            else {
+                result += emit(w, List_End)!
+            }
+        case o:
+            if jcs {
+                result += emit(w, Obj_Start)!
+                let (keys, values) = jcs_items(self.o)
+                let count: uint = __array_length(keys)
+                var at: uint = 0
+                while at < count {
+                    if at != 0 {
+                        result += emit(w, Item_Sep)!
+                    }
+                    let k: string = keys[cast[int] at]
+                    let v: Json? = values[k]
+                    require v != nil
+                    result += emit_json_string(w, k)!
+                    result += emit(w, Obj_Map)!
+                    result += raw_repr(v, w, mode, state, theme)!
+                    at += 1
+                }
+                result += emit(w, Obj_End)!
+            }
+            else {
+                result += emit(w, Obj_Start + spc)!
+
+                let l = len(self.o)
+
+                if l != 0 {
+                  var n = 0
+
+                  for (k, v) in self.o {
+                      if n != 0 {
+                          result += emit(w, Item_Sep + spc)!
+                      }
+                      n += 1
+
+                      result += emit_json_string(w, k)!
+                      result += emit(w, spc + Obj_Map + spc)!
+                      result += raw_repr(v, w, mode, state, theme)!
+                  }
+
+                  result += emit(w, spc + Obj_End)!
+                }
+                else {
+                    result += emit(w, Obj_End)!
+                }
+            }
+    }
+}

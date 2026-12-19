@@ -65,6 +65,22 @@ typedef struct {
 } core_target_desc_t;
 
 #define CORE_TARGET_FEATURE_NATIVE_ATOMIC128 (UINT64_C(1) << 0)
+#define CORE_TARGET_FEATURE_X86_SSE2         (UINT64_C(1) << 1)
+#define CORE_TARGET_FEATURE_X86_SSSE3        (UINT64_C(1) << 2)
+#define CORE_TARGET_FEATURE_X86_SSE4_1       (UINT64_C(1) << 3)
+#define CORE_TARGET_FEATURE_X86_SSE4_2       (UINT64_C(1) << 4)
+#define CORE_TARGET_FEATURE_X86_AVX          (UINT64_C(1) << 5)
+#define CORE_TARGET_FEATURE_X86_AVX2         (UINT64_C(1) << 6)
+#define CORE_TARGET_FEATURE_X86_AVX512F      (UINT64_C(1) << 7)
+#define CORE_TARGET_FEATURE_ARM_NEON         (UINT64_C(1) << 8)
+#define CORE_TARGET_FEATURE_ALL \
+    (CORE_TARGET_FEATURE_NATIVE_ATOMIC128 | CORE_TARGET_FEATURE_X86_SSE2 \
+     | CORE_TARGET_FEATURE_X86_SSSE3 | CORE_TARGET_FEATURE_X86_SSE4_1 \
+     | CORE_TARGET_FEATURE_X86_SSE4_2 | CORE_TARGET_FEATURE_X86_AVX \
+     | CORE_TARGET_FEATURE_X86_AVX2 | CORE_TARGET_FEATURE_X86_AVX512F \
+     | CORE_TARGET_FEATURE_ARM_NEON)
+
+bool core_target_feature_named(core_string_t name, uint64_t *bit);
 
 bool core_target_profile(core_string_t triple, uint64_t enabled_features,
                          core_target_desc_t *out);

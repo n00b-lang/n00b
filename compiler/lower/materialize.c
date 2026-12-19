@@ -390,6 +390,80 @@ n00bb_materialize(ir_lower_context_t *context, parse_tree_t *node,
         return n00bb_emit_wrapping(context, IR_OP_BOX, value, target, span);
     if (tuple_widens(context->module, value->type, target))
         return widened_value(context, value, target, span);
+    {
+        th_type *from = th_resolve(value->type);
+        th_type *to = th_resolve(target);
+        th_type *from_def = from
+            ? ir_type_definition(context->module, from) : nullptr;
+        th_type *to_def = to ? ir_type_definition(context->module, to)
+                             : nullptr;
+        if (!from_def && from && th_kind_of(from) == TH_RECORD)
+            from_def = from;
+        if (!to_def && to && th_kind_of(to) == TH_RECORD) to_def = to;
+        size_t member_count = to_def && th_kind_of(to_def) == TH_RECORD
+            ? th_record_len(to_def) : 0;
+        bool reshape = from_def && to_def && member_count
+            && th_kind_of(from_def) == TH_RECORD
+            && th_record_len(from_def) == member_count;
+        for (size_t m = 0; reshape && m < member_count; m++) {
+            const th_member *want = th_record_member(to_def, m);
+            size_t at = 0;
+            for (; at < th_record_len(from_def); at++) {
+                const th_member *have = th_record_member(from_def, at);
+                if (have && want && core_string_eq(have->name, want->name))
+                    break;
+            }
+            reshape = at < th_record_len(from_def);
+        }
+        if (reshape) {
+            core_string_t from_name = {0};
+            (void)th_named_info(from, &from_name, nullptr, nullptr);
+            reshape = !from_name.data;
+        }
+        if (reshape) {
+            ir_value_t **fields = core_alloc_array(ir_value_t *,
+                                                   member_count);
+            bool ok = fields != nullptr;
+            for (size_t m = 0; ok && m < member_count; m++) {
+                const th_member *want = th_record_member(to_def, m);
+                size_t at = 0;
+                for (; at < th_record_len(from_def); at++) {
+                    const th_member *have = th_record_member(from_def, at);
+                    if (have && core_string_eq(have->name, want->name))
+                        break;
+                }
+                const th_member *have = at < th_record_len(from_def)
+                    ? th_record_member(from_def, at) : nullptr;
+                ir_instr_t *extract = have
+                    ? ir_lower_emit_instruction(context, IR_OP_EXTRACT,
+                                                span)
+                    : nullptr;
+                ok = extract
+                    && ir_lower_set_temp_dest(context, extract,
+                        CORE_STRING_STATIC("__n00bb_"), have->type)
+                    && ir_instr_operand_value(extract, value)
+                    && ir_instr_operand_name(extract, want->name);
+                if (ok) {
+                    n00bb_rewrite_later(context, extract);
+                    fields[m] = n00bb_materialize(context, node,
+                        extract->dest, want->type, span);
+                    ok = fields[m] != nullptr;
+                }
+            }
+            ir_instr_t *reshaped = ok
+                ? ir_lower_emit_instruction(context, IR_OP_AGGREGATE, span)
+                : nullptr;
+            ok = reshaped
+                && ir_lower_set_temp_dest(context, reshaped,
+                    CORE_STRING_STATIC("__n00bb_"), target);
+            for (size_t m = 0; ok && m < member_count; m++)
+                ok = ir_instr_operand_value(reshaped, fields[m]);
+            core_free(fields);
+            if (!ok) return nullptr;
+            n00bb_rewrite_later(context, reshaped);
+            return reshaped->dest;
+        }
+    }
     th_comb comb;
     if (th_sum_comb(th_resolve(target), &comb) && comb == TH_UNION)
         for (size_t i = 0; i < th_sum_len(target); i++) {

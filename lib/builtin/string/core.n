@@ -1,6 +1,7 @@
 import containers.list
 import hex
 import string.style
+import vector
 
 private record String_Words layout(c) {
     data:     Ref[byte]
@@ -929,11 +930,7 @@ private flagset Utf8_Check {
     cont = too_long | overlong_2 | two_conts,
 }
 
-private record V16u8 {
-    lanes: Array[u8][16]
-}
-
-private const utf8_tab1: V16u8 = (lanes = [
+private const utf8_tab1: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_long),
     cast[u8](Utf8_Check.too_long),
     cast[u8](Utf8_Check.too_long),
@@ -950,9 +947,9 @@ private const utf8_tab1: V16u8 = (lanes = [
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.lead_3),
     cast[u8](Utf8_Check.lead_4),
-])
+]))
 
-private const utf8_tab2: V16u8 = (lanes = [
+private const utf8_tab2: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.carry | Utf8_Check.overlong_3 | Utf8_Check.overlong_2 | Utf8_Check.too_large_1000_or_overlong_4),
     cast[u8](Utf8_Check.carry | Utf8_Check.overlong_2),
     cast[u8](Utf8_Check.carry),
@@ -969,9 +966,9 @@ private const utf8_tab2: V16u8 = (lanes = [
     cast[u8](Utf8_Check.big | Utf8_Check.surrogate),
     cast[u8](Utf8_Check.big),
     cast[u8](Utf8_Check.big),
-])
+]))
 
-private const utf8_tab3: V16u8 = (lanes = [
+private const utf8_tab3: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
@@ -988,75 +985,17 @@ private const utf8_tab3: V16u8 = (lanes = [
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
-])
+]))
 
-private const v_zero: V16u8 = (lanes = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-])
-
-private const v_four: V16u8 = (lanes = [
-    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
-])
-
-private const v_e0_thr: V16u8 = (lanes = [
+private const v_e0_thr: vector.V16u8 = (bits = vector.lanes_bits([
     0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60,
     0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60,
-])
+]))
 
-private const v_f0_thr: V16u8 = (lanes = [
+private const v_f0_thr: vector.V16u8 = (bits = vector.lanes_bits([
     0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70,
     0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70,
-])
-
-private const v_bit7: V16u8 = (lanes = [
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-])
-
-private const v_lonib: V16u8 = (lanes = [
-    0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
-    0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
-])
-
-private func v_shr(a: V16u8, b: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        r.lanes[i] = a.lanes[i] >> b.lanes[i]
-        i += 1
-    }
-    return r
-}
-
-private func v_and(a: V16u8, b: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        r.lanes[i] = a.lanes[i] & b.lanes[i]
-        i += 1
-    }
-    return r
-}
-
-private func v_or(a: V16u8, b: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        r.lanes[i] = a.lanes[i] | b.lanes[i]
-        i += 1
-    }
-    return r
-}
-
-private func v_xor(a: V16u8, b: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        r.lanes[i] = a.lanes[i] ^ b.lanes[i]
-        i += 1
-    }
-    return r
-}
+]))
 
 private func continuation(s: string, i: uint) -> bool {
     let b: u8 = __string_byte(s, i)
@@ -1222,83 +1161,31 @@ private func scan_scalar(s: string, p: uint, end: uint, ascii: bool)
     return Str_Encoding.utf8
 }
 
-private inline func v_lookup(table: V16u8, indices: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        r.lanes[i] = table.lanes[indices.lanes[i] & 0x0f]
-        i += 1
-    }
-    return r
-}
-
-private inline func v_prev(cur: V16u8, prev: V16u8, n: uint) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < n {
-        r.lanes[i] = prev.lanes[16 - n + i]
-        i += 1
-    }
-    i = n
-    while i < 16 {
-        r.lanes[i] = cur.lanes[i - n]
-        i += 1
-    }
-    return r
-}
-
-private inline func v_sat_sub(a: V16u8, b: V16u8) -> V16u8 {
-    var r: V16u8 = v_zero
-    var i: uint = 0
-    while i < 16 {
-        if a.lanes[i] > b.lanes[i] {
-            r.lanes[i] = a.lanes[i] - b.lanes[i]
-        }
-        i += 1
-    }
-    return r
-}
-
-private inline func v_any_nonzero(v: V16u8) -> bool {
-    var i: uint = 0
-    while i < 16 {
-        if v.lanes[i] != 0 {
-            return true
-        }
-        i += 1
-    }
-    return false
-}
-
 private func scan_simd(s: string, len: uint) -> Str_Encoding {
-    var prev: V16u8 = v_zero
-    var errors: V16u8 = v_zero
-    var high: V16u8 = v_zero
+    var prev: vector.V16u8 = vector.v_zero
+    var errors: vector.V16u8 = vector.v_zero
+    var high: vector.V16u8 = vector.v_zero
     var i: uint = 0
     while i + 16 <= len {
-        var input: V16u8 = v_zero
-        var lane: uint = 0
-        while lane < 16 {
-            input.lanes[lane] = __string_byte(s, i + lane)
-            lane += 1
-        }
-        let prev1: V16u8 = v_prev(input, prev, 1)
-        let hi_prev: V16u8 = v_lookup(utf8_tab1, v_shr(prev1, v_four))
-        let lo_prev: V16u8 = v_lookup(utf8_tab2, v_and(prev1, v_lonib))
-        let hi_cur: V16u8 = v_lookup(utf8_tab3, v_shr(input, v_four))
-        let sc: V16u8 = v_and(v_and(hi_prev, lo_prev), hi_cur)
-        let is_third: V16u8 = v_sat_sub(v_prev(input, prev, 2), v_e0_thr)
-        let is_fourth: V16u8 = v_sat_sub(v_prev(input, prev, 3), v_f0_thr)
-        let must23: V16u8 = v_and(v_or(is_third, is_fourth), v_bit7)
-        errors = v_or(errors, v_xor(must23, sc))
-        high = v_or(high, input)
+        let input: vector.V16u8 = vector.load(__gc_byte_offset(
+            __text_bytes(ref s), cast[int] i))
+        let prev1: vector.V16u8 = input.prev(prev, 1)
+        let hi_prev: vector.V16u8 = prev1.shr(4).lookup16(utf8_tab1)
+        let lo_prev: vector.V16u8 = prev1.bit_and(vector.v_lonib).lookup16(utf8_tab2)
+        let hi_cur: vector.V16u8 = input.shr(4).lookup16(utf8_tab3)
+        let sc: vector.V16u8 = hi_prev.bit_and(lo_prev).bit_and(hi_cur)
+        let is_third: vector.V16u8 = input.prev(prev, 2).sat_sub(v_e0_thr)
+        let is_fourth: vector.V16u8 = input.prev(prev, 3).sat_sub(v_f0_thr)
+        let must23: vector.V16u8 = is_third.bit_or(is_fourth).bit_and(vector.v_bit7)
+        errors = errors.bit_or(must23.bit_xor(sc))
+        high = high.bit_or(input)
         prev = input
         i += 16
     }
-    if v_any_nonzero(errors) {
+    if errors.any_nonzero() {
         return Str_Encoding.binary
     }
-    let ascii: bool = !v_any_nonzero(v_and(high, v_bit7))
+    let ascii: bool = !high.bit_and(vector.v_bit7).any_nonzero()
     if i > 0 {
         var rewind: uint = i
         while rewind > 0 and continuation(s, rewind - 1) {

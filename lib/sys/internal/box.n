@@ -601,7 +601,11 @@ func reference_at(location: Ref[Location], slot: Ref[Any]) {
     let row: Ref[internal.abi.Type_Record] = type_row(view.__value.type_field
                                                       & 0x7fffffff)
     if row.__value.size_bits == 64 {
-        require location.__value.bit_offset == 0 and location.__value.width == child.__value.size_bits
+        require location.__value.bit_offset == 0
+            and (location.__value.width == child.__value.size_bits
+                or (child.__value.kind
+                        == cast[u32](internal.abi.Type_Kind.atomic_type)
+                    and location.__value.width <= child.__value.size_bits))
         view.__value.payload = location.__value.address
         return
     }
@@ -640,7 +644,10 @@ func read_at(location: Ref[Location], slot: Ref[Any]) {
     }
     require location.__value.width != 0 and location.__value.bit_offset <= 7
         and (location.__value.width == child.__value.size_bits
-            or location.__value.width == cast[u64](child.__value.semantic_width_bits))
+            or location.__value.width == cast[u64](child.__value.semantic_width_bits)
+            or (child.__value.kind
+                    == cast[u32](internal.abi.Type_Kind.atomic_type)
+                and location.__value.width <= child.__value.size_bits))
     copy_bits(address, location.__value.bit_offset, location.__value.width,
               payload_target(slot, (child.__value.size_bits + 7) / 8))
 }
