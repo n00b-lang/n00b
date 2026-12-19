@@ -581,3 +581,7 @@ func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
         }
     }
 }
+
+func cursor(src: 'S) -> Json_Cursor['S] {
+    return new[Json_Cursor['S]](src)
+}

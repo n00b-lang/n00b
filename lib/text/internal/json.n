@@ -1,5 +1,8 @@
 import sys.io
 import internal.json_es
+import internal.json_source
+
+bring Json_Error from internal.json_source
 
 bring es_float_text from internal.json_es
 bring jcs_items from internal.json_es
@@ -16,7 +19,7 @@ variant Json {
 
 const invalid = "Invalid type for Json literal"
 
-private func to_json(item: Any) -> Json fail: string {
+func to_json(item: Any) -> Json fail: string {
         typecase item {
             case bool:
                 return (b = item)
@@ -257,5 +260,87 @@ func raw_repr(self: Json, w: Writer, mode: Repr_Mode,
                     result += emit(w, Obj_End)!
                 }
             }
+    }
+}
+
+private func decode_error(want: string) -> Json_Error {
+    return (message = "expected " + want + " in JSON value", offset = 0,
+        line = 1, col = 1)
+}
+
+func as_string(doc: Json) -> string fail: Json_Error {
+    switch doc {
+        case s {
+            return doc.s
+        }
+        else {
+            fail decode_error("a string")
+        }
+    }
+}
+
+func as_bool(doc: Json) -> bool fail: Json_Error {
+    switch doc {
+        case b {
+            return doc.b
+        }
+        else {
+            fail decode_error("a boolean")
+        }
+    }
+}
+
+func as_i128(doc: Json) -> i128 fail: Json_Error {
+    switch doc {
+        case i {
+            return doc.i
+        }
+        else {
+            fail decode_error("an integer")
+        }
+    }
+}
+
+func as_int(doc: Json) -> int fail: Json_Error {
+    let wide = as_i128(doc)!
+    if wide > 9223372036854775807 or wide < -9223372036854775808 {
+        fail decode_error("a 64-bit integer")
+    }
+    return cast[int](wide)
+}
+
+func as_float(doc: Json) -> float fail: Json_Error {
+    switch doc {
+        case f {
+            return doc.f
+        }
+        case i {
+            return cast[float](doc.i)
+        }
+        else {
+            fail decode_error("a number")
+        }
+    }
+}
+
+func as_list(doc: Json) -> List[Json] fail: Json_Error {
+    switch doc {
+        case l {
+            return doc.l
+        }
+        else {
+            fail decode_error("an array")
+        }
+    }
+}
+
+func as_object(doc: Json) -> List[Tuple[string, Json]] fail: Json_Error {
+    switch doc {
+        case o {
+            return doc.o
+        }
+        else {
+            fail decode_error("an object")
+        }
     }
 }

@@ -138,3 +138,11 @@ func pointer(doc: Json, at: string) -> Json fail: Json_Error {
         seg = next + 1
     }
 }
+
+func pointer_opt(doc: Json, at: string) -> Json? {
+    try {
+        return pointer(doc, at)!
+    } fail(e) {
+        return nil
+    }
+}

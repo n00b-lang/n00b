@@ -1028,3 +1028,11 @@ func path_query(doc: Json, compiled: Json_Path) -> List[Json]
 func path(doc: Json, query: string) -> List[Json] fail: Json_Error {
     return path_query(doc, path_parse(query)!)!
 }
+
+func path_first(doc: Json, query: string) -> Json? fail: Json_Error {
+    let matches = path(doc, query)!
+    if len(matches) == 0 {
+        return nil
+    }
+    return matches[0]
+}
