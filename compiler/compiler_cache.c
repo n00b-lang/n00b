@@ -713,6 +713,7 @@ struct n00bb_cache_t {
     core_list_t(cache_section_t) recording;
     th_type_writer_t *recording_types;
     core_buffer_t unstored;
+    core_buffer_t bypass;
     core_buffer_t libraries;
     core_dict_t *types_by_hash;
 };
@@ -1030,12 +1031,24 @@ name_listed(core_string_t list, core_string_t name)
     return false;
 }
 
+bool
+n00bb_cache_name_listed(core_string_t list, core_string_t name)
+{
+    return name_listed(list, name);
+}
+
 static bool
 entry_excluded(const n00bb_cache_t *cache, const cache_entry_t *entry,
                const cache_section_t *changed)
 {
     for (size_t m = 0; m < entry->members.len; m++) {
         core_string_t name = entry->members.data[m].name;
+        if (name_listed(core_buffer_string(&cache->bypass), name)) {
+            core_string_t phase = phase_name();
+            cache_log("%.*s source fallback %.*s", (int)phase.u8_bytes,
+                      phase.data, (int)name.u8_bytes, name.data);
+            return true;
+        }
         if (changed ? name_listed(core_string_borrow(
                           (const char *)changed->data, changed->length), name)
                 : cache->unrecorded && phase_section(entry,
@@ -1548,7 +1561,8 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
                  parse_cmdr_result_t *args,
                  core_string_t triple,
                  ir_ctx_t *ir_context, n00bb_cache_locate_fn locate,
-                 void *locate_context, core_string_t libraries)
+                 void *locate_context, core_string_t libraries,
+                 core_string_t bypass)
 {
     if (!root_path.data || !root_path.u8_bytes
         || (root_path.data[0] == '<' && !root_text.data)
@@ -1602,6 +1616,7 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
     cache->instances = core_list_new(cache_instance_t);
     cache->recording = core_list_new(cache_section_t);
     core_buffer_append_string(&cache->libraries, libraries);
+    core_buffer_append_string(&cache->bypass, bypass);
     read_module_keys(cache);
     read_reachable_entries(cache);
     const cache_section_t *rebuilt = read_record(cache);
@@ -1663,7 +1678,7 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
         n00bb_cache_free(cache);
         return n00bb_cache_open(root_path, root_text, args, triple,
                                 ir_context, locate, locate_context,
-                                libraries);
+                                libraries, bypass);
     }
     return cache;
 }
@@ -1699,6 +1714,7 @@ n00bb_cache_free(n00bb_cache_t *cache)
     th_type_writer_free(cache->recording_types);
     core_buffer_release(&cache->flags);
     core_buffer_release(&cache->unstored);
+    core_buffer_release(&cache->bypass);
     core_buffer_release(&cache->libraries);
     core_free(cache->directory.data);
     core_free(cache->shared.data);

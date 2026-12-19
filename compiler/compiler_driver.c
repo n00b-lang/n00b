@@ -4644,7 +4644,7 @@ library_module_list(const th_env *const *interfaces, size_t count,
 static n00bb_cache_t *
 open_object_cache(n00bb_resolver_t *resolver, parse_cmdr_result_t *args,
                   ir_ctx_t *ir_context, const th_env *const *interfaces,
-                  size_t interface_count)
+                  size_t interface_count, core_string_t bypass)
 {
     core_target_desc_t target;
     core_string_t input = parse_cmdr_arg_str(args, 0);
@@ -4662,7 +4662,7 @@ open_object_cache(n00bb_resolver_t *resolver, parse_cmdr_result_t *args,
         library_module_list(interfaces, interface_count, &libraries);
         cache = n00bb_cache_open(root, text, args, target.triple, ir_context,
                                  locate_cached_module, resolver,
-                                 core_buffer_string(&libraries));
+                                 core_buffer_string(&libraries), bypass);
         core_buffer_release(&libraries);
         core_source_file_release(&source);
         core_module_spec_release(&module);
@@ -5164,6 +5164,7 @@ struct n00bb_compile_t {
     bool defer_analysis;
     bool emit_program;
     bool located;
+    bool quiet_close;
 };
 
 static void
@@ -5216,9 +5217,9 @@ n00bb_grammar_open(core_diagnostics_t *d)
     return nullptr;
 }
 
-n00bb_compile_t *
-n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
-                   const n00bb_compile_source_t *source)
+static n00bb_compile_t *
+compile_open(parse_cmdr_result_t *args, core_string_t argv0,
+             const n00bb_compile_source_t *source, core_string_t bypass)
 {
     n00bb_compile_t *c = core_alloc(n00bb_compile_t);
     *c = (n00bb_compile_t){.args = args, .argv0 = argv0};
@@ -5482,7 +5483,8 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         && c->scheduled
         && c->options_valid && c->input_count == 1
         ? open_object_cache(c->resolver, args, c->ir_context,
-                            c->linked_interfaces, (size_t)c->interface_count)
+                            c->linked_interfaces, (size_t)c->interface_count,
+                            bypass)
         : nullptr;
     c->linked_count = (size_t)c->interface_count
         + n00bb_cache_interface_count(c->cache);
@@ -5530,6 +5532,13 @@ n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
         .quiet_lines = source ? source->quiet_lines : 0,
     };
     return c;
+}
+
+n00bb_compile_t *
+n00bb_compile_open(parse_cmdr_result_t *args, core_string_t argv0,
+                   const n00bb_compile_source_t *source)
+{
+    return compile_open(args, argv0, source, (core_string_t){0});
 }
 
 bool
@@ -5891,7 +5900,7 @@ n00bb_compile_close(n00bb_compile_t *c)
     n00bb_link_analysis_t *link_analysis = c->link_analysis;
     bool diagnostics_deferred = c->lower_command || c->build_command
         || c->library_command;
-    if (diagnostics_deferred) {
+    if (diagnostics_deferred && !c->quiet_close) {
         if (link_analysis) {
             core_translation_unit_t *root = link_analysis->units.len
                 ? link_analysis->units.data[0] : nullptr;
@@ -5919,12 +5928,13 @@ n00bb_compile_close(n00bb_compile_t *c)
         th_env_free((th_env *)c->linked_interfaces[i]);
     core_free(c->linked_interfaces);
     core_free(c->native_roots);
-    if (core_diagnostics_count(cli_diagnostics)) {
+    if (!c->quiet_close && core_diagnostics_count(cli_diagnostics)) {
         n00bb_resolver_remap_diagnostics(c->resolver, cli_diagnostics);
         print_counted_diagnostics(cli_diagnostics, diagnostic_filter,
                                   c->resolver);
     }
-    if (!c->located && c->build_command && c->input_count >= 1) {
+    if (!c->quiet_close && !c->located && c->build_command
+        && c->input_count >= 1) {
         core_string_t input = parse_cmdr_arg_str(c->args, 0);
         print_build_summary(input.data ? input : CORE_STRING_STATIC(""));
     }
@@ -5958,6 +5968,60 @@ ir_ctx_t *
 n00bb_compile_ir_context(n00bb_compile_t *c)
 {
     return c->ir_context;
+}
+
+int
+n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
+                  const n00bb_compile_source_t *source)
+{
+    core_buffer_t bypass = {0};
+    int status = 1;
+    for (size_t attempt = 0; attempt < 8; attempt++) {
+        n00bb_compile_t *compile = compile_open(args, argv0, source,
+                                                core_buffer_string(&bypass));
+        n00bb_compile_lower(compile);
+        n00bb_compile_analyze(compile);
+        n00bb_link_analysis_t *analysis = compile->link_analysis;
+        if (!analysis || !analysis->wrap_retry_module.data) {
+            n00bb_compile_emit(compile);
+            status = n00bb_compile_close(compile);
+            break;
+        }
+        core_string_t module = analysis->wrap_retry_module;
+        core_string_t path = {0};
+        bool source = locate_cached_module(compile->resolver, module, &path);
+        core_free(path.data);
+        bool retry = source
+            && !n00bb_cache_name_listed(core_buffer_string(&bypass), module)
+            && attempt + 1 < 8;
+        if (retry) {
+            if (bypass.byte_len) core_buffer_putc(&bypass, ',');
+            core_buffer_append_string(&bypass, module);
+            compile->quiet_close = true;
+        }
+        else if (!source) {
+            n00bb_report(compile->cli_diagnostics, analysis->wrap_retry_unit,
+                N00B_DIAG_WRAPPER_CACHE_SOURCE_MISSING,
+                n00bb_span_location(analysis->wrap_retry_span),
+                N00B_TEXT_CACHED_WRAPPER_NEEDS_SOURCE,
+                N00BB_ARGS(ARG_TEXT(module),
+                           ARG_TEXT(analysis->wrap_retry_method)));
+            n00bb_report_help(compile->cli_diagnostics,
+                N00B_TEXT_PROVIDE_WRAPPER_SOURCE_OR_DISABLE_CACHE,
+                N00BB_NO_ARGS);
+        }
+        else {
+            n00bb_internal_error(compile->cli_diagnostics,
+                analysis->wrap_retry_unit,
+                n00bb_span_location(analysis->wrap_retry_span),
+                "retrying wrapper source fallback",
+                "cached operation did not resolve");
+        }
+        status = n00bb_compile_close(compile);
+        if (!retry) break;
+    }
+    core_buffer_release(&bypass);
+    return status;
 }
 
 int
@@ -6009,11 +6073,7 @@ n00bb_compiler_main(int argc, char **argv, core_string_t argv0)
         n00bb_invocation_close(&invocation);
         return status;
     }
-    n00bb_compile_t *compile = n00bb_compile_open(args, argv0, nullptr);
-    n00bb_compile_lower(compile);
-    n00bb_compile_analyze(compile);
-    n00bb_compile_emit(compile);
-    int exit_status = n00bb_compile_close(compile);
+    int exit_status = n00bb_compile_run(args, argv0, nullptr);
     n00bb_invocation_close(&invocation);
     return exit_status;
 }

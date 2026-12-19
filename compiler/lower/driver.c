@@ -448,7 +448,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     for (size_t i = 0; i < units.len; i++) {
         core_translation_unit_t *unit = units.data[i];
         n00bb_tu_state_t *state = tu_state(unit);
-        if (state && state->wrap_layer_types.buckets)
+        if (state && state->wrap_layer_types.buckets) {
             core_dict_foreach(&state->wrap_layer_types, entry) {
                 th_type *layer = entry->value;
                 const n00bb_wrap_declaration_t *wrapper =
@@ -458,6 +458,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
                         grammar, unit, &units, ir_context, layer, wrapper)
                         && bodies_ok;
             }
+        }
     }
     ok = bodies_ok;
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))

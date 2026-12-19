@@ -954,6 +954,19 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
 static void wrap_cache_exact(n00bb_tu_state_t *state,
     const n00bb_wrap_template_record_t *pending);
 
+static void
+wrap_note_source_retry(n00bb_link_analysis_t *analysis,
+                       const n00bb_wrap_declaration_t *wrapper,
+                       core_translation_unit_t *unit, core_string_t method)
+{
+    if (!analysis || analysis->wrap_retry_module.data || !wrapper->unit)
+        return;
+    analysis->wrap_retry_module = wrapper->unit->module.identifier;
+    analysis->wrap_retry_method = method;
+    analysis->wrap_retry_unit = unit;
+    analysis->wrap_retry_span = IR_SPAN_UNKNOWN;
+}
+
 static ir_func_t *
 wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                          core_translation_unit_t *unit,
@@ -966,9 +979,13 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
 {
     n00bb_tu_state_t *state = tu_state(unit);
     ir_module_t *module = unit_module(state);
-    if (clause && clause->archived)
-        return wrap_lower_archived(lowerer, grammar, unit, units, ir_context,
-            wrapper, clause, layer, ret, error, tag);
+    if (clause && clause->archived) {
+        ir_func_t *function = wrap_lower_archived(lowerer, grammar, unit, units,
+            ir_context, wrapper, clause, layer, ret, error, tag);
+        if (!function)
+            wrap_note_source_retry(state->link_analysis, wrapper, unit, tag);
+        return function;
+    }
     if (!state || !module || !clause->body || !layer) return nullptr;
 
     ir_func_t *cached = spec ? nullptr : cached_clause_function(state, layer,
@@ -1779,7 +1796,17 @@ route_candidate(n00bb_link_analysis_t *analysis, core_translation_unit_t *unit,
     ir_value_t *handler_addr = handler
         ? ir_func_address(handler->owner, handler) : nullptr;
     ir_value_t *layer_receiver = candidate_layer_receiver(in);
-    if (!handler_addr || !layer_receiver) return false;
+    if (!handler_addr || !layer_receiver) {
+        if (!handler && clause->archived && wrapper->unit) {
+            wrap_note_source_retry(analysis, wrapper, unit, method);
+            if (core_string_eq(analysis->wrap_retry_module,
+                               wrapper->unit->module.identifier)) {
+                analysis->wrap_retry_unit = unit;
+                analysis->wrap_retry_span = in->span;
+            }
+        }
+        return false;
+    }
     in->op = IR_OP_CALL;
     in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
                                      .value = handler_addr};

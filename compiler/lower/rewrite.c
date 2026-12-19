@@ -3577,7 +3577,7 @@ n00bb_makes_object(const ir_func_t *function)
 {
     for (uint32_t b = 0; b < function->n_blocks; b++)
         for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
-            const ir_instr_t *in = function->blocks[b]->instrs[i];
+            ir_instr_t *in = function->blocks[b]->instrs[i];
             const ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST
                 && in->n_operands ? ir_operand_value(&in->operands[0])
                                   : nullptr;

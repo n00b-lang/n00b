@@ -1,0 +1,15 @@
+import sys.locks
+
+object Door { code: uint }
+
+func open(self: Door, extra: uint, label: string) -> string {
+    require self.code + extra == 8
+    return label
+}
+
+func main() {
+    var door = new[sys.locks.Lock[Door]]()
+    door.code = 5
+    require door.open(3, "ok") == "ok"
+    raw_debug("lock-fallback")
+}

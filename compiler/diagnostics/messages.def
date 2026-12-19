@@ -1552,6 +1552,8 @@ N00B_TEXT(WRIT_UNSUPPORTED_RESULT_TYPE_TRANSPORT_RULE, "a result type no transpo
 N00B_TEXT(WRIT_UNSUPPORTED_CLAUSES_ON_RUST_FUNCTIONS, "clauses on Rust functions")
 N00B_TEXT(A_WRAP_CLAUSE_NEEDS_A, "a wrap clause needs a target or a `where` predicate")
 N00B_TEXT(SCOPE_IS_VALID_ONLY_ON, "`scope` is valid only on `wrap call`")
+N00B_TEXT(CACHED_WRAPPER_NEEDS_SOURCE, "the cached wrapper in `{0}` needs module source to lower `{1}`")
+N00B_TEXT(PROVIDE_WRAPPER_SOURCE_OR_DISABLE_CACHE, "provide the wrapper module's source, or disable the object cache for this build")
 N00B_TEXT(A_WRAPPER_TAKES_EXACTLY_ONE, "wrapper `{0}` takes exactly one type argument, the type it wraps")
 N00B_TEXT(WRAPPER_TYPES_ARE_CONCRETE_BUT, "wrapper types are concrete, but not independently instantiable without the type they wrap")
 N00B_TEXT(WRAP_IT_WITH_NEW, "construct it as `new[{0}[...]]`, naming the wrapped type")

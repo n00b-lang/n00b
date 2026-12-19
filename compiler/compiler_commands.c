@@ -727,11 +727,7 @@ repl_build_and_run(parse_cmdr_result_t *build, core_string_t argv0,
         .text = text,
         .quiet_lines = quiet_lines,
     };
-    n00bb_compile_t *compile = n00bb_compile_open(build, argv0, &source);
-    n00bb_compile_lower(compile);
-    n00bb_compile_analyze(compile);
-    n00bb_compile_emit(compile);
-    if (n00bb_compile_close(compile)) return false;
+    if (n00bb_compile_run(build, argv0, &source)) return false;
     char *program_args[] = {program_path, nullptr};
     fflush(stdout);
     fflush(stderr);

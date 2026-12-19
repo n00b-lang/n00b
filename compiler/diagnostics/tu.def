@@ -430,6 +430,12 @@ N00B_DIAG(GENERIC_UNRESOLVABLE_CALL, "N00B-T1051", ERROR,
     "variable that is not fixed by the receiver - such as an error variable -\n"
     "inside another generic function.  The specialization has no way to know\n"
     "that variable's type.")
+N00B_DIAG(WRAPPER_CACHE_SOURCE_MISSING, "N00B-T1052", ERROR,
+    "a cached wrapper needs unavailable source to handle an operation",
+    "The cached wrapper has no reusable clause for this operation's\n"
+    "signature. The compiler can rebuild the wrapper from its module source,\n"
+    "but that source is not available. Provide the source package or disable\n"
+    "the object cache so this operation can be lowered from source.")
 N00B_DIAG(TRAIT_METHOD_NOT_DISPATCHABLE, "N00B-T1050", ERROR,
     "a trait method's implementation cannot be called through the trait",
     "Dispatching a trait method requires a thunk whose signature matches the\n"

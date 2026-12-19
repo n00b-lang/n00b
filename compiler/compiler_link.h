@@ -358,6 +358,10 @@ typedef struct n00bb_link_analysis_t {
     core_dict_t unit_of_module;
     bool unit_of_module_ready;
     bool effect_checks_failed;
+    core_string_t wrap_retry_module;
+    core_string_t wrap_retry_method;
+    core_translation_unit_t *wrap_retry_unit;
+    ir_span_t wrap_retry_span;
     bool lowered_with_errors;
     bool defer_program_analysis;
     bool members_bound;

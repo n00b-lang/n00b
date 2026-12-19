@@ -1,0 +1,9 @@
+import forms
+
+func main() {
+    let a = new[forms.Pass[forms.Calc]]()
+    a.base = 5
+    require a.distant(3, "ok") == "ok"
+    require a.seen == 1
+    raw_debug("fallback")
+}

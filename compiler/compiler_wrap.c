@@ -19,7 +19,8 @@ n00bb_wrap_declaration(const parse_sym_entry_t *symbol)
     const n00bb_wrap_declaration_t *wrapper = symbol
         ? parse_sym_binding(symbol, N00BB_WRAP_DECLARATION_KEY) : nullptr;
     if (wrapper) return wrapper;
-    parse_sym_entry_t *origin = symbol ? canonical_symbol(symbol) : nullptr;
+    const parse_sym_entry_t *origin = symbol
+        ? canonical_symbol((parse_sym_entry_t *)symbol) : nullptr;
     return origin && origin != symbol
         ? parse_sym_binding(origin, N00BB_WRAP_DECLARATION_KEY) : nullptr;
 }
@@ -43,6 +44,7 @@ n00bb_wrap_clause_has_body(const n00bb_wrap_clause_t *clause)
 bool
 n00bb_wrap_is_layer_type(th_ctx *types, th_type *type)
 {
+    (void)types;
     type = type ? th_resolve(type) : nullptr;
     core_string_t name = {0};
     return type && th_named_info(type, &name, nullptr, nullptr)
@@ -651,6 +653,7 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
     n00bb_tu_state_t *state, const n00bb_wrap_declaration_t *wrapper,
     core_buffer_t *out)
 {
+    (void)state;
     if (!wrapper || !out || !wrapper->symbol
         || !wrapper->symbol->type) return false;
     bool ok = true;
@@ -671,8 +674,6 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
         archived->scope = clause->scope;
         if (clause->target)
             archived->target = first_token_text(clause->target);
-        parse_sym_entry_t *receiver = wrap_archive_receiver(grammar,
-            clause->signature);
         if (clause->predicate) {
             archived->predicate = wrap_archive_pred(grammar,
                 clause->predicate);

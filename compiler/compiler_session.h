@@ -19,6 +19,8 @@ bool n00bb_compile_lower(n00bb_compile_t *compile);
 bool n00bb_compile_analyze(n00bb_compile_t *compile);
 bool n00bb_compile_emit(n00bb_compile_t *compile);
 int n00bb_compile_close(n00bb_compile_t *compile);
+int n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
+                      const n00bb_compile_source_t *source);
 
 typedef enum {
     N00BB_SOURCE_COMPLETE,

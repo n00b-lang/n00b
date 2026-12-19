@@ -5,6 +5,10 @@ func compute(self: Calc, x: uint = 2, y: uint = 3) -> uint {
 }
 func get(self: Calc) -> uint { return self.base }
 func later(self: Calc) -> uint { return self.base + 2 }
+func distant(self: Calc, extra: uint, label: string) -> string {
+    require self.base + extra == 8
+    return label
+}
 func bump(self: Calc, by: uint = 1) -> uint {
     self.base += by
     return self.base
