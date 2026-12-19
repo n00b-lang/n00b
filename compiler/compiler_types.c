@@ -1609,6 +1609,28 @@ static th_type *trait_requirement(const n00bb_dispatch_index_t *index,
 {
     n00bb_link_analysis_t *analysis = index->analysis;
 
+    th_type *existential = th_resolve(receiver);
+    if (th_builtin_applied(existential, TH_BUILTIN_BOX, 1)) {
+        existential = th_builtin_item(types, existential, TH_BUILTIN_BOX, 0);
+        existential = existential ? th_resolve(existential) : nullptr;
+    }
+    if (existential && th_kind_of(existential) == TH_TRAIT) {
+        core_string_t name = {0};
+        if (!th_trait_name(existential, &name) || !name.data) return nullptr;
+        th_env_method_requirement_t found[8] = {0};
+        size_t count = th_env_method_requirements(types, method, found,
+                                                  sizeof(found)
+                                                      / sizeof(*found));
+        for (size_t r = 0; r < count && r < sizeof(found) / sizeof(*found);
+             r++) {
+            if (!core_string_eq(found[r].trait_name, name)) continue;
+            *trait = name;
+            return found[r].contract ? found[r].contract
+                                     : found[r].signature;
+        }
+        return nullptr;
+    }
+
     for (size_t i = 0; receiver && i < index->bounds.len; i++) {
         th_trait_requirement *bound    = &index->bounds.data[i];
         th_env_method_t       selected = {0};

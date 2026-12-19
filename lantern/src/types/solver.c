@@ -755,6 +755,22 @@ static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why)
         if (th_kind_of(bound) == TH_TRAIT) {
             core_string_t trait = {0};
             th_type *resolved_given = th_resolve(given);
+            th_type *given_bound = th_is_box_type(s->types, resolved_given)
+                ? th_builtin_item(s->types, resolved_given,
+                                  TH_BUILTIN_BOX, 0)
+                : nullptr;
+            given_bound = given_bound ? th_resolve(given_bound) : nullptr;
+            if (given_bound && th_kind_of(given_bound) == TH_TRAIT) {
+                core_string_t given_trait = {0};
+                if (th_trait_name(bound, &trait)
+                    && th_trait_name(given_bound, &given_trait)
+                    && core_string_eq(trait, given_trait)) {
+                    convert_at(s, why.at);
+                    return true;
+                }
+                fail(s, TY_FAIL_MISMATCH, why, target, given, nullptr);
+                return false;
+            }
             if (th_kind_of(resolved_given) != TH_VAR
                 && (!th_trait_name(bound, &trait)
                     || !th_env_implements(s->types, resolved_given, trait))) {
