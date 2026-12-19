@@ -707,6 +707,21 @@ n00bb_wrap_archive_declaration(parse_grammar_t *grammar,
     return true;
 }
 
+static bool
+wrap_archive_skip_template(n00bb_tu_state_t *state,
+                           const n00bb_wrap_template_record_t *source)
+{
+    if (source->function_name.u8_bytes) return false;
+    for (size_t i = 0; i < state->wrap_templates.len; i++) {
+        const n00bb_wrap_template_record_t *other = &state->wrap_templates.data[i];
+        if (other->wrapper == source->wrapper
+            && other->function_name.u8_bytes
+            && core_string_eq(other->method, source->method))
+            return true;
+    }
+    return false;
+}
+
 bool
 n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
 {
@@ -762,7 +777,9 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
             for (size_t t = 0; t < state->wrap_templates.len; t++)
                 if (state->wrap_templates.data[t].wrapper == wrapper
                     && state->wrap_templates.data[t].ordinal == clause->ordinal
-                    && state->wrap_templates.data[t].usable)
+                    && state->wrap_templates.data[t].usable
+                    && !wrap_archive_skip_template(state,
+                        &state->wrap_templates.data[t]))
                     templates++;
             n00bb_wrap_archive_template_t *items = templates
                 ? core_alloc_array(n00bb_wrap_archive_template_t, templates)
@@ -773,7 +790,8 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
                 const n00bb_wrap_template_record_t *source =
                     &state->wrap_templates.data[t];
                 if (source->wrapper != wrapper
-                    || source->ordinal != clause->ordinal || !source->usable)
+                    || source->ordinal != clause->ordinal || !source->usable
+                    || wrap_archive_skip_template(state, source))
                     continue;
                 items[at++] = (n00bb_wrap_archive_template_t){
                     .method = core_string_dup(source->method),

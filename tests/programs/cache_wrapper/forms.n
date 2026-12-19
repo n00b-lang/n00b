@@ -4,6 +4,7 @@ func compute(self: Calc, x: uint = 2, y: uint = 3) -> uint {
     return self.base * x + y
 }
 func get(self: Calc) -> uint { return self.base }
+func later(self: Calc) -> uint { return self.base + 2 }
 func bump(self: Calc, by: uint = 1) -> uint {
     self.base += by
     return self.base
@@ -22,6 +23,14 @@ wrapper Pass {
     }
     wrap func(self: Pass, ...) where may_read(self) and !may_write(self) {
         self.seen += 1
+        proceed
+        return result
+    }
+}
+
+wrapper Forward {
+    wrap func __init(self: Forward, ...) { proceed }
+    wrap func(self: Forward, ...) where may_read(self) and !may_write(self) {
         proceed
         return result
     }

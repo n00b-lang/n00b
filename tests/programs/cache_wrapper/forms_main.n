@@ -44,6 +44,10 @@ func main() {
     h.base = 9
     require h.base == 9
 
+    let j = new[forms.Forward[forms.Calc]]()
+    j.base = 8
+    require j.get() == 8
+
     let items = new[forms.Pass[List[int]]]()
     require items.len() == 0
     require items.seen == 1
