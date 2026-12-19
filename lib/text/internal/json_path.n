@@ -612,7 +612,7 @@ private func parse_path_segment(q: string, modify i: uint,
     return false
 }
 
-func path_parse(q: string) -> Json_Path fail: Json_Error {
+func select_compile(q: string) -> Json_Path fail: Json_Error {
     let n: uint = byte_len(q)
     var i: uint = 0
     if i >= n or byte_at(q, 0) != 0x24 {
@@ -1018,19 +1018,19 @@ private func apply_descendant(root: Json, node: Json, sels: List[Selector],
     }
 }
 
-func path_query(doc: Json, compiled: Json_Path) -> List[Json]
+func select_query(doc: Json, compiled: Json_Path) -> List[Json]
     fail: Json_Error {
     var nodes: List[Json] = {}
     nodes.append(doc)
     return apply_segments(nodes, compiled.segments, doc)!
 }
 
-func path(doc: Json, query: string) -> List[Json] fail: Json_Error {
-    return path_query(doc, path_parse(query)!)!
+func select(doc: Json, query: string) -> List[Json] fail: Json_Error {
+    return select_query(doc, select_compile(query)!)!
 }
 
-func path_first(doc: Json, query: string) -> Json? fail: Json_Error {
-    let matches = path(doc, query)!
+func select_first(doc: Json, query: string) -> Json? fail: Json_Error {
+    let matches = select(doc, query)!
     if len(matches) == 0 {
         return nil
     }

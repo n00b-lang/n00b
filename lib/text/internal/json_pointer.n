@@ -95,54 +95,49 @@ private func decode_token(text: string, start: uint, end: uint) -> string
     return from_raw(ref out, cast[int] o, copy = false)
 }
 
-private func step_into(current: Json, token: string, at: uint) -> Json
+private func step_into(current: Json, token: string) -> Json?
     fail: Json_Error {
     switch current {
         case o:
-            let found: Json? = find_member(current.o, token)
-            if found == nil {
-                fail ptr_error("object member not found: " + token, at)
-            }
-            return found
+            return find_member(current.o, token)
         case l:
             let index: uint = parse_index(token, 0, byte_len(token))!
             if index >= cast[uint]len(current.l) {
-                fail ptr_error("array index out of bounds", at)
+                return nil
             }
             return current.l[cast[int] index]
         else:
-            fail ptr_error("cannot index into a scalar value", at)
+            return nil
     }
 }
 
-func pointer(doc: Json, at: string) -> Json fail: Json_Error {
-    let n: uint = byte_len(at)
+func at(doc: Json?, pointer: string) -> Json? fail: Json_Error {
+    let n: uint = byte_len(pointer)
     if n == 0 {
         return doc
     }
-    if byte_at(at, 0) != 0x2f {
+    if byte_at(pointer, 0) != 0x2f {
         fail ptr_error("a JSON Pointer must be empty or start with '/'", 0)
+    }
+    if doc == nil {
+        return nil
     }
     var current: Json = doc
     var seg: uint = 1
     while true {
         var next: uint = seg
-        while next < n and byte_at(at, next) != 0x2f {
+        while next < n and byte_at(pointer, next) != 0x2f {
             next += 1
         }
-        let token: string = decode_token(at, seg, next)!
-        current = step_into(current, token, seg)!
+        let token: string = decode_token(pointer, seg, next)!
+        let found: Json? = step_into(current, token)!
+        if found == nil {
+            return nil
+        }
+        current = found
         if next >= n {
             return current
         }
         seg = next + 1
-    }
-}
-
-func pointer_opt(doc: Json, at: string) -> Json? {
-    try {
-        return pointer(doc, at)!
-    } fail(e) {
-        return nil
     }
 }

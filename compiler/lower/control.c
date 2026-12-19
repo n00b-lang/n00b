@@ -1521,6 +1521,7 @@ n00bb_lower_branch_body(ir_lower_context_t *context, parse_visit_t *visit,
                                       &arm->binding_checkpoint,
                                       &arm->narrowed))
                 return false;
+
         }
         else if (arm_index < frame->arms.len && frame->jumping) {
             if (jumping_condition(visit->node)) {
