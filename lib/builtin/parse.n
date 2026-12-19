@@ -1,0 +1,558 @@
+import string.core
+
+let pow10_exact: Array[f64] = [
+    1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7,
+    1.0e8, 1.0e9, 1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15,
+    1.0e16, 1.0e17, 1.0e18, 1.0e19, 1.0e20, 1.0e21, 1.0e22,
+]
+
+let pow5_small: Array[u64] = [
+    1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125,
+    9765625, 48828125, 244140625, 1220703125, 6103515625, 30517578125,
+    152587890625, 762939453125, 3814697265625, 19073486328125,
+    95367431640625, 476837158203125, 2384185791015625, 11920928955078125,
+    59604644775390625, 298023223876953125, 1490116119384765625,
+    7450580596923828125,
+]
+
+private func big_norm(modify a: List[u64]) {
+    while a.len() > 1 and a[a.len() - 1] == 0 {
+        a.pop()
+    }
+}
+
+private func big_from_u64(v: u64) -> List[u64] {
+    let r: List[u64] = {}
+    r.append(v)
+    return r
+}
+
+private func big_is_zero(a: List[u64]) -> bool {
+    return a.len() == 1 and a[0] == 0
+}
+
+private func big_add_small(modify a: List[u64], v: u64) {
+    var carry: u128 = cast[u128]v
+    var i: uint = 0
+    while carry != 0 {
+        if i == a.len() {
+            a.append(0)
+        }
+        let sum: u128 = cast[u128](a[i]) + carry
+        a[i] = cast[u64](sum & 0xffffffffffffffff)
+        carry = sum >> 64
+        i += 1
+    }
+}
+
+private func big_mul_small(modify a: List[u64], k: u64) {
+    if big_is_zero(a) or k == 1 {
+        return
+    }
+    if k == 0 {
+        a = big_from_u64(0)
+        return
+    }
+    var carry: u128 = 0
+    for i: uint from 0 until a.len() {
+        let product: u128 = cast[u128](a[i]) * cast[u128](k) + carry
+        a[i] = cast[u64](product & 0xffffffffffffffff)
+        carry = product >> 64
+    }
+    if carry != 0 {
+        a.append(cast[u64]carry)
+    }
+}
+
+private func big_mul_pow5(modify a: List[u64], k: uint) {
+    var left: uint = k
+    while left >= 27 {
+        big_mul_small(a, 7450580596923828125)
+        left -= 27
+    }
+    if left > 0 {
+        big_mul_small(a, pow5_small[left])
+    }
+}
+
+private func big_bit_length(a: List[u64]) -> uint {
+    var top: u64 = a[a.len() - 1]
+    var bits: uint = (a.len() - 1) * 64
+    while top != 0 {
+        bits += 1
+        top = top >> 1
+    }
+    return bits
+}
+
+private func big_bit(a: List[u64], i: uint) -> u64 {
+    let word: uint = i / 64
+    if word >= a.len() {
+        return 0
+    }
+    return (a[word] >> (i % 64)) & 1
+}
+
+private func big_any_below(a: List[u64], i: uint) -> bool {
+    let word: uint = i / 64
+    let rem: uint = i % 64
+    var w: uint = 0
+    while w < word and w < a.len() {
+        if a[w] != 0 {
+            return true
+        }
+        w += 1
+    }
+    if word < a.len() and rem > 0 {
+        let mask: u64 = (cast[u64](1) << rem) - 1
+        return (a[word] & mask) != 0
+    }
+    return false
+}
+
+private func big_window(a: List[u64], shift: uint) -> u64 {
+    let word: uint = shift / 64
+    let off: uint = shift % 64
+    var lo: u64 = 0
+    if word < a.len() {
+        lo = a[word]
+    }
+    var hi: u64 = 0
+    if off > 0 and word + 1 < a.len() {
+        hi = a[word + 1] << (64 - off)
+    }
+    return (lo >> off) | hi
+}
+
+private func big_cmp(a: List[u64], b: List[u64]) -> int {
+    if a.len() != b.len() {
+        if a.len() < b.len() {
+            return -1
+        }
+        return 1
+    }
+    var i: uint = a.len()
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] {
+            if a[i] < b[i] {
+                return -1
+            }
+            return 1
+        }
+    }
+    return 0
+}
+
+private func big_sub(modify a: List[u64], b: List[u64]) {
+    var borrow: u128 = 0
+    for i: uint from 0 until a.len() {
+        var bv: u128 = borrow
+        if i < b.len() {
+            bv += cast[u128](b[i])
+        }
+        let av: u128 = cast[u128](a[i])
+        if av >= bv {
+            a[i] = cast[u64](av - bv)
+            borrow = 0
+        } else {
+            a[i] = cast[u64](av + (cast[u128](1) << 64) - bv)
+            borrow = 1
+        }
+    }
+    big_norm(a)
+}
+
+private func big_shl1(modify a: List[u64], bit: u64) {
+    var carry: u64 = bit & 1
+    for i: uint from 0 until a.len() {
+        let next: u64 = a[i] >> 63
+        a[i] = ((a[i] & 0x7fffffffffffffff) << 1) | carry
+        carry = next
+    }
+    if carry != 0 {
+        a.append(carry)
+    }
+}
+
+private func big_set_bit(modify a: List[u64], i: uint) {
+    let word: uint = i / 64
+    while a.len() <= word {
+        a.append(0)
+    }
+    a[word] = a[word] | (cast[u64](1) << (i % 64))
+}
+
+private func big_shl(modify a: List[u64], k: uint) {
+    let words: uint = k / 64
+    let bits: uint = k % 64
+    if bits > 0 {
+        var carry: u64 = 0
+        let keep_mask: u64 = (cast[u64](1) << (64 - bits)) - 1
+        for i: uint from 0 until a.len() {
+            let next: u64 = a[i] >> (64 - bits)
+            a[i] = ((a[i] & keep_mask) << bits) | carry
+            carry = next
+        }
+        if carry != 0 {
+            a.append(carry)
+        }
+    }
+    if words > 0 {
+        for j: uint from 0 until words {
+            a.append(0)
+        }
+        var i: uint = a.len() - words
+        while i > 0 {
+            i -= 1
+            a[i + words] = a[i]
+        }
+        for j: uint from 0 until words {
+            a[j] = 0
+        }
+    }
+}
+
+private func big_divmod(n: List[u64], d: List[u64], modify q: List[u64],
+                        modify r: List[u64]) {
+    q = big_from_u64(0)
+    r = big_from_u64(0)
+    var i: uint = big_bit_length(n)
+    while i > 0 {
+        i -= 1
+        big_shl1(r, big_bit(n, i))
+        if big_cmp(r, d) >= 0 {
+            big_sub(r, d)
+            big_set_bit(q, i)
+        }
+    }
+}
+
+private inline func digit_of(b: u8) -> u8 {
+    if b >= 0x30 and b <= 0x39 {
+        return cast[u8](b - 0x30)
+    }
+    if b >= 0x61 and b <= 0x66 {
+        return cast[u8](b - 0x61) + 10
+    }
+    if b >= 0x41 and b <= 0x46 {
+        return cast[u8](b - 0x41) + 10
+    }
+    return 0xff
+}
+
+private inline func sign_bit() -> u128 {
+    return cast[u128](1) << 127
+}
+
+private inline func max_u128() -> u128 {
+    return 0xffffffffffffffffffffffffffffffff
+}
+
+private func assemble(mag: u128, negative: bool) -> i128 {
+    if !negative {
+        return cast[i128](mag)
+    }
+    if mag == 0 {
+        return 0
+    }
+    return -cast[i128](mag - 1) - 1
+}
+
+private func scan_digits(text: string, at: uint, base: u128,
+                         limit: u128) -> u128 fail: string {
+    var value: u128 = 0
+    var seen = false
+    for i: uint from at until string.core.byte_len(text) {
+        let b: u8 = string.core.byte_at(text, i)
+        if b == 0x5f {
+            continue
+        }
+        let digit: u128 = cast[u128](digit_of(b))
+        if digit >= base {
+            fail "invalid digit in integer literal"
+        }
+        if value > (limit - digit) / base {
+            fail "integer literal is too large"
+        }
+        value = value * base + digit
+        seen = true
+    }
+    if !seen {
+        fail "integer literal has no digits"
+    }
+    return value
+}
+
+func parse_int_literal(text: string) -> i128 fail: string {
+    let n: uint = string.core.byte_len(text)
+    var base: u128 = 10
+    var negative = false
+    var at: uint = 0
+    if n > 0 and string.core.byte_at(text, 0) == 0x2d {
+        negative = true
+        at = 1
+    }
+    if n >= at + 2 and string.core.byte_at(text, at) == 0x30 {
+        let p: u8 = string.core.byte_at(text, at + 1)
+        if p == 0x78 or p == 0x58 {
+            base = 16
+            at += 2
+        } elseif p == 0x62 or p == 0x42 {
+            base = 2
+            at += 2
+        } elseif p == 0x6f or p == 0x4f {
+            base = 8
+            at += 2
+        }
+    }
+    var limit: u128 = sign_bit() - 1
+    if negative {
+        limit = sign_bit()
+    }
+    return assemble(scan_digits(text, at, base, limit)!, negative)
+}
+
+func parse_int_digits(text: string, base: uint) -> i128 fail: string {
+    if base < 2 or base > 16 {
+        fail "unsupported digit base"
+    }
+    let n: uint = string.core.byte_len(text)
+    var negative = false
+    var at: uint = 0
+    if n > 0 and string.core.byte_at(text, 0) == 0x2d {
+        negative = true
+        at = 1
+    }
+    var limit: u128 = sign_bit() - 1
+    if negative {
+        limit = sign_bit()
+    }
+    return assemble(scan_digits(text, at, cast[u128]base, limit)!, negative)
+}
+
+func parse_float_literal(text: string) -> f64 fail: string {
+    let n: uint = string.core.byte_len(text)
+    var at: uint = 0
+    var negative = false
+    if n > 0 and string.core.byte_at(text, 0) == 0x2d {
+        negative = true
+        at = 1
+    }
+
+    let digits: List[u8] = {}
+    var point_index: uint = 0
+    var mag: u128 = 0
+    var mag_full = false
+    var frac_digits: i64 = 0
+    var seen_digit = false
+    var seen_point = false
+    var done = false
+    while at < n and !done {
+        let b: u8 = string.core.byte_at(text, at)
+        if b == 0x5f {
+            at += 1
+            continue
+        }
+        if b == 0x2e and !seen_point {
+            seen_point = true
+            point_index = cast[uint]digits.len()
+            at += 1
+            continue
+        }
+        if b == 0x65 or b == 0x45 {
+            done = true
+            continue
+        }
+        let digit: u128 = cast[u128](digit_of(b))
+        if digit >= 10 {
+            fail "invalid digit in float literal"
+        }
+        seen_digit = true
+        digits.append(cast[u8]digit)
+        if !mag_full {
+            if mag <= (max_u128() - digit) / 10 {
+                mag = mag * 10 + digit
+                if seen_point {
+                    frac_digits += 1
+                }
+            } else {
+                mag_full = true
+            }
+        }
+        at += 1
+    }
+    if !seen_digit {
+        fail "float literal has no digits"
+    }
+    if !seen_point {
+        point_index = cast[uint]digits.len()
+    }
+
+    var exponent: i64 = 0
+    if done {
+        at += 1
+        var exp_negative = false
+        if at < n {
+            let s: u8 = string.core.byte_at(text, at)
+            if s == 0x2d {
+                exp_negative = true
+                at += 1
+            } elseif s == 0x2b {
+                at += 1
+            }
+        }
+        var exp_digits = false
+        while at < n {
+            let b: u8 = string.core.byte_at(text, at)
+            if b == 0x5f {
+                at += 1
+                continue
+            }
+            let digit: i64 = cast[i64](digit_of(b))
+            if digit >= 10 {
+                fail "invalid digit in float literal exponent"
+            }
+            if exponent < 10000 {
+                exponent = exponent * 10 + digit
+                if exponent > 10000 {
+                    exponent = 10000
+                }
+            }
+            exp_digits = true
+            at += 1
+        }
+        if !exp_digits {
+            fail "float literal exponent has no digits"
+        }
+        if exp_negative {
+            exponent = -exponent
+        }
+    }
+
+    if !mag_full and mag <= 9007199254740992 {
+        let fe: i64 = exponent - frac_digits
+        if fe >= -22 and fe <= 22 {
+            var f: f64 = cast[f64](mag)
+            if fe >= 0 {
+                f = f * pow10_exact[cast[uint]fe]
+            } else {
+                f = f / pow10_exact[cast[uint](-fe)]
+            }
+            if negative {
+                return -f
+            }
+            return f
+        }
+    }
+    return exact_float(digits, point_index, exponent, negative)
+}
+
+private func exact_float(digits: List[u8], point_index: uint, exponent: i64,
+                         negative: bool) -> f64 {
+    var sign: u64 = 0
+    if negative {
+        sign = cast[u64](1) << 63
+    }
+    var start: uint = 0
+    while start < digits.len() and digits[start] == 0 {
+        start += 1
+    }
+    var end: uint = digits.len()
+    while end > start and digits[end - 1] == 0 {
+        end -= 1
+    }
+    if start == end {
+        return unsafe_cast[f64](sign)
+    }
+    var sticky = false
+    var keep: uint = end - start
+    if keep > 40 {
+        for i: uint from start + 40 until end {
+            if digits[i] != 0 {
+                sticky = true
+            }
+        }
+        end = start + 40
+        keep = 40
+    }
+    var e10: i64 = cast[i64](point_index) + exponent - cast[i64](start) -
+        cast[i64](keep)
+    if e10 > 400 {
+        e10 = 400
+    }
+    if e10 < -400 {
+        e10 = -400
+    }
+
+    var s: List[u64] = big_from_u64(0)
+    for i: uint from start until end {
+        big_mul_small(s, 10)
+        big_add_small(s, cast[u64]digits[i])
+    }
+    var d: List[u64] = big_from_u64(1)
+    var bexp: i64 = e10
+    if e10 >= 0 {
+        big_mul_pow5(s, cast[uint]e10)
+    } else {
+        big_mul_pow5(d, cast[uint](-e10))
+    }
+    let scale: uint = big_bit_length(d) + 66
+    big_shl(s, scale)
+    bexp -= cast[i64](scale)
+
+    var q: List[u64] = {}
+    var r: List[u64] = {}
+    if big_is_zero(d) or (d.len() == 1 and d[0] == 1) {
+        q = s
+    } else {
+        big_divmod(s, d, q, r)
+        if !big_is_zero(r) {
+            sticky = true
+        }
+    }
+    let size: uint = big_bit_length(q)
+    var e: i64 = bexp + cast[i64](size) - 1
+    if e > 1023 {
+        return unsafe_cast[f64](sign | 0x7ff0000000000000)
+    }
+    if e >= -1022 {
+        var mant: u64 = 0
+        var round_bit: u64 = 0
+        if size > 53 {
+            mant = big_window(q, size - 53)
+            round_bit = big_bit(q, size - 54)
+            if big_any_below(q, size - 54) {
+                sticky = true
+            }
+        } else {
+            mant = big_window(q, 0) << (53 - size)
+        }
+        if round_bit == 1 and (sticky or (mant & 1) == 1) {
+            mant += 1
+            if mant == 9007199254740992 {
+                mant = mant >> 1
+                e += 1
+                if e > 1023 {
+                    return unsafe_cast[f64](sign | 0x7ff0000000000000)
+                }
+            }
+        }
+        let field: u64 = cast[u64](e + 1023)
+        return unsafe_cast[f64](sign | (field << 52) |
+            (mant & 0xfffffffffffff))
+    }
+    let shift: uint = cast[uint](-(bexp + 1074))
+    var mant: u64 = big_window(q, shift)
+    var round_bit: u64 = big_bit(q, shift - 1)
+    if big_any_below(q, shift - 1) {
+        sticky = true
+    }
+    if round_bit == 1 and (sticky or (mant & 1) == 1) {
+        mant += 1
+    }
+    if mant == 4503599627370496 {
+        return unsafe_cast[f64](sign | 0x10000000000000)
+    }
+    return unsafe_cast[f64](sign | mant)
+}

@@ -614,13 +614,14 @@ static bool binding_reentry_header(V *v, ir_func_t *function,
     if (!annot) return true;
     ir_block_t *header = annot->kind == IR_ANNOT_STR && annot->s.data
         ? ir_block_find(function, annot->s) : nullptr;
+    if (header && !ir_block_reachable(graph, header)) return true;
     bool has_backedge = false;
     for (uint32_t i = 0; header && i < ir_pred_count(graph, header); i++) {
         ir_block_t *pred = ir_pred_at(graph, header, i);
         has_backedge |= pred && ir_block_reachable(graph, pred)
             && ir_dominates(graph, header, pred);
     }
-    if (!header || !ir_block_reachable(graph, header) || !has_backedge) {
+    if (!header || !has_backedge) {
         broke(v, IR_DIAG_VERIFY_PHASE, nullptr, entry,
               "phase.binding-reentry-region",
               "binding %.*s names an invalid loop re-entry header",

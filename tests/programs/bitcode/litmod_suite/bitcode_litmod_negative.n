@@ -1,0 +1,45 @@
+int litmod signed_int(val: string) -> string fail: string {
+    return val
+}
+
+float litmod signed_float(val: string) -> string fail: string {
+    return val
+}
+
+hex litmod signed_hex(val: string) -> string fail: string {
+    return val
+}
+
+int litmod int_value(val: string) -> i128 fail: string {
+    return parse_int_literal(val)!
+}
+
+float litmod float_value(val: string) -> f64 fail: string {
+    return parse_float_literal(val)!
+}
+
+hex litmod hex_value(val: string) -> i128 fail: string {
+    return parse_int_digits(val, 16)!
+}
+
+if comptime() {
+    require -5'signed_int == "-5"
+    require -5.5'signed_float == "-5.5"
+    require -0x10'signed_hex == "-10"
+    require -5'int_value == -5
+    require -5.5'float_value == -5.5
+    require -0x10'hex_value == -16
+}
+
+func run_test() {
+    require 5'signed_int == "5"
+    require -5'signed_int == "-5"
+    require 1_000'signed_int == "1_000"
+    require -5.5'signed_float == "-5.5"
+    require -1.5e-3'signed_float == "-1.5e-3"
+    require 0x10'signed_hex == "10"
+    require -0x10'signed_hex == "-10"
+    require -5'int_value == -5
+    require -0x10'hex_value == -16
+    require -1.5e3'float_value == -1500.0
+}

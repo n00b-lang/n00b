@@ -1155,12 +1155,20 @@ user_literal_call(ir_lower_context_t *context, parse_visit_t *visit,
         else if (valid) {
             bool hex = core_string_eq(site->registration->kind,
                                       CORE_STRING_STATIC("hex"));
-            valid = !hex || (spelling.u8_bytes >= 2
-                && spelling.data[0] == '0' && spelling.data[1] == 'x');
-            if (valid)
-                core_buffer_append(decoded,
-                    spelling.data + (hex ? 2 : 0),
-                    spelling.u8_bytes - (hex ? 2 : 0));
+            bool negative = spelling.u8_bytes && spelling.data[0] == '-';
+            size_t digits = negative ? 1 : 0;
+            if (hex) {
+                valid = spelling.u8_bytes >= digits + 2
+                    && spelling.data[digits] == '0'
+                    && spelling.data[digits + 1] == 'x';
+                digits += valid ? 2 : 0;
+            }
+            if (valid) {
+                if (negative)
+                    core_buffer_append(decoded, spelling.data, 1);
+                core_buffer_append(decoded, spelling.data + digits,
+                                   spelling.u8_bytes - digits);
+            }
         }
         ir_instr_t *constant = valid
             ? ir_lower_emit_instruction(context, IR_OP_CONST, span) : nullptr;

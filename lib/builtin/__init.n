@@ -33,12 +33,16 @@ import embed
 import sort
 import floating
 import ascii
+import parse
 
 package builtin {
     export ascii.is_ascii_digit
     export ascii.is_ascii_letter
     export ascii.hex_digit_value
     export ascii.decimal_value
+    export parse.parse_int_literal
+    export parse.parse_float_literal
+    export parse.parse_int_digits
     export bitptr.Bitptr
     export bitptr.bitptr
     export abi.string_backing_at
