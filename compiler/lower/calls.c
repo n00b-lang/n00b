@@ -2263,6 +2263,20 @@ n00bb_unwrap_call_outcome(ir_lower_context_t *context, parse_visit_t *visit,
     if (option_item)
         return unwrap_option(context, visit, outcome, option_item, span,
                              success);
+    bool narrowed_option = outcome && outcome->kind == IR_VAL_INSTR
+        && outcome->def && outcome->def->op == IR_OP_OPTION_GET;
+    if (narrowed_option || (!complete && !target)) {
+        parse_tree_t *operand = core_tree_num_children(visit->node)
+            ? core_tree_child(visit->node, 0) : nullptr;
+        core_string_t text = operand
+            ? source_text_of(lower_unit(context), operand)
+            : CORE_STRING_STATIC("this value");
+        lower_report(context, N00B_DIAG_PROPAGATE_INFALLIBLE, span,
+            N00B_TEXT_CANNOT_FAIL_SO_THIS_HAS, N00BB_ARGS(ARG_TEXT(text)));
+        lower_help(context, N00B_TEXT_REMOVE_THE, N00BB_NO_ARGS);
+        if (success) *success = outcome;
+        return true;
+    }
     if (!complete)
         return n00bb_operator_error(context, IR_DIAG_INTERNAL, span,
             "failure propagation has no complete call outcome");

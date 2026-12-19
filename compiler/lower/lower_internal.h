@@ -281,6 +281,8 @@ typedef struct {
     ir_block_t *jump_true;
     ir_block_t *jump_false;
     ir_block_t *short_block;
+    void *else_binding_checkpoint;
+    bool else_narrowed;
     bool expression;
     bool short_circuit;
     bool jumping;
