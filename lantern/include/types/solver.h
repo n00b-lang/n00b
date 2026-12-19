@@ -133,6 +133,7 @@ const ir_instr_t *ty_dispatch_at(const ty_solver_t *s, size_t i);
 size_t ty_conversion_count(const ty_solver_t *s);
 const ir_instr_t *ty_conversion_at(const ty_solver_t *s, size_t i);
 void     ty_declare_rigid(ty_solver_t *s, th_type *t);
+void     ty_declare_rigid_bound(ty_solver_t *s, th_type *t);
 bool     ty_declare_bound(ty_solver_t *s, th_type *var, ty_pred_t bound,
                           ty_why_t why);
 

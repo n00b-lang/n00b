@@ -522,6 +522,9 @@ static bool bind(ty_solver_t *s, th_type *var, th_type *to, ty_why_t why)
 
 static bool widen(ty_solver_t *s, th_type *var, th_type *to, ty_why_t why)
 {
+    bool declared_rigid = false;
+    core_dict_get(&s->rigid, var, &declared_rigid);
+    if (declared_rigid) return false;
     if (!th_var_rebind(var, to)) {
         return false;
     }
@@ -1655,6 +1658,11 @@ bool ty_declare_bound(ty_solver_t *s, th_type *var, ty_pred_t bound,
     ty_require(s, bound, why);
 
     return true;
+}
+
+void ty_declare_rigid_bound(ty_solver_t *s, th_type *t)
+{
+    if (s && t) core_dict_put(&s->rigid, t, (void *)(uintptr_t)1);
 }
 
 void ty_declare_rigid(ty_solver_t *s, th_type *t)
