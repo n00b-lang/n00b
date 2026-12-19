@@ -89,7 +89,7 @@ record litmod json(val: Array[Tuple[string, Any]]) -> Json fail: string {
     return tup_to_json(val)!
 }
 
-private const JCS_Mode: Repr_Mode = Repr_Mode.literal
+private const JCS_Mode = Repr_Mode.literal
 private const JCS_Spc     = ""
 private const Display_Spc = " "
 private const Item_Sep    = ","

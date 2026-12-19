@@ -2682,6 +2682,29 @@ trivial_extent(parse_grammar_t *grammar, parse_tree_t *expression,
         && integer >= 0 && ((*value = (uint64_t)integer), true);
 }
 
+static bool
+enum_typed_initializer(parse_grammar_t *grammar, parse_tree_t *expression,
+                       uint32_t depth)
+{
+    if (!expression || core_tree_is_leaf(expression) || depth > 64)
+        return false;
+    parse_node_resolution_t resolution = parse_tree_resolution(expression);
+    if (resolution.kind == PARSE_NODE_RESOLUTION_SYMBOL
+        && resolution.target.symbol
+        && resolution.target.symbol->kind == PARSE_SYM_ENUM_CONST)
+        return true;
+    size_t children = core_tree_num_children(expression);
+    if (children == 1)
+        return enum_typed_initializer(grammar,
+                                      core_tree_child(expression, 0),
+                                      depth + 1);
+    if (NT_IS(grammar, expression, "tuple-or-paren") && children == 3)
+        return enum_typed_initializer(grammar,
+                                      core_tree_child(expression, 1),
+                                      depth + 1);
+    return false;
+}
+
 bool
 n00bb_untyped_integer_const(parse_grammar_t *grammar,
                             const parse_sym_entry_t *symbol, __int128 *value)
@@ -2697,6 +2720,7 @@ n00bb_untyped_integer_const(parse_grammar_t *grammar,
             && !CHILD_NT(grammar, declaration, "type-spec")
         ? CHILD_NT(grammar, declaration, "expression") : nullptr;
     return initializer && !literal_modifier(grammar, initializer).data
+        && !enum_typed_initializer(grammar, initializer, 0)
         && trivial_integer(grammar, initializer, 0, value);
 }
 
