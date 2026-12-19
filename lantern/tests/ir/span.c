@@ -215,8 +215,66 @@ static void test_oracle_disagrees_when_it_should(void)
           line == 2 && col == 5);
 }
 
+static void test_clone_file_map(void)
+{
+    ir_ctx_t *ctx = ir_ctx_new();
+    ir_module_t *source = ir_module_new(ctx, S("source"), &ir_profile_bce,
+                                        S("test"));
+    ir_module_t *destination = ir_module_new(ctx, S("destination"),
+                                             &ir_profile_bce, S("test"));
+    check("source file ids are established",
+          ir_file_add(source, S("dup")) == 0
+          && ir_file_add(source, S("other")) == 1);
+    check("destination file order differs",
+          ir_file_add(destination, S("other")) == 0
+          && ir_file_add(destination, S("dup")) == 1);
+    th_type *nil = th_name(ir_ctx_types(ctx), S("nil"));
+    th_type *signature = th_func_with_error(ir_ctx_types(ctx), nil, nil,
+                                            nullptr, 0, nullptr, nullptr, 0);
+    ir_func_t *function = ir_func_add(source, S("f"), signature,
+                                      IR_LINK_INTERNAL);
+    ir_block_t *block = function ? ir_block_add(function, S("entry")) : nullptr;
+    ir_instr_t *instruction = block ? ir_instr_add(block, IR_OP_NIL) : nullptr;
+    ir_span_t span = ir_span_make(1, 2, 3, 1, 2, 1, 3);
+    ir_origin_t *parent = core_alloc(ir_origin_t);
+    ir_origin_t *origin = core_alloc(ir_origin_t);
+    if (parent) *parent = (ir_origin_t){
+        .span = ir_span_make(0, 1, 2, 1, 1, 1, 2)};
+    if (origin) *origin = (ir_origin_t){.span = span, .parent = parent};
+    if (function) {
+        function->span = span;
+        function->origin = origin;
+    }
+    if (instruction) {
+        instruction->span = span;
+        instruction->origin = origin;
+    }
+    core_string_t failure = {0};
+    ir_func_t *copy = function
+        ? ir_func_clone_into(function, destination, S("copy"), nullptr,
+              nullptr, 0, &failure) : nullptr;
+    check("a function clones with reordered files", copy != nullptr);
+    check("function and instruction spans use destination file ids",
+          copy && copy->span.file == 0
+          && copy->blocks[0]->instrs[0]->span.file == 0);
+    check("cloned origins are independent and remapped",
+          copy && copy->origin && copy->origin != origin
+          && copy->origin->span.file == 0 && copy->origin->parent
+          && copy->origin->parent != parent
+          && copy->origin->parent->span.file == 1);
+    check("mapped paths still name the original files",
+          copy && core_string_eq(ir_file_path(destination, copy->span.file),
+                                 S("other"))
+          && core_string_eq(ir_file_path(destination,
+                copy->blocks[0]->instrs[0]->span.file), S("other")));
+    core_free(origin);
+    core_free(parent);
+    ir_ctx_free(ctx);
+}
+
 int main(void)
 {
+    test_clone_file_map();
     test_columns_are_scalars();
     test_oracle_disagrees_when_it_should();
     test_roundtrip();

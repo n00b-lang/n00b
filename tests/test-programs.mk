@@ -17,6 +17,7 @@ TEST_PROGRAMS := writ-coexistence \
     abi-register-object-test \
     abi-emit-strings-test \
     abi-type-signatures-test \
+    wrap-archive-test \
     llvm-native-cache-test \
     llvm-stack-maps-test
 
@@ -69,6 +70,10 @@ abi-container-test_SOURCES := tests/abi_container.c \
     compiler/abi_container.c \
     abi/abi_directory.c
 abi-container-test_LIBS := $(LANTERN_LIB)
+
+wrap-archive-test_SOURCES := tests/wrap_archive.c \
+    compiler/wrap_archive.c
+wrap-archive-test_LIBS := $(LANTERN_LIB)
 
 abi-emit-test_SOURCES := tests/abi_emit.c \
     compiler/abi_emit.c \

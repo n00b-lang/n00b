@@ -1188,7 +1188,10 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
             if (!reads) continue;
             ok = in->op == IR_OP_VARIANT_TAG
                 || (in->op == IR_OP_VARIANT_PAYLOAD && in->n_operands == 2
-                    && in->operands[1].kind == IR_OPD_NAME);
+                    && in->operands[1].kind == IR_OPD_NAME)
+                || (in->op == IR_OP_PHI
+                    && ir_annot_get(&in->annots,
+                        CORE_STRING_STATIC("n00bb.wrap.proceed")));
             if (ok) core_list_push(uses, in);
         }
     if (!ok || (!shaped && !uses.len)) {
@@ -1215,6 +1218,10 @@ n00bb_settle_infallible_outcome(ir_func_t *function, ir_instr_t *call,
     for (size_t u = 0; ok && u < uses.len; u++) {
         ir_instr_t *in = uses.data[u];
         ir_value_t *replacement = nullptr;
+        if (in->op == IR_OP_PHI) {
+            in->dest->type = call->dest->type;
+            continue;
+        }
         if (in->op == IR_OP_VARIANT_TAG) {
             replacement = settled_value(in, IR_OP_CONST, in->dest->type);
             ok = replacement && ir_instr_operand_uint(replacement->def,
@@ -1341,6 +1348,8 @@ n00bb_bind_caller_variables(th_ctx *types, th_type *site, th_type *bound)
         || !th_is_closed(types, bound))
         return;
     (void)th_match(th_func_ret(site), th_func_ret(bound));
+    if (th_func_error(site) && th_func_error(bound))
+        (void)th_match(th_func_error(site), th_func_error(bound));
     size_t count = th_func_nparams(site) < th_func_nparams(bound)
         ? th_func_nparams(site) : th_func_nparams(bound);
     for (size_t i = 0; i < count; i++)
@@ -1654,7 +1663,7 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                   ret, error, method)
             : nullptr;
         ir_value_t *handler_addr = handler
-            ? ir_func_address(rewrite->context.module, handler) : nullptr;
+            ? ir_func_address(handler->owner, handler) : nullptr;
         if (!handler_addr) {
             return false;
         }
@@ -1677,8 +1686,11 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         for (size_t c = 0; delegate_wrapper && c < delegate_wrapper->clause_count;
              c++) {
             const n00bb_wrap_clause_t *cl = &delegate_wrapper->clauses[c];
-            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION && !cl->target
-                && cl->predicate && cl->body) {
+            bool predicate = cl->archived ? cl->archived_predicate != nullptr
+                                          : cl->predicate != nullptr;
+            if (cl->attachment == N00BB_WRAP_ATTACHMENT_FUNCTION
+                && !n00bb_wrap_clause_target(cl).u8_bytes && predicate
+                && n00bb_wrap_clause_has_body(cl)) {
                 has_catchall = true;
                 break;
             }
@@ -3565,7 +3577,7 @@ n00bb_makes_object(const ir_func_t *function)
 {
     for (uint32_t b = 0; b < function->n_blocks; b++)
         for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
-            const ir_instr_t *in = function->blocks[b]->instrs[i];
+            ir_instr_t *in = function->blocks[b]->instrs[i];
             const ir_value_t *fields = in->op == IR_OP_NOMINAL_CAST
                 && in->n_operands ? ir_operand_value(&in->operands[0])
                                   : nullptr;

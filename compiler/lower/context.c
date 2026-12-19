@@ -1,5 +1,7 @@
 #include "lower_internal.h"
 
+#include "compiler_wrap.h"
+
 static ir_value_t *
 with_failure_argument(ir_lower_context_t *context, ir_value_t *failure,
                       ir_span_t span)
@@ -24,19 +26,57 @@ with_call(ir_lower_context_t *context, ir_local_t *manager,
     n00bb_lower_context_t *lower = context->user;
     th_ctx *types = ir_module_types(context->module);
     ir_span_t span = lower_span_for_tree(context, source);
-    th_type *returned = th_var(types);
-    th_type *error = th_var(types);
-    th_type *outcome = ir_call_outcome_type(context->module,
-        th_func_with_error(types, returned, error, nullptr, 0, nullptr,
-                           nullptr, 0));
     ir_value_t *receiver = n00bb_emit_local_read(context, manager, span);
+    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+    ir_func_t *direct = state && ir_annot_get(&context->function->annots,
+            CORE_STRING_STATIC("n00bb.wrap.template"))
+        ? n00bb_wrap_inner_method(state->link_analysis, receiver
+            ? receiver->type : nullptr, method)
+        : nullptr;
+    th_type *direct_type = direct ? th_resolve(direct->type) : nullptr;
+    th_type *returned = direct_type && th_kind_of(direct_type) == TH_FUNCTION
+        ? th_func_ret(direct_type) : th_var(types);
+    th_type *error = direct_type && th_kind_of(direct_type) == TH_FUNCTION
+        ? th_func_error(direct_type) : th_var(types);
+    if (direct && error && !th_is_closed(types, error))
+        error = th_func_error(th_resolve(context->function->type));
+    core_list_t(th_param) direct_params = core_list_new(th_param);
+    core_list_t(th_kwparam) direct_kw = core_list_new(th_kwparam);
+    for (size_t i = 0; direct_type && i < th_func_nparams(direct_type); i++)
+        core_list_push(direct_params, *th_func_param(direct_type, i));
+    for (size_t i = 0; direct_type && i < th_func_nkw(direct_type); i++)
+        core_list_push(direct_kw, *th_func_kw(direct_type, i));
+    th_type *call_signature = direct_type
+        && th_kind_of(direct_type) == TH_FUNCTION
+        ? th_func_with_error(types, returned, error, direct_params.data,
+              direct_params.len, nullptr, direct_kw.data, direct_kw.len)
+        : nullptr;
+    core_list_free(direct_params);
+    core_list_free(direct_kw);
+    th_type *outcome = ir_call_outcome_type(context->module,
+        call_signature ? call_signature
+                       : th_func_with_error(types, returned, error, nullptr, 0,
+                                            nullptr, nullptr, 0));
     ir_value_t *operands[] = {receiver, argument};
     ir_value_t *named = failure
         ? with_failure_argument(context, failure, span) : nullptr;
-    ir_value_t *call = receiver && outcome && (!failure || named)
-        ? n00bb_dispatch(context, method, operands, argument ? 2 : 1,
-                         outcome, span)
-        : nullptr;
+    ir_value_t *call = nullptr;
+    if (direct && receiver && outcome && (!failure || named)) {
+        ir_value_t *callee = ir_func_address(direct->owner, direct);
+        ir_instr_t *instruction = callee
+            ? ir_lower_emit_instruction(context, IR_OP_CALL, span) : nullptr;
+        bool ok = instruction
+            && ir_lower_set_temp_dest(context, instruction,
+                   CORE_STRING_STATIC("__n00bb_"), outcome)
+            && ir_instr_operand_value(instruction, callee)
+            && ir_instr_operand_value(instruction, receiver)
+            && (!argument || ir_instr_operand_value(instruction, argument))
+            && ir_instr_set_call_signature(instruction, call_signature);
+        call = ok ? instruction->dest : nullptr;
+    }
+    else if (receiver && outcome && (!failure || named))
+        call = n00bb_dispatch(context, method, operands, argument ? 2 : 1,
+                              outcome, span);
     bool ok = call && ir_annot_set(lower->ir_context, &call->def->annots,
             (ir_annot_t){.key = N00BB_WRITE_BACK_KEY, .kind = IR_ANNOT_BOOL,
                          .b = true})
@@ -48,6 +88,7 @@ with_call(ir_lower_context_t *context, ir_local_t *manager,
                          .kind = IR_ANNOT_BOOL, .b = true}))
         && (!named || ir_instr_operand_named(call->def,
                           CORE_STRING_STATIC("failure"), named));
+    if (ok && direct) ok = n00bb_place_named_arguments(call->def, direct);
     ir_block_t *ok_block = ok ? n00bb_branch_block(context, lower, "with_ok")
                               : nullptr;
     ir_block_t *error_block = ok_block
@@ -75,6 +116,10 @@ with_call(ir_lower_context_t *context, ir_local_t *manager,
         lower_internal(context, span, "could not read a `with` hook result");
         return false;
     }
+    if (direct && !n00bb_settle_infallible_outcome(context->function,
+                                                    call->def, error))
+        return false;
+    if (direct && th_is_nil(th_resolve(error))) *value = call;
     return true;
 }
 

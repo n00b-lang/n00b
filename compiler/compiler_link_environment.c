@@ -221,10 +221,12 @@ build_import_environment(parse_grammar_t *grammar,
     }
     if (ok && !register_dispatch_adapters(environment, link, grammar,
                                           analysis)) {
-        n00bb_internal_error(core_translation_unit_diagnostics(
-            units->data[0]), units->data[0], (core_diag_location_t){},
-            "collecting declarations",
-            "could not declare trait dispatch adapters");
+        core_diagnostics_t *diagnostics = core_translation_unit_diagnostics(
+            units->data[0]);
+        if (!core_diagnostics_failed(diagnostics))
+            n00bb_internal_error(diagnostics, units->data[0],
+                (core_diag_location_t){}, "collecting declarations",
+                "could not declare trait dispatch adapters");
         ok = false;
     }
     if (!ok) {

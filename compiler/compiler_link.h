@@ -352,11 +352,16 @@ core_list_decl(n00bb_lowered_field_use_t);
 typedef struct n00bb_link_analysis_t {
     parse_grammar_t *grammar;
     ir_ctx_t *ir_context;
+    void *wrapper_lowerer;
     core_target_desc_t target;
     core_list_t(core_translation_unit_ptr_t) units;
     core_dict_t unit_of_module;
     bool unit_of_module_ready;
     bool effect_checks_failed;
+    core_string_t wrap_retry_module;
+    core_string_t wrap_retry_method;
+    core_translation_unit_t *wrap_retry_unit;
+    ir_span_t wrap_retry_span;
     bool lowered_with_errors;
     bool defer_program_analysis;
     bool members_bound;

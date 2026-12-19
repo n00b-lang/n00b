@@ -47,7 +47,9 @@ n00bb_cache_t *n00bb_cache_open(core_string_t root_path,
                                 core_string_t triple, ir_ctx_t *ir_context,
                                 n00bb_cache_locate_fn locate,
                                 void *locate_context,
-                                core_string_t libraries);
+                                core_string_t libraries,
+                                core_string_t bypass);
+bool n00bb_cache_name_listed(core_string_t list, core_string_t name);
 bool n00bb_cache_library_module(const n00bb_cache_t *cache,
                                 core_string_t module);
 bool n00bb_cache_module_source(const n00bb_cache_t *cache,
@@ -101,6 +103,11 @@ void n00bb_cache_capture_summaries(n00bb_cache_t *cache,
                                    n00bb_link_analysis_t *analysis,
                                    uint8_t phase);
 void n00bb_cache_set_check_only(bool check_only);
+bool n00bb_cache_is_check_only(void);
+void n00bb_cache_note_wrap_refresh(n00bb_cache_t *cache,
+                                   core_string_t module);
+bool n00bb_cache_refresh_snapshots(n00bb_cache_t *cache,
+                                   n00bb_link_analysis_t *analysis);
 bool n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
                        n00bb_link_analysis_t *analysis,
                        const n00bb_cache_module_object_t *objects,

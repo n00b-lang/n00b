@@ -1,6 +1,7 @@
 #include "compiler_tu_interface.h"
 #include "compiler_cache.h"
 #include "compiler_link.h"
+#include "compiler_wrap.h"
 #include "abi_layout.h"
 #include "enum_value.h"
 #include "flagset_value.h"
@@ -2294,6 +2295,10 @@ restore_semantic_unit(void *context, core_translation_unit_t *unit)
         core_string_t failure = {0};
         bool restored = materialize_interface_module_symbols(loader, unit,
                                                              &failure);
+        if (restored && !n00bb_wrap_restore_interface(loader->cache, unit)) {
+            restored = false;
+            failure = CORE_STRING_STATIC("its wrapper declarations could not be restored");
+        }
         if (restored && (!restore_interface_litmods(loader, unit)
                          || !restore_interface_litmod_aliases(loader, unit))) {
             restored = false;

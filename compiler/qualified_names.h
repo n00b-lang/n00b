@@ -6,11 +6,17 @@
 #include "lib/hash.h"
 
 static inline void
-n00bb_dispatch_adapter_name(core_buffer_t *out, core_string_t qualified)
+n00bb_dispatch_adapter_name(core_buffer_t *out, core_string_t qualified,
+                            core_string_t trait)
 {
+    core_buffer_t identity = {0};
+    core_buffer_append_string(&identity, qualified);
+    core_buffer_putc(&identity, '\xff');
+    core_buffer_append_string(&identity, trait);
     core_buffer_printf(out, "__n00bb_dispatch_%016llx",
-        (unsigned long long)core_xxh3_64bits_raw(qualified.data,
-                                                 qualified.u8_bytes));
+        (unsigned long long)core_xxh3_64bits_raw(identity.data,
+                                                 identity.byte_len));
+    core_buffer_release(&identity);
 }
 
 static inline void

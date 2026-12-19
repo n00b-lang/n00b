@@ -7904,7 +7904,8 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
         for (size_t i = 0; module && i < ir_func_count(module); i++) {
             ir_func_t *f = ir_func_at(module, i);
 
-            if (f->n_blocks) {
+            if (f->n_blocks && !ir_annot_get(&f->annots,
+                    CORE_STRING_STATIC("n00bb.wrap.template"))) {
                 prepare_function(tu_state(units[u]), f,
                                  core_dict_get(&defaults, f, nullptr));
                 core_list_push(functions, f);

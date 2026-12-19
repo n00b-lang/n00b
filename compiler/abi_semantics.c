@@ -226,15 +226,16 @@ sort_rows(n00bb_abi_rows_t *rows)
 static bool
 function_index_for_method(th_ctx *ctx, link_index_t *link,
                           const n00bb_abi_index_plan_t *plan,
-                          const th_env_method_t *method, bool direct,
-                          uint32_t *out)
+                          const th_env_method_t *method, core_string_t trait,
+                          bool direct, uint32_t *out)
 {
     const n00bb_abi_selected_objects_t *selected = link->selected;
     uint64_t hash = th_hash(ctx, method->contract);
     uint32_t found = 0;
     uint32_t adapter = 0;
     core_buffer_t adapter_name = {0};
-    n00bb_dispatch_adapter_name(&adapter_name, method->qualified_name);
+    n00bb_dispatch_adapter_name(&adapter_name, method->qualified_name,
+                                trait);
     if (!index_modules(link)) {
         core_buffer_release(&adapter_name);
         return false;
@@ -631,7 +632,7 @@ n00bb_abi_link_semantic_rows(
                         CORE_STRING_STATIC("builtins")))
                     continue;
                 valid = function_index_for_method(ctx, &link, plan,
-                    &chosen, false, &function_index)
+                    &chosen, trait.qualified_name, false, &function_index)
                     && entries.len < UINT32_MAX;
                 if (valid && function_index) core_list_push(entries,
                     ((n00b_abi_dispatch_entry_v1){
@@ -673,8 +674,8 @@ n00bb_abi_link_semantic_rows(
             continue;
         uint32_t function_index = 0;
         valid = status == TH_ENV_METHOD_FOUND
-            && function_index_for_method(ctx, &link, plan, &method, true,
-                                         &function_index);
+            && function_index_for_method(ctx, &link, plan, &method,
+                CORE_STRING_STATIC("Finalize"), true, &function_index);
         if (!valid) break;
         row->finalizer_function_index = function_index;
         n00b_abi_type_v1 *fields = object_fields_row(merged, types, row);

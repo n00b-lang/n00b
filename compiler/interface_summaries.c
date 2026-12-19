@@ -505,10 +505,12 @@ n00bb_stored_summary(void *context, ir_summaries_t *summaries,
         .global = resolve_global, .function = resolve_function,
         .context = analysis, .texts = found ? entry->texts : nullptr,
     };
-    return found ? ir_summary_decode_stored(summaries, function, entry->data,
-                                            entry->size, &resolver,
-                                            resolve_module, body_matches)
-                 : nullptr;
+    ir_summary_t *decoded = found
+        ? ir_summary_decode_stored(summaries, function, entry->data,
+                                    entry->size, &resolver,
+                                    resolve_module, body_matches)
+        : nullptr;
+    return decoded;
 }
 
 void

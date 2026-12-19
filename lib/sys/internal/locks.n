@@ -472,6 +472,7 @@ wrapper Lock {
     private gate: Rw_Lock
 
     wrap func __init(self: Lock, ...) {
+        proceed
         lock_init(self.gate)
     }
 

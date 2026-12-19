@@ -2,6 +2,7 @@
 #define N00BB_COMPILER_WRAP_H
 
 #include "compiler_tu.h"
+#include "wrap_archive.h"
 
 typedef enum {
     N00BB_WRAP_ATTACHMENT_FUNCTION,
@@ -17,16 +18,27 @@ typedef struct {
     core_string_t scope;
     n00bb_wrap_attachment_t attachment;
     uint32_t ordinal;
+    core_string_t archived_target;
+    th_type *archived_receiver;
+    const n00bb_wrap_pred_t *archived_predicate;
+    n00bb_wrap_template_record_t *templates;
+    size_t template_count;
+    bool archived;
+    bool archived_body;
+    bool archived_proceeds;
 } n00bb_wrap_clause_t;
 
-typedef struct {
+typedef struct n00bb_wrap_declaration_t n00bb_wrap_declaration_t;
+
+struct n00bb_wrap_declaration_t {
+    core_translation_unit_t *unit;
     parse_sym_entry_t *symbol;
     parse_tree_t *declaration;
     parse_scope_t *member_scope;
     n00bb_wrap_clause_t *clauses;
     size_t clause_count;
     bool constructor_seen;
-} n00bb_wrap_declaration_t;
+};
 
 #define N00BB_WRAP_DECLARATION_KEY CORE_STRING_STATIC("n00bb.wrap.declaration")
 
@@ -36,6 +48,9 @@ typedef struct {
 
 const n00bb_wrap_declaration_t *n00bb_wrap_declaration(
     const parse_sym_entry_t *symbol);
+
+core_string_t n00bb_wrap_clause_target(const n00bb_wrap_clause_t *clause);
+bool n00bb_wrap_clause_has_body(const n00bb_wrap_clause_t *clause);
 
 const n00bb_wrap_declaration_t *n00bb_wrap_self_type(
     core_translation_unit_t *unit, th_type *type);
@@ -53,6 +68,11 @@ const n00bb_wrap_clause_t *n00bb_wrap_find_clause_for_inner(
 bool n00bb_wrap_clause_matches_inner(core_translation_unit_t *unit,
     const n00bb_wrap_declaration_t *wrapper,
     const n00bb_wrap_clause_t *clause, th_type *inner);
+
+struct n00bb_cache_t;
+bool n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out);
+bool n00bb_wrap_restore_interface(const struct n00bb_cache_t *cache,
+    core_translation_unit_t *unit);
 
 struct n00bb_link_analysis_t;
 const n00bb_wrap_clause_t *n00bb_wrap_select_clause(
@@ -77,10 +97,18 @@ th_type *n00bb_wrap_layer_type(core_translation_unit_t *unit,
                                 const n00bb_wrap_declaration_t *wrapper,
                                 th_type *inner);
 
+struct ir_func_t *n00bb_wrap_inner_method(
+    struct n00bb_link_analysis_t *analysis, th_type *receiver,
+    core_string_t method);
+
 struct ir_lowerer_t;
 struct ir_ctx_t;
 struct ir_func_t;
 core_list_decl(core_translation_unit_ptr_t);
+bool n00bb_wrap_lower_templates(struct ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, struct n00bb_link_analysis_t *analysis,
+    struct ir_ctx_t *ir_context);
+
 struct ir_func_t *n00bb_wrap_lower_init_clause(struct ir_lowerer_t *lowerer,
     parse_grammar_t *grammar, core_translation_unit_t *unit,
     core_list_t(core_translation_unit_ptr_t) *units, struct ir_ctx_t *ir_context,

@@ -1,0 +1,19 @@
+trait Vary {
+    func render(self: Vary) -> string fail: 'F
+}
+
+object Lamp { }
+
+func render(self: Ref[Lamp]) -> string fail: string {
+    return "lit"
+}
+
+func show(view v: 'V) -> string where 'V: Vary {
+    return try { -> v.render()! } fail (e) { -> "err" }
+}
+
+func main() {
+    let l: Lamp = new[Lamp]()
+    require show(ref l) == "lit"
+    raw_debug("ok")
+}

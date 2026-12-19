@@ -1,0 +1,15 @@
+import forms
+
+func main() {
+    let a = new[forms.Pass[forms.Calc]]()
+    a.base = 5
+    require a.get() == 5
+    require a.later() == 7
+    require a.seen == 2
+
+    let b = new[forms.Forward[forms.Calc]]()
+    b.base = 6
+    require b.get() == 6
+    require b.later() == 8
+    raw_debug("unseen")
+}

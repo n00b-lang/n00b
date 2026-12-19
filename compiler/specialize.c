@@ -407,12 +407,7 @@ instantiate(ir_ctx_t *context, ir_func_t *target, th_type *actual,
     th_type **to = core_alloc_array(th_type *, bindings->len);
     core_string_t clone_failure = {};
     ir_func_t *copy = nullptr;
-    for (int32_t file = 0; module; file++) {
-        core_string_t path = ir_file_path(target->owner, file);
-        if (!path.data) break;
-        (void)ir_file_add(module, path);
-    }
-    if (module && from && to) {
+    if (module && (!bindings->len || (from && to))) {
         for (size_t n = 0; n < bindings->len; n++) {
             from[n] = bindings->data[n].variable;
             to[n] = bindings->data[n].actual;
@@ -434,6 +429,32 @@ instantiate(ir_ctx_t *context, ir_func_t *target, th_type *actual,
             (int)reason.u8_bytes, reason.data);
     }
     if (copy) n00bb_fold_static_branches(copy, outcomes);
+    return copy;
+}
+
+ir_func_t *
+n00bb_specialize_generic_bound(ir_ctx_t *context, ir_func_t *generic,
+    th_type *signature, const th_type **from, th_type **to,
+    size_t binding_count, n00bb_specialization_t *instance,
+    core_buffer_t *failure)
+{
+    generic = n00bb_cached_body(generic);
+    if (!context || !generic || !generic->n_blocks || !signature || !instance
+        || (binding_count && (!from || !to))) return nullptr;
+    core_list_t(type_binding_t) bindings = {0};
+    core_list_t(uint32_t) outcomes = {0};
+    for (size_t i = 0; i < binding_count; i++)
+        core_list_push(bindings,
+            ((type_binding_t){from[i], to[i]}));
+    ir_func_t *copy = instantiate(context, generic, signature, &bindings,
+        ir_module_types(generic->owner), failure, &outcomes);
+    core_list_free(bindings);
+    if (!copy) {
+        core_list_free(outcomes);
+        return nullptr;
+    }
+    copy->type = signature;
+    *instance = (n00bb_specialization_t){generic, copy, signature, outcomes};
     return copy;
 }
 
@@ -940,6 +961,14 @@ bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
                 return false;
             n00bb_bind_caller_variables(types, site,
                                         ir_instr_call_signature(call));
+            th_type *bound_signature = ir_instr_call_signature(call);
+            th_type *outcome = call->dest && bound_signature
+                && th_is_closed(types, bound_signature)
+                    ? ir_call_outcome_type(caller->owner, bound_signature)
+                    : nullptr;
+            if (outcome && call->dest->type
+                && !th_is_closed(types, call->dest->type))
+                (void)th_match(call->dest->type, outcome);
             th_type *signature = closed ? nullptr
                 : ir_instr_call_signature(call);
             core_list_t(type_binding_t) bindings = {0};
@@ -1239,6 +1268,48 @@ lower_primitive_trait_call(const n00bb_trait_binder_t *binder,
     return ok && ir_block_erase(scratch) && ir_instr_erase(selection);
 }
 
+static int
+bind_wrap_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
+                 ir_instr_t *call, core_buffer_t *failure)
+{
+    ir_annot_t *marker = ir_annot_get(&call->annots,
+        CORE_STRING_STATIC("n00bb.wrap.inner-call"));
+    if (!marker || marker->kind != IR_ANNOT_BOOL || !marker->b) return 0;
+    ir_annot_t *target = ir_annot_get(&caller->annots,
+        CORE_STRING_STATIC("n00bb.wrap.target"));
+    core_string_t method = target && target->kind == IR_ANNOT_STR
+        ? target->s : (core_string_t){0};
+    ir_value_t *receiver = call->n_operands > 1
+        ? ir_operand_value(&call->operands[1]) : nullptr;
+    if (receiver && !th_is_closed(ir_module_types(caller->owner),
+                                 receiver->type))
+        return 0;
+    ir_func_t *implementation = receiver && method.u8_bytes && binder
+        && binder->wrap_method
+        ? binder->wrap_method(binder->context, receiver->type, method)
+        : nullptr;
+    if (!implementation) {
+        if (failure)
+            core_buffer_printf(failure,
+                "could not resolve wrapped operation %.*s for a concrete inner type",
+                (int)method.u8_bytes, method.data);
+        return -1;
+    }
+    ir_value_t *address = ir_func_address(implementation->owner,
+                                          implementation);
+    if (!address) return -1;
+    call->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE, .value = address};
+    ir_instr_use_added(call, 0);
+    if (!n00bb_bind_call_target(caller, call, implementation, true)) {
+        if (failure)
+            core_buffer_printf(failure,
+                "could not bind wrapped operation %.*s",
+                (int)method.u8_bytes, method.data);
+        return -1;
+    }
+    return 1;
+}
+
 bool n00bb_specialize_calls(ir_ctx_t *context,
     core_list_t(n00bb_ir_func_ptr_t) *functions,
     const n00bb_specialization_seed_t *seeds, size_t seed_count,
@@ -1347,6 +1418,14 @@ bool n00bb_specialize_calls(ir_ctx_t *context,
                     break;
                 }
                 if (call->op != IR_OP_CALL || !call->n_operands) continue;
+                if (!open_caller) {
+                    int wrapped = bind_wrap_method(binder, caller, call,
+                                                   failure);
+                    if (wrapped < 0) {
+                        valid = false;
+                        break;
+                    }
+                }
                 ir_value_t *callee = ir_operand_value(&call->operands[0]);
                 ir_func_t *target = callee && callee->kind == IR_VAL_FUNC
                     ? n00bb_cached_body(callee->owner) : nullptr;

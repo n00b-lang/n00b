@@ -866,7 +866,9 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *function = ir_func_at(module, j);
             ir_func_t *body = function ? n00bb_cached_body(function) : nullptr;
-            if (body && body->n_blocks
+            bool wrap_template = body && ir_annot_get(&body->annots,
+                CORE_STRING_STATIC("n00bb.wrap.template"));
+            if (body && body->n_blocks && !wrap_template
                 && (th_is_closed(ir_module_types(body->owner), body->type)
                     || (!analysis->closed_world
                         && polymorphic_backup_lowerable(body->owner, body))))

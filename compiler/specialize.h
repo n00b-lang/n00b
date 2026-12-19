@@ -67,10 +67,17 @@ typedef struct {
     ir_func_t *(*implementation)(void *context, th_ctx *types,
                                  th_type *receiver, core_string_t trait,
                                  core_string_t method);
+    ir_func_t *(*wrap_method)(void *context, th_type *receiver,
+                              core_string_t method);
     parse_sym_entry_t *const *(*comparison)(void *context, th_type *type);
     bool (*flagset)(void *context, th_type *type);
     void *context;
 } n00bb_trait_binder_t;
+
+ir_func_t *n00bb_specialize_generic_bound(ir_ctx_t *context,
+    ir_func_t *generic, th_type *signature, const th_type **from,
+    th_type **to, size_t binding_count, n00bb_specialization_t *instance,
+    core_buffer_t *failure);
 
 bool n00bb_specialize_calls(ir_ctx_t *context,
     core_list_t(n00bb_ir_func_ptr_t) *functions,
