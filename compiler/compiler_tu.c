@@ -2227,6 +2227,20 @@ trait_type_reference(parse_grammar_t *grammar,
     return recorded ? type : nullptr;
 }
 
+parse_tree_t *
+n00bb_enclosing_tspec_application(parse_grammar_t *grammar,
+                                  parse_tree_t *reference)
+{
+    parse_tree_t *core = reference ? parse_tree_parent(reference) : nullptr;
+    while (core && !NT_IS(grammar, core, "base-tspec-core")
+           && (NT_IS(grammar, core, "member-chain")
+               || NT_IS(grammar, core, "dotted-name")
+               || NT_IS(grammar, core, "member-tail")))
+        core = parse_tree_parent(core);
+    return core && NT_IS(grammar, core, "base-tspec-core")
+        && CHILD_NT(grammar, core, "tspec-application") ? core : nullptr;
+}
+
 void
 resolve_local_type_reference(parse_grammar_t *grammar,
                              core_translation_unit_t *unit,

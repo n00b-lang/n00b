@@ -246,6 +246,8 @@ void n00bb_trait_qualified_name(core_translation_unit_t *declaration_unit,
 void resolve_local_type_reference(parse_grammar_t *grammar,
                                   core_translation_unit_t *unit,
                                   parse_tree_t *node, parse_tree_t *parent);
+parse_tree_t *n00bb_enclosing_tspec_application(parse_grammar_t *grammar,
+                                                parse_tree_t *reference);
 th_type *compose_type_syntax_node(parse_grammar_t *grammar,
                                   core_translation_unit_t *unit,
                                   parse_tree_t *node);
