@@ -819,6 +819,18 @@ wrap_archived_alias(n00bb_tu_state_t *state, ir_module_t *owner,
             (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.target"),
                          .kind = IR_ANNOT_STR, .s = tag}))
         return nullptr;
+    for (uint32_t b = 0; alias && b < alias->n_blocks; b++)
+        for (uint32_t i = 0; i < alias->blocks[b]->n_instrs; i++) {
+            ir_instr_t *in = alias->blocks[b]->instrs[i];
+            if (in->op == IR_OP_CALL
+                && ir_annot_get(&in->annots,
+                    CORE_STRING_STATIC("n00bb.wrap.proceed-call"))
+                && !ir_annot_set(ir_module_ctx(owner), &in->annots,
+                    (ir_annot_t){
+                        .key = CORE_STRING_STATIC("n00bb.wrap.inner-call"),
+                        .kind = IR_ANNOT_BOOL, .b = true}))
+                return nullptr;
+        }
     return alias;
 }
 
@@ -863,7 +875,8 @@ wrap_lower_archived(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     op = op ? th_resolve(op) : nullptr;
     size_t op_count = op && th_kind_of(op) == TH_FUNCTION
         ? th_func_nparams(op) : 0;
-    if (!selected && op && !n00bb_wrap_clause_target(clause).u8_bytes) {
+    if (!selected && op && !n00bb_wrap_clause_target(clause).u8_bytes
+        && !n00bb_wrap_layer_declaration(unit, inner)) {
         parse_sym_entry_t *operation = inner_op_symbol(state, inner, tag);
         uint64_t optional = wrap_operation_optional_mask(grammar, operation);
         for (size_t t = 0; t < clause->template_count; t++) {
@@ -3116,11 +3129,14 @@ wrap_proceed_call(ir_lower_context_t *context, ir_func_t *target,
         CORE_STRING_STATIC("n00bb.wrap.template-proceed")) != nullptr;
     ok = ok && ir_instr_set_call_signature(call, call_signature)
         && ir_annot_set(ir_module_ctx(context->module), &call->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed-call"),
+                         .kind = IR_ANNOT_BOOL, .b = true})
+        && (!late || (ir_annot_set(ir_module_ctx(context->module), &call->annots,
             (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.inner-call"),
                          .kind = IR_ANNOT_BOOL, .b = true})
-        && (!late || ir_annot_set(ir_module_ctx(context->module), &call->annots,
+            && ir_annot_set(ir_module_ctx(context->module), &call->annots,
             (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
-                         .kind = IR_ANNOT_BOOL, .b = true}))
+                         .kind = IR_ANNOT_BOOL, .b = true})))
         && n00bb_bind_call_target(context->function, call, target, true);
     return ok ? call : nullptr;
 }
@@ -3434,7 +3450,7 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                 && !ir_annot_set(ir_module_ctx(context->module),
                     &proceed_result->def->annots,
                     (ir_annot_t){
-                        .key = CORE_STRING_STATIC("n00bb.wrap.inner-call"),
+                        .key = CORE_STRING_STATIC("n00bb.wrap.proceed-call"),
                         .kind = IR_ANNOT_BOOL, .b = true}))
                 proceed_result = nullptr;
         }
