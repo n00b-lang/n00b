@@ -389,6 +389,11 @@ n00bb_lower_tuple_literal(ir_lower_context_t *context, parse_visit_t *visit,
                 if (arm_type && payload)
                     payload = n00bb_materialize(context, visit->node,
                                                 payload, arm_type, span);
+                if (arm_type && payload
+                    && !ir_type_eq(context->module, payload->type, arm_type))
+                    return lower_internal(context, span,
+                        "variant literal payload does not match its arm")
+                        .status != IR_LOWER_FAILED;
             }
             bool ok = make && payload
                 && ir_lower_set_temp_dest(context, make,

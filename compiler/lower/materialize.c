@@ -400,6 +400,38 @@ n00bb_materialize(ir_lower_context_t *context, parse_tree_t *node,
         if (!from_def && from && th_kind_of(from) == TH_RECORD)
             from_def = from;
         if (!to_def && to && th_kind_of(to) == TH_RECORD) to_def = to;
+        bool to_variant = false;
+        core_string_t from_name = {0};
+        (void)th_named_info(to, nullptr, &to_variant, nullptr);
+        (void)th_named_info(from, &from_name, nullptr, nullptr);
+        if (to_variant && to_def && th_kind_of(to_def) == TH_RECORD
+            && from_def && th_kind_of(from_def) == TH_RECORD
+            && th_record_len(from_def) == 1 && !from_name.data
+            && value->def && value->def->op == IR_OP_AGGREGATE
+            && value->def->n_operands == 1) {
+            const th_member *field = th_record_member(from_def, 0);
+            const th_member *arm = nullptr;
+            for (size_t a = 0; field && a < th_record_len(to_def); a++) {
+                const th_member *member = th_record_member(to_def, a);
+                if (member && core_string_eq(member->name, field->name)) {
+                    arm = member;
+                    break;
+                }
+            }
+            if (field && arm) {
+                ir_value_t *payload = n00bb_materialize(context, node,
+                    ir_operand_value(&value->def->operands[0]), arm->type,
+                    span);
+                ir_instr_t *make = payload
+                    ? ir_lower_emit_instruction(context, IR_OP_VARIANT_MAKE,
+                                                span) : nullptr;
+                return make && ir_lower_set_temp_dest(context, make,
+                        CORE_STRING_STATIC("__n00bb_variant_"), target)
+                    && ir_instr_operand_name(make, field->name)
+                    && ir_instr_operand_value(make, payload)
+                    ? make->dest : nullptr;
+            }
+        }
         size_t member_count = to_def && th_kind_of(to_def) == TH_RECORD
             ? th_record_len(to_def) : 0;
         bool reshape = from_def && to_def && member_count

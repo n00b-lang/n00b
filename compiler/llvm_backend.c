@@ -11506,8 +11506,28 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 });
             LLVMValueRef address = variant_byte_address(state, storage,
                 payload_offset);
-            result = address ? LLVMBuildLoad2(state->builder, payload_type,
-                address, "variant.payload") : nullptr;
+            unsigned payload_width = LLVMGetTypeKind(payload_type)
+                    == LLVMIntegerTypeKind
+                ? LLVMGetIntTypeWidth(payload_type) : 8;
+            if (LLVMGetTypeKind(payload_type) == LLVMIntegerTypeKind
+                && payload_width < 8) {
+                LLVMTypeRef byte = LLVMInt8TypeInContext(
+                    LLVMGetModuleContext(state->module));
+                LLVMValueRef unit = address
+                    ? LLVMBuildLoad2(state->builder, byte, address,
+                                     "variant.payload.unit") : nullptr;
+                LLVMValueRef shifted = unit
+                    ? LLVMBuildLShr(state->builder, unit,
+                        LLVMConstInt(byte, member->bit_offset % 8, false),
+                        "variant.payload.shift") : nullptr;
+                result = shifted
+                    ? LLVMBuildTrunc(state->builder, shifted, payload_type,
+                                     "variant.payload") : nullptr;
+            }
+            else {
+                result = address ? LLVMBuildLoad2(state->builder,
+                    payload_type, address, "variant.payload") : nullptr;
+            }
             if (!result) break;
             LLVMSetAlignment(result, 1);
             return save_result(state, instruction, result);
