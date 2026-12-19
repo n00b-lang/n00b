@@ -1981,6 +1981,7 @@ is_named_type_symbol(parse_grammar_t *grammar, parse_sym_entry_t *symbol)
 bool
 is_trait_type_symbol(parse_grammar_t *grammar, parse_sym_entry_t *symbol)
 {
+    symbol = symbol ? canonical_symbol(symbol) : nullptr;
     return symbol && ((symbol->decl_node
         && NT_IS(grammar, symbol->decl_node, "trait-decl"))
         || ((parse_sym_binding(symbol,
@@ -2177,6 +2178,9 @@ trait_type_reference(parse_grammar_t *grammar,
                      parse_sym_entry_t *symbol, parse_tree_t *reference)
 {
     n00bb_tu_state_t *state = tu_state(use_unit);
+    symbol = symbol ? canonical_symbol(symbol) : nullptr;
+    if (symbol && symbol->decl_node && symbol->owner_unit)
+        declaration_unit = symbol->owner_unit;
     if (state && state->types && declaration_unit && symbol
         && is_trait_type_symbol(grammar, symbol) && reference
         && trait_ref_is_application(grammar, reference,
