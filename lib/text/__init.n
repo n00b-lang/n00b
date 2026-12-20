@@ -3,13 +3,6 @@ import internal.capability
 import internal.presets
 import internal.border
 import internal.rich
-import internal.json
-import internal.json_cursor
-import internal.json_es
-import internal.json_parse
-import internal.json_path
-import internal.json_pointer
-import internal.json_source
 import internal.layout
 import internal.string
 import internal.table
@@ -38,12 +31,6 @@ package text {
     export internal.border
     export internal.rich.Style_Span
     export internal.rich.rich_string
-    export internal.json
-    export internal.json_cursor
-    export internal.json_parse
-    export internal.json_path
-    export internal.json_pointer
-    export internal.json_source
     export internal.layout
     export internal.string
     export internal.table
