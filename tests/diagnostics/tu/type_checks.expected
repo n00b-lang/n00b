@@ -39,7 +39,7 @@ tests/diagnostics/tu/type_checks.n:76:11: error N00B-N0005: `Point` has no field
   tests/diagnostics/tu/type_checks.n:70:8: note: type `Point` is declared here
 tests/diagnostics/tu/type_checks.n:79:9: error N00B-T0518: `+` needs operands of the same type, but `a` is an integer and `b` is `string`
   help: convert one operand so both have the same type
-tests/diagnostics/tu/type_checks.n:88:14: error N00B-S0009: `v` may be nil here
+tests/diagnostics/tu/type_checks.n:88:14: error N00B-S0009: `v` is an option and may be `nil` here
   help: use its value only where a test such as `v != nil` proves it, with no assignment to it in between
 tests/diagnostics/tu/type_checks.n:89:9: error N00B-T0516: `v` is `int?` and may be `nil`, so it cannot be used with `+`
   help: test it against `nil` first; inside `if v != nil { ... }`, `v` is `int`

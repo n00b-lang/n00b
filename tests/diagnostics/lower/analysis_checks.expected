@@ -31,11 +31,11 @@ tests/diagnostics/lower/analysis_checks.n:80:5: warning N00B-N0021: field `count
 tests/diagnostics/lower/analysis_checks.n:89:1: error N00B-S0010: this call may write memory reachable from constant `FIXED`, which must not change
   tests/diagnostics/lower/analysis_checks.n:83:7: note: `FIXED` is declared here
   help: write to a copy of the constant instead
-tests/diagnostics/lower/analysis_checks.n:91:12: error N00B-S0009: `x` may be nil here
+tests/diagnostics/lower/analysis_checks.n:91:12: error N00B-S0009: `x` is an option and may be `nil` here
   help: use its value only where a test such as `x != nil` proves it, with no assignment to it in between
 tests/diagnostics/lower/analysis_checks.n:98:6: warning N00B-N0019: function `clear` is never called
   help: call it or delete it
-tests/diagnostics/lower/analysis_checks.n:106:16: error N00B-S0009: `copy.value` may be nil here
+tests/diagnostics/lower/analysis_checks.n:106:16: error N00B-S0009: `copy.value` is an option and may be `nil` here
   tests/diagnostics/lower/analysis_checks.n:105:9: note: `copy.value` is assigned here, after the test
   help: use its value only where a test such as `copy.value != nil` proves it, with no assignment to it in between
 tests/diagnostics/lower/analysis_checks.n:121:1: error N00B-S0015: this `assert` condition has a side effect: it calls `loud`; `loud` may produce output
