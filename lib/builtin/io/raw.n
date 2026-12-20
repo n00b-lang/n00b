@@ -228,10 +228,16 @@ func raw_repr(self: 'T, w: io.core.Writer, mode: io.repr.Repr_Mode,
             return put(w, "nil", state, theme)!
         }
         case bool {
-            if self {
-                return put(w, "true", state, theme)!
+            if mode == io.repr.Repr_Mode.literal {
+                if self {
+                    return put(w, "true", state, theme)!
+                }
+                return put(w, "false", state, theme)!
             }
-            return put(w, "false", state, theme)!
+            if self {
+                return put(w, "True", state, theme)!
+            }
+            return put(w, "False", state, theme)!
         }
         case f32 {
             let bits: u128 = bitptr.load_bits(self)
