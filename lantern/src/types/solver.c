@@ -524,7 +524,12 @@ static bool widen(ty_solver_t *s, th_type *var, th_type *to, ty_why_t why)
 {
     bool declared_rigid = false;
     core_dict_get(&s->rigid, var, &declared_rigid);
-    if (declared_rigid) return false;
+    if (declared_rigid) {
+        th_type *current = th_var_ref(var) ? th_var_ref(var) : var;
+        fail(s, th_option_item(to) ? TY_FAIL_NIL : TY_FAIL_MISMATCH, why,
+             current, to, nullptr);
+        return false;
+    }
     if (!th_var_rebind(var, to)) {
         return false;
     }

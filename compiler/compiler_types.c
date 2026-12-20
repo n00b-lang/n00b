@@ -8045,6 +8045,7 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     }
     core_dict_t reported;
     core_dict_t tainted;
+    bool any_failure_reported = false;
 
     core_dict_init(&reported, nullptr, nullptr);
     core_dict_init(&tainted, nullptr, nullptr);
@@ -8096,13 +8097,15 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
         if (!unit || (test && core_dict_contains(&reported, (void *)test))
             || poisoned(analysis, failure->expected)
             || poisoned(analysis, failure->actual)
-            || downstream_failure(solver, &tainted, failure)) {
+            || (any_failure_reported
+                && downstream_failure(solver, &tainted, failure))) {
             continue;
         }
         if (test) {
             core_dict_put(&reported, (void *)test, (void *)1);
         }
         report_failure(types, typing->dispatch, units, count, unit, failure);
+        any_failure_reported = true;
 
         const ir_instr_t *site = merge_site(failure);
 
