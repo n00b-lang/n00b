@@ -354,6 +354,22 @@ th_type_cloner_clone(th_type_cloner_t *cloner, const th_type *source)
         : nullptr;
 }
 
+bool
+th_type_cloner_replaces(th_type_cloner_t *cloner, const th_type *source)
+{
+    if (!cloner || !source) return false;
+    for (size_t i = 0; i < cloner->seen.len; i++) {
+        const th_clone_entry_t *entry = &cloner->seen.data[i];
+        if (!entry->replacement) continue;
+        if (entry->source == source) return true;
+        if (source->kind == TH_VAR && source->var.origin
+            && entry->source->kind == TH_VAR
+            && entry->source->var.origin == source->var.origin)
+            return true;
+    }
+    return false;
+}
+
 void
 th_type_cloner_free(th_type_cloner_t *cloner)
 {

@@ -1,0 +1,45 @@
+import json
+
+func decode(doc: json.Json) -> 'T fail: json.Json_Error {
+    typecase result {
+        case string {
+            return json.as_string(doc)!
+        }
+        case int {
+            return json.as_int(doc)!
+        }
+        case float {
+            return json.as_float(doc)!
+        }
+        case bool {
+            return json.as_bool(doc)!
+        }
+        case List[json.Json] {
+            return json.as_list(doc)!
+        }
+        else {
+            fail (message = "unsupported", offset = 0, line = 1, col = 1)
+        }
+    }
+}
+
+func main() {
+    var i: int = 0
+    var f: float = 0.0
+    var b: bool = false
+    var l: List[json.Json] = {}
+    let document: json.Json = (l = [(i = 1)])
+    try {
+        i = decode((i = 42))!
+        f = decode((f = 2.5))!
+        b = decode((b = true))!
+        l = decode(document)!
+    } fail(e) {
+        require false
+    }
+    require i == 42
+    require f == 2.5
+    require b
+    require l.len() == 1
+    raw_debug("ok")
+}

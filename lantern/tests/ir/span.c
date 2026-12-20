@@ -272,8 +272,67 @@ static void test_clone_file_map(void)
     ir_ctx_free(ctx);
 }
 
+static th_type *list_of(th_ctx *types, th_type *element)
+{
+    th_arg argument = {.kind = TH_ARG_TYPE, .type = element};
+    return th_apply(types, S("List"), &argument, 1);
+}
+
+static void test_clone_replacement_skips_source_definition(void)
+{
+    ir_ctx_t *ctx = ir_ctx_new();
+    ir_module_t *source = ir_module_new(ctx, S("definition-source"),
+                                        &ir_profile_bce, S("test"));
+    ir_module_t *destination = ir_module_new(ctx, S("definition-destination"),
+                                             &ir_profile_bce, S("test"));
+    th_ctx *types = ir_ctx_types(ctx);
+    th_type *parameter = th_var(types);
+    th_arg argument = {.kind = TH_ARG_TYPE, .type = parameter};
+    th_type *generic_list = th_apply(types, S("List"), &argument, 1);
+    th_type *generic_fields = th_apply(types, S("List.__fields"), &argument, 1);
+    th_type *generic_definition = th_ind(types, 0, generic_fields);
+    th_type *string = th_name(types, S("string"));
+    th_type *integer = th_name(types, S("int"));
+    th_type *list_string = list_of(types, string);
+    th_type *list_integer = list_of(types, integer);
+    th_type *slot = th_var_named(types, S("result"));
+    th_type *nil = th_name(types, S("nil"));
+    th_type *signature = th_func_with_error(types, nil, nil,
+                                            nullptr, 0, nullptr, nullptr, 0);
+    ir_func_t *function = ir_func_add(source, S("generic"), signature,
+                                      IR_LINK_INTERNAL);
+    check("a generic source definition is established",
+          generic_list && generic_definition
+          && ir_type_define(source, generic_list, generic_definition)
+          && slot && th_var_bind(slot, list_string)
+          && function && ir_param_add(function, S("value"), slot));
+    core_string_t failure = {0};
+    const th_type *from[] = {slot};
+    th_type *to_integer[] = {integer};
+    ir_func_t *integer_copy = function
+        ? ir_func_clone_into(function, destination, S("integer-copy"),
+              from, to_integer, 1, &failure) : nullptr;
+    check("a whole-variable scalar replacement clones",
+          integer_copy != nullptr);
+    check("a scalar replacement does not inherit the source definition",
+          integer_copy && !th_type_definition(types, integer));
+    th_type *to_list[] = {list_integer};
+    ir_func_t *list_copy = function
+        ? ir_func_clone_into(function, destination, S("list-copy"),
+              from, to_list, 1, &failure) : nullptr;
+    argument.type = integer;
+    th_type *fields_integer = th_apply(types, S("List.__fields"), &argument, 1);
+    th_type *expected = th_ind(types, 0, fields_integer);
+    th_type *actual = ir_type_definition(destination, list_integer);
+    check("a same-head whole-variable replacement clones", list_copy != nullptr);
+    check("a same-head replacement uses its own generic definition",
+          actual && th_hash(types, actual) == th_hash(types, expected));
+    ir_ctx_free(ctx);
+}
+
 int main(void)
 {
+    test_clone_replacement_skips_source_definition();
     test_clone_file_map();
     test_columns_are_scalars();
     test_oracle_disagrees_when_it_should();

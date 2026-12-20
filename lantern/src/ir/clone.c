@@ -39,7 +39,8 @@ static th_type *clone_type(clone_t *c, th_type *type)
         return nullptr;
     }
     result = ir_type_intern(c->copy->owner, result);
-    if (!result || th_kind_of(th_resolve(type)) != TH_NAMED)
+    if (!result || th_kind_of(th_resolve(type)) != TH_NAMED
+        || th_type_cloner_replaces(c->cloner, type))
         return result;
     size_t arguments = 0;
     th_type *resolved = th_resolve(type);
