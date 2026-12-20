@@ -365,6 +365,12 @@ func from_json(doc: Json) -> 'T fail: Json_Error {
         case Json {
             return doc
         }
+        case List[Json] {
+            return as_list(doc)!
+        }
+        case List[Tuple[string, Json]] {
+            return as_object(doc)!
+        }
         else {
             fail decode_error("a supported target type for from_json")
         }
