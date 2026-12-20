@@ -344,3 +344,29 @@ func as_object(doc: Json) -> List[Tuple[string, Json]] fail: Json_Error {
         }
     }
 }
+
+func from_json(doc: Json) -> 'T fail: Json_Error {
+    typecase result {
+        case string {
+            return as_string(doc)!
+        }
+        case bool {
+            return as_bool(doc)!
+        }
+        case i128 {
+            return as_i128(doc)!
+        }
+        case int {
+            return as_int(doc)!
+        }
+        case float {
+            return as_float(doc)!
+        }
+        case Json {
+            return doc
+        }
+        else {
+            fail decode_error("a supported target type for from_json")
+        }
+    }
+}
