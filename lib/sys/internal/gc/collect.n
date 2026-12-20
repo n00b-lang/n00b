@@ -284,6 +284,7 @@ func mark_thread_roots(marker: Ref[internal.gc.core.Marker],
 }
 
 func mark_global_roots(marker: Ref[internal.gc.core.Marker]) {
+    internal.gc.mark.mark_images(marker)
     var storage_index: u32 = 1
     while storage_index < internal.abi.storage_count() {
         let row: Ref[internal.abi.Storage_Record]? = internal.abi.storage_at(

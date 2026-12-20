@@ -1,0 +1,68 @@
+import sys.marshal
+import sys.io
+import sys.os
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func pipe_roundtrip(base: Ref[byte], complete: uint, capacity: uint)
+    -> sys.marshal.Status fail: sys.io.Errno {
+    let ends: sys.os.Pipe = sys.os.pipe()!
+    let output: sys.io.Fd = (handle = ends.write)
+    let input: sys.io.Fd = (handle = ends.read)
+    write_all(output, base, complete)!
+    sys.os.close(ends.write)!
+
+    var storage: Array[byte] = new[Array[byte]](cast[int]capacity)
+    var done: uint = 0
+    while done < capacity {
+        let at: Ref[byte] = unsafe_cast[Ref[byte]] ref storage[cast[int]done]
+        let got: uint = sys.io.read(input.handle, at, capacity - done)!
+        if got == 0 {
+            break
+        }
+        done += got
+    }
+    sys.os.close(ends.read)!
+    if done != complete {
+        return sys.marshal.Status.no_space
+    }
+    var parser: sys.marshal.Parser = sys.marshal.open(
+        unsafe_cast[Ref[byte]] ref storage[0], done,
+        require_stop = true, validate = true)
+    while true {
+        let item: sys.marshal.Item = sys.marshal.next(parser)
+        if item.status == sys.marshal.Status.end {
+            break
+        }
+        require item.status == sys.marshal.Status.ok
+    }
+    return sys.marshal.finish(parser)
+}
+
+func main() {
+    var storage: Array[byte] = new[Array[byte]](4096)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    var value: u64 = 42
+    require sys.marshal.writer_root(writer, 0x10001,
+        unsafe_cast[Ref[byte]] ref value, 8) == sys.marshal.Status.ok
+    require sys.marshal.writer_sync(writer) == sys.marshal.Status.ok
+    require sys.marshal.writer_stop(writer) == sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+
+    var buffered: Buffer = new[Buffer]()
+    try {
+        write_all(buffered, base, complete)!
+        require byte_len(buffered) == complete
+        require (pipe_roundtrip(base, complete, complete)!) ==
+            sys.marshal.Status.ok
+        require (pipe_roundtrip(base, complete, complete - 1)!) ==
+            sys.marshal.Status.no_space
+    } fail(e) {
+        require false
+    }
+    raw_debug("PASS\n")
+}

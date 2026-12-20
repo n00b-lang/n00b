@@ -2973,7 +2973,7 @@ run_locate_jobs(core_work_queue_t *queue, n00bb_resolver_t *resolver,
                     job_ok = load_runtime_module(&import_driver, grammar,
                             unit, CORE_STRING_STATIC("sys.gc.alloc"))
                         && load_runtime_module(&import_driver, grammar,
-                            unit, CORE_STRING_STATIC("sys.marshal"))
+                            unit, CORE_STRING_STATIC("sys.internal.literal_copy"))
                         && load_runtime_module(&import_driver, grammar,
                             unit, CORE_STRING_STATIC("sys.box"))
                         && load_runtime_module(&import_driver, grammar,

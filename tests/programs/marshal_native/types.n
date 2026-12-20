@@ -1,0 +1,96 @@
+import sys.marshal
+import sys.abi
+
+record Typed {
+    spec: typespec
+    place: Bitptr
+}
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func root_payload(view base: Ref[byte]) -> Ref[byte] {
+    let stream: Ref[sys.marshal.Stream_Header] =
+        unsafe_cast[Ref[sys.marshal.Stream_Header]] base
+    return __gc_byte_offset(base,
+        cast[int](cast[uint](sys.marshal.stream_header_bytes) +
+            stream.__value.root_offset))
+}
+
+func main() {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer = sys.marshal.writer_open(
+        base, 8192, 0x4d1cbab0, 1, emit_types = true)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var word: u64 = 0x123456789abcdef0
+    var other: i32 = 0
+    var root: Typed = (spec = typeof(other), place = bitptr(ref word))
+
+    let typed_found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(root))
+    require typed_found != nil
+    let typed_row: Ref[sys.abi.Type_Record] = typed_found
+    let word_found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(word))
+    require word_found != nil
+    let word_row: Ref[sys.abi.Type_Record] = word_found
+    let word_runtime: u32 = sys.marshal.type_index_for_hash(
+        word_row.__value.typehash)
+    let other_found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(other))
+    require other_found != nil
+    let other_row: Ref[sys.abi.Type_Record] = other_found
+    let spec_runtime: u32 = sys.marshal.type_index_for_hash(
+        other_row.__value.typehash)
+    require word_runtime != 0 and spec_runtime != 0
+
+    require sys.marshal.capture_add(capture, root) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    require writer.type_records and writer.known_types.len() == 3
+    require writer.type_ids.len() == writer.known_types.len()
+    require writer.known_types[0].typehash == typed_row.__value.typehash
+    let complete: uint = sys.marshal.writer_bytes(writer)
+
+    let wire_root: Ref[Typed] = unsafe_cast[Ref[Typed]] root_payload(base)
+    require cast[u32](wire_root.__value.spec) != spec_runtime
+    require cast[u32](wire_root.__value.spec) > 0 and
+        cast[u32](wire_root.__value.spec) <= cast[u32]writer.known_types.len()
+    require wire_root.__value.place.type_index == 2
+
+    var parser: sys.marshal.Parser = sys.marshal.open(
+        base, complete, require_stop = true, validate = true)
+    require parser.status == sys.marshal.Status.ok
+    var type_records: u32 = 0
+    while true {
+        let item: sys.marshal.Item = sys.marshal.next(parser)
+        if item.status == sys.marshal.Status.end {
+            break
+        }
+        require item.status == sys.marshal.Status.ok
+        if item.kind == sys.marshal.Item_Kind.types {
+            type_records += 1
+        }
+    }
+    require type_records >= 2
+    require parser.type_records
+    require sys.marshal.finish(parser) == sys.marshal.Status.ok
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require materializer.logical_bindings.len() >= 2
+    require materializer.hash_bindings.len() >= 2
+    let root_bytes: Ref[byte]? = made.root
+    require root_bytes != nil
+    let materialized: Ref[Typed] = unsafe_cast[Ref[Typed]] root_bytes
+    require cast[u32](materialized.__value.spec) == spec_runtime
+    require materialized.__value.place.type_index == word_runtime
+    let pointee: Ref[u64] = unsafe_cast[Ref[u64]] materialized.__value.place.base
+    require pointee.__value == word
+    raw_debug("PASS\n")
+}

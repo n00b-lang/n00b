@@ -14,6 +14,24 @@
 core_list_decl(n00b_abi_type_argument_v1);
 
 static bool
+next_scope_ordinal(const n00bb_abi_type_identity_rows_t *rows,
+                   uint32_t scope, uint32_t *out)
+{
+    uint32_t ordinal = 0;
+    for (size_t i = 1; i < rows->count; i++) {
+        const n00b_abi_type_v1 *row = &rows->rows[i];
+        if (row->kind != N00B_ABI_TYPE_VARIABLE
+            || row->typevar_owner_scope_index != scope)
+            continue;
+        if (row->typevar_ordinal == UINT32_MAX) return false;
+        if (ordinal <= row->typevar_ordinal)
+            ordinal = row->typevar_ordinal + 1;
+    }
+    *out = ordinal;
+    return true;
+}
+
+static bool
 kind_from_owner(const parse_sym_entry_t *owner, uint32_t *kind)
 {
     if (!owner) return false;
@@ -720,15 +738,7 @@ n00bb_abi_type_variables_bind(n00bb_abi_type_index_t *index, th_ctx *types,
             if (!n00bb_abi_decl_find_scope(declarations, symbol->scope,
                     &scope_index) || !scope_index) return false;
             uint32_t ordinal = 0;
-            for (size_t j = 1; j < rows->count; j++) {
-                const n00b_abi_type_v1 *other = &rows->rows[j];
-                if (other->kind != N00B_ABI_TYPE_VARIABLE
-                    || other->typevar_owner_scope_index != scope_index)
-                    continue;
-                if (other->typevar_ordinal == UINT32_MAX) return false;
-                if (ordinal <= other->typevar_ordinal)
-                    ordinal = other->typevar_ordinal + 1;
-            }
+            if (!next_scope_ordinal(rows, scope_index, &ordinal)) return false;
             row->typevar_owner_scope_index = scope_index;
             row->typevar_ordinal = ordinal;
         }
@@ -736,20 +746,51 @@ n00bb_abi_type_variables_bind(n00bb_abi_type_index_t *index, th_ctx *types,
     return true;
 }
 
-bool
-n00bb_abi_type_variables_validate(const n00bb_abi_type_identity_rows_t *rows,
-                                  core_string_t *reason)
+static bool
+orphan_variable(n00bb_abi_type_index_t *index, th_ctx *types,
+                const n00bb_abi_type_identity_rows_t *rows, size_t variable_row)
 {
-    if (!rows || !rows->rows) return false;
-    for (size_t i = 1; i < rows->count; i++)
-        if (rows->rows[i].kind == N00B_ABI_TYPE_VARIABLE
-            && !rows->rows[i].typevar_owner_scope_index
-            && !rows->rows[i].typevar_owner_type_index
-            && !rows->rows[i].typevar_import_requirement_index) {
-            if (reason) *reason = CORE_STRING_STATIC(
-                "catalog has an unowned type variable");
-            return false;
+    th_type *variable = n00bb_abi_type_index_at(index,
+        (uint32_t)variable_row);
+    for (size_t i = 1; variable && i < rows->count; i++) {
+        if (i == variable_row) continue;
+        th_type *candidate = n00bb_abi_type_index_at(index, (uint32_t)i);
+        th_type **free_vars = nullptr;
+        size_t count = candidate
+            ? th_free_vars(types, candidate, &free_vars) : 0;
+        for (size_t v = 0; v < count; v++)
+            if (th_same_type(th_resolve(free_vars[v]), th_resolve(variable)))
+                return false;
+    }
+    return variable != nullptr;
+}
+
+bool
+n00bb_abi_type_variables_validate(n00bb_abi_type_index_t *index, th_ctx *types,
+    const n00bb_abi_decl_index_t *declarations,
+    const n00bb_abi_type_identity_rows_t *rows, core_string_t *reason)
+{
+    if (!index || !types || !declarations || !rows || !rows->rows) return false;
+    uint32_t synthetic_scope = n00bb_abi_decl_module_scope_index(declarations);
+    if (!synthetic_scope) return false;
+    for (size_t i = 1; i < rows->count; i++) {
+        if (rows->rows[i].kind != N00B_ABI_TYPE_VARIABLE
+            || rows->rows[i].typevar_owner_scope_index
+            || rows->rows[i].typevar_owner_type_index
+            || rows->rows[i].typevar_import_requirement_index)
+            continue;
+        if (orphan_variable(index, types, rows, i)) {
+            uint32_t ordinal = 0;
+            if (!next_scope_ordinal(rows, synthetic_scope, &ordinal))
+                return false;
+            rows->rows[i].typevar_owner_scope_index = synthetic_scope;
+            rows->rows[i].typevar_ordinal = ordinal;
+            continue;
         }
+        if (reason) *reason = CORE_STRING_STATIC(
+            "catalog has an unowned type variable");
+        return false;
+    }
     return true;
 }
 

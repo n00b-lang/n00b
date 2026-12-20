@@ -1,0 +1,5 @@
+tests/diagnostics/tu/wrap_proceed_mixed.n:2:5: error N00B-T0616: cannot mix `proceed` and `proceed?` in one wrap function
+tests/diagnostics/tu/wrap_proceed_mixed.n:9:15: warning N00B-N0022: field `value` of `Item` is never used
+tests/diagnostics/tu/wrap_proceed_mixed.n:11:6: warning N00B-N0019: function `value` is never called
+  help: call it or delete it
+tests/diagnostics/tu/wrap_proceed_mixed.n:16:9: warning N00B-S0006: the value assigned to `item` here is never read

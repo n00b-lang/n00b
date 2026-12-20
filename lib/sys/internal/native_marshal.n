@@ -1,0 +1,129 @@
+import internal.gc.core
+import internal.gc.mark
+import internal.gc.alloc
+import internal.gc.registry
+import internal.abi
+import internal.box
+import internal.native_marshal_wire
+bring all from internal.native_marshal_wire
+import internal.native_marshal_walk
+bring all from internal.native_marshal_walk
+
+func capture_open(ref writer: Stream_Writer, validate: bool = true) -> Graph_Capture {
+    let found: Ref[internal.gc.core.Mutator]? = internal.gc.alloc.mutator_for_native()
+    var heap: Ref[internal.gc.core.Heap]? = nil
+    if found != nil {
+        let mutator: Ref[internal.gc.core.Mutator] = found
+        heap = mutator.__value.heap
+    }
+    var status: Status = Status.ok
+    if heap == nil {
+        status = Status.bad_state
+    }
+    return (writer = ref writer, heap = heap, nodes = new[List[Capture_Node]](),
+            pending = new[List[u32]](), next_pending = 0,
+            memo = new[Dict[Capture_Key, int]](),
+            runtime_types = new[Dict[u64, u32]](), validate = validate,
+            status = status)
+}
+
+func capture_walker(ref capture: Graph_Capture) -> Materializer {
+    let writer: Ref[Stream_Writer] = capture.writer
+    var parser: Parser = blank_parser(writer.__value.base, writer.__value.cursor,
+        false, capture.validate)
+    parser.base_address = writer.__value.base_address
+    return (parser = parser, batch_active = false, batch_offset = 0,
+            root_offset = 0, root_type = 0,
+            logical_bindings = new[Dict[u32, u32]](),
+            hash_bindings = new[Dict[u64, u32]](),
+            capture = ref capture, restoring = false, image = nil,
+            status = Status.ok)
+}
+
+func capture_add(ref capture: Graph_Capture, value: 'T) -> Status {
+    if capture.status != Status.ok {
+        return capture.status
+    }
+    let type_found: Ref[internal.abi.Type_Record]? =
+        internal.abi.type_for(typeof(value))
+    if type_found == nil {
+        capture.status = Status.bad_stream
+        return capture.status
+    }
+    let row: Ref[internal.abi.Type_Record] = type_found
+    let type_index: u32 = capture_runtime_type(capture, row.__value.typehash)
+    if type_index == 0 {
+        capture.status = Status.bad_stream
+        return capture.status
+    }
+    let payload_bytes: uint = internal.abi.size_bytes(row)
+    let status: Status = writer_root(capture.writer.__value, row.__value.typehash,
+        unsafe_cast[Ref[byte]] ref value, payload_bytes)
+    if status != Status.ok {
+        capture.status = status
+        return status
+    }
+    let root_payload: uint = capture.writer.__value.cursor -
+        aligned(native_header_bytes + payload_bytes) + native_header_bytes
+    var walker: Materializer = capture_walker(capture)
+    let image: Ref[byte] = item_at(capture.writer.__value.base, 0)
+    if !relocate_value(walker, __gc_byte_offset(image, root_payload),
+        type_index, 0) {
+        if walker.status != Status.ok {
+            capture.status = walker.status
+        } else {
+            capture.status = Status.bad_stream
+        }
+        return capture.status
+    }
+    while capture.next_pending < cast[uint]capture.pending.len() {
+        let pending_at: uint = capture.next_pending
+        let node_index: u32 = capture.pending[cast[int]pending_at]
+        let node: Capture_Node = capture.nodes[cast[int]node_index]
+        let payload: Ref[byte] = __gc_byte_offset(image, node.wire_payload)
+        var valid: bool = false
+        if node.flags & internal.gc.core.obj_array_backing != 0 {
+            valid = relocate_array_backing(walker, payload, node.payload_bytes,
+                node.type_index, 0)
+        } else if node.stride != 0 {
+            valid = true
+            var repetition: u64 = 0
+            while repetition < node.repeat_count {
+                if !relocate_value(walker,
+                    __gc_byte_offset(payload, cast[uint](repetition) * node.stride),
+                    node.type_index, 0) {
+                    valid = false
+                    break
+                }
+                repetition += 1
+            }
+        } else {
+            valid = relocate_value(walker, payload, node.type_index, 0)
+        }
+        if !valid {
+            if walker.status != Status.ok {
+                capture.status = walker.status
+            } else {
+                capture.status = Status.bad_stream
+            }
+            return capture.status
+        }
+        capture.next_pending += 1
+    }
+    let sync_status: Status = writer_sync(capture.writer.__value)
+    if sync_status != Status.ok {
+        capture.status = sync_status
+    }
+    return sync_status
+}
+
+func capture_finish(ref capture: Graph_Capture) -> Status {
+    if capture.status != Status.ok {
+        return capture.status
+    }
+    let status: Status = writer_stop(capture.writer.__value)
+    if status != Status.ok {
+        capture.status = status
+    }
+    return status
+}

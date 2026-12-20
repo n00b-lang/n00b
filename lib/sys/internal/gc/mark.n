@@ -3,6 +3,7 @@ import internal.gc.alloc
 import internal.gc.core
 import internal.gc.handshake
 import internal.gc.heap
+import internal.gc.image
 import internal.gc.registry
 import internal.locks
 import internal.threads
@@ -10,6 +11,9 @@ import internal.memory
 
 const pause_spins:    u32  = 100
 const scan_chunk:     u64  = 512
+const image_stream_header: uint = 32
+const image_native_header: uint = 16
+const image_record_marker: u64 = 0xffffffffffffffff
 const prefetch_ahead: uint = 8
 
 func packet_record() -> Ref[internal.abi.Type_Record] {
@@ -57,6 +61,9 @@ inline func is_marked(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) -> b
 
 inline func mark_object(marker: Ref[internal.gc.core.Marker], payload: Ref[byte]?) {
     if payload != nil {
+        if internal.gc.image.contains(marker.__value.heap, payload) {
+            return
+        }
         var callbacks: Ref[internal.gc.alloc.Allocator_Callbacks]? = nil
         let owner: uint = internal.gc.alloc.allocator_page_owner(payload)
         if owner != 0 {
@@ -122,6 +129,62 @@ func mark_ambiguous(marker: Ref[internal.gc.core.Marker], address: uint) {
         marker.__value.hits += 1
         mark_object(marker, internal.gc.core.payload_of(header))
     }
+}
+
+func mark_images(marker: Ref[internal.gc.core.Marker]) {
+    let heap: Ref[internal.gc.core.Heap] = marker.__value.heap
+    if heap.__value.images == nil {
+        return
+    }
+    internal.gc.registry.registry_read_lock(heap)
+    var current: Ref[internal.gc.core.Image_Segment]? = heap.__value.images
+    while current != nil {
+        let segment: Ref[internal.gc.core.Image_Segment] = current
+        let committed: uint = __atomic_load_acquire(ref segment.__value.committed)
+        if committed == 0 {
+            current = segment.__value.next
+            continue
+        }
+        if committed < image_stream_header {
+            require false
+        }
+        var cursor: uint = 0
+        let limit: uint = committed - image_stream_header
+        while cursor < limit {
+            let remaining: uint = limit - cursor
+            if remaining < image_native_header {
+                require false
+            }
+            let at: Ref[byte] = __gc_byte_offset(segment.__value.base,
+                image_stream_header + cursor)
+            let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+            if first == image_record_marker {
+                let second: u64 = (unsafe_cast[Ref[u64]]
+                    __gc_byte_offset(at, 8)).__value
+                let bytes: uint = second >> 32
+                if bytes < image_native_header or bytes > remaining {
+                    require false
+                }
+                cursor += bytes
+                continue
+            }
+            let meta: u64 = (unsafe_cast[Ref[u64]]
+                __gc_byte_offset(at, 8)).__value
+            let payload: uint = internal.gc.core.meta_payload_bytes(meta)
+            let unaligned: uint = image_native_header + payload
+            let bytes: uint = (unaligned + 15) & 0xfffffffffffffff0
+            if bytes > remaining {
+                require false
+            }
+            let header: Ref[internal.gc.core.Object_Header] =
+                unsafe_cast[Ref[internal.gc.core.Object_Header]] at
+            require header.__value.type_index != 0
+            push(marker, header)
+            cursor += bytes
+        }
+        current = segment.__value.next
+    }
+    internal.gc.registry.registry_read_unlock(heap)
 }
 
 func barrier_slot_record() -> Ref[internal.abi.Type_Record] {

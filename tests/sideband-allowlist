@@ -647,6 +647,8 @@ key	n00bb.wrap.target	a lowered wrap-clause function records the name of the ope
 key	n00bb.wrap.candidate	a delegated wrap-layer call records its layer-type hash and method so the post-summaries effect-routing pass can find it and bind a catch-all clause
 key	n00bb.wrap.proceed	a proceed result lets the unwrap operator accept proceed! for an infallible inner operation while preserving normal failure propagation for a failable one
 key	n00bb.wrap.proceed-call	a proceed call retains its identity for archived alias rebinding without changing normal proceed outcome semantics
+key	n00bb.wrap.optional-null	optional proceed preserves missing-target control flow for wrapper result analysis
+key	n00bb.wrap.proceed-result	marks proceed-produced result writes separately from wrapper-body fallback writes
 key	n00bb.wrap.layer	a receiverless storage-hook function records the composed layer type it allocates
 key	n00bb.wrap.forwarded	a wrapper constructor handler records its forwarded inner-initializer parameter range so proceed passes those arguments while erasing the layer's own `+` arguments
 key	n00bb.wrap.inner-call	a generic clause marks only its proceed call for receiver-directed late binding during specialization

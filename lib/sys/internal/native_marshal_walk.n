@@ -1,0 +1,1252 @@
+import internal.gc.core
+import internal.gc.mark
+import internal.gc.alloc
+import internal.gc.registry
+import internal.abi
+import internal.box
+import internal.native_marshal_wire
+import internal.native_marshal_hooks
+bring all from internal.native_marshal_wire
+bring all from internal.native_marshal_hooks
+
+func type_index_for_hash(typehash: u64) -> u32 {
+    let count: u32 = __abi_table_count(internal.abi.table_type)
+    var index: u32 = 1
+    while index < count {
+        let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(index)
+        if found != nil {
+            let row: Ref[internal.abi.Type_Record] = found
+            if row.__value.typehash == typehash {
+                return index
+            }
+        }
+        index += 1
+    }
+    return 0
+}
+
+func materialize_hash_index(ref materializer: Materializer,
+                                    typehash: u64) -> u32 {
+    let cached: u32? = materializer.hash_bindings[typehash]
+    if cached != nil {
+        return cached
+    }
+    let runtime_type: u32 = type_index_for_hash(typehash)
+    if runtime_type != 0 {
+        materializer.hash_bindings[typehash] = runtime_type
+    }
+    return runtime_type
+}
+
+func materialize_type_index(ref materializer: Materializer,
+                                    local_type: u32, limit: uint) -> u32 {
+    if local_type == 0 {
+        return 0
+    }
+    let cached: u32? = materializer.logical_bindings[local_type]
+    if cached != nil {
+        return cached
+    }
+    if !materializer.parser.type_records {
+        if internal.abi.type_at(local_type) == nil {
+            return 0
+        }
+        return local_type
+    }
+    var cursor: uint = 0
+    while cursor < limit {
+        let at: Ref[byte] = item_at(materializer.parser.base, cursor)
+        let bytes: uint = item_extent(at, limit - cursor)
+        if bytes == 0 {
+            return 0
+        }
+        let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+        if first == record_marker {
+            let second: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+            let op: u32 = cast[u32](second & 0xffffffff)
+            if op == op_types {
+                let header: Ref[Types_Header] = unsafe_cast[Ref[Types_Header]] at
+                var index: uint = 0
+                while index < header.__value.type_count {
+                    let entry_at: Ref[byte] = __gc_byte_offset(at,
+                        cast[int](types_header_bytes + index * type_entry_bytes))
+                    let entry: Ref[Type_Entry] = unsafe_cast[Ref[Type_Entry]] entry_at
+                    if entry.__value.stream_type == local_type {
+                        if entry.__value.runtime_type == 0 {
+                            entry.__value.runtime_type = materialize_hash_index(
+                                materializer, entry.__value.typehash)
+                        }
+                        let runtime_type: u32 = entry.__value.runtime_type
+                        if runtime_type != 0 {
+                            materializer.logical_bindings[local_type] = runtime_type
+                        }
+                        return runtime_type
+                    }
+                    index += 1
+                }
+            }
+        }
+        cursor += bytes
+    }
+    return 0
+}
+
+func capture_type_index(ref materializer: Materializer,
+                                runtime_type: u32) -> u32 {
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found == nil {
+        return runtime_type
+    }
+    let capture: Ref[Graph_Capture] = capture_found
+    let writer: Ref[Stream_Writer] = capture.__value.writer
+    if !writer.__value.type_records {
+        return runtime_type
+    }
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(runtime_type)
+    if found == nil {
+        return 0
+    }
+    return writer_intern_type(writer.__value, found.__value.typehash)
+}
+
+func item_extent(at: Ref[byte], remaining: uint) -> uint {
+    let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+    if first == record_marker {
+        let second: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+        let record_bytes: uint = cast[u32](second >> 32)
+        if record_bytes < 16 or record_bytes > remaining {
+            return 0
+        }
+        return record_bytes
+    }
+    let meta: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+    let payload: uint = internal.gc.core.meta_payload_bytes(meta)
+    let bytes: uint = aligned(native_header_bytes + payload)
+    if bytes == 0 or bytes > remaining {
+        return 0
+    }
+    return bytes
+}
+
+func valid_span(ref materializer: Materializer, target: uint,
+                        span: uint, limit: uint) -> bool {
+    if !materializer.parser.validate {
+        return target >= native_header_bytes and target < limit and
+            span <= limit - target
+    }
+    var cursor: uint = 0
+    while cursor < limit {
+        let at: Ref[byte] = item_at(materializer.parser.base, cursor)
+        let bytes: uint = item_extent(at, limit - cursor)
+        if bytes == 0 {
+            return false
+        }
+        let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+        if first != record_marker {
+            let meta: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+            let payload: uint = internal.gc.core.meta_payload_bytes(meta)
+            let end: uint = cursor + native_header_bytes + payload
+            let start: uint = cursor + native_header_bytes
+            if target >= start and target <= end and span <= end - target and
+                (span != 0 or target < end or payload == 0) {
+                return true
+            }
+        }
+        cursor += bytes
+    }
+    return false
+}
+
+func relocate_pointer(ref materializer: Materializer, slot: Ref[byte],
+                              limit: uint, pointee: u32 = 0,
+                              count: u64 = 1) -> bool {
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found != nil {
+        let capture: Ref[Graph_Capture] = capture_found
+        return capture_pointer(capture.__value, slot, pointee, count)
+    }
+    if materializer.restoring {
+        return true
+    }
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] slot
+    let wire: u64 = word.__value
+    if wire == 0 {
+        return true
+    }
+    if cast[u32](wire >> 32) != materializer.parser.base_address {
+        return false
+    }
+    let offset: uint = cast[u32](wire & 0xffffffff)
+    if offset > 0xffffffff or !valid_span(materializer, offset, 0, limit) {
+        return false
+    }
+    word.__value = __abi_ref_address(item_at(materializer.parser.base, offset))
+    return true
+}
+
+func foreign_type(type_index: u32) -> u32 {
+    var current: u32 = type_index
+    var depth: u32 = 0
+    while depth < 2 {
+        let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(current)
+        if found == nil {
+            return 0
+        }
+        let row: Ref[internal.abi.Type_Record] = found
+        if row.__value.kind == cast[u32](internal.abi.Type_Kind.foreign_type) {
+            return current
+        }
+        if row.__value.kind != cast[u32](internal.abi.Type_Kind.option_type) {
+            return 0
+        }
+        let component: i64 = internal.abi.range_index(row.__value.components, 0)
+        if component <= 0 {
+            return 0
+        }
+        current = cast[u32]component
+        depth += 1
+    }
+    return 0
+}
+
+func foreign_count(ref materializer: Materializer, parent: Ref[byte],
+                           extent: Ref[internal.abi.Trace_Child_Record]?) -> u64 {
+    if extent == nil {
+        return 1
+    }
+    let child: Ref[internal.abi.Trace_Child_Record] = extent
+    if child.__value.extent_form == 0 {
+        return 1
+    }
+    if child.__value.extent_form == internal.abi.extent_count_field {
+        return internal.gc.mark.trace_unit(
+            __gc_byte_offset(parent, cast[uint]child.__value.count_field_offset),
+            child.__value.count_field_bits)
+    }
+    materializer.status = Status.unsupported
+    return 0xffffffffffffffff
+}
+
+func foreign_width(row: Ref[internal.abi.Type_Record]) -> u32 {
+    let kind: u32 = row.__value.kind
+    if kind == cast[u32](internal.abi.Type_Kind.primitive_type) or
+        kind == cast[u32](internal.abi.Type_Kind.enum_type) {
+        let width: u32 = cast[u32]row.__value.size_bits
+        if width < 8 or width > 64 or width & (width - 1) != 0 {
+            return 0
+        }
+        return width
+    }
+    return 0
+}
+
+func sentinel_matches(pointer: Ref[byte], width: u32,
+                              sentinel: u64) -> bool {
+    let value: u64 = internal.gc.mark.trace_unit(pointer, width)
+    if width == 64 {
+        return value == sentinel
+    }
+    let mask: u64 = (cast[u64](1) << width) - 1
+    return value == (sentinel & mask)
+}
+
+func capture_sentinel_count(pointer: Ref[byte],
+                                    element: Ref[internal.abi.Type_Record],
+                                    sentinel: u64) -> u64 {
+    let width: u32 = foreign_width(element)
+    if width == 0 {
+        return 0
+    }
+    let stride: uint = internal.abi.size_bytes(element)
+    var count: uint = 0
+    while count < 0x1000000 {
+        if sentinel_matches(__gc_byte_offset(pointer, count * stride),
+            width, sentinel) {
+            return count + 1
+        }
+        count += 1
+    }
+    return 0
+}
+
+func eager_sentinel_count(ref materializer: Materializer,
+                                  offset: uint, pointer: Ref[byte],
+                                  element: Ref[internal.abi.Type_Record],
+                                  sentinel: u64, limit: uint) -> u64 {
+    let width: u32 = foreign_width(element)
+    if width == 0 {
+        return 0
+    }
+    let stride: uint = internal.abi.size_bytes(element)
+    var count: uint = 0
+    while count < 0x1000000 {
+        let bytes: uint = (count + 1) * stride
+        if !valid_span(materializer, offset, bytes, limit) {
+            return 0
+        }
+        let matches: bool = sentinel_matches(
+            __gc_byte_offset(pointer, count * stride), width, sentinel)
+        count += 1
+        if matches {
+            return count
+        }
+    }
+    return 0
+}
+
+func relocate_sentinel_foreign(ref materializer: Materializer,
+                                       slot: Ref[byte],
+                                       element: Ref[internal.abi.Type_Record],
+                                       element_index: u32,
+                                       extent: Ref[internal.abi.Trace_Child_Record],
+                                       limit: uint) -> bool {
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] slot
+    let original: u64 = word.__value
+    if original == 0 {
+        return true
+    }
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found != nil {
+        let capture: Ref[Graph_Capture] = capture_found
+        let pointer: Ref[byte] = unsafe_cast[Ref[byte]]
+            (unsafe_cast[Foreign[byte]] original)
+        let count: u64 = capture_sentinel_count(pointer, element,
+            extent.__value.sentinel)
+        if count == 0 {
+            return false
+        }
+        return capture_foreign(capture.__value, slot, element_index, count)
+    }
+    if !relocate_pointer(materializer, slot, limit) {
+        return false
+    }
+    let pointer: Ref[byte] = unsafe_cast[Ref[byte]]
+        (unsafe_cast[Foreign[byte]] word.__value)
+    let offset: uint = cast[u32](original & 0xffffffff)
+    return eager_sentinel_count(materializer, offset, pointer, element,
+        extent.__value.sentinel, limit) != 0
+}
+
+func relocate_foreign(ref materializer: Materializer,
+                              parent: Ref[byte], slot: Ref[byte],
+                              foreign_index: u32,
+                              extent: Ref[internal.abi.Trace_Child_Record]?,
+                              limit: uint) -> bool {
+    if materializer.restoring {
+        return true
+    }
+    let foreign_found: Ref[internal.abi.Type_Record]? =
+        internal.abi.type_at(foreign_index)
+    if foreign_found == nil {
+        return false
+    }
+    let component: i64 = internal.abi.range_index(
+        foreign_found.__value.components, 0)
+    if component <= 0 {
+        return false
+    }
+    let element_index: u32 = cast[u32]component
+    let element_found: Ref[internal.abi.Type_Record]? =
+        internal.abi.type_at(element_index)
+    if element_found == nil {
+        return false
+    }
+    let element: Ref[internal.abi.Type_Record] = element_found
+    if extent != nil and extent.__value.extent_form == internal.abi.extent_sentinel {
+        return relocate_sentinel_foreign(materializer, slot, element,
+            element_index, extent, limit)
+    }
+    if element.__value.kind == cast[u32](internal.abi.Type_Kind.function_type) {
+        materializer.status = Status.unsupported
+        return false
+    }
+    if element.__value.size_bits == 0 or element.__value.alignment_bytes == 0 or
+        element.__value.flags & internal.abi.type_flag_opaque != 0 {
+        return false
+    }
+    let count: u64 = foreign_count(materializer, parent, extent)
+    if count == 0xffffffffffffffff {
+        return false
+    }
+    let stride: uint = internal.abi.size_bytes(element)
+    if stride == 0 or count > cast[u64](0xffffffff / stride) {
+        return false
+    }
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found != nil {
+        let capture: Ref[Graph_Capture] = capture_found
+        return capture_foreign(capture.__value, slot, element_index, count)
+    }
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] slot
+    let wire: u64 = word.__value
+    if wire == 0 {
+        return true
+    }
+    if !relocate_pointer(materializer, slot, limit) {
+        return false
+    }
+    let offset: uint = cast[u32](wire & 0xffffffff)
+    return valid_span(materializer, offset, cast[uint](count) * stride, limit)
+}
+
+func relocate_children(ref materializer: Materializer,
+                               address: Ref[byte],
+                               children: internal.abi.Range,
+                               limit: uint) -> bool {
+    var ordinal: u32 = 0
+    while ordinal < children.count {
+        let index: i64 = internal.abi.range_index(children, ordinal)
+        if index <= 0 {
+            return false
+        }
+        let found: Ref[internal.abi.Trace_Child_Record]? =
+            internal.abi.trace_child_at(cast[u32]index)
+        if found == nil {
+            return false
+        }
+        let child: Ref[internal.abi.Trace_Child_Record] = found
+        var count: u64 = child.__value.repeat_count
+        if count == 0 {
+            count = 1
+        }
+        if child.__value.stride_bits % 8 != 0 {
+            return false
+        }
+        var repetition: u64 = 0
+        while repetition < count {
+            let offset: uint = cast[uint](child.__value.byte_offset +
+                repetition * (child.__value.stride_bits / 8))
+            let child_address: Ref[byte] = __gc_byte_offset(address, offset)
+            let child_row: Ref[internal.abi.Type_Record]? =
+                internal.abi.type_at(child.__value.child_type_index)
+            if child_row != nil and
+                (child_row.__value.flags & internal.abi.type_flag_type_index) != 0 {
+                repetition += 1
+                continue
+            }
+            let foreign_index: u32 = foreign_type(child.__value.child_type_index)
+            if foreign_index != 0 {
+                if !relocate_foreign(materializer, address, child_address,
+                    foreign_index, child, limit) {
+                    return false
+                }
+            } else if !relocate_value(materializer, child_address,
+                child.__value.child_type_index, limit) {
+                return false
+            }
+            repetition += 1
+        }
+        ordinal += 1
+    }
+    return true
+}
+
+func relocate_variant(ref materializer: Materializer,
+                              address: Ref[byte],
+                              trace: Ref[internal.abi.Trace_Record],
+                              limit: uint) -> bool {
+    let found: Ref[internal.abi.Tag_Extractor_Record]? =
+        internal.abi.tag_extractor_at(trace.__value.tag_extractor_index)
+    if found == nil {
+        return false
+    }
+    let tag: Ref[internal.abi.Tag_Extractor_Record] = found
+    if tag.__value.kind != cast[u32](internal.abi.Tag_Kind.direct_bits) {
+        return false
+    }
+    let unit: Ref[byte] = __gc_byte_offset(address, tag.__value.unit_byte_offset)
+    let active: u64 = (internal.gc.mark.trace_unit(unit,
+        tag.__value.unit_width_bits) >> tag.__value.lsb_position) & tag.__value.mask
+    if active == 0 {
+        return true
+    }
+    var ordinal: u32 = 0
+    while ordinal < trace.__value.arms.count {
+        let index: i64 = internal.abi.range_index(trace.__value.arms, ordinal)
+        if index <= 0 {
+            return false
+        }
+        let arm_found: Ref[internal.abi.Trace_Arm_Record]? =
+            internal.abi.trace_arm_at(cast[u32]index)
+        if arm_found == nil {
+            return false
+        }
+        let arm: Ref[internal.abi.Trace_Arm_Record] = arm_found
+        if cast[u64](arm.__value.tag_value) == active {
+            return relocate_children(materializer, address, arm.__value.children,
+                limit)
+        }
+        ordinal += 1
+    }
+    return false
+}
+
+func relocate_unary(ref materializer: Materializer,
+                            address: Ref[byte], child_trace_index: u32,
+                            limit: uint) -> bool {
+    let found: Ref[internal.abi.Trace_Record]? =
+        internal.abi.trace_at(child_trace_index)
+    if found == nil {
+        return false
+    }
+    let child_type: u32 = found.__value.type_index
+    return relocate_value(materializer, address, child_type, limit)
+}
+
+func bitptr_typehash() -> u64 {
+    var probe: u64 = 0
+    let place: Bitptr = bitptr(ref probe)
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_for(typeof(place))
+    if found == nil {
+        return 0
+    }
+    return found.__value.typehash
+}
+
+func reference_element(row: Ref[internal.abi.Type_Record]) -> u32 {
+    let component: i64 = internal.abi.range_index(row.__value.components, 0)
+    if component <= 0 {
+        return 0
+    }
+    return cast[u32]component
+}
+
+func relocate_bitptr(ref materializer: Materializer,
+                             address: Ref[byte], limit: uint) -> bool {
+    let bits: Ref[internal.abi.Bitptr_Value] =
+        unsafe_cast[Ref[internal.abi.Bitptr_Value]] address
+    let original_type: u32 = bits.__value.type_index
+    if materializer.capture != nil {
+        if materializer.parser.validate and
+            (original_type == 0 or internal.abi.type_at(original_type) == nil) {
+            return false
+        }
+        if !relocate_pointer(materializer, address, limit,
+            pointee = original_type) {
+            return false
+        }
+        let logical: u32 = capture_type_index(materializer, original_type)
+        if logical == 0 {
+            return false
+        }
+        bits.__value.type_index = logical
+        return true
+    }
+    if materializer.restoring {
+        return true
+    }
+    let runtime_type: u32 = materialize_type_index(materializer,
+        original_type, limit)
+    if runtime_type == 0 {
+        return false
+    }
+    if materializer.parser.type_records {
+        bits.__value.type_index = runtime_type
+    }
+    return relocate_pointer(materializer, address, limit)
+}
+
+func relocate_array_backing(ref materializer: Materializer,
+                                    payload: Ref[byte], payload_bytes: uint,
+                                    type_index: u32, limit: uint) -> bool {
+    let descriptor: Ref[internal.abi.Array_Descriptor_Header] =
+        unsafe_cast[Ref[internal.abi.Array_Descriptor_Header]] payload
+    let resolved: internal.gc.core.Array_Backing? =
+        internal.gc.core.resolve_array_backing(type_index, descriptor)
+    if resolved == nil {
+        return false
+    }
+    let backing: internal.gc.core.Array_Backing = resolved
+    if backing.data_offset > payload_bytes {
+        return false
+    }
+    let remaining: uint = payload_bytes - backing.data_offset
+    if backing.packed_bits != 0 {
+        return true
+    }
+    if backing.stride != 0 and
+        backing.shape.__value.total_count > cast[u64](remaining / backing.stride) {
+        return false
+    }
+    if backing.element.__value.tracing_index == 0 and
+        !marshal_hook_walk_enabled(materializer) {
+        return true
+    }
+    var index: u64 = 0
+    while index < backing.shape.__value.total_count {
+        let offset: uint = backing.data_offset + cast[uint](index) * backing.stride
+        if !relocate_value(materializer, __gc_byte_offset(payload, offset),
+            backing.element_index, limit) {
+            return false
+        }
+        index += 1
+    }
+    return true
+}
+
+func byte_type_index(ref capture: Graph_Capture) -> u32 {
+    var probe: byte = 0
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_for(typeof(probe))
+    if found == nil {
+        return 0
+    }
+    return capture_runtime_type(capture, found.__value.typehash)
+}
+
+func capture_string(ref materializer: Materializer,
+                            address: Ref[byte], limit: uint) -> bool {
+    let tag: u64 = internal.abi.string_tag(address)
+    if tag == 0 {
+        return true
+    }
+    if tag == 3 {
+        return relocate_pointer(materializer, address, limit)
+    }
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found == nil {
+        return false
+    }
+    let capture: Ref[Graph_Capture] = capture_found
+    let length: uint = internal.abi.string_length(address)
+    let element: u32 = byte_type_index(capture.__value)
+    if element == 0 {
+        return false
+    }
+    return capture_foreign(capture.__value, address, element, length)
+}
+
+func capture_array(ref materializer: Materializer,
+                           address: Ref[byte], type_index: u32,
+                           limit: uint) -> bool {
+    let value: Ref[internal.abi.Array_Value] =
+        unsafe_cast[Ref[internal.abi.Array_Value]] address
+    let data: Ref[byte]? = value.__value.data
+    let descriptor: Ref[internal.abi.Array_Descriptor_Header]? =
+        value.__value.descriptor
+    if data == nil or descriptor == nil {
+        return data == nil and descriptor == nil
+    }
+    let capture_found: Ref[Graph_Capture]? = materializer.capture
+    if capture_found == nil {
+        return false
+    }
+    let capture: Ref[Graph_Capture] = capture_found
+    let heap_found: Ref[internal.gc.core.Heap]? = capture.__value.heap
+    if heap_found == nil {
+        return capture_fail(capture.__value, Status.bad_state)
+    }
+    let heap: Ref[internal.gc.core.Heap] = heap_found
+    internal.gc.registry.registry_read_lock(heap)
+    let managed: Ref[internal.gc.core.Object_Header]? =
+        internal.gc.registry.find_object(heap, __abi_ref_address(data))
+    internal.gc.registry.registry_read_unlock(heap)
+    if managed != nil {
+        if !relocate_pointer(materializer, address, limit) {
+            return false
+        }
+        return relocate_pointer(materializer, __gc_byte_offset(address, 8), limit)
+    }
+    let shape: Ref[internal.abi.Array_Descriptor_Header] = descriptor
+    let resolved: internal.gc.core.Array_Backing? =
+        internal.gc.core.resolve_array_backing(type_index, shape)
+    if resolved == nil {
+        return false
+    }
+    let backing: internal.gc.core.Array_Backing = resolved
+    let descriptor_address: uint = __abi_ref_address(shape)
+    let key: Capture_Key = (address = descriptor_address, type_index = type_index,
+        flags = internal.gc.core.obj_array_backing, repeat_count = 1, stride = 0)
+    var node_index: int? = capture.__value.memo[key]
+    if node_index == nil {
+        var data_bytes: u128 = 0
+        if backing.packed_bits != 0 {
+            data_bytes = (cast[u128](backing.shape.__value.total_count) *
+                cast[u128](backing.packed_bits) + 7) / 8
+        } else {
+            data_bytes = cast[u128](backing.shape.__value.total_count) *
+                cast[u128](backing.stride)
+        }
+        if data_bytes > 0x7fffffff or backing.data_offset > 0x7fffffff or
+            data_bytes > 0x7fffffff - backing.data_offset {
+            return capture_fail(capture.__value, Status.no_space)
+        }
+        let payload_bytes: uint = backing.data_offset + cast[uint]data_bytes
+        var staged: Array[byte] = new[Array[byte]](cast[int]payload_bytes)
+        let staged_base: Ref[byte] = unsafe_cast[Ref[byte]] ref staged[0]
+        __gc_memcpy(staged_base, unsafe_cast[Ref[byte]] shape,
+            backing.descriptor_bytes)
+        __gc_memcpy(__gc_byte_offset(staged_base, backing.data_offset),
+            data, cast[uint]data_bytes)
+        let type_found: Ref[internal.abi.Type_Record]? =
+            internal.abi.type_at(type_index)
+        if type_found == nil {
+            return false
+        }
+        let status: Status = writer_allocation(capture.__value.writer.__value,
+            type_found.__value.typehash, staged_base, payload_bytes,
+            flags = internal.gc.core.obj_array_backing)
+        let wire_payload: uint = capture.__value.writer.__value.cursor -
+            aligned(native_header_bytes + payload_bytes) + native_header_bytes
+        if status != Status.ok {
+            return capture_fail(capture.__value, status)
+        }
+        if capture.__value.nodes.len() >= 0x7fffffff {
+            return capture_fail(capture.__value, Status.no_space)
+        }
+        capture.__value.nodes.append((wire_payload = wire_payload, payload_bytes = payload_bytes,
+            type_index = type_index, flags = internal.gc.core.obj_array_backing,
+            repeat_count = 1, stride = 0))
+        let new_index: int = cast[int](capture.__value.nodes.len()) - 1
+        node_index = new_index
+        capture.__value.pending.append(cast[u32]new_index)
+        capture.__value.memo[key] = new_index
+    }
+    require node_index != nil
+    let resolved_index: int = node_index
+    let node: Capture_Node = capture.__value.nodes[resolved_index]
+    let tag: u64 = cast[u64](capture.__value.writer.__value.base_address) << 32
+    let data_word: Ref[u64] = unsafe_cast[Ref[u64]] address
+    let descriptor_word: Ref[u64] = unsafe_cast[Ref[u64]]
+        __gc_byte_offset(address, 8)
+    data_word.__value = tag | cast[u64](node.wire_payload + backing.data_offset)
+    descriptor_word.__value = tag | cast[u64](node.wire_payload)
+    return true
+}
+
+func relocate_index_slot(ref materializer: Materializer,
+                                 address: Ref[byte], limit: uint) -> bool {
+    let slot: Ref[u32] = unsafe_cast[Ref[u32]] address
+    let original: u32 = slot.__value
+    if materializer.capture != nil {
+        let logical: u32 = capture_type_index(materializer, original)
+        if logical == 0 {
+            return false
+        }
+        slot.__value = logical
+        return true
+    }
+    if materializer.restoring {
+        return true
+    }
+    if !materializer.parser.validate and !materializer.parser.type_records {
+        return true
+    }
+    let runtime_type: u32 = materialize_type_index(materializer,
+        original, limit)
+    if runtime_type == 0 {
+        return false
+    }
+    if materializer.parser.type_records {
+        slot.__value = runtime_type
+    }
+    return true
+}
+
+record Field_Parts {
+    field: Ref[internal.abi.Field_Record]
+    child: Ref[internal.abi.Type_Record]?
+    child_index: u32
+    count: u64
+    stride: uint
+}
+
+func physical_field_parts(row: Ref[internal.abi.Type_Record],
+                          ordinal: u32) -> Field_Parts? {
+    let field: Ref[internal.abi.Field_Record] =
+        internal.box.field_row(row, ordinal)
+    var child_index: u32 = field.__value.child_type_index
+    var count: u64 = 1
+    var stride: uint = 0
+    if field.__value.inline_element_count != 0 {
+        child_index = field.__value.inline_element_type_index
+        count = field.__value.inline_element_count
+        if field.__value.inline_element_stride_bits % 8 != 0 {
+            return nil
+        }
+        stride = cast[uint](field.__value.inline_element_stride_bits / 8)
+    }
+    return (field = field, child = internal.abi.type_at(child_index),
+        child_index = child_index, count = count, stride = stride)
+}
+
+func relocate_type_fields(ref materializer: Materializer,
+                                  address: Ref[byte],
+                                  row: Ref[internal.abi.Type_Record],
+                                  limit: uint) -> bool {
+    return relocate_physical_fields(materializer, address, row, limit, true)
+}
+
+func relocate_untraced_fields(ref materializer: Materializer,
+                                      address: Ref[byte],
+                                      row: Ref[internal.abi.Type_Record],
+                                      limit: uint) -> bool {
+    if row.__value.kind != cast[u32](internal.abi.Type_Kind.record_type) and
+        row.__value.kind != cast[u32](internal.abi.Type_Kind.tuple_type) {
+        return true
+    }
+    return relocate_physical_fields(materializer, address, row, limit, false)
+}
+
+func marshal_hook_walk_enabled(ref materializer: Materializer) -> bool {
+    return materializer.capture != nil or materializer.restoring
+}
+
+func relocate_physical_fields(ref materializer: Materializer,
+                                      address: Ref[byte],
+                                      row: Ref[internal.abi.Type_Record],
+                                      limit: uint, types_only: bool) -> bool {
+    var ordinal: u32 = 0
+    while ordinal < row.__value.fields_or_arms.count {
+        let parts_found: Field_Parts? = physical_field_parts(row, ordinal)
+        if parts_found == nil {
+            return false
+        }
+        let parts: Field_Parts = parts_found
+        let field: Ref[internal.abi.Field_Record] = parts.field
+        var child_index: u32 = parts.child_index
+        var count: u64 = parts.count
+        var stride: uint = parts.stride
+        let child_found: Ref[internal.abi.Type_Record]? = parts.child
+        if child_found == nil {
+            return false
+        }
+        let child: Ref[internal.abi.Type_Record] = child_found
+        if types_only and
+            child.__value.flags & internal.abi.type_flag_type_index == 0 {
+            ordinal += 1
+            continue
+        }
+        if stride == 0 {
+            stride = internal.abi.size_bytes(child)
+        }
+        if field.__value.physical_runs.count == 0 {
+            if types_only {
+                return false
+            }
+            ordinal += 1
+            continue
+        }
+        let aggregate: bool =
+            child.__value.kind == cast[u32](internal.abi.Type_Kind.record_type) or
+            child.__value.kind == cast[u32](internal.abi.Type_Kind.tuple_type)
+        if !aggregate and field.__value.physical_runs.count != 1 {
+            return false
+        }
+        let run: Ref[internal.abi.Physical_Run_Record] = internal.box.run_at(
+            field.__value.physical_runs, 0)
+        if run.__value.bit_offset != 0 or stride == 0 or
+            (!aggregate and run.__value.width_bits != child.__value.size_bits) {
+            return false
+        }
+        let parent_bytes: uint = cast[uint]((row.__value.size_bits + 7) / 8)
+        let child_bytes: uint = cast[uint]((child.__value.size_bits + 7) / 8)
+        if run.__value.byte_offset > parent_bytes {
+            return false
+        }
+        let base: uint = cast[uint](run.__value.byte_offset)
+        var repetition: u64 = 0
+        while repetition < count {
+            let repetition_index: uint = cast[uint]repetition
+            if repetition_index > (0xffffffffffffffff - base) / stride {
+                return false
+            }
+            let offset: uint = base + repetition_index * stride
+            if offset > parent_bytes or child_bytes > parent_bytes - offset {
+                return false
+            }
+            if !relocate_value(materializer, __gc_byte_offset(address, offset),
+                child_index, limit) {
+                return false
+            }
+            repetition += 1
+        }
+        ordinal += 1
+    }
+    return true
+}
+
+func relocate_value(ref materializer: Materializer,
+                            address: Ref[byte], type_index: u32,
+                            limit: uint) -> bool {
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(type_index)
+    if found == nil {
+        return false
+    }
+    let row: Ref[internal.abi.Type_Record] = found
+    if materializer.capture != nil {
+        if !apply_save(address, type_index, row) {
+            materializer.status = Status.hook_failed
+            return false
+        }
+    }
+    if !walk_value(materializer, address, type_index, limit) {
+        return false
+    }
+    if materializer.restoring and
+        !apply_restore(address, type_index, row) {
+        materializer.status = Status.hook_failed
+        return false
+    }
+    return true
+}
+
+func walk_value(ref materializer: Materializer,
+                            address: Ref[byte], type_index: u32,
+                            limit: uint) -> bool {
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(type_index)
+    if found == nil {
+        return false
+    }
+    let row: Ref[internal.abi.Type_Record] = found
+    let foreign_index: u32 = foreign_type(type_index)
+    if foreign_index != 0 {
+        return relocate_foreign(materializer, address, address, foreign_index,
+            nil, limit)
+    }
+    if (row.__value.flags & internal.abi.type_flag_type_index) != 0 {
+        return relocate_index_slot(materializer, address, limit)
+    }
+    if row.__value.tracing_index == 0 or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.primitive_type) {
+        if row.__value.kind == cast[u32](internal.abi.Type_Kind.primitive_type) or
+            !marshal_hook_walk_enabled(materializer) {
+            return true
+        }
+        return relocate_untraced_fields(materializer, address, row, limit)
+    }
+    if row.__value.size_bits == 128 and
+        row.__value.typehash == bitptr_typehash() {
+        return relocate_bitptr(materializer, address, limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.array_type) {
+        if materializer.capture != nil {
+            return capture_array(materializer, address, type_index, limit)
+        }
+        if !relocate_pointer(materializer, address, limit) {
+            return false
+        }
+        return relocate_pointer(materializer, __gc_byte_offset(address, 8), limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.box_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.union_type) {
+        let box: Ref[internal.abi.Box_Value] =
+            unsafe_cast[Ref[internal.abi.Box_Value]] address
+        let original: u32 = box.__value.type_field & 0x7fffffff
+        if original == 0 {
+            return true
+        }
+        var runtime_item: u32 = original
+        let high_flag: u32 = box.__value.type_field & 0x80000000
+        if materializer.capture != nil {
+            let logical: u32 = capture_type_index(materializer, original)
+            if logical == 0 {
+                return false
+            }
+            box.__value.type_field = logical | high_flag
+        } else if materializer.parser.type_records and !materializer.restoring {
+            runtime_item = materialize_type_index(materializer, original, limit)
+            if runtime_item == 0 {
+                return false
+            }
+            box.__value.type_field = runtime_item | high_flag
+        }
+        let item_found: Ref[internal.abi.Type_Record]? =
+            internal.abi.type_at(runtime_item)
+        if item_found == nil {
+            return false
+        }
+        let item: Ref[internal.abi.Type_Record] = item_found
+        if item.__value.size_bits > 64 {
+            return relocate_pointer(materializer, __gc_byte_offset(address, 8),
+                limit)
+        }
+        return relocate_value(materializer, __gc_byte_offset(address, 8),
+            runtime_item, limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.callback_type) {
+        let handler: Ref[internal.abi.Callback_Value] =
+            unsafe_cast[Ref[internal.abi.Callback_Value]] address
+        if materializer.restoring {
+            return true
+        }
+        var callback_type: u32 = handler.__value.callback_type_index
+        let runtime_callback: u32 = callback_type
+        var typed_functions: bool = materializer.parser.type_records
+        if materializer.capture != nil {
+            typed_functions = materializer.capture.__value.writer.__value.type_records
+            callback_type = capture_type_index(materializer, callback_type)
+            if callback_type == 0 {
+                return false
+            }
+            handler.__value.callback_type_index = callback_type
+        } else if materializer.parser.type_records {
+            callback_type = materialize_type_index(materializer, callback_type,
+                limit)
+            if callback_type == 0 {
+                return false
+            }
+            handler.__value.callback_type_index = callback_type
+        }
+        if typed_functions and handler.__value.handler_function_index != 0 {
+            materializer.status = Status.unsupported
+            return false
+        }
+        if materializer.parser.validate {
+            if !typed_functions and handler.__value.handler_function_index != 0 and
+                internal.abi.function_at(handler.__value.handler_function_index) == nil {
+                return false
+            }
+            if materializer.capture != nil {
+                if internal.abi.type_at(runtime_callback) == nil {
+                    return false
+                }
+            } else if internal.abi.type_at(callback_type) == nil {
+                return false
+            }
+        }
+        return relocate_pointer(materializer, __gc_byte_offset(address, 8), limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.string_type) {
+        if materializer.capture != nil {
+            return capture_string(materializer, address, limit)
+        }
+        if internal.abi.string_tag(address) == 0 {
+            return true
+        }
+        return relocate_pointer(materializer, address, limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.reference_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.object_type) {
+        if row.__value.size_bits == 128 {
+            return relocate_bitptr(materializer, address, limit)
+        }
+        return relocate_pointer(materializer, address, limit,
+            pointee = reference_element(row))
+    }
+    let trace_found: Ref[internal.abi.Trace_Record]? = internal.abi.trace_at(
+        row.__value.tracing_index)
+    if trace_found == nil {
+        return false
+    }
+    let trace: Ref[internal.abi.Trace_Record] = trace_found
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.record_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.tuple_type) {
+        if trace.__value.pointer_words.count != 0 and
+            materializer.capture == nil and !materializer.restoring {
+            var word: u32 = 0
+            while word < trace.__value.pointer_words.count {
+                let position: i64 = internal.abi.range_index(
+                    trace.__value.pointer_words, word)
+                if position < 0 or !relocate_pointer(materializer,
+                    __gc_byte_offset(address, cast[int]position), limit) {
+                    return false
+                }
+                word += 1
+            }
+            return relocate_type_fields(materializer, address, row, limit)
+        }
+        if trace.__value.tag_extractor_index != 0 {
+            materializer.status = Status.unsupported
+            return false
+        }
+        if !relocate_children(materializer, address,
+            trace.__value.fixed_children, limit) {
+            return false
+        }
+        return relocate_type_fields(materializer, address, row, limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.variant_type) {
+        return relocate_variant(materializer, address, trace, limit)
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.option_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.wrapper_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.atomic_type) {
+        let optional: bool = row.__value.kind ==
+            cast[u32](internal.abi.Type_Kind.option_type)
+        if optional and !internal.gc.mark.option_is_set(address, trace, type_index) {
+            return true
+        }
+        return relocate_unary(materializer, address,
+            trace.__value.child_trace_index, limit)
+    }
+    return false
+}
+
+func relocate_allocation_values(ref materializer: Materializer,
+                                        payload: Ref[byte], payload_bytes: uint,
+                                        type_index: u32, limit: uint) -> bool {
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(type_index)
+    if found == nil {
+        return false
+    }
+    let stride: uint = internal.abi.size_bytes(found)
+    if stride == 0 {
+        return payload_bytes == 0 and
+            relocate_value(materializer, payload, type_index, limit)
+    }
+    if payload_bytes == 0 or payload_bytes % stride != 0 {
+        return false
+    }
+    let count: uint = payload_bytes / stride
+    var index: uint = 0
+    while index < count {
+        if !relocate_value(materializer,
+            __gc_byte_offset(payload, index * stride), type_index, limit) {
+            return false
+        }
+        index += 1
+    }
+    return true
+}
+
+
+func capture_fail(ref capture: Graph_Capture, status: Status) -> bool {
+    if capture.status == Status.ok {
+        capture.status = status
+    }
+    return false
+}
+
+func capture_foreign(ref capture: Graph_Capture, slot: Ref[byte],
+                             element_index: u32, count: u64) -> bool {
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] slot
+    let address: uint = word.__value
+    if address == 0 {
+        return true
+    }
+    let found: Ref[internal.abi.Type_Record]? = internal.abi.type_at(element_index)
+    if found == nil {
+        return capture_fail(capture, Status.bad_stream)
+    }
+    let row: Ref[internal.abi.Type_Record] = found
+    let stride: uint = internal.abi.size_bytes(row)
+    if stride == 0 or count > cast[u64](0xffffffff / stride) {
+        return capture_fail(capture, Status.no_space)
+    }
+    let payload_bytes: uint = cast[uint](count) * stride
+    let key: Capture_Key = (address = address, type_index = element_index,
+        flags = 0, repeat_count = count, stride = stride)
+    var node_index: int? = capture.memo[key]
+    if node_index == nil {
+        let memory: Ref[byte] = unsafe_cast[Ref[byte]]
+            (unsafe_cast[Foreign[byte]] address)
+        let status: Status = writer_allocation(capture.writer.__value,
+            row.__value.typehash, memory, payload_bytes)
+        let wire_payload: uint = capture.writer.__value.cursor -
+            aligned(native_header_bytes + payload_bytes) + native_header_bytes
+        if status != Status.ok {
+            return capture_fail(capture, status)
+        }
+        if capture.nodes.len() >= 0x7fffffff {
+            return capture_fail(capture, Status.no_space)
+        }
+        capture.nodes.append((wire_payload = wire_payload,
+            payload_bytes = payload_bytes, type_index = element_index,
+            flags = 0, repeat_count = count, stride = stride))
+        let new_index: int = cast[int](capture.nodes.len()) - 1
+        node_index = new_index
+        capture.pending.append(cast[u32]new_index)
+        capture.memo[key] = new_index
+    }
+    require node_index != nil
+    let resolved_index: int = node_index
+    let node: Capture_Node = capture.nodes[resolved_index]
+    word.__value = (cast[u64](capture.writer.__value.base_address) << 32) |
+        cast[u64](node.wire_payload)
+    return true
+}
+
+func capture_pointer(ref capture: Graph_Capture, slot: Ref[byte],
+                             pointee: u32, count: u64) -> bool {
+    if capture.status != Status.ok {
+        return false
+    }
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] slot
+    let address: uint = word.__value
+    if address == 0 {
+        return true
+    }
+    let heap_found: Ref[internal.gc.core.Heap]? = capture.heap
+    if heap_found == nil {
+        return capture_fail(capture, Status.bad_state)
+    }
+    let heap: Ref[internal.gc.core.Heap] = heap_found
+    internal.gc.registry.registry_read_lock(heap)
+    let found: Ref[internal.gc.core.Object_Header]? =
+        internal.gc.registry.find_object(heap, address)
+    internal.gc.registry.registry_read_unlock(heap)
+    if found == nil {
+        if pointee != 0 {
+            return capture_foreign(capture, slot, pointee, count)
+        }
+        return capture_fail(capture, Status.unsupported)
+    }
+    let header: Ref[internal.gc.core.Object_Header] = found
+    let source: Ref[byte] = internal.gc.core.payload_of(header)
+    let source_address: uint = __abi_ref_address(source)
+    if address < source_address {
+        return capture_fail(capture, Status.bad_stream)
+    }
+    let interior: uint = address - source_address
+    let payload_bytes: uint = internal.gc.core.meta_payload_bytes(header.__value.meta)
+    if interior > payload_bytes or (payload_bytes == 0 and interior != 0) {
+        return capture_fail(capture, Status.bad_stream)
+    }
+    if header.__value.type_index == 0 {
+        return capture_fail(capture, Status.unsupported)
+    }
+    let flags: u32 = cast[u32](header.__value.meta &
+        internal.gc.core.obj_array_backing)
+    let key: Capture_Key = (address = source_address,
+        type_index = header.__value.type_index, flags = flags,
+        repeat_count = 1, stride = 0)
+    var node_index: int? = capture.memo[key]
+    if node_index == nil {
+        let type_found: Ref[internal.abi.Type_Record]? =
+            internal.abi.type_at(header.__value.type_index)
+        if type_found == nil {
+            return capture_fail(capture, Status.bad_stream)
+        }
+        let typehash: u64 = type_found.__value.typehash
+        let status: Status = writer_allocation(capture.writer.__value, typehash, source,
+            payload_bytes, flags = flags)
+        let wire_payload: uint = capture.writer.__value.cursor -
+            aligned(native_header_bytes + payload_bytes) + native_header_bytes
+        if status != Status.ok {
+            return capture_fail(capture, status)
+        }
+        if capture.nodes.len() >= 0x7fffffff {
+            return capture_fail(capture, Status.no_space)
+        }
+        capture.nodes.append((wire_payload = wire_payload,
+            payload_bytes = payload_bytes, type_index = header.__value.type_index,
+            flags = flags, repeat_count = 1, stride = 0))
+        let new_index: int = cast[int](capture.nodes.len()) - 1
+        node_index = new_index
+        capture.pending.append(cast[u32]new_index)
+        capture.memo[key] = new_index
+    }
+    require node_index != nil
+    let resolved_index: int = node_index
+    let node: Capture_Node = capture.nodes[resolved_index]
+    if node.wire_payload + interior > 0xffffffff {
+        return capture_fail(capture, Status.no_space)
+    }
+    word.__value = (cast[u64](capture.writer.__value.base_address) << 32) |
+        cast[u64](node.wire_payload + interior)
+    return true
+}
+
+func capture_runtime_type(ref capture: Graph_Capture,
+                                  typehash: u64) -> u32 {
+    let cached: u32? = capture.runtime_types[typehash]
+    if cached != nil {
+        return cached
+    }
+    let runtime_type: u32 = type_index_for_hash(typehash)
+    if runtime_type != 0 {
+        capture.runtime_types[typehash] = runtime_type
+    }
+    return runtime_type
+}
+

@@ -1,0 +1,90 @@
+import sys.marshal
+import sys.abi
+
+record Link layout(c) {
+    value: u64
+    next: Ref[byte]?
+}
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func link_typehash() -> u64 {
+    var probe: Link = (value = 0, next = nil)
+    let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
+    require found != nil
+    let row: Ref[sys.abi.Type_Record] = found
+    return row.__value.typehash
+}
+
+func write_graph(base: Ref[byte], typehash: u64, pointer_tag: u64) -> uint {
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    var root: Link = (value = 11, next = nil)
+    var child: Link = (value = 22, next = nil)
+    require sys.marshal.writer_root(writer, typehash,
+        unsafe_cast[Ref[byte]] ref root, 16) == sys.marshal.Status.ok
+    let stream: Ref[sys.marshal.Stream_Header] =
+        unsafe_cast[Ref[sys.marshal.Stream_Header]] base
+    let root_at: Ref[byte] = __gc_byte_offset(base,
+        cast[int](cast[uint](sys.marshal.stream_header_bytes) +
+            stream.__value.root_offset))
+    let child_wire: u64 = (pointer_tag << 32) |
+        cast[u64](writer.cursor + sys.marshal.native_header_bytes)
+    let next_slot: Ref[u64] = unsafe_cast[Ref[u64]] __gc_byte_offset(root_at, 8)
+    next_slot.__value = child_wire
+    require sys.marshal.writer_allocation(writer, typehash,
+        unsafe_cast[Ref[byte]] ref child, 16) == sys.marshal.Status.ok
+    require sys.marshal.writer_sync(writer) == sys.marshal.Status.ok
+    require sys.marshal.writer_stop(writer) == sys.marshal.Status.ok
+    return sys.marshal.writer_bytes(writer)
+}
+
+func main() {
+    var storage: Array[byte] = new[Array[byte]](4096)
+    let base: Ref[byte] = buffer_base(storage)
+    let typehash: u64 = link_typehash()
+    let complete: uint = write_graph(base, typehash, 0x4d1cbab0)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let materialized: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require materialized.status == sys.marshal.Status.ok
+    require materialized.root_index == 0 and materialized.root_type != 0
+    let root_bytes: Ref[byte]? = materialized.root
+    require root_bytes != nil
+    let root: Ref[Link] = unsafe_cast[Ref[Link]] root_bytes
+    require root.__value.value == 11
+    let child_bytes: Ref[byte]? = root.__value.next
+    require child_bytes != nil
+    let child: Ref[Link] = unsafe_cast[Ref[Link]] child_bytes
+    require child.__value.value == 22 and child.__value.next == nil
+    let bound: Ref[sys.abi.Type_Record]? = sys.abi.type_at(materialized.root_type)
+    require bound != nil
+    let row: Ref[sys.abi.Type_Record] = bound
+    require row.__value.typehash == typehash
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.end
+
+    var bad_storage: Array[byte] = new[Array[byte]](4096)
+    let bad_base: Ref[byte] = buffer_base(bad_storage)
+    let bad_complete: uint = write_graph(bad_base, typehash, 0x4d1cbab1)
+    var bad_tag: sys.marshal.Materializer =
+        sys.marshal.materialize_open(bad_base, bad_complete,
+            require_stop = true, validate = true)
+    require sys.marshal.materialize_next(bad_tag).status ==
+        sys.marshal.Status.bad_stream
+
+    var unknown_storage: Array[byte] = new[Array[byte]](4096)
+    let unknown_base: Ref[byte] = buffer_base(unknown_storage)
+    let unknown_complete: uint = write_graph(unknown_base, 0xdeadbeef, 0x4d1cbab0)
+    var unknown: sys.marshal.Materializer =
+        sys.marshal.materialize_open(unknown_base, unknown_complete,
+            require_stop = true, validate = true)
+    require sys.marshal.materialize_next(unknown).status ==
+        sys.marshal.Status.bad_stream
+
+    raw_debug("PASS\n")
+}

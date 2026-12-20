@@ -1,0 +1,301 @@
+import sys.marshal
+import sys.abi
+import sys.gc.alloc
+import sys.locks
+
+record State layout(c) {
+    value: u64
+    transient: u64
+    derived: u64
+}
+
+record Nested layout(c) {
+    state: State
+    token: u64
+}
+
+record Envelope layout(c) {
+    child: Ref[byte]?
+    observed: u64
+}
+
+record Locked_Dict_Root {
+    locked: sys.locks.Lock[Dict[int, int]]
+}
+
+var save_calls: Atomic[uint] = 0
+var restore_calls: Atomic[uint] = 0
+
+func __save_hook(self: State) -> Any {
+    var saved: State = self
+    saved.transient = 0
+    save_calls += 1
+    return saved
+}
+
+func __restore_hook(modify self: State) {
+    require self.transient == 0
+    self.derived = self.value * 3 + 7
+    restore_calls += 1
+}
+
+func __save_hook(self: Envelope) -> Any {
+    return self
+}
+
+func __restore_hook(modify self: Envelope) {
+    let child_found: Ref[byte]? = self.child
+    require child_found != nil
+    let child_bytes: Ref[byte] = child_found
+    let child: Ref[State] = unsafe_cast[Ref[State]] child_bytes
+    require child.__value.value == 21 and child.__value.transient == 0
+    self.observed = child.__value.value + 1
+}
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func direct_roundtrip() {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var source: State = (value = 11, transient = 99, derived = 123)
+    save_calls = 0
+    require sys.marshal.capture_add(capture, source) ==
+        sys.marshal.Status.ok
+    require save_calls == 1
+    require source.value == 11 and source.transient == 99 and source.derived == 123
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base,
+            sys.marshal.writer_bytes(writer), require_stop = true)
+    restore_calls = 0
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require made.root != nil
+    let root_bytes: Ref[byte] = made.root
+    let root: Ref[State] = unsafe_cast[Ref[State]] root_bytes
+    require root.__value.value == 11 and root.__value.transient == 0
+    require root.__value.derived == 40 and restore_calls == 1
+}
+
+func nested_roundtrip() {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var source: Nested = (state = (value = 5, transient = 88, derived = 2),
+        token = 17)
+    save_calls = 0
+    require sys.marshal.capture_add(capture, source) ==
+        sys.marshal.Status.ok
+    require save_calls == 1 and source.state.transient == 88
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base,
+            sys.marshal.writer_bytes(writer), require_stop = true)
+    restore_calls = 0
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require made.root != nil
+    let root_bytes: Ref[byte] = made.root
+    let root: Ref[Nested] = unsafe_cast[Ref[Nested]] root_bytes
+    require root.__value.state.value == 5 and root.__value.state.transient == 0
+    require root.__value.state.derived == 22 and root.__value.token == 17
+    require restore_calls == 1
+}
+
+func array_roundtrip() {
+    var items: Array[State] = new[Array[State]](2)
+    items[0] = (value = 2, transient = 10, derived = 1)
+    items[1] = (value = 4, transient = 20, derived = 2)
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    save_calls = 0
+    require sys.marshal.capture_add(capture, items) ==
+        sys.marshal.Status.ok
+    require save_calls == 2
+    require items[0].transient == 10 and items[1].transient == 20
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base,
+            sys.marshal.writer_bytes(writer), require_stop = true)
+    restore_calls = 0
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require made.root != nil
+    let root_bytes: Ref[byte] = made.root
+    let value: Ref[sys.abi.Array_Value] =
+        unsafe_cast[Ref[sys.abi.Array_Value]] root_bytes
+    let data_found: Ref[byte]? = value.__value.data
+    require data_found != nil
+    let data: Ref[byte] = data_found
+    let first: Ref[State] = unsafe_cast[Ref[State]] data
+    let second: Ref[State] = unsafe_cast[Ref[State]] __gc_byte_offset(data, 24)
+    require first.__value.transient == 0 and second.__value.transient == 0
+    require first.__value.derived == 13 and second.__value.derived == 19
+    require restore_calls == 2
+}
+
+func graph_roundtrip() {
+    var probe: State = (value = 0, transient = 0, derived = 0)
+    let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
+    require found != nil
+    let row: Ref[sys.abi.Type_Record] = found
+    let type_index: u32 = sys.marshal.type_index_for_hash(row.__value.typehash)
+    require type_index != 0
+    let memory: Ref[byte]? = sys.gc.alloc.allocate_runtime(type_index,
+        sys.abi.size_bytes(row), sys.abi.alignment_bytes(row), nil)
+    require memory != nil
+    let child: Ref[byte] = memory
+    let child_state: Ref[State] = unsafe_cast[Ref[State]] child
+    child_state.__value = (value = 21, transient = 99, derived = 1)
+
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var source: Envelope = (child = child, observed = 0)
+    save_calls = 0
+    require sys.marshal.capture_add(capture, source) ==
+        sys.marshal.Status.ok
+    require save_calls == 1 and child_state.__value.transient == 99
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base,
+            sys.marshal.writer_bytes(writer), require_stop = true)
+    restore_calls = 0
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require made.root != nil
+    let root_bytes: Ref[byte] = made.root
+    let root: Ref[Envelope] = unsafe_cast[Ref[Envelope]] root_bytes
+    require root.__value.observed == 22
+    let restored_found: Ref[byte]? = root.__value.child
+    require restored_found != nil
+    let restored_bytes: Ref[byte] = restored_found
+    let restored: Ref[State] = unsafe_cast[Ref[State]] restored_bytes
+    require restored.__value.transient == 0 and restored.__value.derived == 70
+    require restore_calls == 1
+}
+
+func lock_roundtrip() {
+    var dict_root: Locked_Dict_Root = (locked =
+        new[sys.locks.Lock[Dict[int, int]]]())
+    dict_root.locked.put(1, 11)
+    dict_root.locked.put(2, 22)
+    var first_storage: Array[byte] = new[Array[byte]](16384)
+    let first_base: Ref[byte] = buffer_base(first_storage)
+    var first_writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(first_base, 16384, 0x4d1cbab0, 1)
+    var first_capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(first_writer)
+    save_calls = 0
+    require sys.marshal.capture_add(first_capture, dict_root) ==
+        sys.marshal.Status.ok
+    require save_calls == 0
+    require sys.marshal.capture_finish(first_capture) ==
+        sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(first_writer)
+    var original: Array[byte] = new[Array[byte]](cast[int]complete)
+    __gc_memcpy(buffer_base(original), first_base, complete)
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(first_base, complete,
+            require_stop = true)
+    restore_calls = 0
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    require made.root != nil
+    let root_bytes: Ref[byte] = made.root
+    let restored: Ref[Locked_Dict_Root] =
+        unsafe_cast[Ref[Locked_Dict_Root]] root_bytes
+    require restored.__value.locked.len() == 2
+    require restored.__value.locked.contains(1)
+    require restored.__value.locked.contains(2)
+
+    var second_storage: Array[byte] = new[Array[byte]](16384)
+    let second_base: Ref[byte] = buffer_base(second_storage)
+    var second_writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(second_base, 16384, 0x4d1cbab0, 1)
+    var second_capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(second_writer)
+    require sys.marshal.capture_add(second_capture, restored.__value) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_finish(second_capture) ==
+        sys.marshal.Status.ok
+    require sys.marshal.writer_bytes(second_writer) == complete
+    var index: uint = 0
+    while index < complete {
+        require original[cast[int]index] == second_storage[cast[int]index]
+        index += 1
+    }
+    require restore_calls == 0
+    restored.__value.locked.put(3, 33)
+    require restored.__value.locked.contains(3)
+}
+
+func incremental_roundtrip() {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var first: State = (value = 1, transient = 10, derived = 0)
+    var second: State = (value = 2, transient = 20, derived = 0)
+    require sys.marshal.capture_add(capture, first) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_add(capture, second) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base,
+            sys.marshal.writer_bytes(writer), require_stop = true)
+    restore_calls = 0
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.ok
+    require restore_calls == 1
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.ok
+    require restore_calls == 2
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.end
+    require restore_calls == 2
+}
+
+func main() {
+    direct_roundtrip()
+    nested_roundtrip()
+    array_roundtrip()
+    graph_roundtrip()
+    lock_roundtrip()
+    incremental_roundtrip()
+    raw_debug("PASS\n")
+}

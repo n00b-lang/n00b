@@ -1,0 +1,12 @@
+wrapper SuccessWrap {
+    wrap func value(self: SuccessWrap, ...) -> int {
+        proceed?
+    }
+}
+
+record Item { value: int }
+
+func main() {
+    var item: SuccessWrap[Item] = new[SuccessWrap[Item]]()
+    _ = item.value()
+}

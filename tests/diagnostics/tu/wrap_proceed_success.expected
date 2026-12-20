@@ -1,0 +1,1 @@
+tests/diagnostics/tu/wrap_proceed_success.n:1:1: error N00B-T0619: `result` is read after `proceed?` without a prior write by the wrapper body

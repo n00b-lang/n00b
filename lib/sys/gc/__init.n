@@ -5,6 +5,7 @@ import internal.gc.finalize
 import internal.gc.handshake
 import internal.gc.hash
 import internal.gc.heap
+import internal.gc.image
 import internal.gc.los
 import internal.gc.mark
 import internal.gc.mutator
@@ -41,6 +42,10 @@ package sys.gc.hash {
 
 package sys.gc.heap {
     export internal.gc.heap
+}
+
+package sys.gc.image {
+    export internal.gc.image
 }
 
 package sys.gc.los {

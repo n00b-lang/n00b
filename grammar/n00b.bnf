@@ -675,6 +675,7 @@
 
 <primary> ::= <proceed-expr>
 <proceed-expr> ::= %"proceed"
+<proceed-expr> ::= %"proceed" %"?"
 
 <typeof-expr> @nospace ::= %"typeof" %"(" <expression> %")"
 
@@ -847,7 +848,7 @@
 <wrapper-items> @hardline ::= (<wrapper-item> (<eos>+ <wrapper-item>)*)?
 <wrapper-item> ::= <type-member> | <wrapper-clause>
 
-<wrapper-clause> @scope("wrapper-clause") ::= %"wrap" <wrapper-attachment> <wrapper-target>? <wrapper-signature>? <wrapper-predicate>? <wrapper-scope>? <body>
+<wrapper-clause> @scope("wrapper-clause") ::= %"wrap" <wrapper-attachment> <wrapper-target>? <wrapper-signature>? <function-result>? <wrapper-predicate>? <wrapper-scope>? <body>
 <wrapper-attachment> ::= %"func" | %"call"
 <wrapper-target> ::= <dotted-name>
 

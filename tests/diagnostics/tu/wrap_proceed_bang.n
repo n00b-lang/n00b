@@ -1,0 +1,13 @@
+wrapper BangWrap {
+    wrap func value(self: BangWrap, ...) -> int {
+        result = 1
+        proceed?!
+    }
+}
+
+record Item { value: int }
+
+func main() {
+    var item: BangWrap[Item] = new[BangWrap[Item]]()
+    _ = item.value()
+}

@@ -133,3 +133,62 @@ let base: Base = (v = 4)
 assert summed(base) == 14
 assert base.total(1) == 5
 assert base.total() == 4
+
+trait Boxed_Hook {
+    func boxed_save(self: 'T) -> Any
+    func boxed_restore(modify self: 'T) -> nil
+    func boxed_dispatch(self: 'T) -> Any
+}
+
+func boxed_save(self: 'T) -> Any {
+    return self
+}
+
+func boxed_restore(modify self: 'T) {
+}
+
+func boxed_dispatch(self: 'T) -> Any {
+    var value = self
+    value.boxed_restore()
+    return value
+}
+
+record Boxed_State {
+    n: int
+}
+
+func boxed_save(self: Boxed_State) -> Any {
+    var saved: Boxed_State = self
+    saved.n += 1
+    return saved
+}
+
+func boxed_restore(modify self: Boxed_State) {
+    self.n *= 2
+}
+
+func save_boxed(value: Box[Boxed_Hook]) -> Any {
+    return value.boxed_save()
+}
+
+func restore_boxed(value: Box[Boxed_Hook]) -> Any {
+    return value.boxed_dispatch()
+}
+
+func boxed_state_number(value: Any) -> int {
+    typecase value {
+        case Boxed_State {
+            return value.n
+        }
+        else {
+            return -1
+        }
+    }
+}
+
+let boxed_state: Boxed_State = (n = 7)
+var boxed_value: Box[Boxed_Hook] = boxed_state
+let boxed_saved: Any = save_boxed(boxed_value)
+assert boxed_state_number(boxed_saved) == 8
+let boxed_restored: Any = restore_boxed(boxed_saved)
+assert boxed_state_number(boxed_restored) == 16

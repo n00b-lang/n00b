@@ -1,0 +1,17 @@
+wrapper Mixed {
+    wrap func value(self: Mixed, ...) -> int {
+        result = 1
+        proceed?
+        proceed
+    }
+}
+
+record Item { value: int }
+
+func value(self: Item) -> int {
+    return 0
+}
+
+func main() {
+    var item: Mixed[Item] = new[Mixed[Item]]()
+}

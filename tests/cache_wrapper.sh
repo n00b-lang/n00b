@@ -4,7 +4,23 @@ set -eu
 compiler="$1/n00b"
 programs="$2/programs/cache_wrapper"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+preserve_failure() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    if test "$status" -ne 0; then
+        printf 'cache-wrapper failure artifacts: %s\n' "$tmp" >&2
+        for stderr in "$tmp"/*.stderr; do
+            if test -s "$stderr"; then
+                printf '\n--- %s ---\n' "$stderr" >&2
+                cat "$stderr" >&2
+            fi
+        done
+    else
+        rm -rf "$tmp"
+    fi
+    exit "$status"
+}
+trap preserve_failure EXIT HUP INT TERM
 export N00B_DIAGNOSTIC_CODES=1 N00B_DIAGNOSTICS=terse
 export N00B_CACHE="$tmp/cache"
 export N00B_CACHE_LOG="$tmp/cache.log"

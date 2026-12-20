@@ -1,0 +1,76 @@
+import internal.abi
+import internal.box
+
+trait Marshal_Hooks {
+    func __save_hook(self: 'T) -> Any
+    func __restore_hook(modify self: 'T) -> nil
+    func marshal_restore_dispatch(self: 'T) -> Any
+}
+
+func __save_hook(self: 'T) -> Any {
+    return self
+}
+
+func __restore_hook(modify self: 'T) {
+}
+
+func marshal_restore_dispatch(self: 'T) -> Any {
+    var value = self
+    value.__restore_hook()
+    return value
+}
+
+func box_at(address: Ref[byte], type_index: u32,
+            row: Ref[internal.abi.Type_Record]) -> Box[Marshal_Hooks] {
+    var value: Box[Marshal_Hooks] = 0
+    let view: Ref[internal.abi.Box_Value] = internal.box.box_view(
+        unsafe_cast[Ref[Any]] ref value)
+    view.__value = (extent = 0, stride = 0, type_field = type_index, payload = nil)
+    if row.__value.size_bits <= 64 {
+        let bytes: uint = cast[uint]((row.__value.size_bits + 7) / 8)
+        if bytes != 0 {
+            __gc_memcpy(__gc_byte_offset(unsafe_cast[Ref[byte]] ref value, 8),
+                address, bytes)
+        }
+    } else {
+        view.__value.payload = unsafe_cast[Ref[byte]] address
+    }
+    return value
+}
+
+func copy_box(value: Any, address: Ref[byte], type_index: u32,
+              row: Ref[internal.abi.Type_Record]) -> bool {
+    let view: Ref[internal.abi.Box_Value] = internal.box.box_view(ref value)
+    if view.__value.type_field & 0x7fffffff != type_index {
+        return false
+    }
+    let bytes: uint = cast[uint]((row.__value.size_bits + 7) / 8)
+    if row.__value.size_bits <= 64 {
+        if bytes != 0 {
+            __gc_memcpy(address,
+                __gc_byte_offset(unsafe_cast[Ref[byte]] ref value, 8), bytes)
+        }
+        return true
+    }
+    let payload_found: Ref[byte]? = view.__value.payload
+    if payload_found == nil {
+        return false
+    }
+    let payload: Ref[byte] = payload_found
+    __gc_memcpy(address, payload, bytes)
+    return true
+}
+
+func apply_save(address: Ref[byte], type_index: u32,
+                row: Ref[internal.abi.Type_Record]) -> bool {
+    let value: Box[Marshal_Hooks] = box_at(address, type_index, row)
+    let saved: Any = value.__save_hook()
+    return copy_box(saved, address, type_index, row)
+}
+
+func apply_restore(address: Ref[byte], type_index: u32,
+                   row: Ref[internal.abi.Type_Record]) -> bool {
+    let value: Box[Marshal_Hooks] = box_at(address, type_index, row)
+    let restored: Any = value.marshal_restore_dispatch()
+    return copy_box(restored, address, type_index, row)
+}
