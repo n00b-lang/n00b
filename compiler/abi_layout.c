@@ -981,7 +981,8 @@ publish_structural_record_layout(ir_module_t *module, th_type *type,
         bool packable = child->n_occupied == 1
             && child->occupied[0].offset == 0
             && child->occupied[0].width < child->intrinsic_bits
-            && !child->n_reserved;
+            && !child->n_reserved
+            && th_builtin_kind_of(member->type) != TH_BUILTIN_ATOMIC;
         members[i] = (n00bb_abi_record_member_t){
             .name = member->name,
             .type = member->type,

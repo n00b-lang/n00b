@@ -685,6 +685,12 @@ static void constrain_function(gen_t *g, ir_func_t *f)
     if (ir_span_known(f->span)) {
         ty_declare_rigid(g->s, f->type);
     }
+    for (size_t i = 0; i < th_func_nparams(f->type); i++) {
+        th_type *slot = th_func_param(f->type, i)->type;
+        if (slot && th_kind_of(slot) == TH_VAR && th_var_ref(slot))
+            ty_declare_rigid_bound(g->s, slot);
+    }
+
     for (uint32_t b = 0; b < f->n_blocks; b++) {
         for (uint32_t k = 0; k < f->blocks[b]->n_instrs; k++) {
             constrain_instr(g, f->blocks[b]->instrs[k]);

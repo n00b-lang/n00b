@@ -1,0 +1,126 @@
+import internal.json
+import internal.json_cursor
+import internal.json_source
+bring Json from internal.json
+bring next from internal.json_cursor
+bring Source from internal.json_source
+bring String_Source from internal.json_source
+bring Json_Error from internal.json_source
+bring error_text from internal.json_source
+
+private object Frame {
+    parent:    Frame?
+    is_object: bool
+    items:     List[Json]
+    pairs:     List[Tuple[string, Json]]
+    key:       string
+}
+
+func __init(self: Frame, parent: Frame?, is_object: bool) {
+    self.parent    = parent
+    self.is_object = is_object
+    self.items     = {}
+    self.pairs     = {}
+    self.key       = ""
+}
+
+private func attach(stack: Frame?, v: Json) -> Json? {
+    if stack == nil {
+        return v
+    }
+    if stack.is_object {
+        stack.pairs.append((stack.key, v))
+    }
+    else {
+        stack.items.append(v)
+    }
+    return nil
+}
+
+private func attach_value(stack: Frame?, v: Json,
+                          modify doc: Json?) {
+    let done: Json? = attach(stack, v)
+    if done != nil {
+        doc = done
+    }
+}
+
+private func close_frame(modify stack: Frame?) -> Json {
+    require stack != nil
+    let f: Frame = stack
+    stack = f.parent
+    if f.is_object {
+        return (o = f.pairs)
+    }
+    return (l = f.items)
+}
+
+private func close_and_attach(modify stack: Frame?,
+                              modify doc: Json?) {
+    let v: Json = close_frame(stack)
+    attach_value(stack, v, doc)
+}
+
+func build_from(cursor: internal.json_cursor.Json_Cursor['S]) -> Json fail: Json_Error {
+    var stack: Frame? = nil
+    var doc: Json? = nil
+    var building = true
+    while building {
+        let e: internal.json_cursor.Json_Event = cursor.next()!
+        switch e {
+            case enter_object:
+                stack = new[Frame](stack, true)
+            case enter_array:
+                stack = new[Frame](stack, false)
+            case key:
+                require stack != nil
+                let top: Frame = stack
+                top.key = e.key
+            case s:
+                attach_value(stack, (s = e.s), doc)
+            case i:
+                attach_value(stack, (i = e.i), doc)
+            case f:
+                attach_value(stack, (f = e.f), doc)
+            case true_value:
+                attach_value(stack, (b = true), doc)
+            case false_value:
+                attach_value(stack, (b = false), doc)
+            case n:
+                attach_value(stack, (n = nil), doc)
+            case exit:
+                close_and_attach(stack, doc)
+            case done:
+                building = false
+        }
+    }
+    require doc != nil
+    return doc
+}
+
+func parse_from(src: 'S) -> Json fail: Json_Error {
+    return build_from(new[internal.json_cursor.Json_Cursor['S]](src))!
+}
+
+func parse_json(input: string) -> Json fail: Json_Error {
+    var base: string = text(input)
+    if encoding(base) == Str_Encoding.binary {
+        try {
+            base = as_text(base)!
+        } fail(e) {
+            fail (message = "invalid UTF-8 in input", offset = 0, line = 1,
+                col = 1)
+        }
+    }
+    let src: internal.json_source.String_Source =
+        new[String_Source](base)
+    return parse_from(src)!
+}
+
+fence litmod json(val: string) -> Json fail: string {
+    try {
+        return parse_json(val)!
+    } fail(e) {
+        fail error_text(e)
+    }
+}

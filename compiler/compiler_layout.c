@@ -744,7 +744,9 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                         && child->n_occupied == 1
                         && child->occupied[0].offset == 0
                         && child->occupied[0].width < child->intrinsic_bits
-                        && !child->n_reserved;
+                        && !child->n_reserved
+                        && th_builtin_kind_of(child_type)
+                            != TH_BUILTIN_ATOMIC;
                     members[j] = (n00bb_abi_record_member_t){
                         .name = member->name,
                         .type = child_type,

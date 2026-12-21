@@ -1,0 +1,1038 @@
+import internal.json
+import internal.json_source
+import internal.json_parse
+
+bring parse_json from internal.json_parse
+
+bring Json from internal.json
+bring Json_Error from internal.json_source
+bring json_encode_utf8 from internal.json_source
+bring json_unicode_escape from internal.json_source
+bring json_utf8_len from internal.json_source
+
+record Slice_Sel {
+    start: i128?
+    end:   i128?
+    step:  i128?
+}
+
+enum Filter_Op {
+    eq,
+    ne,
+    lt,
+    le,
+    gt,
+    ge,
+}
+
+record Filter_Path {
+    absolute: bool
+    segments: List[Segment]
+}
+
+variant Filter_Operand {
+    lit:  Json
+    path: Filter_Path
+}
+
+record Filter_Cmp {
+    op:    Filter_Op
+    left:  Filter_Operand
+    right: Filter_Operand
+}
+
+variant Filter_Expr {
+    or_:  List[Filter_Expr]
+    and_: List[Filter_Expr]
+    not_: List[Filter_Expr]
+    cmp:  Filter_Cmp
+    path: Filter_Path
+}
+
+variant Selector {
+    name:   string
+    index:  i128
+    slice:  Slice_Sel
+    wild:   nil
+    filter: Filter_Expr
+}
+
+variant Segment {
+    child: List[Selector]
+    desc:  List[Selector]
+}
+
+record Json_Path {
+    segments: List[Segment]
+}
+
+private func path_error(message: string, at: uint) -> Json_Error {
+    return (message = message, offset = at, line = 1, col = at + 1)
+}
+
+private func is_name_first(b: u8) -> bool {
+    return (b >= 0x41 and b <= 0x5a) or (b >= 0x61 and b <= 0x7a) or
+        b == 0x5f or b >= 0x80
+}
+
+private func is_name_char(b: u8) -> bool {
+    return is_name_first(b) or (b >= 0x30 and b <= 0x39)
+}
+
+private func scan_quoted(q: string, modify i: uint) -> string
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    let quote: u8 = byte_at(q, i)
+    let start: uint = i
+    i += 1
+    var decoded_len: uint = 0
+    var has_escape = false
+    var j: uint = i
+    var done = false
+    while !done {
+        if j >= n {
+            fail path_error("unterminated string in query", start)
+        }
+        let b: u8 = byte_at(q, j)
+        if b == quote {
+            done = true
+        }
+        elif b == 0x5c {
+            has_escape = true
+            if j + 1 >= n {
+                fail path_error("unterminated escape in query", j)
+            }
+            let e: u8 = byte_at(q, j + 1)
+            if e == 0x75 {
+                var code: u32 = 0
+                try {
+                    code = json_unicode_escape(q, j, n)!
+                } fail(escape) {
+                    fail path_error(escape.message, j)
+                }
+                j += 1
+                decoded_len += json_utf8_len(code)
+            }
+            elif e == 0x22 or e == 0x27 or e == 0x5c or e == 0x2f or
+                e == 0x62 or e == 0x66 or e == 0x6e or e == 0x72 or
+                e == 0x74 {
+                decoded_len += 1
+                j += 2
+            }
+            else {
+                fail path_error("invalid escape in query", j)
+            }
+        }
+        elif b < 0x20 {
+            fail path_error("control character in query string", j)
+        }
+        else {
+            decoded_len += 1
+            j += 1
+        }
+    }
+    let content_end: uint = j
+    j += 1
+    if !has_escape {
+        let s: string = byte_slice(q, cast[int](start + 1),
+            cast[int] content_end)
+        i = j
+        return s
+    }
+    var out: Array[u8] = new[Array[u8]](cast[int] decoded_len)
+    var o: uint = 0
+    var k: uint = start + 1
+    while k < content_end {
+        let b: u8 = byte_at(q, k)
+        if b == 0x5c {
+            let e: u8 = byte_at(q, k + 1)
+            if e == 0x75 {
+                let code: u32 = json_unicode_escape(q, k, n)!
+                json_encode_utf8(out, o, code)
+            }
+            else {
+                var decoded: u8 = e
+                if e == 0x62 {
+                    decoded = 0x08
+                }
+                elif e == 0x66 {
+                    decoded = 0x0c
+                }
+                elif e == 0x6e {
+                    decoded = 0x0a
+                }
+                elif e == 0x72 {
+                    decoded = 0x0d
+                }
+                elif e == 0x74 {
+                    decoded = 0x09
+                }
+                out[cast[int] o] = decoded
+                o += 1
+                k += 2
+            }
+        }
+        else {
+            out[cast[int] o] = b
+            o += 1
+            k += 1
+        }
+    }
+    require o == decoded_len
+    i = j
+    return from_raw(ref out, cast[int] decoded_len, copy = false)
+}
+
+private func skip_s(q: string, modify i: uint) {
+    let n: uint = byte_len(q)
+    while i < n {
+        let b: u8 = byte_at(q, i)
+        if b != 0x20 and b != 0x09 {
+            return
+        }
+        i += 1
+    }
+}
+
+private func scan_int(q: string, modify i: uint) -> i128 fail: Json_Error {
+    let n: uint = byte_len(q)
+    let start: uint = i
+    var negative = false
+    if i < n and byte_at(q, i) == 0x2d {
+        negative = true
+        i += 1
+    }
+    if i >= n {
+        i = start
+        fail path_error("expected an integer", start)
+    }
+    var b: u8 = byte_at(q, i)
+    if b < 0x30 or b > 0x39 {
+        i = start
+        fail path_error("expected an integer", start)
+    }
+    var mag: u128 = 0
+    while i < n {
+        b = byte_at(q, i)
+        if b < 0x30 or b > 0x39 {
+            break
+        }
+        let digit: u128 = cast[u128](b - 0x30)
+        if mag > (0xffffffffffffffffffffffffffffffff - digit) / 10 {
+            fail path_error("integer out of range in query", start)
+        }
+        mag = mag * 10 + digit
+        i += 1
+    }
+    if negative {
+        if mag > 0x80000000000000000000000000000000 {
+            fail path_error("integer out of range in query", start)
+        }
+        if mag == 0x80000000000000000000000000000000 {
+            return cast[i128](mag - 1) - 1
+        }
+        return -cast[i128](mag)
+    }
+    if mag > 0x7fffffffffffffffffffffffffffffff {
+        fail path_error("integer out of range in query", start)
+    }
+    return cast[i128](mag)
+}
+
+private func scan_shorthand(q: string, modify i: uint) -> string
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    let start: uint = i
+    while i < n and is_name_char(byte_at(q, i)) {
+        i += 1
+    }
+    if i == start {
+        fail path_error("expected a member name", start)
+    }
+    return byte_slice(q, cast[int] start, cast[int] i)
+}
+
+private func parse_selector(q: string, modify i: uint,
+                            sels: List[Selector]) -> nil
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    skip_s(q, i)
+    if i >= n {
+        fail path_error("expected a selector", i)
+    }
+    let b: u8 = byte_at(q, i)
+    if b == 0x2a {
+        i += 1
+        sels.append((wild = nil))
+        return
+    }
+    if b == 0x22 or b == 0x27 {
+        let name: string = scan_quoted(q, i)!
+        sels.append((name = name))
+        return
+    }
+    if b == 0x3f {
+        i += 1
+        let expr: Filter_Expr = parse_filter_or(q, i)!
+        sels.append((filter = expr))
+        return
+    }
+    if b == 0x3a or b == 0x2d or (b >= 0x30 and b <= 0x39) {
+        let int_start: uint = i
+        var first: i128? = nil
+        if b != 0x3a {
+            first = scan_int(q, i)!
+        }
+        if i < n and byte_at(q, i) == 0x3a {
+            i += 1
+            var second: i128? = nil
+            if i < n and
+                (byte_at(q, i) == 0x2d or
+                 (byte_at(q, i) >= 0x30 and byte_at(q, i) <= 0x39)) {
+                second = scan_int(q, i)!
+            }
+            var third: i128? = nil
+            if i < n and byte_at(q, i) == 0x3a {
+                i += 1
+                if i < n and
+                    (byte_at(q, i) == 0x2d or
+                     (byte_at(q, i) >= 0x30 and byte_at(q, i) <= 0x39)) {
+                    third = scan_int(q, i)!
+                }
+            }
+            if third.get_or_else(1) == 0 {
+                fail path_error("a slice step must not be zero", int_start)
+            }
+            sels.append((slice = (start = first, end = second,
+                step = third)))
+            return
+        }
+        if first == nil {
+            i = int_start
+            fail path_error("expected a selector", int_start)
+        }
+        sels.append((index = first))
+        return
+    }
+    fail path_error("expected a selector", i)
+}
+
+private func parse_bracketed(q: string, modify i: uint,
+                             sels: List[Selector]) -> nil
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    i += 1
+    while true {
+        parse_selector(q, i, sels)!
+        skip_s(q, i)
+        if i >= n {
+            fail path_error("unterminated bracketed selector", i)
+        }
+        let b: u8 = byte_at(q, i)
+        if b == 0x2c {
+            i += 1
+            continue
+        }
+        if b == 0x5d {
+            i += 1
+            return
+        }
+        fail path_error("expected ',' or ']'", i)
+    }
+}
+
+
+private func parse_filter_path(q: string, modify i: uint) -> Filter_Path
+    fail: Json_Error {
+    let absolute = byte_at(q, i) == 0x24
+    i += 1
+    let segments: List[Segment] = {}
+    while parse_path_segment(q, i, segments)! {
+    }
+    return (absolute = absolute, segments = segments)
+}
+
+private func scan_filter_number(q: string, modify i: uint) -> Json
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    let start: uint = i
+    if i < n and byte_at(q, i) == 0x2d {
+        i += 1
+    }
+    var digits = false
+    while i < n and byte_at(q, i) >= 0x30 and byte_at(q, i) <= 0x39 {
+        digits = true
+        i += 1
+    }
+    if i < n and byte_at(q, i) == 0x2e {
+        i += 1
+        while i < n and byte_at(q, i) >= 0x30 and byte_at(q, i) <= 0x39 {
+            i += 1
+        }
+    }
+    if i < n and (byte_at(q, i) == 0x65 or byte_at(q, i) == 0x45) {
+        i += 1
+        if i < n and (byte_at(q, i) == 0x2b or byte_at(q, i) == 0x2d) {
+            i += 1
+        }
+        while i < n and byte_at(q, i) >= 0x30 and byte_at(q, i) <= 0x39 {
+            i += 1
+        }
+    }
+    if not digits {
+        fail path_error("expected a number in filter", start)
+    }
+    let text = byte_slice(q, cast[int] start, cast[int] i)
+    try {
+        return parse_json(text)!
+    } fail(e) {
+        fail path_error("invalid number in filter", start)
+    }
+}
+
+private func filter_keyword(q: string, i: uint, word: string) -> bool {
+    let n: uint = byte_len(q)
+    let w: uint = byte_len(word)
+    if i + w > n {
+        return false
+    }
+    var k: uint = 0
+    while k < w {
+        if byte_at(q, i + k) != byte_at(word, k) {
+            return false
+        }
+        k += 1
+    }
+    if i + w < n and is_name_char(byte_at(q, i + w)) {
+        return false
+    }
+    return true
+}
+
+private func parse_filter_operand(q: string, modify i: uint)
+    -> Filter_Operand fail: Json_Error {
+    let n: uint = byte_len(q)
+    skip_s(q, i)
+    if i >= n {
+        fail path_error("expected an operand in filter", i)
+    }
+    let b: u8 = byte_at(q, i)
+    if b == 0x40 or b == 0x24 {
+        return (path = parse_filter_path(q, i)!)
+    }
+    if b == 0x22 or b == 0x27 {
+        return (lit = (s = scan_quoted(q, i)!))
+    }
+    if b == 0x2d or (b >= 0x30 and b <= 0x39) {
+        return (lit = scan_filter_number(q, i)!)
+    }
+    if filter_keyword(q, i, "true") {
+        i += 4
+        return (lit = (b = true))
+    }
+    if filter_keyword(q, i, "false") {
+        i += 5
+        return (lit = (b = false))
+    }
+    if filter_keyword(q, i, "null") {
+        i += 4
+        return (lit = (n = nil))
+    }
+    fail path_error("expected an operand in filter", i)
+}
+
+private func scan_cmp_op(q: string, modify i: uint) -> Filter_Op?
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    skip_s(q, i)
+    if i + 1 >= n {
+        return nil
+    }
+    let a: u8 = byte_at(q, i)
+    let b: u8 = byte_at(q, i + 1)
+    if a == 0x3d and b == 0x3d {
+        i += 2
+        return Filter_Op.eq
+    }
+    if a == 0x21 and b == 0x3d {
+        i += 2
+        return Filter_Op.ne
+    }
+    if a == 0x3c and b == 0x3d {
+        i += 2
+        return Filter_Op.le
+    }
+    if a == 0x3e and b == 0x3d {
+        i += 2
+        return Filter_Op.ge
+    }
+    if a == 0x3c {
+        i += 1
+        return Filter_Op.lt
+    }
+    if a == 0x3e {
+        i += 1
+        return Filter_Op.gt
+    }
+    return nil
+}
+
+private func parse_filter_cmp(q: string, modify i: uint) -> Filter_Expr
+    fail: Json_Error {
+    let left: Filter_Operand = parse_filter_operand(q, i)!
+    let op: Filter_Op? = scan_cmp_op(q, i)!
+    if op == nil {
+        switch left {
+            case path {
+                return (path = left.path)
+            }
+            else {
+                fail path_error("expected a comparison operator in filter", i)
+            }
+        }
+    }
+    let right: Filter_Operand = parse_filter_operand(q, i)!
+    return (cmp = (op = op, left = left, right = right))
+}
+
+private func parse_filter_unary(q: string, modify i: uint) -> Filter_Expr
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    skip_s(q, i)
+    if i >= n {
+        fail path_error("expected a filter expression", i)
+    }
+    let b: u8 = byte_at(q, i)
+    if b == 0x21 {
+        i += 1
+        var inner: List[Filter_Expr] = {}
+        inner.append(parse_filter_unary(q, i)!)
+        return (not_ = inner)
+    }
+    if b == 0x28 {
+        i += 1
+        let expr: Filter_Expr = parse_filter_or(q, i)!
+        skip_s(q, i)
+        if i >= n or byte_at(q, i) != 0x29 {
+            fail path_error("expected ')' in filter", i)
+        }
+        i += 1
+        return expr
+    }
+    return parse_filter_cmp(q, i)!
+}
+
+private func parse_filter_chain(q: string, modify i: uint, or_chain: bool)
+    -> Filter_Expr fail: Json_Error {
+    let n: uint = byte_len(q)
+    let op: u8 = if or_chain { -> 0x7c } else { -> 0x26 }
+    var items: List[Filter_Expr] = {}
+    while true {
+        if or_chain {
+            items.append(parse_filter_and(q, i)!)
+        }
+        else {
+            items.append(parse_filter_unary(q, i)!)
+        }
+        skip_s(q, i)
+        if i + 1 >= n or byte_at(q, i) != op or byte_at(q, i + 1) != op {
+            break
+        }
+        i += 2
+    }
+    if len(items) == 1 {
+        return items[0]
+    }
+    if or_chain {
+        return (or_ = items)
+    }
+    return (and_ = items)
+}
+
+private func parse_filter_and(q: string, modify i: uint) -> Filter_Expr
+    fail: Json_Error {
+    return parse_filter_chain(q, i, false)!
+}
+
+private func parse_filter_or(q: string, modify i: uint) -> Filter_Expr
+    fail: Json_Error {
+    return parse_filter_chain(q, i, true)!
+}
+
+private func parse_path_segment(q: string, modify i: uint,
+                                segments: List[Segment]) -> bool
+    fail: Json_Error {
+    let n: uint = byte_len(q)
+    if i >= n {
+        return false
+    }
+    let b: u8 = byte_at(q, i)
+    if b == 0x2e {
+        if i + 1 < n and byte_at(q, i + 1) == 0x2e {
+            i += 2
+            if i >= n {
+                fail path_error("expected a selector after '..'", i)
+            }
+            let sels: List[Selector] = {}
+            let c: u8 = byte_at(q, i)
+            if c == 0x5b {
+                parse_bracketed(q, i, sels)!
+            }
+            elif c == 0x2a {
+                i += 1
+                sels.append((wild = nil))
+            }
+            else {
+                let name: string = scan_shorthand(q, i)!
+                sels.append((name = name))
+            }
+            segments.append((desc = sels))
+        }
+        elif i + 1 < n and byte_at(q, i + 1) == 0x2a {
+            i += 2
+            let sels: List[Selector] = {}
+            sels.append((wild = nil))
+            segments.append((child = sels))
+        }
+        else {
+            i += 1
+            let name: string = scan_shorthand(q, i)!
+            let sels: List[Selector] = {}
+            sels.append((name = name))
+            segments.append((child = sels))
+        }
+        return true
+    }
+    if b == 0x5b {
+        let sels: List[Selector] = {}
+        parse_bracketed(q, i, sels)!
+        segments.append((child = sels))
+        return true
+    }
+    return false
+}
+
+func select_compile(q: string) -> Json_Path fail: Json_Error {
+    let n: uint = byte_len(q)
+    var i: uint = 0
+    if i >= n or byte_at(q, 0) != 0x24 {
+        fail path_error("a JSONPath query must start with '$'", 0)
+    }
+    i = 1
+    let segments: List[Segment] = {}
+    while i < n {
+        if not parse_path_segment(q, i, segments)! {
+            fail path_error("expected a segment", i)
+        }
+    }
+    return (segments = segments)
+}
+
+private func emit_name(node: Json, name: string, out: List[Json]) {
+    switch node {
+        case o {
+            for (k, v) in node.o {
+                if k == name {
+                    out.append(v)
+                }
+            }
+        }
+        else {
+        }
+    }
+}
+
+private func emit_index(node: Json, index: i128, out: List[Json]) {
+    switch node {
+        case l {
+            let count: i128 = cast[i128](len(node.l))
+            var at: i128 = index
+            if at < 0 {
+                at += count
+            }
+            if at >= 0 and at < count {
+                out.append(node.l[cast[int] at])
+            }
+        }
+        else {
+        }
+    }
+}
+
+private func norm_ix(v: i128, count: i128) -> i128 {
+    if v < 0 {
+        return count + v
+    }
+    return v
+}
+
+private func clamp_ix(v: i128, lo: i128, hi: i128) -> i128 {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    return v
+}
+
+private func emit_slice(node: Json, sel: Slice_Sel, out: List[Json])
+    fail: Json_Error {
+    switch node {
+        case l {
+            let count: i128 = cast[i128](len(node.l))
+            var step: i128 = 1
+            if sel.step != nil {
+                step = sel.step
+            }
+            if step == 0 {
+                fail path_error("a slice step must not be zero", 0)
+            }
+            var start: i128 = sel.start.get_or_else(
+                if step > 0 { -> 0 } else { -> count - 1 })
+            var end: i128 = sel.end.get_or_else(
+                if step > 0 { -> count } else { -> -count - 1 })
+            start = norm_ix(start, count)
+            end = norm_ix(end, count)
+            if step > 0 {
+                let lower: i128 = clamp_ix(start, 0, count)
+                let upper: i128 = clamp_ix(end, 0, count)
+                var i: i128 = lower
+                while i < upper {
+                    out.append(node.l[cast[int] i])
+                    i += step
+                }
+            }
+            else {
+                let upper: i128 = clamp_ix(start, -1, count - 1)
+                let lower: i128 = clamp_ix(end, -1, count - 1)
+                var i: i128 = upper
+                while i > lower {
+                    out.append(node.l[cast[int] i])
+                    i += step
+                }
+            }
+        }
+        else {
+        }
+    }
+}
+
+private func emit_wild(node: Json, out: List[Json]) {
+    switch node {
+        case o {
+            for (k, v) in node.o {
+                out.append(v)
+            }
+        }
+        case l {
+            for item in node.l {
+                out.append(item)
+            }
+        }
+        else {
+        }
+    }
+}
+
+
+private func apply_segments(nodes: List[Json], segments: List[Segment],
+                            root: Json) -> List[Json] fail: Json_Error {
+    var current = nodes
+    for seg in segments {
+        let next_nodes: List[Json] = {}
+        switch seg {
+            case child {
+                for node in current {
+                    for sel in seg.child {
+                        apply_selector(root, node, sel, next_nodes)!
+                    }
+                }
+            }
+            case desc {
+                for node in current {
+                    apply_descendant(root, node, seg.desc, next_nodes)!
+                }
+            }
+        }
+        current = next_nodes
+    }
+    return current
+}
+
+private func filter_values(root: Json, node: Json, fp: Filter_Path)
+    -> List[Json] fail: Json_Error {
+    var start: List[Json] = {}
+    if fp.absolute {
+        start.append(root)
+    }
+    else {
+        start.append(node)
+    }
+    return apply_segments(start, fp.segments, root)!
+}
+
+private func cmp_operand(root: Json, node: Json, op: Filter_Operand)
+    -> Tuple[Json, bool] fail: Json_Error {
+    switch op {
+        case lit {
+            return (op.lit, true)
+        }
+        case path {
+            let vals = filter_values(root, node, op.path)!
+            if len(vals) != 1 {
+                let missing: Json = (n = nil)
+                return (missing, false)
+            }
+            return (vals[0], true)
+        }
+    }
+}
+
+private func num_order(lv: float, rv: float) -> i128 {
+    if lv < rv {
+        return -1
+    }
+    if lv > rv {
+        return 1
+    }
+    return 0
+}
+
+private func json_compare(lv: Json, rv: Json) -> Tuple[bool, i128] {
+    switch lv {
+        case i {
+            switch rv {
+                case i {
+                    if lv.i < rv.i {
+                        return (true, -1)
+                    }
+                    if lv.i > rv.i {
+                        return (true, 1)
+                    }
+                    return (true, 0)
+                }
+                case f {
+                    return (true, num_order(cast[float](lv.i), rv.f))
+                }
+                else {
+                    return (false, 0)
+                }
+            }
+        }
+        case f {
+            switch rv {
+                case f {
+                    return (true, num_order(lv.f, rv.f))
+                }
+                case i {
+                    return (true, num_order(lv.f, cast[float](rv.i)))
+                }
+                else {
+                    return (false, 0)
+                }
+            }
+        }
+        case s {
+            switch rv {
+                case s {
+                    if lv.s < rv.s {
+                        return (true, -1)
+                    }
+                    if lv.s > rv.s {
+                        return (true, 1)
+                    }
+                    return (true, 0)
+                }
+                else {
+                    return (false, 0)
+                }
+            }
+        }
+        case b {
+            switch rv {
+                case b {
+                    if lv.b == rv.b {
+                        return (true, 0)
+                    }
+                    return (true, 1)
+                }
+                else {
+                    return (false, 0)
+                }
+            }
+        }
+        case n {
+            switch rv {
+                case n {
+                    return (true, 0)
+                }
+                else {
+                    return (false, 0)
+                }
+            }
+        }
+        else {
+            return (false, 0)
+        }
+    }
+}
+
+private func eval_cmp(root: Json, node: Json, cmp: Filter_Cmp)
+    -> bool fail: Json_Error {
+    let (lv, lok) = cmp_operand(root, node, cmp.left)!
+    let (rv, rok) = cmp_operand(root, node, cmp.right)!
+    if not lok or not rok {
+        return cmp.op == Filter_Op.ne
+    }
+    let (comparable, order) = json_compare(lv, rv)
+    switch cmp.op {
+        case eq {
+            return comparable and order == 0
+        }
+        case ne {
+            return not comparable or order != 0
+        }
+        case lt {
+            return comparable and order < 0
+        }
+        case le {
+            return comparable and order <= 0
+        }
+        case gt {
+            return comparable and order > 0
+        }
+        case ge {
+            return comparable and order >= 0
+        }
+    }
+}
+
+private func eval_filter(root: Json, node: Json, expr: Filter_Expr)
+    -> bool fail: Json_Error {
+    switch expr {
+        case or_ {
+            for e in expr.or_ {
+                if eval_filter(root, node, e)! {
+                    return true
+                }
+            }
+            return false
+        }
+        case and_ {
+            for e in expr.and_ {
+                if not eval_filter(root, node, e)! {
+                    return false
+                }
+            }
+            return true
+        }
+        case not_ {
+            let inner: Filter_Expr = expr.not_[0]
+            return not eval_filter(root, node, inner)!
+        }
+        case cmp {
+            return eval_cmp(root, node, expr.cmp)!
+        }
+        case path {
+            let vals = filter_values(root, node, expr.path)!
+            return len(vals) != 0
+        }
+    }
+}
+
+private func emit_filter(root: Json, node: Json, expr: Filter_Expr,
+                         out: List[Json]) fail: Json_Error {
+    switch node {
+        case l {
+            for item in node.l {
+                if eval_filter(root, item, expr)! {
+                    out.append(item)
+                }
+            }
+        }
+        case o {
+            for (k, v) in node.o {
+                if eval_filter(root, v, expr)! {
+                    out.append(v)
+                }
+            }
+        }
+        else {
+        }
+    }
+}
+
+private func apply_selector(root: Json, node: Json, sel: Selector,
+                            out: List[Json]) fail: Json_Error {
+    switch sel {
+        case name {
+            emit_name(node, sel.name, out)
+        }
+        case index {
+            emit_index(node, sel.index, out)
+        }
+        case slice {
+            emit_slice(node, sel.slice, out)!
+        }
+        case wild {
+            emit_wild(node, out)
+        }
+        case filter {
+            emit_filter(root, node, sel.filter, out)!
+        }
+    }
+}
+
+private func apply_descendant(root: Json, node: Json, sels: List[Selector],
+                              out: List[Json]) fail: Json_Error {
+    let work: List[Json] = {}
+    work.append(node)
+    while len(work) != 0 {
+        let cur: Json = work.pop().get_or_else(node)
+        for sel in sels {
+            apply_selector(root, cur, sel, out)!
+        }
+        switch cur {
+            case o {
+                var kids: List[Json] = {}
+                for (k, v) in cur.o {
+                    kids.append(v)
+                }
+                var k: uint = len(kids)
+                while k != 0 {
+                    k -= 1
+                    work.append(kids[cast[int] k])
+                }
+            }
+            case l {
+                var k: uint = len(cur.l)
+                while k != 0 {
+                    k -= 1
+                    work.append(cur.l[cast[int] k])
+                }
+            }
+            else {
+            }
+        }
+    }
+}
+
+func select_query(doc: Json, compiled: Json_Path) -> List[Json]
+    fail: Json_Error {
+    var nodes: List[Json] = {}
+    nodes.append(doc)
+    return apply_segments(nodes, compiled.segments, doc)!
+}
+
+func select(doc: Json, query: string) -> List[Json] fail: Json_Error {
+    return select_query(doc, select_compile(query)!)!
+}
+
+func select_first(doc: Json, query: string) -> Json? fail: Json_Error {
+    let matches = select(doc, query)!
+    if len(matches) == 0 {
+        return nil
+    }
+    return matches[0]
+}

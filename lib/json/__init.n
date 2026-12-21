@@ -1,0 +1,16 @@
+import internal.json
+import internal.json_cursor
+import internal.json_es
+import internal.json_parse
+import internal.json_path
+import internal.json_pointer
+import internal.json_source
+
+package json {
+    export internal.json
+    export internal.json_cursor
+    export internal.json_parse
+    export internal.json_path
+    export internal.json_pointer
+    export internal.json_source
+}

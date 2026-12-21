@@ -2610,6 +2610,170 @@ branch_on_tag(lower_state_t *state, LLVMValueRef tag,
     LLVMBuildCondBr(state->builder, taken, blocks[0], blocks[1]);
 }
 
+static void initialize_llvm_targets(void);
+
+static LLVMValueRef
+vector_native_call(lower_state_t *state, core_string_t name,
+                   ir_operand_t *operands, size_t count)
+{
+    LLVMContextRef context = LLVMGetModuleContext(state->module);
+    LLVMTypeRef i8 = LLVMInt8TypeInContext(context);
+    LLVMTypeRef i16 = LLVMInt16TypeInContext(context);
+    LLVMTypeRef i128 = LLVMInt128TypeInContext(context);
+    LLVMTypeRef v16 = LLVMVectorType(i8, 16);
+    size_t op_at = sizeof("n00bb.vector.") - 1;
+    if (name.u8_bytes <= op_at) return nullptr;
+    core_string_t op = core_string_slice(name, op_at,
+                                         name.u8_bytes - op_at);
+    LLVMValueRef a = count > 1 && operands[1].kind == IR_OPD_VALUE
+        ? lowered_value(state, operands[1].value) : nullptr;
+    LLVMValueRef b = count > 2 && operands[2].kind == IR_OPD_VALUE
+        ? lowered_value(state, operands[2].value) : nullptr;
+    LLVMValueRef c = count > 3 && operands[3].kind == IR_OPD_VALUE
+        ? lowered_value(state, operands[3].value) : nullptr;
+    if (core_string_eq(op, CORE_STRING_STATIC("load"))) {
+        if (!a || LLVMGetTypeKind(LLVMTypeOf(a)) != LLVMPointerTypeKind)
+            return nullptr;
+        LLVMValueRef value = LLVMBuildLoad2(state->builder, v16, a,
+                                            "vector.load");
+        LLVMSetAlignment(value, 1);
+        return LLVMBuildBitCast(state->builder, value, i128, "vector.bits");
+    }
+    if (core_string_eq(op, CORE_STRING_STATIC("splat"))) {
+        if (!a) return nullptr;
+        LLVMValueRef one = LLVMBuildInsertElement(state->builder,
+            LLVMGetUndef(v16), a, LLVMConstInt(i8, 0, false), "vector.one");
+        LLVMValueRef zero_mask = LLVMConstNull(
+            LLVMVectorType(LLVMInt32TypeInContext(context), 16));
+        return LLVMBuildBitCast(state->builder,
+            LLVMBuildShuffleVector(state->builder, one, LLVMGetUndef(v16),
+                                   zero_mask, "vector.splat"),
+            i128, "vector.bits");
+    }
+    if (core_string_eq(op, CORE_STRING_STATIC("lookup16"))) {
+        initialize_llvm_targets();
+        LLVMValueRef table = LLVMBuildBitCast(state->builder, a, v16,
+                                              "vector.table");
+        LLVMValueRef ones = LLVMBuildInsertElement(state->builder,
+            LLVMGetUndef(v16), LLVMConstInt(i8, 0x0f, false),
+            LLVMConstInt(i8, 0, false), "vector.nibble.one");
+        LLVMValueRef splat_mask = LLVMConstNull(
+            LLVMVectorType(LLVMInt32TypeInContext(context), 16));
+        LLVMValueRef nibbles = LLVMBuildShuffleVector(state->builder, ones,
+            LLVMGetUndef(v16), splat_mask, "vector.nibble.mask");
+        LLVMValueRef control = LLVMBuildAnd(state->builder,
+            LLVMBuildBitCast(state->builder, b, v16, "vector.indices"),
+            nibbles, "vector.control");
+        core_string_t profile = core_string_from_cstr(
+            LLVMGetTarget(state->module));
+        core_string_t intrinsic_name = core_string_starts_with(profile,
+            CORE_STRING_STATIC("x86_64"))
+            ? CORE_STRING_STATIC("llvm.x86.ssse3.pshuf.b.128")
+            : core_string_starts_with(profile, CORE_STRING_STATIC("arm64"))
+                || core_string_starts_with(profile,
+                    CORE_STRING_STATIC("aarch64"))
+            ? CORE_STRING_STATIC("llvm.aarch64.neon.tbl1")
+            : (core_string_t){0};
+        core_free(profile.data);
+        if (!intrinsic_name.data) return nullptr;
+        unsigned id = LLVMLookupIntrinsicID(intrinsic_name.data,
+                                            intrinsic_name.u8_bytes);
+        LLVMValueRef intrinsic = LLVMGetIntrinsicDeclaration(state->module,
+            id, &v16, 1);
+        if (!intrinsic) return nullptr;
+        LLVMValueRef args[] = {table, control};
+        return LLVMBuildBitCast(state->builder,
+            LLVMBuildCall2(state->builder,
+                LLVMGlobalGetValueType(intrinsic), intrinsic, args, 2,
+                "vector.lookup"),
+            i128, "vector.bits");
+    }
+    if (core_string_eq(op, CORE_STRING_STATIC("to_bitmask"))) {
+        if (!a) return nullptr;
+        LLVMValueRef va = LLVMBuildBitCast(state->builder, a, v16,
+                                           "vector.a");
+        LLVMValueRef negative = LLVMBuildICmp(state->builder, LLVMIntSLT,
+            va, LLVMConstNull(v16), "vector.negative");
+        return LLVMBuildBitCast(state->builder, negative, i16,
+                                "vector.mask");
+    }
+    if (!a || !b) return nullptr;
+    if (core_string_eq(op, CORE_STRING_STATIC("and")))
+        return LLVMBuildAnd(state->builder, a, b, "vector.and");
+    if (core_string_eq(op, CORE_STRING_STATIC("or")))
+        return LLVMBuildOr(state->builder, a, b, "vector.or");
+    if (core_string_eq(op, CORE_STRING_STATIC("xor")))
+        return LLVMBuildXor(state->builder, a, b, "vector.xor");
+    if (core_string_eq(op, CORE_STRING_STATIC("andnot")))
+        return LLVMBuildAnd(state->builder, a,
+            LLVMBuildNot(state->builder, b, "vector.not"), "vector.andnot");
+    if (core_string_eq(op, CORE_STRING_STATIC("eq"))
+        || core_string_eq(op, CORE_STRING_STATIC("lt"))
+        || core_string_eq(op, CORE_STRING_STATIC("shr"))) {
+        bool is_eq = op.data[0] == 'e';
+        bool is_shr = op.data[0] == 's';
+        LLVMValueRef va = LLVMBuildBitCast(state->builder, a, v16,
+                                           "vector.a");
+        LLVMValueRef one = LLVMBuildInsertElement(state->builder,
+            LLVMGetUndef(v16), b, LLVMConstInt(i8, 0, false), "vector.one");
+        LLVMValueRef zero_mask = LLVMConstNull(
+            LLVMVectorType(LLVMInt32TypeInContext(context), 16));
+        LLVMValueRef vb = LLVMBuildShuffleVector(state->builder, one,
+            LLVMGetUndef(v16), zero_mask, "vector.b");
+        if (is_shr)
+            return LLVMBuildBitCast(state->builder,
+                LLVMBuildLShr(state->builder, va, vb, "vector.shr"),
+                i128, "vector.bits");
+        LLVMValueRef cmp = is_eq
+            ? LLVMBuildICmp(state->builder, LLVMIntEQ, va, vb, "vector.eq")
+            : LLVMBuildICmp(state->builder, LLVMIntULT, va, vb, "vector.lt");
+        return LLVMBuildBitCast(state->builder,
+            LLVMBuildSExt(state->builder, cmp, v16, "vector.lanes"),
+            i128, "vector.bits");
+    }
+    if (core_string_eq(op, CORE_STRING_STATIC("sat_sub"))) {
+        core_string_t intrinsic_name =
+            CORE_STRING_STATIC("llvm.usub.sat");
+        unsigned id = LLVMLookupIntrinsicID(intrinsic_name.data,
+                                            intrinsic_name.u8_bytes);
+        LLVMValueRef intrinsic = LLVMGetIntrinsicDeclaration(state->module,
+            id, &v16, 1);
+        if (!intrinsic) return nullptr;
+        LLVMValueRef args[] = {
+            LLVMBuildBitCast(state->builder, a, v16, "vector.a"),
+            LLVMBuildBitCast(state->builder, b, v16, "vector.b"),
+        };
+        return LLVMBuildBitCast(state->builder,
+            LLVMBuildCall2(state->builder,
+                LLVMGlobalGetValueType(intrinsic), intrinsic, args, 2,
+                "vector.sat.sub"),
+            i128, "vector.bits");
+    }
+    if (core_string_eq(op, CORE_STRING_STATIC("prev"))) {
+        if (!c) return nullptr;
+        LLVMValueRef n = LLVMBuildZExt(state->builder, c, i128, "vector.n");
+        LLVMValueRef shl = LLVMBuildMul(state->builder, n,
+            LLVMConstInt(i128, 8, false), "vector.shl");
+        LLVMValueRef shr = LLVMBuildSub(state->builder,
+            LLVMConstInt(i128, 128, false), shl, "vector.shr");
+        LLVMValueRef hi = LLVMBuildLShr(state->builder, b, shr,
+                                        "vector.hi");
+        LLVMValueRef lo = LLVMBuildShl(state->builder, a, shl,
+                                       "vector.lo");
+        LLVMValueRef both = LLVMBuildOr(state->builder, hi, lo,
+                                        "vector.both");
+        LLVMValueRef keep_cur = LLVMBuildICmp(state->builder, LLVMIntEQ,
+            c, LLVMConstInt(LLVMTypeOf(c), 0, false), "vector.keep.cur");
+        LLVMValueRef keep_prior = LLVMBuildICmp(state->builder, LLVMIntUGE,
+            c, LLVMConstInt(LLVMTypeOf(c), 16, false), "vector.keep.prior");
+        return LLVMBuildSelect(state->builder, keep_cur, a,
+            LLVMBuildSelect(state->builder, keep_prior, b, both,
+                            "vector.pick"),
+            "vector.prev");
+    }
+    return nullptr;
+}
+
 static LLVMValueRef
 boxed_bitptr(lower_state_t *state, LLVMValueRef box_pointer)
 {
@@ -2656,35 +2820,74 @@ boxed_bitptr(lower_state_t *state, LLVMValueRef box_pointer)
         LLVMBuildGEP2(state->builder, LLVMInt8TypeInContext(context),
             reference_row, kind_offset, 1, "bitptr.box.reference.kind"),
         "bitptr.box.kind");
+    LLVMValueRef wide_typed = LLVMBuildOr(state->builder,
+        LLVMBuildICmp(state->builder, LLVMIntEQ, reference_kind,
+            LLVMConstInt(i32, 2, false), "bitptr.box.record"),
+        LLVMBuildICmp(state->builder, LLVMIntEQ, reference_kind,
+            LLVMConstInt(i32, 6, false), "bitptr.box.indirect"),
+        "bitptr.box.wide.typed");
     LLVMValueRef stored_bitptr = LLVMBuildAnd(state->builder,
         LLVMBuildICmp(state->builder, LLVMIntEQ, reference_bits,
             LLVMConstInt(i64, 128, false), "bitptr.box.wide"),
-        LLVMBuildICmp(state->builder, LLVMIntEQ, reference_kind,
-            LLVMConstInt(i32, 2, false), "bitptr.box.record"),
-        "bitptr.box.stored.bitptr");
+        wide_typed, "bitptr.box.stored.bitptr");
+    LLVMValueRef is_reference = LLVMBuildICmp(state->builder, LLVMIntEQ,
+        reference_kind, LLVMConstInt(i32, 6, false),
+        "bitptr.box.is.reference");
     LLVMBasicBlockRef stored = LLVMAppendBasicBlockInContext(context,
         state->target_function, "bitptr.box.stored");
+    LLVMBasicBlockRef check_ref = LLVMAppendBasicBlockInContext(context,
+        state->target_function, "bitptr.box.check.ref");
+    LLVMBasicBlockRef resolve = LLVMAppendBasicBlockInContext(context,
+        state->target_function, "bitptr.box.resolve");
     LLVMBasicBlockRef direct = LLVMAppendBasicBlockInContext(context,
         state->target_function, "bitptr.box.direct");
     LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context,
         state->target_function, "bitptr.box.done");
-    LLVMBuildCondBr(state->builder, stored_bitptr, stored, direct);
+    LLVMBuildCondBr(state->builder, stored_bitptr, stored, check_ref);
 
     LLVMPositionBuilderAtEnd(state->builder, stored);
     LLVMValueRef loaded = LLVMBuildLoad2(state->builder, bitptr_type, data,
                                          "bitptr.box.loaded");
     LLVMBuildBr(state->builder, done);
 
+    LLVMPositionBuilderAtEnd(state->builder, check_ref);
+    LLVMBuildCondBr(state->builder, is_reference, resolve, direct);
+
+    LLVMPositionBuilderAtEnd(state->builder, resolve);
+    LLVMTypeRef component_parameters[] = {i32, i32};
+    LLVMValueRef component_arguments[] = {reference_index,
+                                          LLVMConstInt(i32, 0, false)};
+    LLVMValueRef component = box_runtime_call_named(state,
+        CORE_STRING_STATIC("sys.internal.box.type_component"), i32,
+        component_parameters, component_arguments, 2);
+    if (!component) return nullptr;
+    LLVMValueRef component_row = LLVMBuildCall2(state->builder, signature,
+        lookup, &component, 1, "bitptr.box.component.row");
+    LLVMValueRef component_bits = LLVMBuildLoad2(state->builder, i64,
+        LLVMBuildGEP2(state->builder, LLVMInt8TypeInContext(context),
+            component_row, offset, 1, "bitptr.box.component.size"),
+        "bitptr.box.component.bits");
+    LLVMBuildBr(state->builder, direct);
+
     LLVMPositionBuilderAtEnd(state->builder, direct);
+    LLVMValueRef final_index = LLVMBuildPhi(state->builder, i32,
+                                            "bitptr.box.final.index");
+    LLVMValueRef index_values[] = {reference_index, component};
+    LLVMBasicBlockRef index_blocks[] = {check_ref, resolve};
+    LLVMAddIncoming(final_index, index_values, index_blocks, 2);
+    LLVMValueRef final_bits = LLVMBuildPhi(state->builder, i64,
+                                           "bitptr.box.final.bits");
+    LLVMValueRef bits_values[] = {reference_bits, component_bits};
+    LLVMAddIncoming(final_bits, bits_values, index_blocks, 2);
     LLVMValueRef built = LLVMGetUndef(bitptr_type);
     built = LLVMBuildInsertValue(state->builder, built, data, 0,
                                  "bitptr.box.from.base");
-    built = LLVMBuildInsertValue(state->builder, built, reference_index, 1,
+    built = LLVMBuildInsertValue(state->builder, built, final_index, 1,
                                  "bitptr.box.from.type");
     built = LLVMBuildInsertValue(state->builder, built,
         LLVMConstInt(i16, 0, false), 2, "bitptr.box.from.start");
     built = LLVMBuildInsertValue(state->builder, built,
-        LLVMBuildTrunc(state->builder, reference_bits, i16, "bitptr.box.end"),
+        LLVMBuildTrunc(state->builder, final_bits, i16, "bitptr.box.end"),
         3, "bitptr.box.from.end");
     LLVMBuildBr(state->builder, done);
 
@@ -3501,8 +3704,9 @@ aggregate_element(lower_state_t *state, LLVMValueRef aggregate,
     if (!LLVMIsALoadInst(aggregate) || LLVMGetVolatile(aggregate)
         || LLVMGetOrdering(aggregate) != LLVMAtomicOrderingNotAtomic
         || LLVMGetTypeKind(type) != LLVMStructTypeKind
-        || !large_aggregate(state, type))
+        || !large_aggregate(state, type)) {
         return LLVMBuildExtractValue(state->builder, aggregate, element, name);
+    }
     LLVMBasicBlockRef resume = LLVMGetInsertBlock(state->builder);
     LLVMMetadataRef location = LLVMGetCurrentDebugLocation2(state->builder);
     LLVMValueRef after = LLVMGetNextInstruction(aggregate);
@@ -3699,8 +3903,9 @@ record_value_set(lower_state_t *state, LLVMValueRef record,
     LLVMContextRef context = LLVMGetModuleContext(state->module);
     if (!record || !value
         || LLVMGetTypeKind(LLVMTypeOf(record)) != LLVMStructTypeKind
-        || slot->element >= LLVMCountStructElementTypes(LLVMTypeOf(record)))
+        || slot->element >= LLVMCountStructElementTypes(LLVMTypeOf(record))) {
         return nullptr;
+    }
     LLVMTypeRef storage = LLVMStructGetTypeAtIndex(LLVMTypeOf(record),
                                                    slot->element);
     if (slot->overlay) {
@@ -5208,6 +5413,24 @@ option_repr(ir_module_t *module, th_type *type, LLVMContextRef context,
         return true;
     }
     out->kind = OPTION_REPR_TAGGED;
+    {
+        const ir_final_layout_t *outer = ir_layout_final(module, type,
+            ir_module_target(module));
+        if (outer && outer->has_discriminant
+            && !outer->discriminant_is_niche
+            && outer->discriminant.value_width_bits
+            && outer->discriminant.value_width_bits
+                <= outer->discriminant.unit_width_bits
+            && outer->discriminant.lsb
+                <= outer->discriminant.unit_width_bits
+                    - outer->discriminant.value_width_bits) {
+            uint32_t width = outer->discriminant.value_width_bits;
+            uint32_t unit = outer->discriminant.unit_width_bits;
+            uint32_t mask = width >= unit ? ~0u
+                : ((1u << width) - 1u) << outer->discriminant.lsb;
+            out->presence_mask = (uint8_t)mask;
+        }
+    }
     return true;
 }
 
@@ -6971,8 +7194,13 @@ option_presence(lower_state_t *state, const option_repr_t *repr,
             LLVMConstInt(LLVMTypeOf(tag), repr->presence_mask, false),
             "option.outer.tag");
     }
-    case OPTION_REPR_TAGGED:
-        return LLVMBuildExtractValue(state->builder, value, 1, "option.tag");
+    case OPTION_REPR_TAGGED: {
+        LLVMValueRef tag = LLVMBuildExtractValue(state->builder, value, 1,
+                                                 "option.tag");
+        return LLVMBuildAnd(state->builder, tag,
+            LLVMConstInt(LLVMTypeOf(tag), repr->presence_mask, false),
+            "option.tag.masked");
+    }
     }
     return nullptr;
 }
@@ -7433,11 +7661,6 @@ variant_payload_bytes(const ir_final_layout_t *layout,
     uint64_t first = member->bit_offset / 8;
     uint64_t bytes = payload_bits / 8;
     if (first > stride_bytes || bytes > stride_bytes - first)
-        return false;
-    uint64_t tag_first = layout->discriminant.unit_bit_offset / 8;
-    uint64_t tag_end = tag_first
-        + layout->discriminant.unit_width_bits / 8;
-    if (bytes && first < tag_end && tag_first < first + bytes)
         return false;
     *offset = first;
     return true;
@@ -8389,14 +8612,11 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             || LLVMABISizeOfType(target, type) != stride
             || LLVMABIAlignmentOfType(target, type)
                 != layout->alignment_bytes) break;
-        LLVMValueRef storage = LLVMBuildAlloca(state->builder, type,
-                                               "variant.storage");
+        LLVMValueRef storage = entry_alloca(state, type);
         if (!storage) break;
         LLVMValueRef zeroed = LLVMBuildStore(state->builder,
             LLVMConstNull(type), storage);
         if (!zeroed) break;
-        if (!variant_store_tag(state, storage, layout,
-                               (uint64_t)member->ordinal + 1)) break;
         th_type *payload_type = operands[1].value->type;
         if (ir_machine_of(owner, payload_type).class != IR_CLASS_VOID) {
             LLVMValueRef payload = lowered_value(state, operands[1].value);
@@ -8425,6 +8645,8 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             LLVMSetAlignment(payload_store,
                 payload_layout->alignment_bytes);
         }
+        if (!variant_store_tag(state, storage, layout,
+                               (uint64_t)member->ordinal + 1)) break;
         result = LLVMBuildLoad2(state->builder, type, storage,
                                 "variant.value");
         if (!result) return unsupported(state, instruction);
@@ -9661,8 +9883,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 != LLVMABISizeOfType(layout, target)
             || LLVMABIAlignmentOfType(layout, source_native_type)
                 != LLVMABIAlignmentOfType(layout, target)) break;
-        LLVMValueRef slot = LLVMBuildAlloca(state->builder, source_native_type,
-                                            "nominal.storage");
+        LLVMValueRef slot = entry_alloca(state, source_native_type);
         if (!slot || !LLVMBuildStore(state->builder, source, slot)) break;
         result = LLVMBuildLoad2(state->builder, target, slot, "nominal.value");
         return result && save_result(state, instruction, result);
@@ -10041,6 +10262,13 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             if (instruction->n_mods || !storage
                 || !packed_value_width(state->function->owner, storage)) break;
             if (LLVMTypeOf(address) != bitptr_llvm_type(
+                    LLVMGetModuleContext(state->module))
+                && LLVMGetTypeKind(LLVMTypeOf(address))
+                    == LLVMPointerTypeKind)
+                address = LLVMBuildLoad2(state->builder,
+                    bitptr_llvm_type(LLVMGetModuleContext(state->module)),
+                    address, "packed.address");
+            if (LLVMTypeOf(address) != bitptr_llvm_type(
                     LLVMGetModuleContext(state->module))) {
                 const ir_instr_t *source = operands[0].value->def;
                 core_buffer_t message = {0};
@@ -10107,6 +10335,13 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         }
         if (uses_bitptr(state->function->owner,
                         operands[0].value->type)) {
+            if (LLVMTypeOf(address) != bitptr_llvm_type(
+                    LLVMGetModuleContext(state->module))
+                && LLVMGetTypeKind(LLVMTypeOf(address))
+                    == LLVMPointerTypeKind)
+                address = LLVMBuildLoad2(state->builder,
+                    bitptr_llvm_type(LLVMGetModuleContext(state->module)),
+                    address, "packed.address");
             if (instruction->n_mods || !storage
                 || !packed_value_width(state->function->owner, storage)
                 || LLVMTypeOf(address) != bitptr_llvm_type(
@@ -11178,8 +11413,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 || LLVMABISizeOfType(target, native) != stride
                 || LLVMABIAlignmentOfType(target, native)
                     != layout->alignment_bytes) break;
-            LLVMValueRef storage = LLVMBuildAlloca(state->builder, native,
-                "variant.tag.storage");
+            LLVMValueRef storage = entry_alloca(state, native);
             if (!storage || !LLVMBuildStore(state->builder, variant,
                                              storage)) break;
             LLVMValueRef physical = variant_physical_tag(state, storage,
@@ -11251,10 +11485,10 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 || LLVMABIAlignmentOfType(target, native)
                     != layout->alignment_bytes
                 || LLVMABIAlignmentOfType(target, payload_type)
-                    != payload_layout->alignment_bytes)
+                    != payload_layout->alignment_bytes) {
                 break;
-            LLVMValueRef storage = LLVMBuildAlloca(state->builder, native,
-                "variant.payload.storage");
+            }
+            LLVMValueRef storage = entry_alloca(state, native);
             if (!storage || !LLVMBuildStore(state->builder, variant,
                                              storage)) break;
             LLVMValueRef physical = variant_physical_tag(state, storage,
@@ -11272,8 +11506,28 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 });
             LLVMValueRef address = variant_byte_address(state, storage,
                 payload_offset);
-            result = address ? LLVMBuildLoad2(state->builder, payload_type,
-                address, "variant.payload") : nullptr;
+            unsigned payload_width = LLVMGetTypeKind(payload_type)
+                    == LLVMIntegerTypeKind
+                ? LLVMGetIntTypeWidth(payload_type) : 8;
+            if (LLVMGetTypeKind(payload_type) == LLVMIntegerTypeKind
+                && payload_width < 8) {
+                LLVMTypeRef byte = LLVMInt8TypeInContext(
+                    LLVMGetModuleContext(state->module));
+                LLVMValueRef unit = address
+                    ? LLVMBuildLoad2(state->builder, byte, address,
+                                     "variant.payload.unit") : nullptr;
+                LLVMValueRef shifted = unit
+                    ? LLVMBuildLShr(state->builder, unit,
+                        LLVMConstInt(byte, member->bit_offset % 8, false),
+                        "variant.payload.shift") : nullptr;
+                result = shifted
+                    ? LLVMBuildTrunc(state->builder, shifted, payload_type,
+                                     "variant.payload") : nullptr;
+            }
+            else {
+                result = address ? LLVMBuildLoad2(state->builder,
+                    payload_type, address, "variant.payload") : nullptr;
+            }
             if (!result) break;
             LLVMSetAlignment(result, 1);
             return save_result(state, instruction, result);
@@ -11285,8 +11539,7 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         if (!outcome || !payload_type) break;
         if (ir_machine_of(owner, instruction->dest->type).class
             == IR_CLASS_VOID) return true;
-        LLVMValueRef storage = LLVMBuildAlloca(state->builder, type,
-            "outcome.storage");
+        LLVMValueRef storage = entry_alloca(state, type);
         LLVMBuildStore(state->builder, outcome, storage);
         LLVMValueRef payload = LLVMBuildStructGEP2(state->builder, type,
             storage, 0, "outcome.payload");
@@ -12011,6 +12264,12 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                                     "load.le");
             LLVMSetAlignment(result, 1);
             return save_result(state, instruction, result);
+        }
+        if (native && native->kind == IR_ANNOT_STR && native->s.data
+            && core_string_starts_with(native->s,
+                CORE_STRING_STATIC("n00bb.vector."))) {
+            result = vector_native_call(state, native->s, operands, count);
+            return result && save_result(state, instruction, result);
         }
         if (native && native->kind == IR_ANNOT_STR && native->s.data
             && core_string_eq(native->s, CORE_STRING_STATIC("n00bb_bitptr"))) {
@@ -15548,12 +15807,35 @@ static core_string_t
 machine_features(const n00bb_llvm_backend_t *backend, const char *triple)
 {
     if (backend->cpu_features.u8_bytes || !triple
-        || !(backend->target_features & CORE_TARGET_FEATURE_NATIVE_ATOMIC128))
+        || !backend->target_features)
         return backend->cpu_features;
-    core_string_t text = core_string_from_cstr(triple);
-    bool x86 = core_string_starts_with(text, CORE_STRING_STATIC("x86_64"));
-    core_free(text.data);
-    return x86 ? CORE_STRING_STATIC("+cx16") : backend->cpu_features;
+    core_buffer_t text = {0};
+    uint64_t bits = backend->target_features;
+    core_string_t triple_text = core_string_from_cstr(triple);
+    bool x86 = core_string_starts_with(triple_text,
+                                       CORE_STRING_STATIC("x86_64"));
+    bool arm = core_string_starts_with(triple_text,
+                                       CORE_STRING_STATIC("arm64"));
+    core_free(triple_text.data);
+    if (x86 && (bits & CORE_TARGET_FEATURE_NATIVE_ATOMIC128))
+        core_buffer_append(&text, "+cx16,", 6);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_SSE2))
+        core_buffer_append(&text, "+sse2,", 6);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_SSSE3))
+        core_buffer_append(&text, "+ssse3,", 7);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_SSE4_1))
+        core_buffer_append(&text, "+sse4.1,", 8);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_SSE4_2))
+        core_buffer_append(&text, "+sse4.2,", 8);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_AVX))
+        core_buffer_append(&text, "+avx,", 5);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_AVX2))
+        core_buffer_append(&text, "+avx2,", 6);
+    if (x86 && (bits & CORE_TARGET_FEATURE_X86_AVX512F))
+        core_buffer_append(&text, "+avx512f,", 9);
+    if (arm && (bits & CORE_TARGET_FEATURE_ARM_NEON))
+        core_buffer_append(&text, "+neon,", 6);
+    return core_buffer_string(&text);
 }
 
 static bool

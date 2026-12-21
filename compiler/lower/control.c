@@ -55,6 +55,10 @@ static bool
 narrow_has_type(ir_lower_context_t *context, parse_grammar_t *grammar,
                 n00bb_branch_arm_t *arm, ir_value_t *condition);
 static bool
+narrow_option_nil(ir_lower_context_t *context, parse_grammar_t *grammar,
+                  parse_tree_t *condition_node, ir_value_t *condition,
+                  bool inverted, void **checkpoint, bool *narrowed);
+static bool
 n00bb_lower_typecase_annotation(ir_lower_context_t *context,
                                 parse_visit_t *visit, bool entering);
 
@@ -1425,6 +1429,17 @@ n00bb_lower_branch_body(ir_lower_context_t *context, parse_visit_t *visit,
             if (else_body) {
                 context->block = frame->else_block;
                 context->reachable = true;
+                if (frame->arms.len) {
+                    n00bb_branch_arm_t *last =
+                        &frame->arms.data[frame->arms.len - 1];
+                    ir_value_t *last_condition = condition_value(
+                        context, last->condition);
+                    if (!narrow_option_nil(context, visit->grammar,
+                            last->condition, last_condition, true,
+                            &frame->else_binding_checkpoint,
+                            &frame->else_narrowed))
+                        return false;
+                }
                 return true;
             }
             n00bb_branch_arm_t *arm = &frame->arms.data[arm_index];
@@ -1500,6 +1515,13 @@ n00bb_lower_branch_body(ir_lower_context_t *context, parse_visit_t *visit,
             if (!frame->short_circuit
                 && !narrow_has_type(context, visit->grammar, arm, condition))
                 return false;
+            if (!frame->short_circuit
+                && !narrow_option_nil(context, visit->grammar, arm->condition,
+                                      condition, false,
+                                      &arm->binding_checkpoint,
+                                      &arm->narrowed))
+                return false;
+
         }
         else if (arm_index < frame->arms.len && frame->jumping) {
             if (jumping_condition(visit->node)) {
@@ -1599,6 +1621,16 @@ n00bb_lower_branch_body(ir_lower_context_t *context, parse_visit_t *visit,
             context->reachable = true;
         }
         else {
+            if (frame->else_narrowed) {
+                frame->else_narrowed = false;
+                if (!ir_lower_bindings_restore(
+                        context, frame->else_binding_checkpoint)) {
+                    lower_internal(context,
+                        lower_span_for_tree(context, frame->node),
+                        "could not restore a variable narrowed by a nil check");
+                    return false;
+                }
+            }
             if (frame->expression && context->reachable
                 && !store_arm_value(context, visit, frame->result_local,
                        "an if-expression else arm produced no value"))
@@ -1894,6 +1926,58 @@ narrow_has_type(ir_lower_context_t *context, parse_grammar_t *grammar,
     arm->narrowed = ir_lower_bind_scoped_value(context, symbol, narrow->dest,
         ir_lower_bound_local(context, symbol));
     return arm->narrowed;
+}
+
+static bool
+narrow_option_nil(ir_lower_context_t *context, parse_grammar_t *grammar,
+                  parse_tree_t *condition_node, ir_value_t *condition,
+                  bool inverted, void **checkpoint, bool *narrowed)
+{
+    ir_instr_t *test = condition ? condition->def : nullptr;
+    if (!test) return true;
+    ir_value_t *option = nullptr;
+    bool non_nil = false;
+    if (test->op == IR_OP_OPTION_IS_NIL && test->n_operands == 1
+        && test->operands[0].kind == IR_OPD_VALUE) {
+        option = test->operands[0].value;
+        non_nil = inverted;
+    }
+    else if (test->op == IR_OP_EQ && test->n_operands == 2) {
+        for (size_t i = 0; i < 2 && !option; i++) {
+            ir_value_t *side = test->operands[i].kind == IR_OPD_VALUE
+                ? test->operands[i].value : nullptr;
+            ir_instr_t *is_nil = side && side->def
+                && side->def->op == IR_OP_OPTION_IS_NIL ? side->def : nullptr;
+            ir_value_t *other = test->operands[1 - i].kind == IR_OPD_VALUE
+                ? test->operands[1 - i].value : nullptr;
+            ir_instr_t *zero = other && other->def
+                && other->def->op == IR_OP_CONST ? other->def : nullptr;
+            if (is_nil && is_nil->n_operands == 1
+                && is_nil->operands[0].kind == IR_OPD_VALUE && zero
+                && zero->n_operands == 1
+                && zero->operands[0].kind == IR_OPD_CONST
+                && !zero->operands[0].lit.is_float
+                && zero->operands[0].lit.i.mag == 0) {
+                option = is_nil->operands[0].value;
+                non_nil = !inverted;
+            }
+        }
+    }
+    if (!option || !non_nil) return true;
+    th_type *item = th_option_item(th_resolve(option->type));
+    if (!item) return true;
+    parse_sym_entry_t *symbol = tested_variable(context, condition_node,
+                                                option);
+    if (!symbol) return true;
+    ir_instr_t *get = ir_lower_emit_instruction(context, IR_OP_OPTION_GET,
+        lower_span_for_tree(context, condition_node));
+    if (!get || !ir_lower_set_temp_dest(context, get,
+            CORE_STRING_STATIC("__n00bb_narrow_"), item)
+        || !ir_instr_operand_value(get, option)) return false;
+    *checkpoint = ir_lower_bindings_checkpoint(context);
+    *narrowed = ir_lower_bind_scoped_value(context, symbol, get->dest,
+        ir_lower_bound_local(context, symbol));
+    return *narrowed;
 }
 
 static bool

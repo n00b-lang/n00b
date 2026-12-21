@@ -374,10 +374,32 @@ n00bb_lower_tuple_literal(ir_lower_context_t *context, parse_visit_t *visit,
             ir_instr_t *make = ir_lower_emit_instruction(context,
                                                           IR_OP_VARIANT_MAKE,
                                                           span);
-            bool ok = make && ir_lower_set_temp_dest(context, make,
-                CORE_STRING_STATIC("__n00bb_variant_"), type)
+            ir_value_t *payload = parts->values.data[0];
+            {
+                th_type *arms = ir_type_definition(context->module, type);
+                th_type *arm_type = nullptr;
+                if (arms && th_kind_of(arms) == TH_RECORD)
+                    for (size_t a = 0; a < th_record_len(arms); a++) {
+                        const th_member *member = th_record_member(arms, a);
+                        if (member && core_string_eq(member->name, arm)) {
+                            arm_type = member->type;
+                            break;
+                        }
+                    }
+                if (arm_type && payload)
+                    payload = n00bb_materialize(context, visit->node,
+                                                payload, arm_type, span);
+                if (arm_type && payload
+                    && !ir_type_eq(context->module, payload->type, arm_type))
+                    return lower_internal(context, span,
+                        "variant literal payload does not match its arm")
+                        .status != IR_LOWER_FAILED;
+            }
+            bool ok = make && payload
+                && ir_lower_set_temp_dest(context, make,
+                    CORE_STRING_STATIC("__n00bb_variant_"), type)
                 && ir_instr_operand_name(make, arm)
-                && ir_instr_operand_value(make, parts->values.data[0]);
+                && ir_instr_operand_value(make, payload);
             if (!ok)
                 return lower_internal(context, span,
                     "could not lower the selected variant arm")

@@ -32,6 +32,7 @@ import litmod_site
 import embed
 import sort
 import floating
+import vector
 import ascii
 import parse
 
@@ -103,6 +104,26 @@ package builtin {
     export string.core.utf8_word_ones
     export string.core.utf8_word_high
     export string.core.Str_Encoding
+    export vector.V16u8
+    export vector.v_zero
+    export vector.v_bit7
+    export vector.v_lonib
+    export vector.splat
+    export vector.lanes_bits
+    export vector.lane
+    export vector.load
+    export vector.shr
+    export vector.bit_and
+    export vector.bit_or
+    export vector.bit_xor
+    export vector.andnot
+    export vector.eq
+    export vector.lt
+    export vector.sat_sub
+    export vector.lookup16
+    export vector.prev
+    export vector.any_nonzero
+    export vector.to_bitmask to text
     export string.core.String_Error
     export string.core.__add
     export string.core.__cmp

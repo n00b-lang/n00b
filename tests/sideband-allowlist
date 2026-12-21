@@ -385,6 +385,19 @@ axiom	__ref_address_mut_boxed	existing
 axiom	__report_failure	existing
 axiom	__result_box	existing
 axiom	__unobserved	existing
+axiom	__vector_and	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_andnot	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_eq	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_load	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_lookup16	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_lt	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_or	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_prev	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_sat_sub	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_shr	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_splat	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_to_bitmask	16-byte vector intrinsics backing builtin.vector.V16u8 ops
+axiom	__vector_xor	16-byte vector intrinsics backing builtin.vector.V16u8 ops
 axiom	builtin.containers.buffer:write_lock	existing
 axiom	n00bb.atomic.compare_exchange	existing
 axiom	n00bb.atomic.exchange	existing
@@ -615,6 +628,20 @@ key	n00bb.trait.check	existing
 key	n00bb.trait.requirements	existing
 key	n00bb.try-error	existing
 key	n00bb.tuple-index	existing
+key	n00bb.vector.and	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.andnot	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.eq	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.load	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.lookup16	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.lt	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.or	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.prev	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.sat_sub	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.shr	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.splat	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.to_bitmask	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.xor	native binding names for the 16-byte vector intrinsics
+key	n00bb.vector.	native binding names for the 16-byte vector intrinsics (dispatch prefix)
 key	n00bb.wrap.declaration	the wrapper type symbol is the natural owner of its collected wrap-clause declaration
 key	n00bb.wrap.target	a lowered wrap-clause function records the name of the operation it intercepts so proceed dispatches it
 key	n00bb.wrap.candidate	a delegated wrap-layer call records its layer-type hash and method so the post-summaries effect-routing pass can find it and bind a catch-all clause

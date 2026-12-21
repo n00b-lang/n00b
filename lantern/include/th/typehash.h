@@ -206,6 +206,8 @@ th_type_cloner_t *th_type_cloner_new(th_ctx *destination,
                                      th_type *const *to, size_t count);
 th_type *th_type_cloner_clone(th_type_cloner_t *cloner,
                               const th_type *source);
+bool th_type_cloner_replaces(th_type_cloner_t *cloner,
+                             const th_type *source);
 void th_type_cloner_free(th_type_cloner_t *cloner);
 
 typedef struct th_type_writer th_type_writer_t;

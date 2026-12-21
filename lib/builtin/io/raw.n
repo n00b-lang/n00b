@@ -228,6 +228,12 @@ func raw_repr(self: 'T, w: io.core.Writer, mode: io.repr.Repr_Mode,
             return put(w, "nil", state, theme)!
         }
         case bool {
+            if mode == io.repr.Repr_Mode.literal {
+                if self {
+                    return put(w, "true", state, theme)!
+                }
+                return put(w, "false", state, theme)!
+            }
             if self {
                 return put(w, "True", state, theme)!
             }

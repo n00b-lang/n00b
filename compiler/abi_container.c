@@ -25,7 +25,7 @@ n00bb_abi_image_key_for_target(const core_target_desc_t *target,
         || target->endian != CORE_TARGET_LITTLE_ENDIAN
         || target->pointer_bits != 64
         || (target->enabled_features
-            & ~CORE_TARGET_FEATURE_NATIVE_ATOMIC128)) return false;
+            & ~CORE_TARGET_FEATURE_ALL)) return false;
     uint32_t id;
     if (target->object_format == CORE_TARGET_OBJECT_ELF
         && target->call_abi == CORE_TARGET_CALL_SYSV_AMD64)

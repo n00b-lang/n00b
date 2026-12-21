@@ -770,6 +770,17 @@ finalize_named_declaration_types(parse_grammar_t *grammar,
                 refresh_cached_type_path(grammar, unit, reference);
                 continue;
             }
+            parse_tree_t *application = previous_type
+                && th_kind_of(th_resolve(previous_type)) == TH_VAR
+                ? n00bb_enclosing_tspec_application(grammar, reference)
+                : nullptr;
+            if (application) {
+                parse_tree_set_type(reference, symbol->type);
+                th_type *applied = compose_type_syntax_node(grammar, unit,
+                                                            application);
+                if (applied && th_kind_of(th_resolve(applied)) != TH_VAR)
+                    target_type = applied;
+            }
             th_type *resolved_type = previous_type && target_type
                 ? th_fill(previous_type, target_type)
                 : target_type ? target_type : previous_type;

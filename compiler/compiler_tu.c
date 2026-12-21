@@ -1981,6 +1981,7 @@ is_named_type_symbol(parse_grammar_t *grammar, parse_sym_entry_t *symbol)
 bool
 is_trait_type_symbol(parse_grammar_t *grammar, parse_sym_entry_t *symbol)
 {
+    symbol = symbol ? canonical_symbol(symbol) : nullptr;
     return symbol && ((symbol->decl_node
         && NT_IS(grammar, symbol->decl_node, "trait-decl"))
         || ((parse_sym_binding(symbol,
@@ -2177,6 +2178,9 @@ trait_type_reference(parse_grammar_t *grammar,
                      parse_sym_entry_t *symbol, parse_tree_t *reference)
 {
     n00bb_tu_state_t *state = tu_state(use_unit);
+    symbol = symbol ? canonical_symbol(symbol) : nullptr;
+    if (symbol && symbol->decl_node && symbol->owner_unit)
+        declaration_unit = symbol->owner_unit;
     if (state && state->types && declaration_unit && symbol
         && is_trait_type_symbol(grammar, symbol) && reference
         && trait_ref_is_application(grammar, reference,
@@ -2221,6 +2225,20 @@ trait_type_reference(parse_grammar_t *grammar,
         });
     core_buffer_release(&qualified);
     return recorded ? type : nullptr;
+}
+
+parse_tree_t *
+n00bb_enclosing_tspec_application(parse_grammar_t *grammar,
+                                  parse_tree_t *reference)
+{
+    parse_tree_t *core = reference ? parse_tree_parent(reference) : nullptr;
+    while (core && !NT_IS(grammar, core, "base-tspec-core")
+           && (NT_IS(grammar, core, "member-chain")
+               || NT_IS(grammar, core, "dotted-name")
+               || NT_IS(grammar, core, "member-tail")))
+        core = parse_tree_parent(core);
+    return core && NT_IS(grammar, core, "base-tspec-core")
+        && CHILD_NT(grammar, core, "tspec-application") ? core : nullptr;
 }
 
 void
@@ -2682,6 +2700,29 @@ trivial_extent(parse_grammar_t *grammar, parse_tree_t *expression,
         && integer >= 0 && ((*value = (uint64_t)integer), true);
 }
 
+static bool
+enum_typed_initializer(parse_grammar_t *grammar, parse_tree_t *expression,
+                       uint32_t depth)
+{
+    if (!expression || core_tree_is_leaf(expression) || depth > 64)
+        return false;
+    parse_node_resolution_t resolution = parse_tree_resolution(expression);
+    if (resolution.kind == PARSE_NODE_RESOLUTION_SYMBOL
+        && resolution.target.symbol
+        && resolution.target.symbol->kind == PARSE_SYM_ENUM_CONST)
+        return true;
+    size_t children = core_tree_num_children(expression);
+    if (children == 1)
+        return enum_typed_initializer(grammar,
+                                      core_tree_child(expression, 0),
+                                      depth + 1);
+    if (NT_IS(grammar, expression, "tuple-or-paren") && children == 3)
+        return enum_typed_initializer(grammar,
+                                      core_tree_child(expression, 1),
+                                      depth + 1);
+    return false;
+}
+
 bool
 n00bb_untyped_integer_const(parse_grammar_t *grammar,
                             const parse_sym_entry_t *symbol, __int128 *value)
@@ -2697,6 +2738,7 @@ n00bb_untyped_integer_const(parse_grammar_t *grammar,
             && !CHILD_NT(grammar, declaration, "type-spec")
         ? CHILD_NT(grammar, declaration, "expression") : nullptr;
     return initializer && !literal_modifier(grammar, initializer).data
+        && !enum_typed_initializer(grammar, initializer, 0)
         && trivial_integer(grammar, initializer, 0, value);
 }
 

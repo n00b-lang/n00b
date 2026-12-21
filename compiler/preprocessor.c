@@ -1291,6 +1291,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         || core_string_eq(name, CORE_STRING_STATIC("preproc_env_defines"))
         || core_string_eq(name, CORE_STRING_STATIC("preproc_defines"))
         || core_string_eq(name, CORE_STRING_STATIC("preproc_value"))
+        || core_string_eq(name, CORE_STRING_STATIC("target_feature"))
         || core_string_eq(name, CORE_STRING_STATIC("compile_warning"))
         || core_string_eq(name, CORE_STRING_STATIC("compile_error"));
     if (argument_count != (needs_string ? 1u : 0u)) {
@@ -1335,6 +1336,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
             || core_string_eq(name, CORE_STRING_STATIC("preproc_env")))
             kind = PP_STRING;
         else if (core_string_eq(name, CORE_STRING_STATIC("target_is_little_endian"))
+                 || core_string_eq(name, CORE_STRING_STATIC("target_feature"))
                  || core_string_eq(name, CORE_STRING_STATIC("debug_enabled"))
                  || core_string_eq(name, CORE_STRING_STATIC("preproc_env_defines"))
                  || core_string_eq(name, CORE_STRING_STATIC("preproc_defines")))
@@ -1403,6 +1405,23 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
     if (core_string_eq(name, CORE_STRING_STATIC("target_is_little_endian"))) {
         *out = (pp_value_t){.kind = PP_BOOL,
             .as.boolean = target.endian == CORE_TARGET_LITTLE_ENDIAN};
+        return true;
+    }
+    if (core_string_eq(name, CORE_STRING_STATIC("target_feature"))) {
+        if (!n00bb_output_target_profile(&target)) {
+            pp_internal(ctx, call, "the build has no target profile");
+            return false;
+        }
+        if (!argument.data || !argument.u8_bytes) {
+            pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARGUMENT,
+                N00B_TEXT_THE_ARGUMENT_OF_MUST_BE,
+                N00BB_ARGS(ARG_TEXT(name)));
+            return false;
+        }
+        uint64_t bit = 0;
+        *out = (pp_value_t){.kind = PP_BOOL,
+            .as.boolean = core_target_feature_named(argument, &bit)
+                && (target.enabled_features & bit) != 0};
         return true;
     }
     if (core_string_eq(name, CORE_STRING_STATIC("debug_enabled"))) {
@@ -1930,7 +1949,8 @@ n00bb_preprocessor_builtin_name(core_string_t name)
     static const core_string_t names[] = {
         S("target_os"), S("target_os_major"), S("target_os_minor"),
         S("target_os_patch"), S("target_arch"), S("target_alu"),
-        S("target_is_little_endian"), S("debug_enabled"),
+        S("target_is_little_endian"), S("target_feature"),
+        S("debug_enabled"),
         S("preproc_utc_year"), S("preproc_utc_month"), S("preproc_utc_day"),
         S("preproc_utc_hour"), S("preproc_utc_minute"),
         S("preproc_utc_second"), S("n00b_major"), S("n00b_minor"),

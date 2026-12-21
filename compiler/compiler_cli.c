@@ -163,6 +163,10 @@ static const parse_cmdr_flag_t GLOBAL_FLAGS[] = {
                "run on x86_64 CPUs without 16-byte compare-and-swap; "
                "16-byte atomics are then rejected there",
                SETS(BUILD_ATOMIC128, false)),
+    KEYED_FLAG("--cpu-feature", NO_ALIAS, WORD, true,
+               "enable a target cpu feature: sse2, ssse3, sse4.1, sse4.2, "
+               "avx, avx2, avx512f, neon or native_atomic128",
+               SETS(BUILD_CPU_FEATURES, true)),
     DEV_FLAG("--warn-changed-files-only", NO_ALIAS, BOOL, false,
              "report warnings only for modules compiled in this build"),
     KEYED_FLAG("--package-warnings", NO_ALIAS, BOOL, false,

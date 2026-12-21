@@ -1,0 +1,575 @@
+import internal.json
+import internal.json_source
+
+bring Json from internal.json
+bring Source from internal.json_source
+bring Json_Error from internal.json_source
+bring json_encode_utf8 from internal.json_source
+bring json_unicode_escape from internal.json_source
+bring json_utf8_len from internal.json_source
+
+variant Json_Event {
+    enter_object: nil
+    enter_array:  nil
+    key:          string
+    s:            string
+    i:            i128
+    f:            float
+    true_value:   nil
+    false_value:  nil
+    n:            nil
+    exit:         nil
+    done:         nil
+}
+
+private object Nest {
+    parent:    Nest?
+    is_object: bool
+}
+
+func __init(self: Nest, parent: Nest?, is_object: bool) {
+    self.parent    = parent
+    self.is_object = is_object
+}
+
+object Json_Cursor {
+    src:   'S
+    state: State
+    stack: Nest?
+    done:  bool
+}
+
+func __init(self: Json_Cursor['S], src: 'S) {
+    self.src   = src
+    self.state = State.value
+    self.stack = nil
+    self.done  = false
+}
+
+private enum State {
+    value, value_or_end, key_or_end, key, colon, after_value
+}
+
+
+private inline func rd(ptr: Ref[byte], i: uint) -> u8 {
+    return cast[u8] __gc_byte_offset(ptr, cast[int] i).__value
+}
+
+private inline func is_digit(b: u8) -> bool {
+    return b >= 0x30 and b <= 0x39
+}
+
+private func json_error(src: Source, message: string, at: uint) -> Json_Error
+    {
+    let lc: Tuple[uint, uint] = src.line_col(at)
+    return (message = message, offset = at, line = lc[0], col = lc[1])
+}
+
+private func ensure_byte(src: Source, modify ptr: Ref[byte],
+                         modify avail: uint, i: uint) -> bool {
+    while i >= avail {
+        if src.fill(avail + 1) <= avail {
+            return false
+        }
+        let w: Tuple[Ref[byte], uint] = src.window()
+        ptr = w[0]
+        avail = w[1]
+    }
+    return true
+}
+
+private func peek(src: Source) -> u8? {
+    if src.fill(1) == 0 {
+        return nil
+    }
+    let (ptr, avail) = src.window()
+    if avail == 0 {
+        return nil
+    }
+    return cast[u8] ptr.__value
+}
+
+private func first_non_ws(ptr: Ref[byte], avail: uint) -> uint {
+    var i: uint = 0
+    while i + 16 <= avail {
+        let v: V16u8 = load(__gc_byte_offset(ptr, cast[int] i))
+        let ws: V16u8 = v.eq(0x20).bit_or(v.eq(0x09)).bit_or(v.eq(0x0a))
+            .bit_or(v.eq(0x0d))
+        let m: uint = (~ws.to_bitmask()) & 0xffff
+        if m != 0 {
+            return i + cast[uint] __count_trailing_zeros(m)
+        }
+        i += 16
+    }
+    while i < avail {
+        let b: u8 = rd(ptr, i)
+        if b != 0x20 and b != 0x09 and b != 0x0a and b != 0x0d {
+            return i
+        }
+        i += 1
+    }
+    return avail
+}
+
+private func skip_ws(src: Source) {
+    while true {
+        if src.fill(1) == 0 {
+            return
+        }
+        let (ptr, avail) = src.window()
+        let n: uint = first_non_ws(ptr, avail)
+        if n != 0 {
+            src.consume(n)
+        }
+        if n < avail {
+            return
+        }
+    }
+}
+
+private func expect_word(src: Source, word: string) -> nil fail: Json_Error
+    {
+    let n: uint = byte_len(word)
+    if src.fill(n) < n {
+        fail json_error(src, "invalid literal", src.offset())
+    }
+    let (ptr, avail) = src.window()
+    var k: uint = 0
+    while k < n {
+        if rd(ptr, k) != byte_at(word, k) {
+            fail json_error(src, "invalid literal", src.offset())
+        }
+        k += 1
+    }
+    src.consume(n)
+}
+
+private func hex4(ptr: Ref[byte], i: uint, avail: uint) -> u32? {
+    if i + 4 > avail {
+        return nil
+    }
+    var v: u32 = 0
+    var k: uint = 0
+    while k < 4 {
+        let d: u32? = hex_digit_value(cast[char] rd(ptr, i + k))
+        if d == nil {
+            return nil
+        }
+        v = (v << 4) | d
+        k += 1
+    }
+    return v
+}
+
+private func decode_string(content: string, decoded_len: uint) -> string {
+    var out: Array[u8] = new[Array[u8]](cast[int] decoded_len)
+    var o:   uint = 0
+    var i:   uint = 0
+    let n: uint = byte_len(content)
+    while i < n {
+        let b: u8 = byte_at(content, i)
+        if b == 0x5c {
+            let e: u8 = byte_at(content, i + 1)
+            if e == 0x75 {
+                var code: u32 = 0
+                try {
+                    code = json_unicode_escape(content, i, n)!
+                } fail(escape) {
+                    require false
+                }
+                json_encode_utf8(out, o, code)
+            }
+            else {
+                if e == 0x62 {
+                    out[o] = 0x08
+                }
+                elif e == 0x66 {
+                    out[o] = 0x0c
+                }
+                elif e == 0x6e {
+                    out[o] = 0x0a
+                }
+                elif e == 0x72 {
+                    out[o] = 0x0d
+                }
+                elif e == 0x74 {
+                    out[o] = 0x09
+                }
+                else {
+                    out[o] = e
+                }
+                o += 1
+                i += 2
+            }
+        }
+        else {
+            out[o] = b
+            o += 1
+            i += 1
+        }
+    }
+    require o == decoded_len
+    return from_raw(ref out, cast[int] decoded_len, copy = false)
+}
+
+private func next_string_break(ptr: Ref[byte], avail: uint,
+                               at: uint) -> uint {
+    var i: uint = at
+    while i + 16 <= avail {
+        let v: V16u8 = load(__gc_byte_offset(ptr, cast[int] i))
+        let m: uint = v.eq(0x22).bit_or(v.eq(0x5c)).bit_or(v.lt(0x20))
+            .to_bitmask()
+        if m != 0 {
+            return i + cast[uint] __count_trailing_zeros(m)
+        }
+        i += 16
+    }
+    while i < avail {
+        let b: u8 = rd(ptr, i)
+        if b == 0x22 or b == 0x5c or b < 0x20 {
+            return i
+        }
+        i += 1
+    }
+    return avail
+}
+
+private func scan_string(src: Source) -> string fail: Json_Error
+    {
+    let quote_at: uint = src.offset()
+    src.consume(1)
+    let start: uint = src.offset()
+    let w: Tuple[Ref[byte], uint] = src.window()
+    var ptr: Ref[byte] = w[0]
+    var avail: uint = w[1]
+    var i: uint = 0
+    var has_escape = false
+    var decoded_len: uint = 0
+    var done = false
+    while !done {
+        let hit: uint = next_string_break(ptr, avail, i)
+        if hit >= avail {
+            if ensure_byte(src, ptr, avail, avail) {
+                continue
+            }
+            fail json_error(src, "unterminated string", quote_at)
+        }
+        decoded_len += hit - i
+        i = hit
+        let b: u8 = rd(ptr, i)
+        if b == 0x22 {
+            done = true
+        }
+        elif b == 0x5c {
+            has_escape = true
+            i += 1
+            if !ensure_byte(src, ptr, avail, i) {
+                fail json_error(src, "unterminated string", quote_at)
+            }
+            let e: u8 = rd(ptr, i)
+            if e == 0x22 or e == 0x5c or e == 0x2f or e == 0x62 or
+                e == 0x66 or e == 0x6e or e == 0x72 or e == 0x74 {
+                decoded_len += 1
+                i += 1
+            }
+            elif e == 0x75 {
+                if !ensure_byte(src, ptr, avail, i + 4) {
+                    fail json_error(src, "invalid unicode escape",
+                        start + i)
+                }
+                let cp: u32? = hex4(ptr, i + 1, avail)
+                if cp == nil {
+                    fail json_error(src, "invalid unicode escape", start + i)
+                }
+                var code: u32 = cp
+                i += 5
+                if code >= 0xd800 and code <= 0xdbff {
+                    if !ensure_byte(src, ptr, avail, i + 5) or
+                        rd(ptr, i) != 0x5c or rd(ptr, i + 1) != 0x75 {
+                        fail json_error(src, "unpaired surrogate escape",
+                            start + i)
+                    }
+                    let lo: u32? = hex4(ptr, i + 2, avail)
+                    if lo == nil {
+                        fail json_error(src, "invalid unicode escape",
+                            start + i)
+                    }
+                    if lo < 0xdc00 or lo > 0xdfff {
+                        fail json_error(src, "unpaired surrogate escape",
+                            start + i)
+                    }
+                    code = 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00)
+                    i += 6
+                }
+                elif code >= 0xdc00 and code <= 0xdfff {
+                    fail json_error(src, "unpaired surrogate escape",
+                        start + i)
+                }
+                decoded_len += json_utf8_len(code)
+            }
+            else {
+                fail json_error(src, "invalid escape in string", start + i)
+            }
+        }
+        else {
+            fail json_error(src, "unescaped control character in string",
+                start + i)
+        }
+    }
+    var scanned: string = ""
+    if !has_escape {
+        scanned = src.slice(start, start + i)
+    }
+    else {
+        scanned = decode_string(src.slice(start, start + i), decoded_len)
+    }
+    if byte_len(scanned) != 0 and
+        encoding(scanned) == Str_Encoding.binary {
+        fail json_error(src, "invalid UTF-8 in string", start)
+    }
+    src.consume(i + 1)
+    return scanned
+}
+
+private func scan_number(src: Source) -> Json fail: Json_Error
+    {
+    let start: uint = src.offset()
+    let w: Tuple[Ref[byte], uint] = src.window()
+    var ptr: Ref[byte] = w[0]
+    var avail: uint = w[1]
+    var i: uint = 0
+    if ensure_byte(src, ptr, avail, i) and rd(ptr, i) == 0x2d {
+        i += 1
+    }
+    if !ensure_byte(src, ptr, avail, i) {
+        fail json_error(src, "invalid number", start)
+    }
+    let d0: u8 = rd(ptr, i)
+    if d0 == 0x30 {
+        i += 1
+    }
+    elif d0 >= 0x31 and d0 <= 0x39 {
+        i += 1
+        while ensure_byte(src, ptr, avail, i) and is_digit(rd(ptr, i)) {
+            i += 1
+        }
+    }
+    else {
+        fail json_error(src, "invalid number", start)
+    }
+    var is_float = false
+    if ensure_byte(src, ptr, avail, i) and rd(ptr, i) == 0x2e {
+        is_float = true
+        i += 1
+        if !ensure_byte(src, ptr, avail, i) or !is_digit(rd(ptr, i)) {
+            fail json_error(src, "invalid number", start)
+        }
+        while ensure_byte(src, ptr, avail, i) and is_digit(rd(ptr, i)) {
+            i += 1
+        }
+    }
+    if ensure_byte(src, ptr, avail, i) and
+        (rd(ptr, i) == 0x65 or rd(ptr, i) == 0x45) {
+        is_float = true
+        i += 1
+        if ensure_byte(src, ptr, avail, i) and
+            (rd(ptr, i) == 0x2b or rd(ptr, i) == 0x2d) {
+            i += 1
+        }
+        if !ensure_byte(src, ptr, avail, i) or !is_digit(rd(ptr, i)) {
+            fail json_error(src, "invalid number", start)
+        }
+        while ensure_byte(src, ptr, avail, i) and is_digit(rd(ptr, i)) {
+            i += 1
+        }
+    }
+    let text: string = src.slice(start, start + i)
+    src.consume(i)
+    if is_float {
+        try {
+            let f: f64 = parse_float_literal(text)!
+            return (f = f)
+        } fail(e) {
+            fail json_error(src, "invalid number", start)
+        }
+    }
+    try {
+        let v: i128 = parse_int_literal(text)!
+        return (i = v)
+    } fail(e) {
+        fail json_error(src, "number out of range", start)
+    }
+}
+
+private func close_container(self: Json_Cursor['S]) -> Json_Event {
+    self.src.consume(1)
+    require self.stack != nil
+    let top: Nest = self.stack
+    self.stack = top.parent
+    self.state = State.after_value
+    return (exit = nil)
+}
+
+func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
+    if self.done {
+        return (done = nil)
+    }
+    while true {
+        skip_ws(self.src)
+        switch self.state {
+            case value:
+                let b: u8? = peek(self.src)
+                if b == nil {
+                    fail json_error(self.src, "expected a value",
+                        self.src.offset())
+                }
+                let c: u8 = b
+                if c == 0x7b {
+                    self.src.consume(1)
+                    self.stack = new[Nest](self.stack, true)
+                    self.state = State.key_or_end
+                    return (enter_object = nil)
+                }
+                elif c == 0x5b {
+                    self.src.consume(1)
+                    self.stack = new[Nest](self.stack, false)
+                    self.state = State.value_or_end
+                    return (enter_array = nil)
+                }
+                elif c == 0x22 {
+                    let s: string = scan_string(self.src)!
+                    self.state = State.after_value
+                    return (s = s)
+                }
+                elif c == 0x74 {
+                    expect_word(self.src, "true")!
+                    self.state = State.after_value
+                    return (true_value = nil)
+                }
+                elif c == 0x66 {
+                    expect_word(self.src, "false")!
+                    self.state = State.after_value
+                    return (false_value = nil)
+                }
+                elif c == 0x6e {
+                    expect_word(self.src, "null")!
+                    self.state = State.after_value
+                    return (n = nil)
+                }
+                elif c == 0x2d or is_digit(c) {
+                    let v: Json = scan_number(self.src)!
+                    self.state = State.after_value
+                    switch v {
+                        case i {
+                            return (i = v.i)
+                        }
+                        case f {
+                            return (f = v.f)
+                        }
+                        else {
+                            fail json_error(self.src, "invalid number",
+                                self.src.offset())
+                        }
+                    }
+                }
+                else {
+                    fail json_error(self.src, "expected a value",
+                        self.src.offset())
+                }
+            case value_or_end:
+                let b: u8? = peek(self.src)
+                if b == nil {
+                    fail json_error(self.src, "unexpected end of input",
+                        self.src.offset())
+                }
+                if b == 0x5d {
+                    return self.close_container()
+                }
+                self.state = State.value
+            case key_or_end:
+                let b: u8? = peek(self.src)
+                if b == nil {
+                    fail json_error(self.src, "unexpected end of input",
+                        self.src.offset())
+                }
+                if b == 0x7d {
+                    return self.close_container()
+                }
+                elif b == 0x22 {
+                    let k: string = scan_string(self.src)!
+                    self.state = State.colon
+                    return (key = k)
+                }
+                else {
+                    fail json_error(self.src, "expected an object key",
+                        self.src.offset())
+                }
+            case key:
+                let b: u8? = peek(self.src)
+                if b == nil {
+                    fail json_error(self.src, "unexpected end of input",
+                        self.src.offset())
+                }
+                if b == 0x22 {
+                    let k: string = scan_string(self.src)!
+                    self.state = State.colon
+                    return (key = k)
+                }
+                fail json_error(self.src, "expected an object key",
+                    self.src.offset())
+            case colon:
+                let b: u8? = peek(self.src)
+                if b == nil {
+                    fail json_error(self.src, "unexpected end of input",
+                        self.src.offset())
+                }
+                if b != 0x3a {
+                    fail json_error(self.src, "expected ':'",
+                        self.src.offset())
+                }
+                self.src.consume(1)
+                self.state = State.value
+            case after_value:
+                let b: u8? = peek(self.src)
+                if self.stack == nil {
+                    if b == nil {
+                        self.done = true
+                        return (done = nil)
+                    }
+                    fail json_error(self.src,
+                        "trailing characters after document",
+                        self.src.offset())
+                }
+                if b == nil {
+                    fail json_error(self.src, "unexpected end of input",
+                        self.src.offset())
+                }
+                let top: Nest = self.stack
+                if b == 0x2c {
+                    self.src.consume(1)
+                    self.state = if top.is_object {
+                        -> State.key
+                    } else {
+                        -> State.value
+                    }
+                }
+                elif b == 0x5d or b == 0x7d {
+                    let closes_object: bool = b == 0x7d
+                    if closes_object != top.is_object {
+                        fail json_error(self.src,
+                            "mismatched closing bracket", self.src.offset())
+                    }
+                    return self.close_container()
+                }
+                else {
+                    fail json_error(self.src,
+                        "expected ',' or a closing bracket",
+                        self.src.offset())
+                }
+        }
+    }
+}
+
+func cursor(src: 'S) -> Json_Cursor['S] {
+    return new[Json_Cursor['S]](src)
+}

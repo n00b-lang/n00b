@@ -19,11 +19,51 @@ static const core_target_atomic_t arm64_atomic_storage[] = {
     {8, 1, 0}, {16, 2, 0}, {32, 4, 0}, {64, 8, 0}, {128, 16, 0},
 };
 
+bool core_target_feature_named(core_string_t name, uint64_t *bit)
+{
+    if (!name.data || !bit) return false;
+    static const struct {
+        core_string_t name;
+        uint64_t bit;
+    } features[] = {
+        {CORE_STRING_STATIC("native_atomic128"),
+         CORE_TARGET_FEATURE_NATIVE_ATOMIC128},
+        {CORE_STRING_STATIC("sse2"), CORE_TARGET_FEATURE_X86_SSE2},
+        {CORE_STRING_STATIC("ssse3"), CORE_TARGET_FEATURE_X86_SSSE3},
+        {CORE_STRING_STATIC("sse4.1"), CORE_TARGET_FEATURE_X86_SSE4_1},
+        {CORE_STRING_STATIC("sse4.2"), CORE_TARGET_FEATURE_X86_SSE4_2},
+        {CORE_STRING_STATIC("avx"), CORE_TARGET_FEATURE_X86_AVX},
+        {CORE_STRING_STATIC("avx2"), CORE_TARGET_FEATURE_X86_AVX2},
+        {CORE_STRING_STATIC("avx512f"), CORE_TARGET_FEATURE_X86_AVX512F},
+        {CORE_STRING_STATIC("neon"), CORE_TARGET_FEATURE_ARM_NEON},
+    };
+    for (size_t i = 0; i < sizeof(features) / sizeof(features[0]); i++)
+        if (core_string_eq(name, features[i].name)) {
+            *bit = features[i].bit;
+            return true;
+        }
+    return false;
+}
+
 bool core_target_profile(core_string_t triple, uint64_t enabled_features,
                          core_target_desc_t *out)
 {
     if (!triple.data || !out
-        || (enabled_features & ~CORE_TARGET_FEATURE_NATIVE_ATOMIC128))
+        || (enabled_features & ~CORE_TARGET_FEATURE_ALL))
+        return false;
+    bool x86_host = core_string_starts_with(triple,
+        CORE_STRING_STATIC("x86_64"));
+    bool arm_host = core_string_starts_with(triple,
+        CORE_STRING_STATIC("arm64"));
+    if ((x86_host && (enabled_features & CORE_TARGET_FEATURE_ARM_NEON))
+        || (arm_host && (enabled_features
+            & (CORE_TARGET_FEATURE_X86_SSE2
+               | CORE_TARGET_FEATURE_X86_SSSE3
+               | CORE_TARGET_FEATURE_X86_SSE4_1
+               | CORE_TARGET_FEATURE_X86_SSE4_2
+               | CORE_TARGET_FEATURE_X86_AVX
+               | CORE_TARGET_FEATURE_X86_AVX2
+               | CORE_TARGET_FEATURE_X86_AVX512F))))
         return false;
 
     core_target_desc_t profile = {
@@ -47,23 +87,27 @@ bool core_target_profile(core_string_t triple, uint64_t enabled_features,
         profile.triple = CORE_STRING_STATIC("x86_64-linux");
         profile.object_format = CORE_TARGET_OBJECT_ELF;
         profile.call_abi = CORE_TARGET_CALL_SYSV_AMD64;
+        profile.enabled_features |= CORE_TARGET_FEATURE_X86_SSE2;
     }
     else if (core_string_eq(triple, CORE_STRING_STATIC("arm64-macos"))) {
         profile.triple = CORE_STRING_STATIC("arm64-macos");
         profile.object_format = CORE_TARGET_OBJECT_MACH_O;
         profile.call_abi = CORE_TARGET_CALL_DARWIN_AARCH64;
         profile.atomic_storage = arm64_atomic_storage;
+        profile.enabled_features |= CORE_TARGET_FEATURE_ARM_NEON;
     }
     else if (core_string_eq(triple, CORE_STRING_STATIC("arm64-linux"))) {
         profile.triple = CORE_STRING_STATIC("arm64-linux");
         profile.object_format = CORE_TARGET_OBJECT_ELF;
         profile.call_abi = CORE_TARGET_CALL_AAPCS64;
         profile.atomic_storage = arm64_atomic_storage;
+        profile.enabled_features |= CORE_TARGET_FEATURE_ARM_NEON;
     }
     else if (core_string_eq(triple, CORE_STRING_STATIC("x86_64-windows"))) {
         profile.triple = CORE_STRING_STATIC("x86_64-windows");
         profile.object_format = CORE_TARGET_OBJECT_COFF;
         profile.call_abi = CORE_TARGET_CALL_WINDOWS_X64;
+        profile.enabled_features |= CORE_TARGET_FEATURE_X86_SSE2;
     }
     else return false;
 
