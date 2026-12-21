@@ -1,6 +1,6 @@
 import internal.blob
 
-const confusable_index_values: Array[u32] = [- confusable_index.bin -]'embed
+const confusable_index_values: Array[u32] = embed(source_dir() + "/confusable_index.marshal")
 
 inline func confusable_index(row: u32, col: u32) -> u32 {
     return confusable_index_values[row * 2 + col]
@@ -8,7 +8,7 @@ inline func confusable_index(row: u32, col: u32) -> u32 {
 
 const confusable_index_len: u32 = 6712
 
-const confusable_data_values: Array[u32] = [- confusable_data.bin -]'embed
+const confusable_data_values: Array[u32] = embed(source_dir() + "/confusable_data.marshal")
 
 inline func confusable_data(i: u32) -> u32 {
     return confusable_data_values[i]

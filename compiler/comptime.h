@@ -19,6 +19,9 @@ void n00bb_comptime_prune(n00bb_link_analysis_t *analysis,
                           core_translation_unit_t *const *units,
                           size_t count);
 void n00bb_comptime_drop_declarations(n00bb_link_analysis_t *analysis);
+th_type *n00bb_known_type_for_hash(n00bb_link_analysis_t *analysis,
+                                   uint64_t typehash);
+
 const n00bb_abi_graph_source_t *
 n00bb_comptime_graph(core_translation_unit_t *unit);
 void n00bb_comptime_function_roots(n00bb_link_analysis_t *analysis,

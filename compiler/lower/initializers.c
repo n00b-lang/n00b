@@ -88,6 +88,8 @@ n00bb_static_declaration(parse_grammar_t *grammar, n00bb_tu_state_t *state,
     parse_sym_entry_t *symbol = nullptr;
     ir_global_t *global = declared_global(grammar, state, node, &symbol);
     return global && global->has_static_initializer
+        && global->static_initializer
+        && global->static_initializer->kind != IR_GLOBAL_INIT_PHASE_RESULT
         && symbol->mutability == PARSE_SYM_MUTABLE
         && !symbol->is_thread_local;
 }

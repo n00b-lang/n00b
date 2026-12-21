@@ -1075,7 +1075,7 @@ n00bb_abi_graph_types_collect(
             lookup_context, &places, &edges)) return false;
     bool valid = true;
     for (size_t i = 0; valid && places && i < graphs->node_count; i++) {
-        if (!(places[i].reachability & 1)) continue;
+        if (!(places[i].reachability & 1) && !graphs->collect_all) continue;
         const uint8_t *bytes = nullptr;
         size_t size = 0;
         uint32_t alignment = 0;
@@ -1084,6 +1084,11 @@ n00bb_abi_graph_types_collect(
                 &typehash)
             && graph_type_add(index, graphs, typehash);
     }
+    for (size_t i = 0; valid && graphs->collect_all
+         && i < graphs->extra_type_count; i++)
+        valid = graphs->extra_type
+            && graph_type_add(index, graphs,
+                graphs->extra_type(graphs->context, i));
     for (size_t i = 0; valid && places && i < graphs->slot_count; i++) {
         n00bb_abi_graph_slot_t slot;
         valid = graphs->slot(graphs->context, i, &slot)

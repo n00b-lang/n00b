@@ -997,6 +997,10 @@ ir_lower_result_t
 n00bb_lower_user_literal(ir_lower_context_t *context, parse_visit_t *visit,
                          n00bb_litmod_site_t *site, th_type *result_type,
                          ir_span_t span);
+ir_lower_result_t
+n00bb_lower_embed_call(ir_lower_context_t *context, parse_visit_t *visit,
+                       n00bb_embed_input_t *input, th_type *result_type,
+                       ir_span_t span);
 
 bool
 n00bb_lower_tuple_parts(ir_lower_context_t *context, parse_visit_t *visit,

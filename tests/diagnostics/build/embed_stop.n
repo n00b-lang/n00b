@@ -1,0 +1,2 @@
+let words: Array[u16] = embed(source_dir() + "/../../programs/embed/data/no_stop.marshal")
+func main() { require words.len() == 3 }

@@ -1,7 +1,7 @@
-const name_pool: Array[u8] = [- names_pool.bin -]'embed
+const name_pool: Array[u8] = embed_bytes(source_dir() + "/names_pool.bin")
 
-const name_index: Array[u8] = [- names_index.bin -]'embed
+const name_index: Array[u8] = embed_bytes(source_dir() + "/names_index.bin")
 
-const name_by_name: Array[u8] = [- names_by_name.bin -]'embed
+const name_by_name: Array[u8] = embed_bytes(source_dir() + "/names_by_name.bin")
 
 const name_count = 41232

@@ -5,6 +5,7 @@
 #include "abi_function_rows.h"
 #include "abi_type_index.h"
 #include "abi_type_rows.h"
+#include "abi_type_layout_rows.h"
 #include "n00b-abi-v1.h"
 #include "lib/buffer.h"
 
@@ -21,7 +22,7 @@ typedef struct {
     uint64_t addend;
 } n00bb_abi_graph_slot_t;
 
-typedef struct {
+typedef struct n00bb_abi_graph_source_t {
     void *context;
     size_t node_count;
     size_t edge_count;
@@ -35,6 +36,13 @@ typedef struct {
     uint32_t (*flags)(void *context, size_t index);
     th_type *(*type)(void *context, uint64_t typehash);
     bool (*slot)(void *context, size_t index, n00bb_abi_graph_slot_t *out);
+    bool (*prepare)(struct n00bb_abi_graph_source_t *source,
+        const n00bb_abi_type_components_t *components,
+        const n00bb_abi_type_identity_rows_t *types,
+        const n00bb_abi_type_layout_rows_t *layouts, ir_module_t *runtime);
+    bool collect_all;
+    size_t extra_type_count;
+    uint64_t (*extra_type)(void *context, size_t index);
 } n00bb_abi_graph_source_t;
 
 typedef struct {

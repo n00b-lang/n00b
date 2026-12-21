@@ -1,9 +1,9 @@
 import internal.blob
 
-const jt_stage1_values: Array[u16] = [- joining_stage1.bin -]'embed
+const jt_stage1_values: Array[u16] = embed(source_dir() + "/joining_stage1.marshal")
 
 inline func jt_stage1(i: u32) -> u16 {
     return jt_stage1_values[i]
 }
 
-const jt_stage2: Array[u8] = [- joining_stage2.bin -]'embed
+const jt_stage2: Array[u8] = embed_bytes(source_dir() + "/joining_stage2.bin")

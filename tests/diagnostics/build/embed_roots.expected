@@ -1,0 +1,1 @@
+tests/diagnostics/build/embed_roots.n:1:25: error N00B-B0025: embed input `tests/programs/embed/data/two_roots.marshal` is not one valid frozen root of the expected type

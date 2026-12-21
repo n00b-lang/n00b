@@ -1,12 +1,12 @@
 import internal.blob
 
-const block_ranges_values: Array[u32] = [- block_ranges.bin -]'embed
+const block_ranges_values: Array[u32] = embed(source_dir() + "/block_ranges.marshal")
 
 inline func block_ranges(row: u32, col: u32) -> u32 {
     return block_ranges_values[row * 2 + col]
 }
 
-const block_ids_values: Array[u16] = [- block_ids.bin -]'embed
+const block_ids_values: Array[u16] = embed(source_dir() + "/block_ids.marshal")
 
 inline func block_ids(i: u32) -> u16 {
     return block_ids_values[i]
@@ -14,7 +14,7 @@ inline func block_ids(i: u32) -> u16 {
 
 const block_count: u32 = 353
 
-const block_names_bytes: Array[u8] = [- block_names.bin -]'embed
+const block_names_bytes: Array[u8] = embed_bytes(source_dir() + "/block_names.bin")
 
 func block_names(i: u32) -> string {
     return internal.blob.str_at(ref block_names_bytes, i)

@@ -9,7 +9,17 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 cd "$src" || exit 1
 native_root=$(pwd -W 2>/dev/null || pwd)
 export N00B_DIAGNOSTICS=terse
+job_limit=${N00B_DIAGNOSTIC_JOBS:-4}
+job_count=0
 mkdir -p "$tmp/raw" "$tmp/actual"
+
+throttle() {
+    job_count=$((job_count + 1))
+    if [ "$job_count" -ge "$job_limit" ]; then
+        wait
+        job_count=0
+    fi
+}
 
 key() {
     printf '%s' "$1" | tr / _
@@ -39,14 +49,17 @@ for program in tests/diagnostics/*/*.n; do
     raw="$tmp/raw/$(key "${program%.n}")"
     case "$program" in
     tests/diagnostics/runtime/*)
-        run_cases "$program" & ;;
+        run_cases "$program" &
+        throttle ;;
     tests/diagnostics/build/*)
         "$compiler" build --output "$tmp/$(key "$program").bin" "$program" \
-            >/dev/null 2>"$raw" & ;;
+            >/dev/null 2>"$raw" &
+        throttle ;;
     *)
         if [ -d "$(modules "$program")" ]; then
             N00B_PATH=$(modules "$program") "$compiler" check \
                 "$program" >/dev/null 2>"$raw" &
+            throttle
         else
             checked="$checked $program"
         fi ;;
@@ -57,11 +70,13 @@ for layout in tests/diagnostics/*/*.layout.expected; do
     stem=${layout%.expected}
     N00B_DIAGNOSTICS= N00B_DIAGNOSTIC_CODES=false NO_COLOR=1 "$compiler" check \
         "${stem%.layout}.n" >/dev/null 2>"$tmp/raw/$(key "$stem")" &
+    throttle
 done
 for package in tests/diagnostics/packages/*/; do
     package=${package%/}
     N00B_PATH=tests/diagnostics/packages "$compiler" check \
         "${package##*/}.facade" >/dev/null 2>"$tmp/raw/$(key "$package")" &
+    throttle
 done
 "$compiler" check $checked >"$tmp/stdout" 2>"$tmp/check"
 checked_status=$?

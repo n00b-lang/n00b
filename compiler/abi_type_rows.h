@@ -25,6 +25,7 @@ typedef struct {
 typedef struct {
     uint32_t *indexes;
     size_t count;
+    uint32_t stream_base;
 } n00bb_abi_type_components_t;
 
 typedef parse_sym_entry_t *(*n00bb_abi_type_owner_lookup_fn)(

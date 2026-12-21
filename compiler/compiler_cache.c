@@ -418,10 +418,20 @@ freshness_member(core_buffer_t *input, const void *name, size_t name_bytes,
 }
 
 static void
+freshness_embeds(core_buffer_t *input, n00bb_tu_state_t *state)
+{
+    for (size_t i = 0; state && i < state->embed_inputs.len; i++) {
+        n00bb_embed_input_t *embed = &state->embed_inputs.data[i];
+        core_put_text(input, embed->path);
+        core_put_bytes(input, embed->bytes, embed->size);
+    }
+}
+
+static void
 scc_freshness(cache_scc_t *scc)
 {
     core_buffer_t input = {0};
-    core_buffer_puts(&input, "n00b.scc.freshness.v1");
+    core_buffer_puts(&input, "n00b.scc.freshness.v2");
     for (size_t m = 0; m < scc->members.len; m++) {
         core_translation_unit_t *unit = scc->members.data[m];
         core_string_t owner = {0}, owner_path = {0};
@@ -456,6 +466,7 @@ scc_freshness(cache_scc_t *scc)
                 core_translation_unit_import(unit, i)->module.identifier;
             core_put_bytes(&input, name.data, name.u8_bytes);
         }
+        freshness_embeds(&input, tu_state(unit));
     }
     scc->freshness = buffer_hash(&input);
     core_buffer_release(&input);
@@ -577,6 +588,7 @@ typedef struct {
     core_string_t path;
     uint64_t source_hash;
     core_list_t(core_string_t) imports;
+    core_list_t(core_string_t) embeds;
     ir_module_t *module;
     core_string_t owner;
     core_string_t owner_path;
@@ -756,7 +768,7 @@ scc_key(const n00bb_cache_t *cache, bool stdlib, uint64_t freshness,
         const uint64_t *inlined, size_t inlined_count)
 {
     core_buffer_t key = {0};
-    core_buffer_puts(&key, "n00b.scc.key.v6");
+    core_buffer_puts(&key, "n00b.scc.key.v7");
     core_put_text(&key, phase_name());
     core_put_u64(&key, freshness);
     core_put_u32(&key, (uint32_t)import_count);
@@ -843,6 +855,9 @@ entry_release(cache_entry_t *entry)
         for (size_t i = 0; i < member->imports.len; i++)
             core_free(member->imports.data[i].data);
         core_list_free(member->imports);
+        for (size_t i = 0; i < member->embeds.len; i++)
+            core_free(member->embeds.data[i].data);
+        core_list_free(member->embeds);
     }
     core_list_free(entry->members);
     for (size_t i = 0; i < entry->imports.len; i++)
@@ -879,12 +894,18 @@ entry_parse(cache_entry_t *entry, const uint8_t *data, size_t length)
         cache_member_t member = {
             .name = read_text(&r), .path = read_text(&r),
             .imports = core_list_new(core_string_t),
+            .embeds = core_list_new(core_string_t),
         };
         member.source_hash = core_cursor_u64(&r);
         uint32_t imports = core_cursor_u32(&r);
         for (uint32_t i = 0; !r.failed && i < imports; i++) {
             core_string_t name = read_text(&r);
             if (name.data) core_list_push(member.imports, name);
+        }
+        uint32_t embeds = core_cursor_u32(&r);
+        for (uint32_t i = 0; !r.failed && i < embeds; i++) {
+            core_string_t path = read_text(&r);
+            if (path.data) core_list_push(member.embeds, path);
         }
         if (core_cursor_u32(&r)) {
             member.owner = read_text(&r);
@@ -980,7 +1001,7 @@ entry_fresh(const n00bb_cache_t *cache, const cache_entry_t *entry,
 {
     bool ok = entry->members.len != 0;
     core_buffer_t freshness = {0};
-    core_buffer_puts(&freshness, "n00b.scc.freshness.v1");
+    core_buffer_puts(&freshness, "n00b.scc.freshness.v2");
     for (size_t m = 0; ok && m < entry->members.len; m++) {
         const cache_member_t *member = &entry->members.data[m];
         uint8_t *source = nullptr;
@@ -1007,6 +1028,16 @@ entry_fresh(const n00bb_cache_t *cache, const cache_entry_t *entry,
                              member->name.u8_bytes, bytes, length);
             for (size_t i = 0; i < member->imports.len; i++)
                 core_put_text(&freshness, member->imports.data[i]);
+            for (size_t i = 0; ok && i < member->embeds.len; i++) {
+                uint8_t *bytes = nullptr;
+                size_t size = 0;
+                ok = read_file(member->embeds.data[i], &bytes, &size);
+                if (ok) {
+                    core_put_text(&freshness, member->embeds.data[i]);
+                    core_put_bytes(&freshness, bytes, size);
+                }
+                core_free(bytes);
+            }
         }
         core_free(source);
         core_buffer_release(&made);
@@ -2467,6 +2498,10 @@ put_members(core_buffer_t *manifest, const cache_scc_t *scc)
                 core_translation_unit_import(unit, i)->module.identifier;
             core_put_bytes(manifest, name.data, name.u8_bytes);
         }
+        n00bb_tu_state_t *state = tu_state(unit);
+        core_put_u32(manifest, (uint32_t)state->embed_inputs.len);
+        for (size_t i = 0; i < state->embed_inputs.len; i++)
+            core_put_text(manifest, state->embed_inputs.data[i].path);
         core_string_t owner = {0}, owner_path = {0};
         core_string_t owner_canonical = {0};
         if (n00bb_source_file_generated_owner(&unit->source, &owner,

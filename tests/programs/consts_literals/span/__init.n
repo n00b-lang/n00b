@@ -1,0 +1,8 @@
+record Span {
+    low: u32
+    high: u32
+}
+
+package span {
+    export Span
+}

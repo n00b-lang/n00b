@@ -949,6 +949,7 @@ n00bb_abi_type_components_build(
             types->rows[i].components = ranges[i];
         *out = (n00bb_abi_type_components_t){
             .indexes = indexes.data, .count = indexes.len,
+            .stream_base = stream_base,
         };
     }
     else core_list_free(indexes);

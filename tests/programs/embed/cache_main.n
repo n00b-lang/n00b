@@ -1,0 +1,14 @@
+const bytes: Array[byte] = embed_bytes(source_dir() + "/raw.bin")
+
+func main() {
+    require bytes.len() == 1
+    if bytes[0] == 1 {
+        raw_debug("ONE\n")
+    }
+    elif bytes[0] == 2 {
+        raw_debug("TWO\n")
+    }
+    else {
+        raw_debug("OTHER\n")
+    }
+}

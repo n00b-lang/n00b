@@ -456,6 +456,25 @@ N00B_DIAG(DEBUG_CHANNEL, "N00B-P0044", ERROR,
     "with `--debug=name,...` (or `all`, with `-name` to subtract) and shape\n"
     "the line with `--debug-format` using %{topic} and %{message}.")
 
+N00B_DIAG(EMBED_PATH_NOT_STRING, "N00B-P0045", ERROR,
+    "an embed path is not a constant-folded string",
+    "`embed(x)` and `embed_bytes(x)` take one positional path expression.\n"
+    "The restricted preprocessor must evaluate that expression to a string.\n"
+    "String literals, eligible preprocessor constants, `source_dir()`, and\n"
+    "string concatenation are supported; runtime values are not.")
+
+N00B_DIAG(EMBED_READ_FAILED, "N00B-P0046", ERROR,
+    "an embed input cannot be read",
+    "The path produced by preprocessing must name a readable file. Relative\n"
+    "paths are resolved from the containing source file's directory.")
+
+N00B_DIAG(EMBED_INVALID, "N00B-B0025", ERROR,
+    "an embed artifact is not one frozen root of the expected type",
+    "Typed embed requires a compatible Marshal stream with TYPE_RECORDS,\n"
+    "exactly one root and SYNC, a final STOP, and a root typehash exactly\n"
+    "equal to the contextual root type. Every nested type and relocation\n"
+    "must be valid and statically known.")
+
 N00B_DIAG(PATH_ENTRY_OUTSIDE_CWD, "N00B-B0024", ERROR,
     "a relative `N00B_PATH` entry points outside the current directory",
     "Relative `N00B_PATH` entries are resolved against the current directory\n"

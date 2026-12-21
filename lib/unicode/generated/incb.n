@@ -1,9 +1,9 @@
 import internal.blob
 
-const incb_stage1_values: Array[u16] = [- incb_stage1.bin -]'embed
+const incb_stage1_values: Array[u16] = embed(source_dir() + "/incb_stage1.marshal")
 
 inline func incb_stage1(i: u32) -> u16 {
     return incb_stage1_values[i]
 }
 
-const incb_stage2: Array[u8] = [- incb_stage2.bin -]'embed
+const incb_stage2: Array[u8] = embed_bytes(source_dir() + "/incb_stage2.bin")

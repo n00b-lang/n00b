@@ -1,0 +1,2 @@
+let words: Array[u16] = embed(42)
+func main() { require words.len() == 3 }

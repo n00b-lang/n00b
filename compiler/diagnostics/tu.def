@@ -525,3 +525,9 @@ N00B_DIAG(WRAP_PROCEED_RESULT_RETURN, "N00B-T0620", ERROR,
     "a successful null `proceed?` path does not provide `result`",
     "Every successful path on which the wrapped function is absent must assign\n"
     "the declared success result before returning.")
+
+N00B_DIAG(EMBED_EXPECTED_TYPE, "N00B-T0621", ERROR,
+    "an embed expression has no supported concrete contextual root type",
+    "Typed embed needs a concrete expected root type. Raw embed_bytes accepts\n"
+    "only Array[byte] or Array[u8]. Add a type annotation or use the value in\n"
+    "a context that supplies its complete root type.")

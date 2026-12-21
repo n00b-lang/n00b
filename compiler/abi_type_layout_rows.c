@@ -913,6 +913,7 @@ n00bb_abi_type_layout_rows_build(
             .trace_arms = trace_arms.data,
             .trace_arm_count = trace_arms.len,
             .stream_indexes = indexes.data, .stream_index_count = indexes.len,
+            .stream_base = stream_base,
         };
     }
     else {

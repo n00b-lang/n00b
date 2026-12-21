@@ -357,6 +357,8 @@ typedef struct n00bb_link_analysis_t {
     core_list_t(core_translation_unit_ptr_t) units;
     core_dict_t unit_of_module;
     bool unit_of_module_ready;
+    core_dict_t known_types;
+    bool known_types_ready;
     bool effect_checks_failed;
     core_string_t wrap_retry_module;
     core_string_t wrap_retry_method;
