@@ -36,27 +36,6 @@ inline func load(at: Ref[byte]) -> V16u8 {
     return (bits = __vector_load(at))
 }
 
-func load_tail(at: Ref[byte], avail: uint) -> Tuple[V16u8, uint] {
-    var bits: u128 = __vector_splat(0x20)
-    var i: uint = 0
-    var n: uint = avail
-    if n > 16 {
-        n = 16
-    }
-    while i < n {
-        let b: u128 = cast[u128](
-            cast[u8] __gc_byte_offset(at, cast[int] i).__value)
-        bits = (bits & ~(cast[u128](0xff) << (8 * i))) | (b << (8 * i))
-        i += 1
-    }
-    var mask: uint = 0xffff
-    if n < 16 {
-        mask = (1 << n) - 1
-    }
-    let made: V16u8 = (bits = bits)
-    return (made, mask)
-}
-
 inline func shr(self: V16u8, n: u8) -> V16u8 {
     return (bits = __vector_shr(self.bits, n))
 }

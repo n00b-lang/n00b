@@ -112,7 +112,6 @@ package builtin {
     export vector.lanes_bits
     export vector.lane
     export vector.load
-    export vector.load_tail
     export vector.shr
     export vector.bit_and
     export vector.bit_or

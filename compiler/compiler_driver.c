@@ -5087,11 +5087,6 @@ specialize_calls(n00bb_link_analysis_t *analysis, bool check_only,
                              (int)failure.message.byte_len,
                              failure.message.data);
     else if (!ok && !core_diagnostics_failed(diagnostics)) {
-        if (getenv("N00BB_DEBUG_SPEC"))
-            fprintf(stderr, "[spec-fail] fn=%.*s before=%.*s after=%.*s\n",
-                    (int)failure.function.u8_bytes, failure.function.data,
-                    (int)failure.before.u8_bytes, failure.before.data,
-                    (int)failure.after.u8_bytes, failure.after.data);
         n00bb_internal_error(diagnostics, nullptr, (core_diag_location_t){},
                              "specializing generic calls",
                              "specialization failed without a diagnostic");

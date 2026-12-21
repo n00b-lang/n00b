@@ -168,8 +168,6 @@ func es_float_text(f: f64) -> string {
                 return es_format(s, k_here, n_here, negative)
             }
         } fail(parse_error) {
-            let debug: string = probe + " -> " + parse_error
-            require debug == "unreachable"
         }
         p += 1
     }
@@ -204,7 +202,7 @@ private func next_cp(s: string, modify at: uint) -> u32 {
     return cp
 }
 
-func utf16_compare(left: string, right: string) -> Comparison {
+private func utf16_compare(left: string, right: string) -> Comparison {
     let ln: uint = byte_len(left)
     let rn: uint = byte_len(right)
     var li: uint = 0
@@ -247,10 +245,6 @@ func utf16_compare(left: string, right: string) -> Comparison {
     return Comparison.equal
 }
 
-private func key_compare(left: string, right: string) -> Comparison {
-    return utf16_compare(left, right)
-}
-
 func jcs_items(o: List[Tuple[string, Json]]) -> Tuple[Array[string],
                                                       Dict[string, Json]] {
     let values: Dict[string, Json] = {}
@@ -268,7 +262,7 @@ func jcs_items(o: List[Tuple[string, Json]]) -> Tuple[Array[string],
         i += 1
     }
     let by: sort.Comparator[string] =
-        callback[sort.Comparator](ref key_compare)
+        callback[sort.Comparator](ref utf16_compare)
     sort.sort_by(arr, by)
     return (arr, values)
 }

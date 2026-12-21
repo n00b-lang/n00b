@@ -6,6 +6,7 @@ bring Source from internal.json_source
 bring Json_Error from internal.json_source
 bring json_encode_utf8 from internal.json_source
 bring json_unicode_escape from internal.json_source
+bring json_utf8_len from internal.json_source
 
 variant Json_Event {
     enter_object: nil
@@ -160,19 +161,6 @@ private func hex4(ptr: Ref[byte], i: uint, avail: uint) -> u32? {
     return v
 }
 
-private func utf8_len(code: u32) -> uint {
-    if code < 0x80 {
-        return 1
-    }
-    if code < 0x800 {
-        return 2
-    }
-    if code < 0x10000 {
-        return 3
-    }
-    return 4
-}
-
 private func decode_string(content: string, decoded_len: uint) -> string {
     var out: Array[u8] = new[Array[u8]](cast[int] decoded_len)
     var o:   uint = 0
@@ -317,7 +305,7 @@ private func scan_string(src: Source) -> string fail: Json_Error
                     fail json_error(src, "unpaired surrogate escape",
                         start + i)
                 }
-                decoded_len += utf8_len(code)
+                decoded_len += json_utf8_len(code)
             }
             else {
                 fail json_error(src, "invalid escape in string", start + i)

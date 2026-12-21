@@ -17,7 +17,7 @@ variant Json {
     n:     nil
 }
 
-const invalid = "Invalid type for Json literal"
+private const invalid = "Invalid type for Json literal"
 
 func to_json(item: Any) -> Json fail: string {
         typecase item {
@@ -109,14 +109,6 @@ private func emit(w: Writer, s: string) -> uint fail: sys.io.Errno {
         write_all(w, __text_bytes(ref base), n)!
     }
     return n
-}
-
-private func emit_repr(w: Writer, value: Raw_Repr) -> uint
-    fail: sys.io.Errno {
-    let rendered: string? = repr(value, mode = JCS_Mode)!
-    require rendered != nil
-    let text_out: string = rendered
-    return emit(w, text_out)!
 }
 
 private func ctrl_esc(b: u8) -> string {
