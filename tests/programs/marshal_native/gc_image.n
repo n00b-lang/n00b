@@ -1,0 +1,101 @@
+import sys.marshal
+import sys.gc.image
+import sys.gc.core
+import sys.gc.alloc
+import sys.gc.collect
+
+record Payload layout(c) {
+    value: u64
+}
+
+record Held layout(c) {
+    seed: u64
+    keep: Ref[byte]?
+}
+
+func make_payload(value: u64) -> Ref[byte] {
+    var payload: Payload = new[Payload]()
+    payload.value = value
+    return unsafe_cast[Ref[byte]] ref payload
+}
+
+func __restore_hook(modify self: Held) {
+    self.keep = make_payload(self.seed)
+}
+
+func churn(start: u64) {
+    require start <= 0xffffffffffffff00
+    var index: u64 = 0
+    while index < 256 {
+        let unused: Ref[byte] = make_payload(start + index)
+        require __abi_ref_address(unused) != 0
+        index += 1
+    }
+}
+
+func held_payload(root: Ref[Held], expected: u64) {
+    let found: Ref[byte]? = root.__value.keep
+    require found != nil
+    let bytes: Ref[byte] = found
+    let payload: Ref[Payload] = unsafe_cast[Ref[Payload]] bytes
+    require payload.__value.value == expected
+}
+
+func main() {
+    let found: Ref[sys.gc.core.Mutator]? = sys.gc.alloc.mutator_for_native()
+    require found != nil
+    let mutator: Ref[sys.gc.core.Mutator] = found
+    let heap: Ref[sys.gc.core.Heap] = mutator.__value.heap
+    let opened: sys.gc.image.Image_Owner? = sys.gc.image.open(heap, 16384)
+    require opened != nil
+    var owner: sys.gc.image.Image_Owner = opened
+    let base: Ref[byte] = sys.gc.image.base(owner)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 16384, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    var first: Held = (seed = 41, keep = nil)
+    var second: Held = (seed = 73, keep = nil)
+    require sys.marshal.capture_add(capture, first) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_add(capture, second) ==
+        sys.marshal.Status.ok
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, image = ref owner)
+
+    let first_made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require first_made.status == sys.marshal.Status.ok
+    require first_made.root != nil
+    let first_bytes: Ref[byte] = first_made.root
+    let first_root: Ref[Held] = unsafe_cast[Ref[Held]] first_bytes
+    held_payload(first_root, 41)
+    let first_committed: uint = sys.gc.image.committed(owner)
+    require first_committed > 0 and first_committed < complete
+    sys.gc.collect.collect(heap)
+    churn(1000)
+    held_payload(first_root, 41)
+
+    let second_made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require second_made.status == sys.marshal.Status.ok
+    require second_made.root != nil
+    let second_bytes: Ref[byte] = second_made.root
+    let second_root: Ref[Held] = unsafe_cast[Ref[Held]] second_bytes
+    held_payload(second_root, 73)
+    require sys.gc.image.committed(owner) > first_committed
+    sys.gc.collect.collect(heap)
+    sys.gc.collect.collect(heap)
+    churn(2000)
+    held_payload(first_root, 41)
+    held_payload(second_root, 73)
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.end
+    sys.gc.image.close(owner)
+    sys.gc.image.close(owner)
+    raw_debug("PASS\n")
+}

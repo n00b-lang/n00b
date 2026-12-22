@@ -1,0 +1,70 @@
+import sys.marshal
+
+[- 
+library c
+struct item @size(8) @align(4) {
+    key: i32 @0
+    value: i32 @4
+}
+
+struct root @size(32) @align(8) {
+    early: *item @0
+    items: *[item; total] @8
+    total: u64 @16
+    codes: *[i32; until 0] @24
+}
+-]'ffi
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func main() {
+    var early_items: Array[Item] = [(key = 99, value = 7)]
+    var items: Array[Item] = [(key = 1, value = 10), (key = 2, value = 20)]
+    var codes: Array[i32] = [3, 5, 7, 0]
+    var root: Root = (
+        early = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref early_items[0]),
+        items = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref items[0]),
+        total = 2,
+        codes = unsafe_cast[Foreign[i32]?] __abi_ref_address(ref codes[0]))
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    require sys.marshal.capture_add(capture, root) ==
+        sys.marshal.Status.ok
+    require capture.nodes.len() == 3
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    let root_bytes: Ref[byte]? = made.root
+    require root_bytes != nil
+    let materialized: Ref[Root] = unsafe_cast[Ref[Root]] root_bytes
+    let early_base: Ref[byte] = unsafe_cast[Ref[byte]] materialized.__value.early
+    let early: Ref[Item] = unsafe_cast[Ref[Item]] early_base
+    require early.__value.key == 99 and early.__value.value == 7
+    let items_base: Ref[byte] = unsafe_cast[Ref[byte]] materialized.__value.items
+    let first: Ref[Item] = unsafe_cast[Ref[Item]] items_base
+    let second: Ref[Item] = unsafe_cast[Ref[Item]] __gc_byte_offset(items_base, 8)
+    require first.__value.key == 1 and first.__value.value == 10
+    require second.__value.key == 2 and second.__value.value == 20
+    require materialized.__value.total == 2
+    require __abi_ref_address(early_base) != __abi_ref_address(items_base)
+    let code_base: Ref[byte] = unsafe_cast[Ref[byte]] materialized.__value.codes
+    let c0: Ref[i32] = unsafe_cast[Ref[i32]] code_base
+    let c1: Ref[i32] = unsafe_cast[Ref[i32]] __gc_byte_offset(code_base, 4)
+    let c2: Ref[i32] = unsafe_cast[Ref[i32]] __gc_byte_offset(code_base, 8)
+    let c3: Ref[i32] = unsafe_cast[Ref[i32]] __gc_byte_offset(code_base, 12)
+    require c0.__value == 3 and c1.__value == 5 and c2.__value == 7
+    require c3.__value == 0
+    raw_debug("PASS\n")
+}

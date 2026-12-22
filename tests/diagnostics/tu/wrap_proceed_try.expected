@@ -1,0 +1,3 @@
+tests/diagnostics/tu/wrap_proceed_try.n:2:5: error N00B-T0618: a wrap function using `proceed?` cannot handle errors with `try` or postfix `!`
+tests/diagnostics/tu/wrap_proceed_try.n:4:9: error N00B-S0020: nothing in this `try` can fail, so its `fail` handler can never run
+  help: remove the `try` and its handler

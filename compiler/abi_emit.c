@@ -2129,8 +2129,9 @@ n00bb_abi_emit_unit(
             &type_rows, pool, requirements, &requirement_count,
             N00B_ABI_SYMBOL_VARIABLE);
     }
-    if (valid && !n00bb_abi_type_variables_validate(&type_rows,
-                                                    &typevar_failure)) {
+    if (valid && !n00bb_abi_type_variables_validate(type_index,
+            ir_module_types((ir_module_t *)runtime_ir), declarations, &type_rows,
+            &typevar_failure)) {
         failed_stage = typevar_failure.data ? typevar_failure
             : CORE_STRING_STATIC("type variable validation");
         valid = false;

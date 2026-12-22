@@ -1,0 +1,1 @@
+tests/diagnostics/tu/wrap_proceed_bang.n:2:5: error N00B-T0618: a wrap function using `proceed?` cannot handle errors with `try` or postfix `!`

@@ -142,6 +142,44 @@ validate_added_keywords(parse_grammar_t *grammar,
     return true;
 }
 
+typedef struct {
+    size_t ordinary;
+    size_t optional;
+    bool error_handling;
+} proceed_facts_t;
+
+static void
+proceed_facts(parse_grammar_t *grammar, parse_tree_t *node,
+              proceed_facts_t *out)
+{
+    if (!node) return;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("proceed-expr"))) {
+        if (core_tree_num_children(node) > 1) out->optional++;
+        else out->ordinary++;
+    }
+    if (nt_is(grammar, node, CORE_STRING_STATIC("try-stmt"))
+        || nt_is(grammar, node, CORE_STRING_STATIC("try-value-expr")))
+        out->error_handling = true;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("postfix-expr"))
+        && core_tree_num_children(node) > 1) {
+        parse_tree_t *last = core_tree_child(node,
+            core_tree_num_children(node) - 1);
+        if (core_string_eq(first_token_text(last), CORE_STRING_STATIC("!")))
+            out->error_handling = true;
+    }
+    for (size_t i = 0; i < core_tree_num_children(node); i++)
+        proceed_facts(grammar, core_tree_child(node, i), out);
+}
+
+bool
+n00bb_wrap_clause_optional_proceed(parse_grammar_t *grammar,
+    const n00bb_wrap_clause_t *clause)
+{
+    proceed_facts_t facts = {0};
+    if (clause) proceed_facts(grammar, clause->body, &facts);
+    return facts.optional != 0;
+}
+
 static bool
 collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
                parse_tree_t *node, uint32_t ordinal, n00bb_wrap_clause_t *out)
@@ -159,6 +197,8 @@ collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
         .target = child_nt(grammar, node, CORE_STRING_STATIC("wrapper-target")),
         .signature = child_nt(grammar, node,
             CORE_STRING_STATIC("wrapper-signature")),
+        .function_result = child_nt(grammar, node,
+            CORE_STRING_STATIC("function-result")),
         .predicate = child_nt(grammar, node,
             CORE_STRING_STATIC("wrapper-predicate")),
         .body = child_nt(grammar, node, CORE_STRING_STATIC("body")),
@@ -180,6 +220,22 @@ collect_clause(parse_grammar_t *grammar, core_translation_unit_t *unit,
     if (out->signature
         && !validate_added_keywords(grammar, unit, out->signature))
         return false;
+
+    proceed_facts_t facts = {0};
+    proceed_facts(grammar, out->body, &facts);
+    if (facts.optional && facts.ordinary)
+        return wrap_error(unit, node, N00B_DIAG_WRAP_PROCEED_MIXED,
+            N00B_TEXT_WRAP_PROCEED_MIXED_DETAIL);
+    core_string_t target = out->target
+        ? first_token_text(out->target) : (core_string_t){0};
+    if (facts.optional
+        && (!out->target || !is_func
+            || core_string_eq(target, CORE_STRING_STATIC("__init"))))
+        return wrap_error(unit, node, N00B_DIAG_WRAP_PROCEED_OPTIONAL_TARGET,
+            N00B_TEXT_WRAP_PROCEED_OPTIONAL_TARGET_DETAIL);
+    if (facts.optional && facts.error_handling)
+        return wrap_error(unit, node, N00B_DIAG_WRAP_PROCEED_OPTIONAL_ERRORS,
+            N00B_TEXT_WRAP_PROCEED_OPTIONAL_ERRORS_DETAIL);
 
     return true;
 }

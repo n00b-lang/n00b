@@ -51,6 +51,8 @@ bool n00bb_abi_type_variables_bind_import(
     core_string_t *reason);
 
 bool n00bb_abi_type_variables_validate(
+    n00bb_abi_type_index_t *index, th_ctx *types,
+    const n00bb_abi_decl_index_t *declarations,
     const n00bb_abi_type_identity_rows_t *rows, core_string_t *reason);
 
 bool n00bb_abi_type_components_build(

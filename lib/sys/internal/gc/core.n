@@ -101,6 +101,13 @@ record Los_Obj layout(c) {
     hdr:          Object_Header
 }
 
+record Image_Segment layout(c) {
+    next:      Ref[Image_Segment]?
+    base:      Ref[byte]
+    capacity:  uint
+    committed: Atomic[uint]
+}
+
 record Cycle_Info layout(c) {
     epoch:           uint
     kind:            i32
@@ -271,6 +278,7 @@ record Heap layout(c) {
     cnt_frame_slots:        Atomic[uint]
     cnt_hits:               Atomic[uint]
     owned:                  Ref[Block_Metadata]?
+    images:                 Ref[Image_Segment]?
     sweep_cursor:           Ref[Block_Metadata]?
     los_cursor:             Ref[Ref[Los_Obj]?]
     sweep_ready:            bool

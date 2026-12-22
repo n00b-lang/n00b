@@ -1,0 +1,113 @@
+import sys.marshal
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func main() {
+    var storage: Array[byte] = new[Array[byte]](4096)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    require writer.status == sys.marshal.Status.ok
+
+    var first_value: u64 = 0x1122334455667788
+    var child_value: u32 = 0xaabbccdd
+    var second_value: u64 = 99
+    require sys.marshal.writer_root(writer, 0x10001,
+        unsafe_cast[Ref[byte]] ref first_value, 8) == sys.marshal.Status.ok
+    require sys.marshal.writer_allocation(writer, 0x10002,
+        unsafe_cast[Ref[byte]] ref child_value, 4) == sys.marshal.Status.ok
+    require sys.marshal.writer_sync(writer) == sys.marshal.Status.ok
+    let without_stop: uint = sys.marshal.writer_bytes(writer)
+    require sys.marshal.writer_root(writer, 0x10003,
+        unsafe_cast[Ref[byte]] ref second_value, 8) == sys.marshal.Status.ok
+    require sys.marshal.writer_sync(writer) == sys.marshal.Status.ok
+    let complete_without_stop: uint = sys.marshal.writer_bytes(writer)
+
+    var parser: sys.marshal.Parser = sys.marshal.open(
+        base, complete_without_stop, require_stop = false, validate = true)
+    require parser.status == sys.marshal.Status.ok
+    var item: sys.marshal.Item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.profile
+    require !parser.type_records
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.allocation
+    require item.typehash == 0x10001 and item.payload_bytes == 8
+    require item.offset + 16 == parser.root_offset
+    let first_payload: Ref[byte]? = item.payload
+    require first_payload != nil
+    let first_word: Ref[u64] = unsafe_cast[Ref[u64]] first_payload
+    require first_word.__value == first_value
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.allocation
+    require item.typehash == 0x10002 and item.bytes == 32
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.sync
+    require parser.roots == 1
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.allocation
+    require item.typehash == 0x10003
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.ok and
+        item.kind == sys.marshal.Item_Kind.sync
+    require parser.roots == 2
+    item = sys.marshal.next(parser)
+    require item.status == sys.marshal.Status.end
+    require sys.marshal.finish(parser) == sys.marshal.Status.ok
+    require parser.allocations == 3 and parser.types == 0
+    require without_stop < complete_without_stop
+
+    require sys.marshal.writer_stop(writer) == sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+    var stopped: sys.marshal.Parser = sys.marshal.open(
+        base, complete, require_stop = true, validate = true)
+    require stopped.status == sys.marshal.Status.ok
+    var kinds: u32 = 0
+    while true {
+        let current: sys.marshal.Item = sys.marshal.next(stopped)
+        if current.status == sys.marshal.Status.end {
+            break
+        }
+        require current.status == sys.marshal.Status.ok
+        kinds += 1
+    }
+    require kinds == 7
+    require sys.marshal.finish(stopped) == sys.marshal.Status.ok
+    require stopped.stopped and stopped.roots == 2 and stopped.allocations == 3
+
+    var truncated: sys.marshal.Parser = sys.marshal.open(
+        base, complete - 1, require_stop = true, validate = true)
+    while true {
+        let current: sys.marshal.Item = sys.marshal.next(truncated)
+        if current.status != sys.marshal.Status.ok {
+            require current.status == sys.marshal.Status.incomplete
+            break
+        }
+    }
+    require sys.marshal.finish(truncated) ==
+        sys.marshal.Status.incomplete
+
+    var uncommitted_writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    require sys.marshal.writer_root(uncommitted_writer, 0x10004,
+        unsafe_cast[Ref[byte]] ref first_value, 8) == sys.marshal.Status.ok
+    let uncommitted_bytes: uint = sys.marshal.writer_bytes(uncommitted_writer)
+    var uncommitted: sys.marshal.Parser = sys.marshal.open(
+        base, uncommitted_bytes, require_stop = false, validate = true)
+    require sys.marshal.next(uncommitted).kind ==
+        sys.marshal.Item_Kind.profile
+    require sys.marshal.next(uncommitted).kind ==
+        sys.marshal.Item_Kind.allocation
+    require sys.marshal.next(uncommitted).status ==
+        sys.marshal.Status.end
+    require sys.marshal.finish(uncommitted) ==
+        sys.marshal.Status.incomplete
+
+    raw_debug("PASS\n")
+}

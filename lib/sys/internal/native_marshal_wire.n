@@ -1,0 +1,454 @@
+import internal.gc.core
+import internal.gc.mark
+import internal.gc.alloc
+import internal.gc.registry
+import internal.gc.image
+import internal.abi
+import internal.box
+
+const magic: u64 = 0xee1cbab01ac0cac1
+const version: u32 = 1
+const stream_header_bytes: u32 = 32
+const native_header_bytes: uint = 16
+const record_marker: u64 = 0xffffffffffffffff
+const op_profile: u32 = 0xe91cbab0
+const op_types: u32 = 0xea1cbab0
+const op_sync: u32 = 0xee1cbab0
+const op_stop: u32 = 0xe51cbab0
+const profile_type_records: u32 = 1
+
+const profile_bytes: u32 = 64
+const sync_bytes: u32 = 16
+const stop_bytes: u32 = 32
+const types_header_bytes: uint = 24
+const type_entry_bytes: uint = 16
+
+enum Status {
+    ok = 0, end, incomplete, bad_stream, bad_state, no_space, unsupported, hook_failed
+}
+
+enum Item_Kind {
+    none = 0, profile, types, allocation, sync, stop
+}
+
+record Stream_Header layout(c) {
+    magic: u64
+    version: u32
+    base_address: u32
+    root_offset: u32
+    header_bytes: u32
+    reserved_zero: u64
+}
+
+record Profile layout(c) {
+    record_marker: u64
+    op: u32
+    record_bytes: u32
+    target_id: u32
+    abi_profile_id: u32
+    data_layout_profile: u64
+    table_schema_version: u32
+    endianness: u32
+    allocation_alignment: u32
+    abi_container_version: u32
+    flags: u32
+    reserved_zero: u32
+    reserved_zero_2: u64
+}
+
+record Types_Header layout(c) {
+    record_marker: u64
+    op: u32
+    record_bytes: u32
+    type_count: u32
+    reserved_zero: u32
+}
+
+record Type_Entry layout(c) {
+    stream_type: u32
+    runtime_type: u32
+    typehash: u64
+}
+
+record Sync layout(c) {
+    record_marker: u64
+    op: u32
+    record_bytes: u32
+}
+
+record Stop layout(c) {
+    record_marker: u64
+    op: u32
+    record_bytes: u32
+    allocation_count: u32
+    type_count: u32
+    root_count: u32
+    reserved_zero: u32
+}
+
+record Item {
+    status: Status
+    kind: Item_Kind
+    offset: uint
+    bytes: uint
+    typehash: u64
+    payload: Ref[byte]?
+    payload_bytes: uint
+}
+
+record Parser {
+    base: Ref[byte]
+    length: uint
+    cursor: uint
+    base_address: u32
+    root_offset: u32
+    saw_profile: bool
+    type_records: bool
+    batch_active: bool
+    stopped: bool
+    require_stop: bool
+    validate: bool
+    allocations: u32
+    types: u32
+    roots: u32
+    status: Status
+}
+
+record Stream_Writer {
+    base: Ref[byte]
+    capacity: uint
+    cursor: uint
+    base_address: u32
+    root_seen: bool
+    batch_active: bool
+    stopped: bool
+    allocations: u32
+    roots: u32
+    type_records: bool
+    known_types: List[Type_Entry]
+    pending_types: List[Type_Entry]
+    type_ids: Dict[u64, u32]
+    status: Status
+}
+
+record Capture_Key layout(c) {
+    address: uint
+    type_index: u32
+    flags: u32
+    repeat_count: u64
+    stride: uint
+}
+
+record Capture_Node {
+    wire_payload: uint
+    payload_bytes: uint
+    type_index: u32
+    flags: u32
+    repeat_count: u64
+    stride: uint
+}
+
+record Graph_Capture {
+    writer: Ref[Stream_Writer]
+    heap: Ref[internal.gc.core.Heap]?
+    nodes: List[Capture_Node]
+    pending: List[u32]
+    next_pending: uint
+    memo: Dict[Capture_Key, int]
+    runtime_types: Dict[u64, u32]
+    validate: bool
+    status: Status
+}
+
+record Materializer {
+    parser: Parser
+    batch_active: bool
+    batch_offset: uint
+    root_offset: uint
+    root_type: u32
+    logical_bindings: Dict[u32, u32]
+    hash_bindings: Dict[u64, u32]
+    capture: Ref[Graph_Capture]?
+    restoring: bool
+    image: Ref[internal.gc.image.Image_Owner]?
+    status: Status
+}
+
+record Materialized {
+    status: Status
+    root: Ref[byte]?
+    root_type: u32
+    root_index: u32
+}
+
+func aligned(value: uint) -> uint {
+    if value > 0xfffffffffffffff0 {
+        return 0
+    }
+    return (value + 15) & 0xfffffffffffffff0
+}
+
+func item_at(base: Ref[byte], offset: uint) -> Ref[byte] {
+    return __gc_byte_offset(base, cast[int](cast[uint](stream_header_bytes) + offset))
+}
+
+func item_result(status: Status, kind: Item_Kind, offset: uint,
+                         bytes: uint, typehash: u64, payload: Ref[byte]?,
+                         payload_bytes: uint) -> Item {
+    return (status = status, kind = kind, offset = offset, bytes = bytes,
+            typehash = typehash, payload = payload, payload_bytes = payload_bytes)
+}
+
+func parser_error(ref parser: Parser, status: Status) -> Item {
+    parser.status = status
+    return item_result(status, Item_Kind.none, parser.cursor, 0, 0, nil, 0)
+}
+
+func blank_parser(base: Ref[byte], length: uint, require_stop: bool,
+                          validate: bool) -> Parser {
+    return (base = base, length = length, cursor = 0, base_address = 0,
+            root_offset = 0, saw_profile = false, type_records = false,
+            batch_active = false, stopped = false, require_stop = require_stop,
+            validate = validate, allocations = 0, types = 0, roots = 0,
+            status = Status.ok)
+}
+
+func blank_writer(base: Ref[byte], capacity: uint,
+                          base_address: u32, emit_types: bool) -> Stream_Writer {
+    return (base = base, capacity = capacity, cursor = 0,
+            base_address = base_address, root_seen = false, batch_active = false,
+            stopped = false, allocations = 0, roots = 0,
+            type_records = emit_types, known_types = new[List[Type_Entry]](),
+            pending_types = new[List[Type_Entry]](),
+            type_ids = new[Dict[u64, u32]](),
+            status = Status.ok)
+}
+
+func writer_open(base: Ref[byte], capacity: uint, base_address: u32,
+                 target_id: u32, emit_types: bool = false) -> Stream_Writer {
+    var writer: Stream_Writer = blank_writer(base, capacity, base_address,
+        emit_types)
+    if capacity < cast[uint](stream_header_bytes) + profile_bytes {
+        writer.status = Status.no_space
+        return writer
+    }
+    if base_address == 0 or target_id == 0 or __abi_ref_address(base) & 15 != 0 {
+        writer.status = Status.bad_stream
+        return writer
+    }
+    __gc_memset(base, 0, cast[uint](stream_header_bytes) + profile_bytes)
+    let header: Ref[Stream_Header] = unsafe_cast[Ref[Stream_Header]] base
+    header.__value.magic = magic
+    header.__value.version = version
+    header.__value.base_address = base_address
+    header.__value.header_bytes = stream_header_bytes
+    let profile_at: Ref[byte] = item_at(base, 0)
+    let profile: Ref[Profile] = unsafe_cast[Ref[Profile]] profile_at
+    profile.__value.record_marker = record_marker
+    profile.__value.op = op_profile
+    profile.__value.record_bytes = profile_bytes
+    profile.__value.target_id = target_id
+    profile.__value.abi_profile_id = 1
+    profile.__value.data_layout_profile = 1
+    profile.__value.table_schema_version = 1
+    profile.__value.endianness = 1
+    profile.__value.allocation_alignment = 16
+    profile.__value.abi_container_version = 1
+    profile.__value.flags = 0
+    if emit_types {
+        profile.__value.flags = profile_type_records
+    }
+    writer.cursor = profile_bytes
+    return writer
+}
+
+func writer_room(ref writer: Stream_Writer, bytes: uint) -> bool {
+    if writer.status != Status.ok {
+        return false
+    }
+    let used: uint = cast[uint](stream_header_bytes) + writer.cursor
+    if used > writer.capacity or bytes > writer.capacity - used {
+        writer.status = Status.no_space
+        return false
+    }
+    if writer.cursor > 0xffffffff or bytes > 0xffffffff - writer.cursor {
+        writer.status = Status.no_space
+        return false
+    }
+    return true
+}
+
+func writer_intern_type(ref writer: Stream_Writer, typehash: u64) -> u32 {
+    if writer.status != Status.ok or !writer.type_records or typehash == 0 or
+        typehash == record_marker {
+        return 0
+    }
+    let cached: u32? = writer.type_ids[typehash]
+    if cached != nil {
+        return cached
+    }
+    if writer.known_types.len() >= 0x7fffffff {
+        writer.status = Status.no_space
+        return 0
+    }
+    let stream_type: u32 = cast[u32](writer.known_types.len() + 1)
+    let entry: Type_Entry = (stream_type = stream_type,
+        runtime_type = 0, typehash = typehash)
+    writer.known_types.append(entry)
+    writer.pending_types.append(entry)
+    writer.type_ids[typehash] = stream_type
+    return stream_type
+}
+
+func writer_flush_types(ref writer: Stream_Writer) -> Status {
+    if writer.status != Status.ok {
+        return writer.status
+    }
+    if writer.pending_types.len() == 0 {
+        return Status.ok
+    }
+    let count: uint = cast[uint]writer.pending_types.len()
+    let bytes: uint = aligned(types_header_bytes + count * type_entry_bytes)
+    if bytes == 0 or bytes > 0xffffffff or !writer_room(writer, bytes) {
+        if writer.status == Status.ok {
+            writer.status = Status.no_space
+        }
+        return writer.status
+    }
+    let at: Ref[byte] = item_at(writer.base, writer.cursor)
+    __gc_memset(at, 0, bytes)
+    let header: Ref[Types_Header] = unsafe_cast[Ref[Types_Header]] at
+    header.__value.record_marker = record_marker
+    header.__value.op = op_types
+    header.__value.record_bytes = cast[u32]bytes
+    header.__value.type_count = cast[u32]count
+    var index: uint = 0
+    while index < count {
+        let entry_at: Ref[byte] = __gc_byte_offset(at,
+            cast[int](types_header_bytes + index * type_entry_bytes))
+        let entry: Ref[Type_Entry] = unsafe_cast[Ref[Type_Entry]] entry_at
+        entry.__value = writer.pending_types[cast[int]index]
+        index += 1
+    }
+    writer.cursor += bytes
+    writer.pending_types.clear()
+    return Status.ok
+}
+
+func write_allocation(ref writer: Stream_Writer, typehash: u64,
+                              payload: Ref[byte], payload_bytes: uint,
+                              root: bool, flags: u32) -> Status {
+    if writer.status != Status.ok {
+        return writer.status
+    }
+    if writer.stopped or typehash == 0 or typehash == record_marker or
+        flags & 0xf5 != 0 or
+        (root and writer.batch_active) or (!root and !writer.batch_active) {
+        writer.status = Status.bad_state
+        return writer.status
+    }
+    if writer.type_records {
+        if writer_intern_type(writer, typehash) == 0 {
+            if writer.status == Status.ok {
+                writer.status = Status.bad_stream
+            }
+            return writer.status
+        }
+        let type_status: Status = writer_flush_types(writer)
+        if type_status != Status.ok {
+            return type_status
+        }
+    }
+    let unaligned: uint = native_header_bytes + payload_bytes
+    let bytes: uint = aligned(unaligned)
+    if bytes == 0 or !writer_room(writer, bytes) {
+        if writer.status == Status.ok {
+            writer.status = Status.no_space
+        }
+        return writer.status
+    }
+    let at: Ref[byte] = item_at(writer.base, writer.cursor)
+    __gc_memset(at, 0, bytes)
+    let header: Ref[internal.gc.core.Object_Header] =
+        unsafe_cast[Ref[internal.gc.core.Object_Header]] at
+    header.__value.type_index = cast[u32](typehash & 0xffffffff)
+    header.__value.reserved_zero = cast[u32](typehash >> 32)
+    header.__value.meta = internal.gc.core.meta_make(payload_bytes, flags)
+    __gc_memcpy(__gc_byte_offset(at, cast[int]native_header_bytes), payload,
+        payload_bytes)
+    if root and !writer.root_seen {
+        let stream: Ref[Stream_Header] = unsafe_cast[Ref[Stream_Header]] writer.base
+        stream.__value.root_offset = cast[u32](writer.cursor + native_header_bytes)
+        writer.root_seen = true
+    }
+    writer.batch_active = true
+    writer.allocations += 1
+    writer.cursor += bytes
+    return Status.ok
+}
+
+func writer_root(ref writer: Stream_Writer, typehash: u64, payload: Ref[byte],
+                 payload_bytes: uint, flags: u32 = 0) -> Status {
+    return write_allocation(writer, typehash, payload, payload_bytes, true, flags)
+}
+
+func writer_allocation(ref writer: Stream_Writer, typehash: u64, payload: Ref[byte],
+                       payload_bytes: uint, flags: u32 = 0) -> Status {
+    return write_allocation(writer, typehash, payload, payload_bytes, false, flags)
+}
+
+func writer_sync(ref writer: Stream_Writer) -> Status {
+    if writer.status != Status.ok {
+        return writer.status
+    }
+    if writer.stopped or !writer.batch_active or writer.roots == 0xffffffff {
+        writer.status = Status.bad_state
+        return writer.status
+    }
+    let flushed: Status = writer_flush_types(writer)
+    if flushed != Status.ok {
+        return flushed
+    }
+    if !writer_room(writer, sync_bytes) {
+        return writer.status
+    }
+    let at: Ref[byte] = item_at(writer.base, writer.cursor)
+    let sync: Ref[Sync] = unsafe_cast[Ref[Sync]] at
+    sync.__value.record_marker = record_marker
+    sync.__value.op = op_sync
+    sync.__value.record_bytes = sync_bytes
+    writer.cursor += sync_bytes
+    writer.batch_active = false
+    writer.roots += 1
+    return Status.ok
+}
+
+func writer_stop(ref writer: Stream_Writer) -> Status {
+    if writer.status != Status.ok {
+        return writer.status
+    }
+    if writer.stopped or writer.batch_active or writer.roots == 0 {
+        writer.status = Status.bad_state
+        return writer.status
+    }
+    if !writer_room(writer, stop_bytes) {
+        return writer.status
+    }
+    let at: Ref[byte] = item_at(writer.base, writer.cursor)
+    let stop: Ref[Stop] = unsafe_cast[Ref[Stop]] at
+    stop.__value.record_marker = record_marker
+    stop.__value.op = op_stop
+    stop.__value.record_bytes = stop_bytes
+    stop.__value.allocation_count = writer.allocations
+    stop.__value.type_count = cast[u32]writer.known_types.len()
+    stop.__value.root_count = writer.roots
+    stop.__value.reserved_zero = 0
+    writer.cursor += stop_bytes
+    writer.stopped = true
+    return Status.ok
+}
+
+func writer_bytes(ref writer: Stream_Writer) -> uint {
+    return cast[uint](stream_header_bytes) + writer.cursor
+}
+

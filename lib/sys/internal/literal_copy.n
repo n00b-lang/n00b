@@ -1,0 +1,417 @@
+import internal.abi
+import internal.gc.core
+import internal.gc.registry
+import internal.gc.alloc
+import internal.gc.mark
+
+record Copy_Node {
+    base:       Ref[byte]
+    size:       uint
+    type_index: u32
+    flags:      u32
+    copy:       Ref[byte]?
+}
+
+record Copy_Graph {
+    heap:    Ref[internal.gc.core.Heap]
+    nodes:   List[Copy_Node]
+    pending: List[u32]
+    order:   List[u32]
+}
+
+func type_row(type_index: u32) -> Ref[internal.abi.Type_Record] {
+    let row: Ref[internal.abi.Type_Record]? = internal.abi.type_at(type_index)
+    require row != nil
+    return row
+}
+
+func new_graph() -> Copy_Graph {
+    let mutator: Ref[internal.gc.core.Mutator]? = internal.gc.alloc.mutator_for_native()
+    require mutator != nil
+    return (heap = mutator.__value.heap, nodes = new[List[Copy_Node]](),
+            pending = new[List[u32]](), order = new[List[u32]]())
+}
+
+func order_position(ref graph: Copy_Graph, address: uint) -> int {
+    var low: int = 0
+    var high: int = cast[int]graph.order.len()
+    while low < high {
+        let middle: int = (low + high) / 2
+        let node: Copy_Node = graph.nodes[cast[int]graph.order[middle]]
+        if __abi_ref_address(node.base) <= address {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    return low
+}
+
+func node_containing(ref graph: Copy_Graph, address: uint) -> i64 {
+    let at: int = order_position(graph, address)
+    if at == 0 {
+        return -1
+    }
+    let index: u32 = graph.order[at - 1]
+    let node: Copy_Node = graph.nodes[cast[int]index]
+    if address < __abi_ref_address(node.base) + node.size {
+        return cast[i64]index
+    }
+    return -1
+}
+
+func add_node(ref graph: Copy_Graph, base: Ref[byte], size: uint,
+              alignment: u32, type_index: u32, flags: u32,
+              trace: bool) -> u32 {
+    let index: u32 = cast[u32]graph.nodes.len()
+    var copy: Ref[byte]? = nil
+    if (flags & internal.abi.baked_immutable) == 0 {
+        var descriptor: Ref[internal.abi.Array_Descriptor_Header]? = nil
+        if (flags & internal.abi.baked_array_backing) != 0 {
+            descriptor = internal.gc.core.array_descriptor_at(base)
+        }
+        copy = internal.gc.alloc.allocate_runtime(type_index, cast[u64]size,
+            alignment, descriptor)
+        require copy != nil
+        __gc_memcpy(copy, base, size)
+    }
+    graph.nodes.append((base = base, size = size, type_index = type_index,
+                        flags = flags, copy = copy))
+    graph.order.insert(order_position(graph, __abi_ref_address(base)), index)
+    if trace and copy != nil {
+        graph.pending.append(index)
+    }
+    return index
+}
+
+func heap_node(ref graph: Copy_Graph, address: uint) -> i64 {
+    internal.gc.registry.registry_read_lock(graph.heap)
+    let header: Ref[internal.gc.core.Object_Header]? = internal.gc.registry.find_object(
+        graph.heap, address)
+    internal.gc.registry.registry_read_unlock(graph.heap)
+    if header == nil {
+        return -1
+    }
+    var flags: u32 = 0
+    if (header.__value.meta & internal.gc.core.obj_array_backing) != 0 {
+        flags = internal.abi.baked_array_backing
+    }
+    return cast[i64]add_node(graph, internal.gc.core.payload_of(header),
+        cast[uint]internal.gc.core.meta_payload_bytes(header.__value.meta),
+        cast[u32]internal.gc.core.granule_bytes, header.__value.type_index,
+        flags, true)
+}
+
+func baked_node(ref graph: Copy_Graph, address: uint) -> i64 {
+    var index: u32 = 1
+    while index < internal.abi.baked_node_count() {
+        let row: Ref[internal.abi.Baked_Node_Record]? = internal.abi.baked_node_at(index)
+        let base: Ref[byte]? = internal.abi.baked_node_address(index)
+        require row != nil and base != nil
+        let start: uint = __abi_ref_address(base)
+        if address >= start and address < start + cast[uint]row.__value.byte_length {
+            var alignment: u32 = 1
+            if row.__value.type_index != 0 {
+                alignment = cast[u32]internal.abi.alignment_bytes(
+                    type_row(row.__value.type_index))
+            }
+            return cast[i64]add_node(graph, base,
+                cast[uint]row.__value.byte_length, alignment,
+                row.__value.type_index, row.__value.flags, true)
+        }
+        index += 1
+    }
+    return -1
+}
+
+func target_node(ref graph: Copy_Graph, pointer: Ref[byte]) -> i64 {
+    let address: uint = __abi_ref_address(pointer)
+    let existing: i64 = node_containing(graph, address)
+    if existing >= 0 {
+        return existing
+    }
+    let heap: i64 = heap_node(graph, address)
+    if heap >= 0 {
+        return heap
+    }
+    return baked_node(graph, address)
+}
+
+func redirect(ref graph: Copy_Graph, slot: Ref[byte], target: u32,
+              pointer: Ref[byte]) {
+    let node: Copy_Node = graph.nodes[cast[int]target]
+    if node.copy == nil {
+        return
+    }
+    let offset: uint = __abi_ref_address(pointer) - __abi_ref_address(node.base)
+    let moved: Ref[byte] = __gc_byte_offset(node.copy, offset)
+    __atomic_store(internal.gc.mark.pointer_word_at(slot), moved)
+    internal.gc.alloc.barrier_pointer_runtime(moved)
+}
+
+func traced_base(node: Copy_Node) -> Ref[byte] {
+    if node.copy != nil {
+        return node.copy
+    }
+    return node.base
+}
+
+func foreign_target(type_index: u32) -> u32 {
+    let row: Ref[internal.abi.Type_Record] = type_row(type_index)
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.foreign_type) {
+        return type_index
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.option_type) {
+        let inner: i64 = internal.abi.range_index(row.__value.components, 0)
+        if inner > 0 and type_row(cast[u32]inner).__value.kind ==
+            cast[u32](internal.abi.Type_Kind.foreign_type) {
+            return cast[u32]inner
+        }
+    }
+    return 0
+}
+
+func visit_pointer(ref graph: Copy_Graph, slot: Ref[byte],
+                   pointer: Ref[byte]?) {
+    if pointer == nil {
+        return
+    }
+    let target: i64 = target_node(graph, pointer)
+    if target >= 0 {
+        redirect(graph, slot, cast[u32]target, pointer)
+    }
+}
+
+func visit_box(ref graph: Copy_Graph, address: Ref[byte]) {
+    let box: Ref[internal.abi.Box_Value] = unsafe_cast[Ref[internal.abi.Box_Value]] address
+    let item_index: u32 = box.__value.type_field & 0x7fffffff
+    if item_index == 0 {
+        return
+    }
+    let item: Ref[internal.abi.Type_Record] = type_row(item_index)
+    if item.__value.size_bits > 64 {
+        visit_pointer(graph, __gc_byte_offset(address, 8), box.__value.payload)
+    } else {
+        visit_value(graph, __gc_byte_offset(address, 8), item_index)
+    }
+}
+
+func visit_callback(ref graph: Copy_Graph, address: Ref[byte]) {
+    let handler: Ref[internal.abi.Callback_Value] = unsafe_cast[Ref[internal.abi.Callback_Value]] address
+    visit_pointer(graph, __gc_byte_offset(address, 8),
+                  handler.__value.environment)
+}
+
+func visit_string(ref graph: Copy_Graph, address: Ref[byte]) {
+    if internal.abi.string_tag(address) == 3 {
+        visit_pointer(graph, address, internal.abi.string_backing_at(address))
+    }
+}
+
+func visit_children(ref graph: Copy_Graph, address: Ref[byte],
+                    children: internal.abi.Range) {
+    var ordinal: u32 = 0
+    while ordinal < children.count {
+        let index: i64 = internal.abi.range_index(children, ordinal)
+        require index > 0
+        let entry: Ref[internal.abi.Trace_Child_Record]? = internal.abi.trace_child_at(
+            cast[u32]index)
+        require entry != nil
+        let child: Ref[internal.abi.Trace_Child_Record] = entry
+        var count: u64 = child.__value.repeat_count
+        if count == 0 {
+            count = 1
+        }
+        let foreign: u32 = foreign_target(child.__value.child_type_index)
+        var repetition: u64 = 0
+        while repetition < count {
+            let offset: uint = cast[uint](child.__value.byte_offset +
+                repetition * (child.__value.stride_bits / 8))
+            if foreign == 0 {
+                visit_value(graph, __gc_byte_offset(address, offset),
+                            child.__value.child_type_index)
+            }
+            repetition += 1
+        }
+        ordinal += 1
+    }
+}
+
+private func visit_active_arm(ref graph: Copy_Graph, address: Ref[byte],
+                              trace: Ref[internal.abi.Trace_Record],
+                              active: u64, required: bool) {
+    var ordinal: u32 = 0
+    while ordinal < trace.__value.arms.count {
+        let index: i64 = internal.abi.range_index(trace.__value.arms, ordinal)
+        require index > 0
+        let arm: Ref[internal.abi.Trace_Arm_Record]? = internal.abi.trace_arm_at(
+            cast[u32]index)
+        require arm != nil
+        if cast[u64](arm.__value.tag_value) == active {
+            visit_children(graph, address, arm.__value.children)
+            return
+        }
+        ordinal += 1
+    }
+    require !required
+}
+
+func visit_record_arm(ref graph: Copy_Graph, address: Ref[byte],
+                      trace: Ref[internal.abi.Trace_Record]) {
+    let found: Ref[internal.abi.Tag_Extractor_Record]? = internal.abi.tag_extractor_at(
+        trace.__value.tag_extractor_index)
+    require found != nil
+    let tag: Ref[internal.abi.Tag_Extractor_Record] = found
+    let active: u64 = (internal.gc.mark.trace_unit(
+        __gc_byte_offset(address, tag.__value.unit_byte_offset), tag.__value.unit_width_bits)
+        >> tag.__value.lsb_position) & tag.__value.mask
+    visit_active_arm(graph, address, trace, active, false)
+}
+
+func visit_variant(ref graph: Copy_Graph, address: Ref[byte],
+                   trace: Ref[internal.abi.Trace_Record]) {
+    let found: Ref[internal.abi.Tag_Extractor_Record]? = internal.abi.tag_extractor_at(
+        trace.__value.tag_extractor_index)
+    require found != nil
+    let tag: Ref[internal.abi.Tag_Extractor_Record] = found
+    require tag.__value.kind == cast[u32](internal.abi.Tag_Kind.direct_bits)
+    let unit: Ref[byte] = __gc_byte_offset(address, tag.__value.unit_byte_offset)
+    let active: u64 = (internal.gc.mark.trace_unit(unit, tag.__value.unit_width_bits)
+        >> tag.__value.lsb_position) & tag.__value.mask
+    if active == 0 {
+        return
+    }
+    visit_active_arm(graph, address, trace, active, true)
+}
+
+func visit_elements(ref graph: Copy_Graph, data: Ref[byte],
+                    shape: Ref[internal.abi.Array_Descriptor_Header],
+                    type_index: u32) {
+    let child_type: u32 = internal.gc.core.array_flat_element_index(
+        type_index, shape.__value.flat_rank)
+    let element: Ref[internal.abi.Type_Record] = type_row(child_type)
+    if element.__value.tracing_index == 0 {
+        return
+    }
+    let alignment: uint = internal.abi.alignment_bytes(element)
+    let element_bytes: uint = internal.abi.size_bytes(element)
+    let stride: uint = ((element_bytes + alignment - 1) / alignment) * alignment
+    var index: u64 = 0
+    while index < shape.__value.total_count {
+        visit_value(graph, __gc_byte_offset(data, cast[uint](index) * stride),
+                    child_type)
+        index += 1
+    }
+}
+
+func visit_array(ref graph: Copy_Graph, address: Ref[byte]) {
+    let value: Ref[internal.abi.Array_Value] = unsafe_cast[Ref[internal.abi.Array_Value]] address
+    let data: Ref[byte]? = value.__value.data
+    let descriptor: Ref[internal.abi.Array_Descriptor_Header]? = value.__value.descriptor
+    if data == nil or descriptor == nil {
+        require data == nil and descriptor == nil
+        return
+    }
+    visit_pointer(graph, address, data)
+    visit_pointer(graph, __gc_byte_offset(address, 8),
+                  unsafe_cast[Ref[byte]] descriptor)
+}
+
+func visit_value(ref graph: Copy_Graph, address: Ref[byte], type_index: u32) {
+    let row: Ref[internal.abi.Type_Record] = type_row(type_index)
+    if row.__value.tracing_index == 0 {
+        return
+    }
+    if foreign_target(type_index) != 0 or
+        (row.__value.flags & internal.abi.type_flag_type_index) != 0 {
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.box_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.union_type) {
+        visit_box(graph, address)
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.callback_type) {
+        visit_callback(graph, address)
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.array_type) {
+        visit_array(graph, address)
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.string_type) {
+        visit_string(graph, address)
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.reference_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.object_type) {
+        visit_pointer(graph, address,
+            __atomic_load(internal.gc.mark.pointer_word_at(address)))
+        return
+    }
+    let trace: Ref[internal.abi.Trace_Record]? = internal.abi.trace_at(
+        row.__value.tracing_index)
+    require trace != nil
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.record_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.tuple_type) {
+        visit_children(graph, address, trace.__value.fixed_children)
+        if trace.__value.tag_extractor_index != 0 {
+            visit_record_arm(graph, address, trace)
+        }
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.variant_type) {
+        visit_variant(graph, address, trace)
+        return
+    }
+    if row.__value.kind == cast[u32](internal.abi.Type_Kind.option_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.wrapper_type) or
+        row.__value.kind == cast[u32](internal.abi.Type_Kind.atomic_type) {
+        if row.__value.kind == cast[u32](internal.abi.Type_Kind.option_type) and
+            !internal.gc.mark.option_is_set(address, trace, type_index) {
+            return
+        }
+        let child: Ref[internal.abi.Trace_Record]? = internal.abi.trace_at(
+            trace.__value.child_trace_index)
+        require child != nil
+        visit_value(graph, address, child.__value.type_index)
+        return
+    }
+    require false
+}
+
+func trace_node(ref graph: Copy_Graph, index: u32) {
+    let node: Copy_Node = graph.nodes[cast[int]index]
+    let base: Ref[byte] = traced_base(node)
+    if (node.flags & internal.abi.baked_array_backing) != 0 {
+        let shape: Ref[internal.abi.Array_Descriptor_Header] = internal.gc.core.array_descriptor_at(base)
+        let offset: uint = internal.gc.core.array_backing_offset(
+            node.type_index, shape)
+        visit_elements(graph, __gc_byte_offset(base, offset), shape,
+                       node.type_index)
+        return
+    }
+    visit_value(graph, base, node.type_index)
+}
+
+func drain(ref graph: Copy_Graph) {
+    while graph.pending.len() != 0 {
+        let index: u32? = graph.pending.pop()
+        require index != nil
+        trace_node(graph, index)
+    }
+}
+
+func copy_literal(source: Ref[byte], destination: Ref[byte], type_index: u32) {
+    let row: Ref[internal.abi.Type_Record] = type_row(type_index)
+    __gc_memcpy(destination, source, internal.abi.size_bytes(row))
+    if row.__value.tracing_index == 0 {
+        return
+    }
+    var graph: Copy_Graph = new_graph()
+    _ = add_node(graph, destination,
+        internal.abi.size_bytes(row), cast[u32]internal.abi.alignment_bytes(row),
+        type_index, internal.abi.baked_immutable, false)
+    visit_value(graph, destination, type_index)
+    drain(graph)
+}

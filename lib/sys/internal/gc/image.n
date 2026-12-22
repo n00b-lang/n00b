@@ -1,0 +1,134 @@
+import internal.abi
+import internal.gc.core
+import internal.gc.registry
+import internal.memory
+
+record Image_Owner {
+    heap: Ref[internal.gc.core.Heap]
+    segment: Ref[internal.gc.core.Image_Segment]?
+}
+
+func open(heap: Ref[internal.gc.core.Heap], capacity: uint) -> Image_Owner? {
+    if capacity < 32 {
+        return nil
+    }
+    let mapped: Ref[byte]? = internal.memory.map_zeroed(capacity, 16)
+    if mapped == nil {
+        return nil
+    }
+    let base: Ref[byte] = mapped
+    let row: Ref[internal.abi.Type_Record] =
+        internal.abi.record_of(internal.gc.core.Image_Segment)
+    let storage: Ref[byte]? = internal.memory.map_zeroed(
+        internal.abi.size_bytes(row), internal.abi.alignment_bytes(row))
+    if storage == nil {
+        internal.memory.unmap(base, capacity)
+        return nil
+    }
+    let segment: Ref[internal.gc.core.Image_Segment] =
+        unsafe_cast[Ref[internal.gc.core.Image_Segment]] storage
+    segment.__value.base = base
+    segment.__value.capacity = capacity
+    internal.gc.registry.write_lock(heap)
+    segment.__value.next = heap.__value.images
+    heap.__value.images = segment
+    internal.gc.registry.write_unlock(heap)
+    return (heap = heap, segment = segment)
+}
+
+func base(ref owner: Image_Owner) -> Ref[byte] {
+    require owner.segment != nil
+    let segment: Ref[internal.gc.core.Image_Segment] = owner.segment
+    return segment.__value.base
+}
+
+func capacity(ref owner: Image_Owner) -> uint {
+    require owner.segment != nil
+    let segment: Ref[internal.gc.core.Image_Segment] = owner.segment
+    return segment.__value.capacity
+}
+
+func committed(ref owner: Image_Owner) -> uint {
+    require owner.segment != nil
+    let segment: Ref[internal.gc.core.Image_Segment] = owner.segment
+    return __atomic_load(ref segment.__value.committed)
+}
+
+func commit(ref owner: Image_Owner, bytes: uint) -> bool {
+    if owner.segment == nil {
+        return false
+    }
+    let segment: Ref[internal.gc.core.Image_Segment] = owner.segment
+    let current: uint = __atomic_load(ref segment.__value.committed)
+    if bytes < current or bytes > segment.__value.capacity {
+        return false
+    }
+    __atomic_store(ref segment.__value.committed, bytes)
+    return true
+}
+
+func contains(heap: Ref[internal.gc.core.Heap], payload: Ref[byte]) -> bool {
+    if heap.__value.images == nil {
+        return false
+    }
+    let address: uint = __abi_ref_address(payload)
+    var found: bool = false
+    internal.gc.registry.registry_read_lock(heap)
+    var current: Ref[internal.gc.core.Image_Segment]? = heap.__value.images
+    while current != nil {
+        let segment: Ref[internal.gc.core.Image_Segment] = current
+        let start: uint = __abi_ref_address(segment.__value.base)
+        let end: uint = start + segment.__value.capacity
+        if address >= start and address < end {
+            found = true
+            break
+        }
+        current = segment.__value.next
+    }
+    internal.gc.registry.registry_read_unlock(heap)
+    return found
+}
+
+func close(modify owner: Image_Owner) {
+    if owner.segment == nil {
+        return
+    }
+    let segment: Ref[internal.gc.core.Image_Segment] = owner.segment
+    let heap: Ref[internal.gc.core.Heap] = owner.heap
+    internal.gc.registry.write_lock(heap)
+    var previous: Ref[internal.gc.core.Image_Segment]? = nil
+    var current: Ref[internal.gc.core.Image_Segment]? = heap.__value.images
+    while current != nil {
+        let candidate: Ref[internal.gc.core.Image_Segment] = current
+        if candidate == segment {
+            if previous == nil {
+                heap.__value.images = candidate.__value.next
+            } else {
+                let prior: Ref[internal.gc.core.Image_Segment] = previous
+                prior.__value.next = candidate.__value.next
+            }
+            break
+        }
+        previous = candidate
+        current = candidate.__value.next
+    }
+    internal.gc.registry.write_unlock(heap)
+    internal.memory.unmap(segment.__value.base, segment.__value.capacity)
+    internal.memory.unmap(unsafe_cast[Ref[byte]] segment,
+        internal.abi.size_bytes(internal.abi.record_of(
+            internal.gc.core.Image_Segment)))
+    owner.segment = nil
+}
+
+func free_all(heap: Ref[internal.gc.core.Heap]) {
+    var current: Ref[internal.gc.core.Image_Segment]? = heap.__value.images
+    heap.__value.images = nil
+    while current != nil {
+        let segment: Ref[internal.gc.core.Image_Segment] = current
+        current = segment.__value.next
+        internal.memory.unmap(segment.__value.base, segment.__value.capacity)
+        internal.memory.unmap(unsafe_cast[Ref[byte]] segment,
+            internal.abi.size_bytes(internal.abi.record_of(
+                internal.gc.core.Image_Segment)))
+    }
+}

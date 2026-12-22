@@ -980,6 +980,184 @@ wrap_note_source_retry(n00bb_link_analysis_t *analysis,
     analysis->wrap_retry_span = IR_SPAN_UNKNOWN;
 }
 
+static bool
+value_is_local(ir_value_t *value, const ir_local_t *local)
+{
+    for (size_t depth = 0; value && local && depth < 8; depth++) {
+        ir_instr_t *def = value->kind == IR_VAL_INSTR ? value->def : nullptr;
+        if (!def) return false;
+        if (def->dest_local == local) return true;
+        for (uint32_t i = 0; i < def->n_operands; i++)
+            if (ir_operand_local(&def->operands[i]) == local) return true;
+        if (!def->n_operands) return false;
+        value = ir_operand_value(&def->operands[0]);
+    }
+    return false;
+}
+
+static bool
+writes_local(const ir_instr_t *in, const ir_local_t *local)
+{
+    if (!in || !local) return false;
+    if (in->dest_local == local) return true;
+    return in->op == IR_OP_STORE && in->n_operands
+        && value_is_local(ir_operand_value(&in->operands[0]), local);
+}
+
+static bool
+reads_local(const ir_instr_t *in, const ir_local_t *local)
+{
+    if (!in || !local) return false;
+    uint32_t start = in->op == IR_OP_STORE ? 1 : 0;
+    for (uint32_t i = start; i < in->n_operands; i++) {
+        if (ir_operand_local(&in->operands[i]) == local) return true;
+        if (value_is_local(ir_operand_value(&in->operands[i]), local))
+            return true;
+    }
+    return false;
+}
+
+static bool
+proceed_result_write(ir_func_t *function, const ir_instr_t *write,
+                     const ir_local_t *local)
+{
+    (void)function;
+    return writes_local(write, local)
+        && ir_annot_get((ir_annots_t *)&write->annots,
+            CORE_STRING_STATIC("n00bb.wrap.proceed-result")) != nullptr;
+}
+
+static ir_local_t *
+wrapper_result_local(ir_func_t *function)
+{
+    for (uint32_t i = 0; i < function->n_locals; i++) {
+        ir_local_t *local = function->locals[i];
+        if (local && (core_string_eq(local->source_name,
+                          CORE_STRING_STATIC("result"))
+            || core_string_eq(local->name, CORE_STRING_STATIC("result"))))
+            return local;
+    }
+    return nullptr;
+}
+
+static bool
+optional_result_error(core_translation_unit_t *unit, const ir_instr_t *at,
+                      n00bb_diag_t diagnostic, n00bb_text_t text)
+{
+    n00bb_report(core_translation_unit_diagnostics(unit), unit, diagnostic,
+                 n00bb_span_location(at->span), text, N00BB_NO_ARGS);
+    return false;
+}
+
+static bool
+wrap_clause_nil_result(parse_grammar_t *grammar,
+                       const n00bb_wrap_clause_t *clause)
+{
+    if (!clause->function_result) return true;
+    parse_tree_t *return_node = child_nt(grammar, clause->function_result,
+        CORE_STRING_STATIC("return-type"));
+    if (!return_node) return true;
+    parse_tree_t *return_types = child_nt(grammar, return_node,
+        CORE_STRING_STATIC("union-tspec"));
+    th_type *result = return_types ? parse_tree_type(return_types) : nullptr;
+    return !result || th_is_nil(result);
+}
+
+static bool
+validate_optional_result(core_translation_unit_t *unit, ir_func_t *function)
+{
+    bool null_proceed = false;
+    const ir_instr_t *null_at = nullptr;
+    for (uint32_t b = 0; b < function->n_blocks; b++)
+        for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
+            const ir_instr_t *in = function->blocks[b]->instrs[i];
+            if (ir_annot_get((ir_annots_t *)&in->annots,
+                    CORE_STRING_STATIC("n00bb.wrap.optional-null"))) {
+                null_proceed = true;
+                null_at = in;
+            }
+        }
+    th_type *signature = th_resolve(function->type);
+    th_type *success = th_kind_of(signature) == TH_FUNCTION
+        ? th_func_ret(signature) : nullptr;
+    if (success && th_is_nil(success)) return true;
+    ir_local_t *result = wrapper_result_local(function);
+    if (!result) {
+        if (null_proceed && success && !th_is_nil(success) && null_at)
+            return optional_result_error(unit, null_at,
+                N00B_DIAG_WRAP_PROCEED_RESULT_RETURN,
+                N00B_TEXT_WRAP_PROCEED_RESULT_RETURN_DETAIL);
+        return true;
+    }
+    size_t count = function->n_blocks;
+    bool *body = core_alloc_array(bool, count);
+    bool *any = core_alloc_array(bool, count);
+    bool *seen = core_alloc_array(bool, count);
+    if (count && (!body || !any || !seen)) return false;
+    bool valid = true;
+    for (size_t iteration = 0; valid && iteration <= count * count + 1;
+         iteration++) {
+        bool changed = false;
+        for (uint32_t b = 0; valid && b < count; b++) {
+            bool body_state = false, any_state = false, seen_state = false;
+            bool found = false;
+            for (uint32_t p = 0; p < count; p++) {
+                ir_instr_t *last = ir_block_terminator(function->blocks[p]);
+                for (uint32_t s = 0; last && s < ir_succ_count(last); s++) {
+                    if (ir_succ_at(last, s)->index != b) continue;
+                    if (!found) {
+                        body_state = body[p];
+                        any_state = any[p];
+                        seen_state = seen[p];
+                        found = true;
+                    } else {
+                        body_state &= body[p];
+                        any_state &= any[p];
+                        seen_state |= seen[p];
+                    }
+                }
+            }
+            ir_block_t *block = function->blocks[b];
+            for (uint32_t i = 0; valid && i < block->n_instrs; i++) {
+                const ir_instr_t *in = block->instrs[i];
+                bool prologue = in->span.implied && in->span.start_byte == 0;
+                bool write = writes_local(in, result) && !prologue;
+                bool proceed_write = proceed_result_write(function, in,
+                                                          result);
+                if (reads_local(in, result) && seen_state && !body_state)
+                    valid = optional_result_error(unit, in,
+                        N00B_DIAG_WRAP_PROCEED_RESULT_READ,
+                        N00B_TEXT_WRAP_PROCEED_RESULT_READ_DETAIL);
+                if (valid && in->op == IR_OP_RETURN && null_proceed
+                    && !any_state)
+                    valid = optional_result_error(unit, in,
+                        N00B_DIAG_WRAP_PROCEED_RESULT_RETURN,
+                        N00B_TEXT_WRAP_PROCEED_RESULT_RETURN_DETAIL);
+                if (write) {
+                    any_state = true;
+                    if (!proceed_write) body_state = true;
+                }
+                if (ir_annot_get((ir_annots_t *)&in->annots,
+                        CORE_STRING_STATIC("n00bb.wrap.proceed")))
+                    seen_state = true;
+            }
+            if (body[b] != body_state || any[b] != any_state
+                || seen[b] != seen_state) {
+                body[b] = body_state;
+                any[b] = any_state;
+                seen[b] = seen_state;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    core_free(body);
+    core_free(any);
+    core_free(seen);
+    return valid;
+}
+
+
 static ir_func_t *
 wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                          core_translation_unit_t *unit,
@@ -1383,6 +1561,12 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         ir_annot_set(ir_module_ctx(module), &function->annots,
             (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.layer"),
                          .kind = IR_ANNOT_TYPE, .t = layer});
+    if (!lowerer) {
+        if (collected.receiver)
+            collected.receiver->type = declared_receiver_type;
+        core_list_free(parameters);
+        return function;
+    }
     parse_symtab_t *symtab = state->annotations
         ? state->annotations->symtab : nullptr;
     parse_scope_t *clause_scope = symtab
@@ -1395,6 +1579,9 @@ wrap_lower_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
     ok = lower_ir_body(lowerer, grammar, unit, &symbol, clause->body,
         function, &parameters, nullptr, nullptr, false, ir_context, units,
         nullptr, nullptr);
+    if (ok && n00bb_wrap_clause_optional_proceed(grammar, clause)
+        && !(spec && wrap_clause_nil_result(grammar, clause)))
+        ok = validate_optional_result(unit, function);
     if (collected.receiver)
         collected.receiver->type = declared_receiver_type;
     core_list_free(parameters);
@@ -1441,6 +1628,27 @@ n00bb_wrap_lower_func_clause(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
 {
     core_string_t tag = method.u8_bytes ? method
                                         : n00bb_wrap_clause_target(clause);
+    if (n00bb_wrap_clause_optional_proceed(grammar, clause)
+        && clause->function_result) {
+        n00bb_tu_state_t *state = tu_state(unit);
+        parse_tree_t *result = clause->function_result;
+        parse_tree_t *return_node = child_nt(grammar, result,
+            CORE_STRING_STATIC("return-type"));
+        parse_tree_t *error_node = child_nt(grammar, result,
+            CORE_STRING_STATIC("error-type"));
+        parse_tree_t *return_types = child_nt(grammar, return_node,
+            CORE_STRING_STATIC("union-tspec"));
+        parse_tree_t *error_types = child_nt(grammar, error_node,
+            CORE_STRING_STATIC("one-tspec"));
+        if (!ret)
+            ret = return_node && return_types
+                ? parse_tree_type(return_types)
+                : th_name(state->types, CORE_STRING_STATIC("nil"));
+        if (!error)
+            error = error_node && error_types
+                ? parse_tree_type(error_types)
+                : th_name(state->types, CORE_STRING_STATIC("nil"));
+    }
     return wrap_lower_clause(lowerer, grammar, unit, units, ir_context,
         wrapper, clause, layer, ret, error, tag, nullptr);
 }
@@ -1660,8 +1868,36 @@ static th_type *
 inner_op_signature(n00bb_tu_state_t *state, th_type *inner,
                    core_string_t method)
 {
+    const n00bb_wrap_declaration_t *wrapper = state
+        ? n00bb_wrap_layer_declaration(state->unit, inner) : nullptr;
+    th_type *next = wrapper
+        ? n00bb_wrap_layer_inner(state->types, inner) : nullptr;
+    const n00bb_wrap_clause_t *clause = wrapper && next
+        ? n00bb_wrap_select_clause(state->link_analysis, state->unit, wrapper,
+                                   next, method)
+        : nullptr;
+    if (clause) {
+        ir_func_t *handler = cached_clause_function(state, inner,
+            clause->ordinal, method);
+        if (handler) return th_resolve(handler->type);
+    }
     parse_sym_entry_t *symbol = inner_op_symbol(state, inner, method);
     return symbol ? th_resolve(symbol->type) : nullptr;
+}
+
+static bool
+optional_target_present(core_translation_unit_t *unit, th_type *inner,
+                        core_string_t method)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    if (inner_op_symbol(state, inner, method)) return true;
+    const n00bb_wrap_declaration_t *wrapper =
+        n00bb_wrap_layer_declaration(unit, inner);
+    th_type *next = wrapper
+        ? n00bb_wrap_layer_inner(state->types, inner) : nullptr;
+    return wrapper && next
+        && n00bb_wrap_select_clause(state->link_analysis, unit, wrapper, next,
+                                    method) != nullptr;
 }
 
 ir_func_t *
@@ -2318,6 +2554,14 @@ n00bb_wrap_lower_func_clauses(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
         }
         th_type *op = n00bb_wrap_close_inner_signature(types,
             inner_op_signature(state, inner, target), inner);
+        if (!op && n00bb_wrap_clause_optional_proceed(grammar, clause)
+            && th_is_closed(types, inner)) {
+            if (!n00bb_wrap_lower_func_clause(lowerer, grammar, unit, units,
+                    ir_context, wrapper, clause, layer, nullptr, nullptr,
+                    target))
+                return false;
+            continue;
+        }
         if (!op) continue;
         th_type *ret = th_func_ret(op);
         th_type *error = th_func_error(op);
@@ -3221,6 +3465,31 @@ wrap_template_proceed_call(ir_lower_context_t *context, ir_func_t *target,
     return call ? call->dest : nullptr;
 }
 
+static ir_lower_result_t
+complete_proceed(ir_lower_context_t *context, parse_visit_t *visit,
+                 ir_span_t span, bool optional_null)
+{
+    ir_module_t *module = context->module;
+    th_ctx *types = ir_module_types(module);
+    ir_instr_t *statement = ir_lower_emit_instruction(context, IR_OP_NIL, span);
+    if (!statement
+        || !ir_lower_set_temp_dest(context, statement,
+               CORE_STRING_STATIC("__n00bb_"), th_nil(types)))
+        return lower_internal(context, span, "could not complete proceed");
+    ir_annot_set(ir_module_ctx(module), &statement->annots,
+        (ir_annot_t){.key = CORE_STRING_STATIC("ir.result_discarded"),
+                     .kind = IR_ANNOT_BOOL, .b = true});
+    ir_annot_set(ir_module_ctx(module), &statement->annots,
+        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
+                     .kind = IR_ANNOT_BOOL, .b = true});
+    if (optional_null)
+        ir_annot_set(ir_module_ctx(module), &statement->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.optional-null"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
+    ir_lower_set_node_value(context, visit->node, statement->dest);
+    return (ir_lower_result_t){IR_LOWER_VALUE, statement->dest};
+}
+
 ir_lower_result_t
 n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
                          ir_span_t span)
@@ -3252,6 +3521,9 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             layer = layer_annot->t;
     }
     th_type *inner = layer_inner_type(layer);
+    bool optional = core_tree_num_children(visit->node) > 1;
+    if (optional && !optional_target_present(unit, inner, target))
+        return complete_proceed(context, visit, span, true);
     ir_value_t *inner_obj = nullptr;
     if (!is_allocate) {
         inner_obj = n00bb_wrap_inner_view(context, self, span);
@@ -3472,24 +3744,21 @@ n00bb_wrap_lower_proceed(ir_lower_context_t *context, parse_visit_t *visit,
             : nullptr;
         ir_local_t *result_local = result_symbol
             ? ir_lower_bound_local(context, result_symbol) : nullptr;
+        size_t result_write_at = context->block->n_instrs;
         if (success && result_local
             && !n00bb_emit_local_write(context, result_local, success, span))
             return lower_internal(context, span,
                 "could not store proceed's result");
+        if (success && result_local)
+            for (uint32_t i = result_write_at; i < context->block->n_instrs;
+                 i++) {
+                ir_instr_t *in = context->block->instrs[i];
+                if (writes_local(in, result_local))
+                    ir_annot_set(ir_module_ctx(context->module), &in->annots,
+                        (ir_annot_t){.key = CORE_STRING_STATIC(
+                            "n00bb.wrap.proceed-result"),
+                                     .kind = IR_ANNOT_BOOL, .b = true});
+            }
     }
-    ir_instr_t *statement = ir_lower_emit_instruction(context, IR_OP_NIL,
-                                                       span);
-    if (!statement
-        || !ir_lower_set_temp_dest(context, statement,
-               CORE_STRING_STATIC("__n00bb_"), th_nil(types)))
-        return lower_internal(context, span,
-            "could not complete proceed");
-    ir_annot_set(ir_module_ctx(context->module), &statement->annots,
-        (ir_annot_t){.key = CORE_STRING_STATIC("ir.result_discarded"),
-                     .kind = IR_ANNOT_BOOL, .b = true});
-    ir_annot_set(ir_module_ctx(context->module), &statement->annots,
-        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.proceed"),
-                     .kind = IR_ANNOT_BOOL, .b = true});
-    ir_lower_set_node_value(context, visit->node, statement->dest);
-    return (ir_lower_result_t){IR_LOWER_VALUE, statement->dest};
+    return complete_proceed(context, visit, span, false);
 }

@@ -1603,6 +1603,18 @@ static th_type *distinct_equality(const n00bb_dispatch_index_t *index,
                     receiver, receiver);
 }
 
+static core_string_t boxed_trait_name(th_ctx *types, th_type *receiver)
+{
+    receiver = th_resolve(receiver);
+    if (!th_builtin_applied(receiver, TH_BUILTIN_BOX, 1)) {
+        return (core_string_t){0};
+    }
+    th_type *bound = th_builtin_item(types, receiver, TH_BUILTIN_BOX, 0);
+    core_string_t name = {0};
+    return bound && th_trait_name(th_resolve(bound), &name)
+        ? name : (core_string_t){0};
+}
+
 static th_type *trait_requirement(const n00bb_dispatch_index_t *index,
                                   th_ctx *types, th_type *receiver,
                                   core_string_t method, core_string_t *trait)
@@ -1630,7 +1642,6 @@ static th_type *trait_requirement(const n00bb_dispatch_index_t *index,
         }
         return nullptr;
     }
-
     for (size_t i = 0; receiver && i < index->bounds.len; i++) {
         th_trait_requirement *bound    = &index->bounds.data[i];
         th_env_method_t       selected = {0};
@@ -2194,10 +2205,29 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
         if (!layer_wrapper) continue;
         th_type *inner = n00bb_wrap_layer_inner(types, receiver);
         n00bb_dispatch_target_t inner_target = {0};
-        if (inner
+        bool inner_found = inner
             && n00bb_dispatch_target_for(index, inner, method, arity,
-                                         &inner_target)
-            && inner_target.signature) {
+                                         &inner_target);
+        const n00bb_wrap_clause_t *clause = inner
+            ? n00bb_wrap_find_clause_for_inner(wrap_unit, layer_wrapper, inner,
+                                               method)
+            : nullptr;
+        if (clause && n00bb_wrap_clause_optional_proceed(
+                tu_state(wrap_unit)->grammar, clause)
+            && th_is_closed(types, inner)
+            && (!inner_found || !inner_target.signature)) {
+            ir_func_t *handler = n00bb_wrap_lower_func_clause(nullptr,
+                tu_state(wrap_unit)->grammar, wrap_unit,
+                &analysis->units, analysis->ir_context, layer_wrapper, clause,
+                receiver, nullptr, nullptr, method);
+            if (!handler) return false;
+            target->kind = N00BB_TARGET_METHOD;
+            target->signature = handler->type;
+            target->wrap_clause = clause;
+            target->wrap_layer = receiver;
+            return true;
+        }
+        if (inner_found && inner_target.signature) {
             th_type *shape = n00bb_wrap_close_inner_signature(types,
                 th_resolve(inner_target.signature), inner);
             size_t np = th_kind_of(shape) == TH_FUNCTION
@@ -2220,8 +2250,7 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
             if (signature) {
                 *target = inner_target;
                 target->signature = signature;
-                target->wrap_clause = n00bb_wrap_find_clause_for_inner(
-                    wrap_unit, layer_wrapper, inner, method);
+                target->wrap_clause = clause;
                 target->wrap_layer = receiver;
                 return true;
             }
@@ -2285,6 +2314,14 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
         target->kind      = N00BB_TARGET_FUNCTION;
         target->signature = function_signature(index, target->function);
         return true;
+    }
+    if (boxed_trait_name(types, receiver).data) {
+        target->signature = trait_requirement(index, types, receiver, method,
+                                              &target->trait);
+        if (target->signature) {
+            target->kind = N00BB_TARGET_TRAIT;
+            return true;
+        }
     }
     if (th_env_method_resolve_by_name(types, receiver, method,
                                       &target->method, nullptr)
@@ -2416,6 +2453,17 @@ bool n00bb_overload_target(const n00bb_dispatch_index_t *index,
 
     if (!site || !site->chosen) {
         return false;
+    }
+    if (at->op == IR_OP_DISPATCH && at->n_operands > 1) {
+        ir_value_t *value = ir_operand_value(&at->operands[1]);
+        th_type *receiver = value ? th_resolve(value->type) : nullptr;
+        if (at->operands[1].kind == IR_OPD_FRESH && receiver) {
+            receiver = th_resolve(th_ind_referent(receiver));
+        }
+        th_ctx *types = ir_ctx_types(index->analysis->ir_context);
+        if (receiver && boxed_trait_name(types, receiver).data) {
+            return false;
+        }
     }
     *target           = (n00bb_dispatch_target_t){0};
     target->kind      = N00BB_TARGET_FUNCTION;

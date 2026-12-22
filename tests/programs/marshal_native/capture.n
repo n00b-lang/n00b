@@ -1,0 +1,133 @@
+import sys.marshal
+import sys.abi
+import sys.gc.alloc
+
+record Node layout(c) {
+    value: u64
+    next: Ref[byte]?
+}
+
+record Pair layout(c) {
+    left: Ref[byte]?
+    right: Ref[byte]?
+}
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func make_child() -> Ref[byte] {
+    var probe: Node = (value = 0, next = nil)
+    let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
+    require found != nil
+    let row: Ref[sys.abi.Type_Record] = found
+    let type_index: u32 = sys.marshal.type_index_for_hash(row.__value.typehash)
+    require type_index != 0
+    let memory: Ref[byte]? = sys.gc.alloc.allocate_runtime(type_index,
+        sys.abi.size_bytes(row), sys.abi.alignment_bytes(row), nil)
+    require memory != nil
+    let child: Ref[byte] = memory
+    let node: Ref[Node] = unsafe_cast[Ref[Node]] child
+    node.__value.value = 22
+    node.__value.next = child
+    return child
+}
+
+func array_capture_roundtrip(child: Ref[byte]) {
+    var items: Array[Node] = new[Array[Node]](2)
+    items[0] = (value = 1, next = child)
+    items[1] = (value = 2, next = child)
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    require sys.marshal.capture_add(capture, items) ==
+        sys.marshal.Status.ok
+    require capture.nodes.len() == 2
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    let root_bytes: Ref[byte]? = made.root
+    require root_bytes != nil
+    let value: Ref[sys.abi.Array_Value] =
+        unsafe_cast[Ref[sys.abi.Array_Value]] root_bytes
+    let data: Ref[byte]? = value.__value.data
+    require data != nil
+    let first: Ref[Node] = unsafe_cast[Ref[Node]] data
+    let second: Ref[Node] = unsafe_cast[Ref[Node]] __gc_byte_offset(data, 16)
+    require first.__value.value == 1 and second.__value.value == 2
+    let first_next: Ref[byte]? = first.__value.next
+    let second_next: Ref[byte]? = second.__value.next
+    require first_next != nil and second_next != nil
+    require __abi_ref_address(first_next) == __abi_ref_address(second_next)
+    let captured_child: Ref[Node] = unsafe_cast[Ref[Node]] first_next
+    require captured_child.__value.value == 22
+}
+
+func main() {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
+    var capture: sys.marshal.Graph_Capture =
+        sys.marshal.capture_open(writer)
+    require capture.status == sys.marshal.Status.ok
+
+    let child: Ref[byte] = make_child()
+    var first: Pair = (left = child, right = child)
+    require sys.marshal.capture_add(capture, first) ==
+        sys.marshal.Status.ok
+    var second: Pair = (left = child, right = nil)
+    require sys.marshal.capture_add(capture, second) ==
+        sys.marshal.Status.ok
+    require capture.next_pending == cast[uint]capture.pending.len()
+    require capture.nodes.len() == 1
+    require capture.memo.len() == capture.nodes.len()
+    require sys.marshal.capture_finish(capture) ==
+        sys.marshal.Status.ok
+    let complete: uint = sys.marshal.writer_bytes(writer)
+
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let first_made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require first_made.status == sys.marshal.Status.ok
+    let first_bytes: Ref[byte]? = first_made.root
+    require first_bytes != nil
+    let first_root: Ref[Pair] = unsafe_cast[Ref[Pair]] first_bytes
+    let left: Ref[byte]? = first_root.__value.left
+    let right: Ref[byte]? = first_root.__value.right
+    require left != nil and right != nil
+    let left_node: Ref[Node] = unsafe_cast[Ref[Node]] left
+    let right_node: Ref[Node] = unsafe_cast[Ref[Node]] right
+    require left_node.__value.value == 22 and right_node.__value.value == 22
+    require __abi_ref_address(left) == __abi_ref_address(right)
+    let cycle: Ref[byte]? = left_node.__value.next
+    require cycle != nil
+    require __abi_ref_address(cycle) == __abi_ref_address(left)
+
+    let second_made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require second_made.status == sys.marshal.Status.ok
+    require second_made.root_index == 1
+    let second_bytes: Ref[byte]? = second_made.root
+    require second_bytes != nil
+    let second_root: Ref[Pair] = unsafe_cast[Ref[Pair]] second_bytes
+    let second_left: Ref[byte]? = second_root.__value.left
+    require second_left != nil and second_root.__value.right == nil
+    require __abi_ref_address(second_left) == __abi_ref_address(left)
+    require sys.marshal.materialize_next(materializer).status ==
+        sys.marshal.Status.end
+
+    array_capture_roundtrip(child)
+    raw_debug("PASS\n")
+}

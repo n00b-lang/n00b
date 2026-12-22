@@ -1,0 +1,11 @@
+wrapper Anonymous {
+    wrap func(self: Anonymous, ...) where may_read(self) {
+        proceed?
+    }
+}
+
+record Item { value: int }
+
+func main() {
+    var item: Anonymous[Item] = new[Anonymous[Item]]()
+}

@@ -918,6 +918,8 @@ record_boxed_addresses(finalize_state_t *finalize, n00bb_boxed_hooks_t *boxed)
     return valid;
 }
 
+static bool dispatched_at_runtime(th_ctx *types, th_type *type);
+
 static bool
 bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
                   ir_instr_t *selection)
@@ -938,6 +940,7 @@ bind_trait_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
         receiver = source;
     }
     ir_func_t *target = receiver && th_is_closed(types, receiver->type)
+        && !dispatched_at_runtime(types, receiver->type)
         ? binder->implementation(binder->context, types,
                                  th_resolve(receiver->type),
                                  selection->operands[0].name,

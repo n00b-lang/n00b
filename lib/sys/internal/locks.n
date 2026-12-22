@@ -474,6 +474,18 @@ wrapper Lock {
     wrap func __init(self: Lock, ...) {
         proceed
         lock_init(self.gate)
+        proceed
+    }
+
+    wrap func __save_hook(self: Lock, ...) -> Any {
+        proceed?
+        lock_init(self.gate)
+        result = self
+    }
+
+    wrap func __restore_hook(modify self: Lock, ...) -> nil {
+        lock_init(self.gate)
+        proceed?
     }
 
     wrap func(self: Lock, ...) where may_write(self) {

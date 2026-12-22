@@ -1,0 +1,17 @@
+wrapper PresentWrap {
+    wrap func value(self: PresentWrap, ...) -> int {
+        proceed?
+        return result
+    }
+}
+
+record Item { value: int }
+
+func value(self: Item) -> int {
+    return 3
+}
+
+func main() {
+    var item: PresentWrap[Item] = new[PresentWrap[Item]]()
+    _ = item.value()
+}

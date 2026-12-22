@@ -1,0 +1,161 @@
+import sys.marshal
+import sys.abi
+import sys.gc.core
+
+record Link layout(c) {
+    value: u64
+    next: Ref[byte]?
+}
+
+func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
+    return unsafe_cast[Ref[byte]] ref storage[0]
+}
+
+func row_hash(view row: Ref[sys.abi.Type_Record]?) -> u64 {
+    require row != nil
+    let found: Ref[sys.abi.Type_Record] = row
+    return found.__value.typehash
+}
+
+func link_hash() -> u64 {
+    var probe: Link = (value = 0, next = nil)
+    return row_hash(sys.abi.type_for(typeof(probe)))
+}
+
+func array_hash() -> u64 {
+    var probe: Array[Link] = new[Array[Link]](0)
+    return row_hash(sys.abi.type_for(typeof(probe)))
+}
+
+func word_hash() -> u64 {
+    var probe: u64 = 0
+    return row_hash(sys.abi.type_for(typeof(probe)))
+}
+
+func explicit_bitptr_hash() -> u64 {
+    var probe: u64 = 0
+    let place: Bitptr = bitptr(ref probe)
+    return row_hash(sys.abi.type_for(typeof(place)))
+}
+
+func root_payload(view base: Ref[byte]) -> Ref[byte] {
+    let stream: Ref[sys.marshal.Stream_Header] =
+        unsafe_cast[Ref[sys.marshal.Stream_Header]] base
+    return __gc_byte_offset(base,
+        cast[int](cast[uint](sys.marshal.stream_header_bytes) +
+            stream.__value.root_offset))
+}
+
+func wire_address(offset: uint) -> u64 {
+    return (cast[u64](0x4d1cbab0) << 32) | cast[u64](offset)
+}
+
+func put_word(address: Ref[byte], value: u64) {
+    let word: Ref[u64] = unsafe_cast[Ref[u64]] address
+    word.__value = value
+}
+
+func finish_writer(modify writer: sys.marshal.Stream_Writer) -> uint {
+    require sys.marshal.writer_sync(writer) == sys.marshal.Status.ok
+    require sys.marshal.writer_stop(writer) == sys.marshal.Status.ok
+    return sys.marshal.writer_bytes(writer)
+}
+
+func array_roundtrip() {
+    var storage: Array[byte] = new[Array[byte]](4096)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    var root: Array[Link] = new[Array[Link]](0)
+    let root_hash: u64 = array_hash()
+    require sys.marshal.writer_root(writer, root_hash,
+        unsafe_cast[Ref[byte]] ref root, 16) == sys.marshal.Status.ok
+
+    var backing: Array[byte] = new[Array[byte]](48)
+    let backing_base: Ref[byte] = buffer_base(backing)
+    let descriptor: Ref[sys.abi.Array_Descriptor_Header] =
+        unsafe_cast[Ref[sys.abi.Array_Descriptor_Header]] backing_base
+    descriptor.__value.total_count = 1
+    descriptor.__value.rank = 1
+    descriptor.__value.flat_rank = 1
+    let element: Ref[Link] = unsafe_cast[Ref[Link]] __gc_byte_offset(backing_base, 32)
+    element.__value.value = 22
+    element.__value.next = nil
+    let resolved: sys.gc.core.Array_Backing? = sys.gc.core.resolve_array_backing(
+        sys.marshal.type_index_for_hash(root_hash), descriptor)
+    require resolved != nil
+    let expected_backing: sys.gc.core.Array_Backing = resolved
+    require expected_backing.data_offset == 32 and expected_backing.stride == 16
+    let backing_offset: uint = writer.cursor
+    require sys.marshal.writer_allocation(writer, root_hash, backing_base,
+        48, flags = sys.gc.core.obj_array_backing) == sys.marshal.Status.ok
+
+    let array_at: Ref[byte] = root_payload(base)
+    let descriptor_wire: u64 = wire_address(backing_offset + 16)
+    put_word(array_at, descriptor_wire + 32)
+    put_word(__gc_byte_offset(array_at, 8), descriptor_wire)
+    let child_wire: u64 = wire_address(writer.cursor + 16)
+    let image_base: Ref[byte] = __gc_byte_offset(base, 32)
+    let next_at: Ref[byte] = __gc_byte_offset(image_base, backing_offset)
+    let next_field: Ref[byte] = __gc_byte_offset(next_at, 56)
+    put_word(next_field, child_wire)
+
+    var child: Link = (value = 33, next = nil)
+    require sys.marshal.writer_allocation(writer, link_hash(),
+        unsafe_cast[Ref[byte]] ref child, 16) == sys.marshal.Status.ok
+    let complete: uint = finish_writer(writer)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    let root_bytes: Ref[byte]? = made.root
+    require root_bytes != nil
+    let value: Ref[sys.abi.Array_Value] =
+        unsafe_cast[Ref[sys.abi.Array_Value]] root_bytes
+    let data: Ref[byte]? = value.__value.data
+    require data != nil
+    let first: Ref[Link] = unsafe_cast[Ref[Link]] data
+    require first.__value.value == 22
+    let next: Ref[byte]? = first.__value.next
+    require next != nil
+    let child_value: Ref[Link] = unsafe_cast[Ref[Link]] next
+    require child_value.__value.value == 33
+}
+
+func bitptr_roundtrip() {
+    var storage: Array[byte] = new[Array[byte]](4096)
+    let base: Ref[byte] = buffer_base(storage)
+    var writer: sys.marshal.Stream_Writer =
+        sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
+    var word: u64 = 0x8877665544332211
+    var place: Bitptr = bitptr(ref word)
+    require sys.marshal.writer_root(writer, explicit_bitptr_hash(),
+        unsafe_cast[Ref[byte]] ref place, 16) == sys.marshal.Status.ok
+    let child_wire: u64 = wire_address(writer.cursor + 16)
+    put_word(root_payload(base), child_wire)
+    require sys.marshal.writer_allocation(writer, word_hash(),
+        unsafe_cast[Ref[byte]] ref word, 8) == sys.marshal.Status.ok
+    let complete: uint = finish_writer(writer)
+    var materializer: sys.marshal.Materializer =
+        sys.marshal.materialize_open(base, complete,
+            require_stop = true, validate = true)
+    let made: sys.marshal.Materialized =
+        sys.marshal.materialize_next(materializer)
+    require made.status == sys.marshal.Status.ok
+    let root_bytes: Ref[byte]? = made.root
+    require root_bytes != nil
+    let bits: Ref[Bitptr] = unsafe_cast[Ref[Bitptr]] root_bytes
+    let pointee: Ref[u64] = unsafe_cast[Ref[u64]] bits.__value.base
+    require pointee.__value == word
+    require bits.__value.type_index ==
+        sys.marshal.type_index_for_hash(word_hash())
+    require bits.__value.end_bit > bits.__value.start_bit
+}
+
+func main() {
+    array_roundtrip()
+    bitptr_roundtrip()
+    raw_debug("PASS\n")
+}

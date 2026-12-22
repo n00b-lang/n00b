@@ -1465,8 +1465,9 @@ read_reachable_entries(n00bb_cache_t *cache)
     scan_root_imports(cache, &pending);
     push_module_name(&pending, CORE_STRING_STATIC("builtin"));
     if (!cache_check_only) {
-        push_module_name(&pending, CORE_STRING_STATIC("sys.gc.alloc"));
-        push_module_name(&pending, CORE_STRING_STATIC("sys.marshal"));
+        push_module_name(&pending, CORE_STRING_STATIC("sys.gc.__init"));
+        push_module_name(&pending, CORE_STRING_STATIC("sys.pool.__init"));
+        push_module_name(&pending, CORE_STRING_STATIC("sys.internal.literal_copy"));
         push_module_name(&pending, CORE_STRING_STATIC("sys.box"));
     }
     bool complete = true;

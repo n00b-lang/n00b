@@ -6643,9 +6643,9 @@ copy_literal_value(lower_state_t *state, LLVMValueRef value, th_type *type)
     LLVMTypeRef signature = LLVMFunctionType(LLVMVoidTypeInContext(context),
                                              params, 3, false);
     LLVMValueRef copier = LLVMGetNamedFunction(state->module,
-        "sys.internal.marshal.copy_literal");
+        "sys.internal.literal_copy.copy_literal");
     if (!copier) copier = LLVMAddFunction(state->module,
-        "sys.internal.marshal.copy_literal", signature);
+        "sys.internal.literal_copy.copy_literal", signature);
     LLVMValueRef source = entry_alloca(state, LLVMTypeOf(value));
     LLVMValueRef destination = entry_alloca(state, LLVMTypeOf(value));
     if (!source || !destination) return nullptr;

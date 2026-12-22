@@ -1,0 +1,13 @@
+wrapper ResultWrap {
+    wrap func value(self: ResultWrap, ...) -> int {
+        proceed?
+        return result
+    }
+}
+
+record Item { value: int }
+
+func main() {
+    var item: ResultWrap[Item] = new[ResultWrap[Item]]()
+    _ = item.value()
+}

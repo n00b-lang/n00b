@@ -1,0 +1,362 @@
+import internal.gc.core
+import internal.gc.mark
+import internal.gc.alloc
+import internal.gc.registry
+import internal.gc.image
+import internal.abi
+import internal.box
+import internal.native_marshal_wire
+bring all from internal.native_marshal_wire
+import internal.native_marshal_walk
+bring all from internal.native_marshal_walk
+
+func open(base: Ref[byte], length: uint, require_stop: bool = false,
+          validate: bool = true) -> Parser {
+    var parser: Parser = blank_parser(base, length, require_stop, validate)
+    if length < stream_header_bytes {
+        parser.status = Status.incomplete
+        return parser
+    }
+    if __abi_ref_address(base) & 15 != 0 {
+        parser.status = Status.bad_stream
+        return parser
+    }
+    let header: Ref[Stream_Header] = unsafe_cast[Ref[Stream_Header]] base
+    if header.__value.magic != magic or header.__value.version != version or
+        header.__value.header_bytes != stream_header_bytes or
+        header.__value.base_address == 0 or header.__value.reserved_zero != 0 {
+        parser.status = Status.bad_stream
+        return parser
+    }
+    parser.base_address = header.__value.base_address
+    parser.root_offset = header.__value.root_offset
+    parser.length = length - stream_header_bytes
+    return parser
+}
+
+func parse_profile(ref parser: Parser, at: Ref[byte], offset: uint,
+                           record_bytes: u32) -> Item {
+    if parser.saw_profile or offset != 0 or record_bytes != profile_bytes {
+        return parser_error(parser, Status.bad_stream)
+    }
+    let profile: Ref[Profile] = unsafe_cast[Ref[Profile]] at
+    if profile.__value.target_id == 0 or profile.__value.abi_profile_id == 0 or
+        profile.__value.data_layout_profile == 0 or
+        profile.__value.table_schema_version == 0 or
+        profile.__value.allocation_alignment != 16 or
+        profile.__value.abi_container_version == 0 or
+        profile.__value.flags & ~profile_type_records != 0 or
+        profile.__value.reserved_zero != 0 or profile.__value.reserved_zero_2 != 0 {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if profile.__value.endianness != 1 {
+        return parser_error(parser, Status.unsupported)
+    }
+    parser.saw_profile = true
+    parser.type_records = profile.__value.flags & profile_type_records != 0
+    parser.cursor += record_bytes
+    return item_result(Status.ok, Item_Kind.profile, offset, record_bytes, 0, nil, 0)
+}
+
+func parse_types(ref parser: Parser, at: Ref[byte], offset: uint,
+                         record_bytes: u32) -> Item {
+    if !parser.saw_profile or !parser.type_records or parser.stopped or
+        record_bytes < types_header_bytes {
+        return parser_error(parser, Status.bad_stream)
+    }
+    let header: Ref[Types_Header] = unsafe_cast[Ref[Types_Header]] at
+    if header.__value.reserved_zero != 0 {
+        return parser_error(parser, Status.bad_stream)
+    }
+    let count: uint = header.__value.type_count
+    let expected: uint = aligned(types_header_bytes + count * type_entry_bytes)
+    if expected == 0 or expected != record_bytes {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if parser.validate {
+        var index: uint = 0
+        while index < count {
+            let entry_at: Ref[byte] = __gc_byte_offset(at,
+                cast[int](types_header_bytes + index * type_entry_bytes))
+            let entry: Ref[Type_Entry] = unsafe_cast[Ref[Type_Entry]] entry_at
+            if entry.__value.runtime_type != 0 or
+                entry.__value.typehash == 0 or entry.__value.typehash == record_marker {
+                return parser_error(parser, Status.bad_stream)
+            }
+            index += 1
+        }
+    }
+    if parser.types > 0xffffffff - header.__value.type_count {
+        return parser_error(parser, Status.bad_stream)
+    }
+    parser.types += header.__value.type_count
+    parser.cursor += record_bytes
+    return item_result(Status.ok, Item_Kind.types, offset, record_bytes, 0, nil, 0)
+}
+
+func parse_allocation(ref parser: Parser, at: Ref[byte], offset: uint,
+                              typehash: u64, native_meta: u64) -> Item {
+    if !parser.saw_profile or parser.stopped or typehash == 0 {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if parser.type_records and parser.types == 0 {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if parser.validate and native_meta & 0xf5 != 0 {
+        return parser_error(parser, Status.bad_stream)
+    }
+    let payload_bytes: uint = internal.gc.core.meta_payload_bytes(native_meta)
+    let unaligned: uint = native_header_bytes + payload_bytes
+    let bytes: uint = aligned(unaligned)
+    if bytes == 0 or bytes > parser.length - parser.cursor {
+        return parser_error(parser, Status.incomplete)
+    }
+    if parser.validate {
+        var pad: uint = unaligned
+        while pad < bytes {
+            if __gc_byte_offset(at, cast[int]pad).__value != 0 {
+                return parser_error(parser, Status.bad_stream)
+            }
+            pad += 1
+        }
+    }
+    if parser.allocations == 0xffffffff {
+        return parser_error(parser, Status.bad_stream)
+    }
+    let first_root: bool = !parser.batch_active and parser.roots == 0 and
+        parser.allocations == 0
+    if first_root and offset + native_header_bytes != parser.root_offset {
+        return parser_error(parser, Status.bad_stream)
+    }
+    parser.batch_active = true
+    parser.allocations += 1
+    parser.cursor += bytes
+    return item_result(Status.ok, Item_Kind.allocation, offset, bytes, typehash,
+        __gc_byte_offset(at, cast[int]native_header_bytes), payload_bytes)
+}
+
+func parse_sync(ref parser: Parser, offset: uint, record_bytes: u32) -> Item {
+    if !parser.saw_profile or parser.stopped or !parser.batch_active or
+        record_bytes != sync_bytes {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if parser.roots == 0xffffffff {
+        return parser_error(parser, Status.bad_stream)
+    }
+    parser.batch_active = false
+    parser.roots += 1
+    parser.cursor += record_bytes
+    return item_result(Status.ok, Item_Kind.sync, offset, record_bytes, 0, nil, 0)
+}
+
+func parse_stop(ref parser: Parser, at: Ref[byte], offset: uint,
+                        record_bytes: u32) -> Item {
+    if !parser.saw_profile or parser.stopped or record_bytes != stop_bytes {
+        return parser_error(parser, Status.bad_stream)
+    }
+    if parser.batch_active {
+        return parser_error(parser, Status.incomplete)
+    }
+    let stop: Ref[Stop] = unsafe_cast[Ref[Stop]] at
+    if stop.__value.allocation_count != parser.allocations or
+        stop.__value.type_count != parser.types or
+        stop.__value.root_count != parser.roots or stop.__value.reserved_zero != 0 or
+        offset + record_bytes != parser.length {
+        return parser_error(parser, Status.bad_stream)
+    }
+    parser.stopped = true
+    parser.cursor += record_bytes
+    return item_result(Status.ok, Item_Kind.stop, offset, record_bytes, 0, nil, 0)
+}
+
+func next(ref parser: Parser) -> Item {
+    if parser.status != Status.ok {
+        return item_result(parser.status, Item_Kind.none, parser.cursor, 0, 0, nil, 0)
+    }
+    if parser.stopped {
+        return item_result(Status.end, Item_Kind.none, parser.cursor, 0, 0, nil, 0)
+    }
+    if parser.cursor == parser.length {
+        return item_result(Status.end, Item_Kind.none, parser.cursor, 0, 0, nil, 0)
+    }
+    if parser.cursor > parser.length or parser.length - parser.cursor < 16 {
+        return parser_error(parser, Status.incomplete)
+    }
+    let offset: uint = parser.cursor
+    let at: Ref[byte] = item_at(parser.base, offset)
+    let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+    if first != record_marker {
+        let native_meta: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+        return parse_allocation(parser, at, offset, first, native_meta)
+    }
+    let second: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+    let op: u32 = cast[u32](second & 0xffffffff)
+    let record_bytes: u32 = cast[u32](second >> 32)
+    if record_bytes < 16 or record_bytes & 15 != 0 or
+        record_bytes > parser.length - parser.cursor {
+        return parser_error(parser, Status.incomplete)
+    }
+    if op == op_profile {
+        return parse_profile(parser, at, offset, record_bytes)
+    }
+    if op == op_types {
+        return parse_types(parser, at, offset, record_bytes)
+    }
+    if op == op_sync {
+        return parse_sync(parser, offset, record_bytes)
+    }
+    if op == op_stop {
+        return parse_stop(parser, at, offset, record_bytes)
+    }
+    return parser_error(parser, Status.bad_stream)
+}
+
+func finish(ref parser: Parser) -> Status {
+    if parser.status != Status.ok {
+        return parser.status
+    }
+    if parser.stopped {
+        return Status.ok
+    }
+    if parser.cursor != parser.length or parser.batch_active {
+        parser.status = Status.incomplete
+        return parser.status
+    }
+    if parser.require_stop {
+        parser.status = Status.incomplete
+        return parser.status
+    }
+    return Status.ok
+}
+
+func materialized_result(status: Status) -> Materialized {
+    return (status = status, root = nil, root_type = 0, root_index = 0)
+}
+
+func materialize_open(base: Ref[byte], length: uint,
+                      require_stop: bool = false,
+                      validate: bool = true,
+                      image: Ref[internal.gc.image.Image_Owner]? = nil) -> Materializer {
+    var parser: Parser = open(base, length, require_stop = require_stop,
+        validate = validate)
+    if image != nil {
+        let owner: Ref[internal.gc.image.Image_Owner] = image
+        if __abi_ref_address(base) != __abi_ref_address(
+                internal.gc.image.base(owner.__value)) or
+            length > internal.gc.image.capacity(owner.__value) {
+            parser.status = Status.bad_state
+        }
+    }
+    return (parser = parser, batch_active = false, batch_offset = 0,
+            root_offset = 0, root_type = 0,
+            logical_bindings = new[Dict[u32, u32]](),
+            hash_bindings = new[Dict[u64, u32]](),
+            capture = nil, restoring = false, image = image, status = parser.status)
+}
+
+func relocate_batch(ref materializer: Materializer,
+                            limit: uint, restore: bool = false) -> bool {
+    materializer.restoring = restore
+    var cursor: uint = materializer.batch_offset
+    while cursor < limit {
+        let at: Ref[byte] = item_at(materializer.parser.base, cursor)
+        let bytes: uint = item_extent(at, limit - cursor)
+        if bytes == 0 {
+            materializer.restoring = false
+            return false
+        }
+        let first: u64 = (unsafe_cast[Ref[u64]] at).__value
+        if first == record_marker {
+            cursor += bytes
+            continue
+        }
+        let header: Ref[internal.gc.core.Object_Header] =
+            unsafe_cast[Ref[internal.gc.core.Object_Header]] at
+        var type_index: u32 = header.__value.type_index
+        if !restore {
+            type_index = materialize_hash_index(materializer, first)
+            if type_index == 0 {
+                materializer.restoring = false
+                return false
+            }
+            header.__value.type_index = type_index
+            header.__value.reserved_zero = 0
+            if cursor + native_header_bytes == materializer.root_offset {
+                materializer.root_type = type_index
+            }
+        }
+        let payload: Ref[byte] = __gc_byte_offset(at, cast[int]native_header_bytes)
+        let meta: u64 = (unsafe_cast[Ref[u64]] __gc_byte_offset(at, 8)).__value
+        if meta & internal.gc.core.obj_array_backing != 0 {
+            if !relocate_array_backing(materializer, payload,
+                internal.gc.core.meta_payload_bytes(meta), type_index, limit) {
+                materializer.restoring = false
+                return false
+            }
+        } else if !relocate_allocation_values(materializer, payload,
+            internal.gc.core.meta_payload_bytes(meta), type_index, limit) {
+            materializer.restoring = false
+            return false
+        }
+        cursor += bytes
+    }
+    materializer.restoring = false
+    return cursor == limit and materializer.root_type != 0
+}
+
+func materialize_next(ref materializer: Materializer) -> Materialized {
+    if materializer.status != Status.ok {
+        return materialized_result(materializer.status)
+    }
+    while true {
+        let item: Item = next(materializer.parser)
+        if item.status != Status.ok {
+            if item.status != Status.end {
+                materializer.status = item.status
+            }
+            return materialized_result(item.status)
+        }
+        if item.kind == Item_Kind.allocation and !materializer.batch_active {
+            materializer.batch_active = true
+            materializer.batch_offset = item.offset
+            materializer.root_offset = item.offset + native_header_bytes
+            materializer.root_type = 0
+        }
+        if item.kind == Item_Kind.sync {
+            if !materializer.batch_active {
+                materializer.status = Status.bad_stream
+                return materialized_result(materializer.status)
+            }
+            if !relocate_batch(materializer, item.offset) {
+                if materializer.status == Status.ok {
+                    materializer.status = Status.bad_stream
+                }
+                return materialized_result(materializer.status)
+            }
+            if !relocate_batch(materializer, item.offset, restore = true) {
+                if materializer.status == Status.ok {
+                    materializer.status = Status.bad_stream
+                }
+                return materialized_result(materializer.status)
+            }
+            if materializer.image != nil {
+                let owner: Ref[internal.gc.image.Image_Owner] = materializer.image
+                let committed: uint = cast[uint](stream_header_bytes) +
+                    materializer.parser.cursor
+                if !internal.gc.image.commit(owner.__value, committed) {
+                    materializer.status = Status.bad_state
+                    return materialized_result(materializer.status)
+                }
+            }
+            materializer.batch_active = false
+            return (status = Status.ok,
+                root = item_at(materializer.parser.base, materializer.root_offset),
+                root_type = materializer.root_type,
+                root_index = materializer.parser.roots - 1)
+        }
+        if item.kind == Item_Kind.stop {
+            return materialized_result(Status.end)
+        }
+    }
+}
+

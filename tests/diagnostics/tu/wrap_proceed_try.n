@@ -1,0 +1,17 @@
+wrapper TryWrap {
+    wrap func value(self: TryWrap, ...) -> int {
+        result = 1
+        try {
+            proceed?
+        } fail(e) {
+            result = 2
+        }
+    }
+}
+
+record Item { value: int }
+
+func main() {
+    var item: TryWrap[Item] = new[TryWrap[Item]]()
+    _ = item.value()
+}

@@ -1,5 +1,13 @@
-import internal.marshal
+import internal.native_marshal_wire
+import internal.native_marshal_hooks
+import internal.native_marshal_walk
+import internal.native_marshal
+import internal.native_marshal_unmarshal
 
 package sys.marshal {
-    export internal.marshal
+    export internal.native_marshal_wire
+    export internal.native_marshal_hooks
+    export internal.native_marshal_walk
+    export internal.native_marshal
+    export internal.native_marshal_unmarshal
 }

@@ -2,6 +2,7 @@ import internal.abi
 import internal.gc.core
 import internal.gc.finalize
 import internal.gc.hash
+import internal.gc.image
 import internal.gc.los
 import internal.gc.mark
 import internal.gc.registry
@@ -252,6 +253,7 @@ func teardown(heap: Ref[internal.gc.core.Heap]) {
         candidate = next
     }
     internal.gc.los.free_all(heap)
+    internal.gc.image.free_all(heap)
     internal.gc.mark.pool_free_all(heap)
     internal.gc.registry.regions_free(heap)
     let final_queue: Ref[byte]? = heap.__value.finq

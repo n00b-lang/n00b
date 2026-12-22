@@ -498,3 +498,30 @@ N00B_DIAG(WRAP_ADDED_PARAMETER_UNUSED, "N00B-T0615", WARNING,
     "Parameters added with `+` are erased before `proceed` invokes the next\n"
     "layer, so an unused addition is silently dropped. Use the value, store\n"
     "it in a field, or remove the parameter.")
+
+N00B_DIAG(WRAP_PROCEED_MIXED, "N00B-T0616", ERROR,
+    "cannot mix `proceed` and `proceed?` in one wrap function",
+    "Every proceed in a wrap function using `proceed?` must be optional. This\n"
+    "prevents one branch from assuming the wrapped function exists while another\n"
+    "allows it to be absent.")
+
+N00B_DIAG(WRAP_PROCEED_OPTIONAL_TARGET, "N00B-T0617", ERROR,
+    "`proceed?` requires a named non-constructor wrap func clause",
+    "Optional proceed injects a named function when the wrapped function is\n"
+    "absent. Anonymous catch-all clauses and constructors cannot be injected.")
+
+N00B_DIAG(WRAP_PROCEED_OPTIONAL_ERRORS, "N00B-T0618", ERROR,
+    "a wrap function using `proceed?` cannot handle errors",
+    "A wrap function using `proceed?` cannot use `try` or postfix `!`. Existing\n"
+    "failure typing still applies when it wraps a fallible function or is called\n"
+    "as an injected stand-alone function.")
+
+N00B_DIAG(WRAP_PROCEED_RESULT_READ, "N00B-T0619", ERROR,
+    "`result` is read after `proceed?` without a prior wrapper-body write",
+    "A possibly-null proceed does not establish `result` for a subsequent read.\n"
+    "Assign a fallback in the wrapper body before reading it.")
+
+N00B_DIAG(WRAP_PROCEED_RESULT_RETURN, "N00B-T0620", ERROR,
+    "a successful null `proceed?` path does not provide `result`",
+    "Every successful path on which the wrapped function is absent must assign\n"
+    "the declared success result before returning.")
