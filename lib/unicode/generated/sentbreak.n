@@ -1,9 +1,9 @@
 import internal.blob
 
-const sb_stage1_values: Array[u16] = [- sentbreak_stage1.bin -]'embed
+const sb_stage1_values: Array[u16] = embed(source_dir() + "/sentbreak_stage1.marshal")
 
 inline func sb_stage1(i: u32) -> u16 {
     return sb_stage1_values[i]
 }
 
-const sb_stage2: Array[u8] = [- sentbreak_stage2.bin -]'embed
+const sb_stage2: Array[u8] = embed_bytes(source_dir() + "/sentbreak_stage2.bin")

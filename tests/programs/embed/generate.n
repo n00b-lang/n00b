@@ -1,0 +1,88 @@
+import embed_types
+import sys.marshal
+import sys.os
+import sys.io
+import sys.abi
+import sys.gc.alloc
+
+func write_graph(path: string, value: 'T, duplicate: bool = false,
+                 stop: bool = true, typed: bool = true)
+    -> nil fail: sys.os.Errno {
+    var storage: Array[byte] = new[Array[byte]](8192)
+    let base: Ref[byte] = unsafe_cast[Ref[byte]] ref storage[0]
+    var writer: sys.marshal.Stream_Writer = sys.marshal.writer_open(
+        base, 8192, 0x4d1cbab0, 1, emit_types = typed)
+    var capture: sys.marshal.Graph_Capture = sys.marshal.capture_open(writer)
+    require sys.marshal.capture_add(capture, value) == sys.marshal.Status.ok
+    if duplicate {
+        require sys.marshal.capture_add(capture, value) == sys.marshal.Status.ok
+    }
+    if stop {
+        require sys.marshal.capture_finish(capture) == sys.marshal.Status.ok
+    }
+    let complete: uint = sys.marshal.writer_bytes(writer)
+    let fd: i32 = sys.os.open(path, sys.os.Access.write_only,
+        create = true, truncate = true)!
+    let output: sys.io.Fd = (handle = fd)
+    write_all(output, base, complete)!
+    sys.os.close(fd)!
+}
+
+func make_child() -> Ref[byte] {
+    var probe: embed_types.Embedded_Node = (value = 0, next = nil)
+    let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
+    require found != nil
+    let row: Ref[sys.abi.Type_Record] = found
+    let type_index: u32 = sys.marshal.type_index_for_hash(row.__value.typehash)
+    let memory: Ref[byte]? = sys.gc.alloc.allocate_runtime(type_index,
+        sys.abi.size_bytes(row), sys.abi.alignment_bytes(row), nil)
+    require memory != nil
+    let child: Ref[byte] = memory
+    let node: Ref[embed_types.Embedded_Node] =
+        unsafe_cast[Ref[embed_types.Embedded_Node]] child
+    node.__value.value = 22
+    node.__value.next = child
+    return child
+}
+
+func main() {
+    var words: Array[u16] = [1, 2, 259]
+    var strings: Array[string] = [
+        "hello", "a much longer string that is definitely not inline"
+    ]
+    let child: Ref[byte] = make_child()
+    var nodes: Array[embed_types.Embedded_Node] =
+        new[Array[embed_types.Embedded_Node]](2)
+    nodes[0] = (value = 1, next = child)
+    nodes[1] = (value = 2, next = child)
+    var enums: Array[embed_types.Embedded_Enum] = [
+        embed_types.Embedded_Enum.first,
+        embed_types.Embedded_Enum.second,
+        embed_types.Embedded_Enum.second
+    ]
+    var variants: Array[embed_types.Embedded_Variant] = [
+        (empty = nil),
+        (number = 42),
+        (text = "a variant string that is definitely not inline"),
+        (node = child)
+    ]
+    var object: embed_types.Embedded_Object = (value = 77)
+    try {
+        write_graph("words.marshal", words)!
+        write_graph("strings.marshal", strings)!
+        write_graph("nodes.marshal", nodes)!
+        write_graph("enums.marshal", enums)!
+        write_graph("variants.marshal", variants)!
+        write_graph("object.marshal", object)!
+        write_graph("two_roots.marshal", words, duplicate = true)!
+        write_graph("no_stop.marshal", words, stop = false)!
+        write_graph("no_types.marshal", words, typed = false)!
+        let raw: Array[u8] = [1, 0, 2, 0, 3, 1]
+        let fd: i32 = sys.os.open("raw.bin", sys.os.Access.write_only,
+            create = true, truncate = true)!
+        require sys.os.write(fd, raw, 0, 6)! == 6
+        sys.os.close(fd)!
+    } fail(e) {
+        require false
+    }
+}

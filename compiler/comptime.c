@@ -80,8 +80,6 @@ typedef struct {
     core_list_t(frozen_edge_t) edges;
     core_list_t(frozen_root_t) roots;
     core_list_t(frozen_slot_t) slots;
-    core_dict_t types;
-    bool types_ready;
     n00bb_abi_graph_source_t source;
 } frozen_graph_t;
 
@@ -334,34 +332,38 @@ graph_flags(void *context, size_t index)
 }
 
 static void
-index_unit_types(frozen_graph_t *graph, ir_module_t *module)
+index_unit_types(core_dict_t *types, ir_module_t *module)
 {
     n00bb_abi_type_index_t *index = n00bb_abi_type_index_new(module);
     if (index && n00bb_abi_type_index_collect_module_types(index, module))
         for (size_t row = 1; row < n00bb_abi_type_index_count(index); row++) {
             th_type *type = n00bb_abi_type_index_at(index, (uint32_t)row);
             uint64_t hash = type ? th_hash(ir_module_types(module), type) : 0;
-            if (hash) core_dict_put(&graph->types, (void *)(uintptr_t)hash,
-                                    type);
+            if (hash) core_dict_put(types, (void *)(uintptr_t)hash, type);
         }
     n00bb_abi_type_index_free(index);
+}
+
+th_type *
+n00bb_known_type_for_hash(n00bb_link_analysis_t *analysis, uint64_t typehash)
+{
+    if (!analysis->known_types_ready) {
+        core_dict_init(&analysis->known_types, nullptr, nullptr);
+        analysis->known_types_ready = true;
+        for (size_t i = 0; i < analysis->units.len; i++) {
+            ir_module_t *module = tu_state(analysis->units.data[i])->ir_module;
+            if (module) index_unit_types(&analysis->known_types, module);
+        }
+    }
+    return core_dict_get(&analysis->known_types,
+        (void *)(uintptr_t)typehash, nullptr);
 }
 
 static th_type *
 graph_type(void *context, uint64_t typehash)
 {
     frozen_graph_t *graph = context;
-    if (!graph->types_ready) {
-        core_dict_init(&graph->types, nullptr, nullptr);
-        graph->types_ready = true;
-        for (size_t i = 0; i < graph->analysis->units.len; i++) {
-            ir_module_t *module = tu_state(graph->analysis->units.data[i])
-                ->ir_module;
-            if (module) index_unit_types(graph, module);
-        }
-    }
-    return core_dict_get(&graph->types, (void *)(uintptr_t)typehash,
-                         nullptr);
+    return n00bb_known_type_for_hash(graph->analysis, typehash);
 }
 
 static ir_func_t *

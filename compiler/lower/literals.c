@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_embed.h"
 
 static bool
 collect_sequence_literal_values(ir_lower_context_t *context,
@@ -1326,24 +1327,19 @@ hoistable_literal(ir_lower_context_t *context, parse_visit_t *visit,
                                       &value);
 }
 
-static n00bb_hoisted_literal_t *
-hoist_literal(ir_lower_context_t *context, parse_visit_t *visit,
-              th_type *type)
+static ir_global_t *
+hoisted_global(ir_lower_context_t *context, parse_visit_t *visit,
+               th_type *type, core_string_t prefix)
 {
     n00bb_lower_context_t *lower = context->user;
     n00bb_tu_state_t *state = tu_state(lower->unit);
-    if (ir_machine_of(context->module, type).class == IR_CLASS_VOID) {
-        core_list_push(state->hoisted_literals, ((n00bb_hoisted_literal_t){
-            .node = visit->node}));
-        return &state->hoisted_literals.data[state->hoisted_literals.len - 1];
-    }
     parse_symtab_t *symtab = state->annotations
         ? state->annotations->symtab : nullptr;
     parse_scope_t *scope = module_scope(state);
     parse_token_info_t *token = parse_tree_find_first_terminal(visit->node);
     if (!symtab || !scope || !token) return nullptr;
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "__n00bb_litmod_%llu",
+    core_buffer_printf(&name, "%.*s%llu", (int)prefix.u8_bytes, prefix.data,
         (unsigned long long)parse_token_start_byte(token));
     ir_global_t *global = ir_global_add(state->ir_module,
                                         core_buffer_string(&name), type);
@@ -1367,9 +1363,82 @@ hoist_literal(ir_lower_context_t *context, parse_visit_t *visit,
     if (!ir_global_set_storage_duration(lower->ir_context, global,
                                         IR_STORAGE_DURATION_MODULE))
         return nullptr;
+    return global;
+}
+
+static n00bb_hoisted_literal_t *
+hoist_literal(ir_lower_context_t *context, parse_visit_t *visit,
+              th_type *type)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *state = tu_state(lower->unit);
+    if (ir_machine_of(context->module, type).class == IR_CLASS_VOID) {
+        core_list_push(state->hoisted_literals, ((n00bb_hoisted_literal_t){
+            .node = visit->node}));
+        return &state->hoisted_literals.data[state->hoisted_literals.len - 1];
+    }
+    ir_global_t *global = hoisted_global(context, visit, type,
+        CORE_STRING_STATIC("__n00bb_litmod_"));
+    if (!global) return nullptr;
     core_list_push(state->hoisted_literals, ((n00bb_hoisted_literal_t){
         .node = visit->node, .global = global}));
     return &state->hoisted_literals.data[state->hoisted_literals.len - 1];
+}
+
+static ir_lower_result_t
+fresh_global_copy(ir_lower_context_t *context, ir_global_t *global,
+                  th_type *type, core_string_t prefix, ir_span_t span,
+                  const char *failure)
+{
+    ir_instr_t *copy = ir_lower_emit_instruction(context, IR_OP_COPY, span);
+    if (!copy || !ir_lower_set_temp_dest(context, copy, prefix, type)
+        || !ir_instr_operand_value(copy,
+            ir_global_address(context->module, global))
+        || !ir_instr_set_fresh(copy))
+        return lower_internal_string(context, span,
+            core_string_borrow(failure, strlen(failure)));
+    return (ir_lower_result_t){IR_LOWER_VALUE, copy->dest};
+}
+
+ir_lower_result_t
+n00bb_lower_embed_call(ir_lower_context_t *context, parse_visit_t *visit,
+                       n00bb_embed_input_t *input, th_type *result_type,
+                       ir_span_t span)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *state = tu_state(lower->unit);
+    result_type = result_type ? th_resolve(result_type) : nullptr;
+    if (result_type && th_kind_of(result_type) == TH_VAR) {
+        parse_tree_t *owner = parse_tree_parent(visit->node);
+        while (owner && !core_tree_is_leaf(owner)
+               && core_tree_num_children(owner) == 1)
+            owner = parse_tree_parent(owner);
+        if (owner && nt_is(visit->grammar, owner,
+                CORE_STRING_STATIC("return-stmt")))
+            result_type = th_resolve(th_func_ret(context->function->type));
+    }
+    if (!input || !n00bb_embed_type_valid(state, input, result_type))
+        return lower_report(context, N00B_DIAG_EMBED_EXPECTED_TYPE, span,
+            N00B_TEXT_EMBED_EXPECTED_TYPE, N00BB_NO_ARGS);
+    input->expected = result_type;
+    if (!input->global) {
+        input->global = hoisted_global(context, visit, result_type,
+            CORE_STRING_STATIC("__n00bb_embed_"));
+        if (!input->global)
+            return lower_internal(context, span,
+                                  "could not create an embed static global");
+        ir_global_init_value_t value = {
+            .kind = IR_GLOBAL_INIT_PHASE_RESULT,
+            .phase_result.identifier = input->identifier,
+        };
+        if (!ir_global_set_static_initializer(state->ir_module, input->global,
+                                              &value))
+            return lower_internal(context, span,
+                                  "could not initialize an embed static global");
+    }
+    return fresh_global_copy(context, input->global, result_type,
+        CORE_STRING_STATIC("__n00bb_embed_"), span,
+        "could not copy the embedded frozen value");
 }
 
 ir_lower_result_t
@@ -1403,15 +1472,9 @@ n00bb_lower_user_literal(ir_lower_context_t *context, parse_visit_t *visit,
     if (!hoisted)
         return user_literal_call(context, visit, site, result_type, span);
     if (!hoisted->global) return (ir_lower_result_t){IR_LOWER_NO_VALUE, nullptr};
-    ir_instr_t *copy = ir_lower_emit_instruction(context, IR_OP_COPY, span);
-    if (!copy || !ir_lower_set_temp_dest(context, copy,
-            CORE_STRING_STATIC("__n00bb_literal_"), type)
-        || !ir_instr_operand_value(copy,
-               ir_global_address(context->module, hoisted->global))
-        || !ir_instr_set_fresh(copy))
-        return lower_internal(context, span,
-                              "could not copy the literal's comptime value");
-    return (ir_lower_result_t){IR_LOWER_VALUE, copy->dest};
+    return fresh_global_copy(context, hoisted->global, type,
+        CORE_STRING_STATIC("__n00bb_literal_"), span,
+        "could not copy the literal's comptime value");
 }
 
 bool

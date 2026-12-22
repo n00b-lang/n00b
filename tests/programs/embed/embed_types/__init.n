@@ -1,0 +1,27 @@
+record Embedded_Node layout(c) {
+    value: u64
+    next: Ref[byte]?
+}
+
+enum Embedded_Enum {
+    first = 1,
+    second = 2
+}
+
+variant Embedded_Variant {
+    empty: nil
+    number: u64
+    text: string
+    node: Ref[byte]?
+}
+
+object Embedded_Object {
+    value: u64
+}
+
+package embed_types {
+    export Embedded_Node
+    export Embedded_Enum
+    export Embedded_Variant
+    export Embedded_Object
+}

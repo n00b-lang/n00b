@@ -1,4 +1,5 @@
 #include "lower_internal.h"
+#include "compiler_embed.h"
 #include "sequence_transfer.h"
 
 static bool
@@ -565,6 +566,10 @@ initialize_static_global(parse_grammar_t *grammar,
     parse_tree_t *declaration = symbol->decl_node;
     parse_tree_t *initializer = nt_is(grammar, declaration, CORE_STRING_STATIC("sym-decl"))
         ? child_nt(grammar, declaration, CORE_STRING_STATIC("expression")) : nullptr;
+    bool embedded = false;
+    if (!n00bb_embed_initialize_global(grammar, unit, initializer, global,
+                                       &embedded)) return false;
+    if (embedded) return true;
     if (!initializer && (!symbol->has_comptime_value
                          || !symbol->comptime_value)) {
         if (symbol->mutability == PARSE_SYM_CONST) {

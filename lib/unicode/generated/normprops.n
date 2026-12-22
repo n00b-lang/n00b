@@ -1,9 +1,9 @@
 import internal.blob
 
-const nqc_stage1_values: Array[u16] = [- normprops_stage1.bin -]'embed
+const nqc_stage1_values: Array[u16] = embed(source_dir() + "/normprops_stage1.marshal")
 
 inline func nqc_stage1(i: u32) -> u16 {
     return nqc_stage1_values[i]
 }
 
-const nqc_stage2: Array[u8] = [- normprops_stage2.bin -]'embed
+const nqc_stage2: Array[u8] = embed_bytes(source_dir() + "/normprops_stage2.bin")

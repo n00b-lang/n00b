@@ -4142,6 +4142,8 @@ n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
     n00bb_trait_targets_free(analysis);
     if (analysis->unit_of_module_ready)
         core_dict_free(&analysis->unit_of_module);
+    if (analysis->known_types_ready)
+        core_dict_free(&analysis->known_types);
     if (analysis->global_symbols_ready)
         core_dict_free(&analysis->global_symbols);
     if (analysis->cached_globals_ready)

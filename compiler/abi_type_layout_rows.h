@@ -29,6 +29,7 @@ typedef struct {
     size_t trace_arm_count;
     uint32_t *stream_indexes;
     size_t stream_index_count;
+    uint32_t stream_base;
 } n00bb_abi_type_layout_rows_t;
 
 bool n00bb_abi_type_layout_rows_build(

@@ -1,0 +1,1 @@
+tests/diagnostics/build/embed_path.n:1:31: error N00B-P0045: embed path must be a constant-folded preprocessor string

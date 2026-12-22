@@ -1,0 +1,77 @@
+import embed_types
+
+const words: Array[u16] = embed(source_dir() + "/data/words.marshal")
+const strings: Array[string] = embed(source_dir() + "/data/strings.marshal")
+const nodes: Array[embed_types.Embedded_Node] =
+    embed(source_dir() + "/data/nodes.marshal")
+const enums: Array[embed_types.Embedded_Enum] =
+    embed(source_dir() + "/data/enums.marshal")
+const variants: Array[embed_types.Embedded_Variant] =
+    embed(source_dir() + "/data/variants.marshal")
+const object: embed_types.Embedded_Object =
+    embed(source_dir() + "/data/object.marshal")
+const raw: Array[byte] = embed_bytes(source_dir() + "/data/raw.bin")
+const raw_u8: Array[u8] = embed_bytes(source_dir() + "/data/raw.bin")
+
+func fresh_words() -> Array[u16] {
+    return embed(source_dir() + "/data/words.marshal")
+}
+
+func main() {
+    require words.len() == 3
+    require words[0] == 1 and words[1] == 2 and words[2] == 259
+    require strings.len() == 2 and strings[0] == "hello"
+    require strings[1] == "a much longer string that is definitely not inline"
+    require nodes.len() == 2
+    require nodes[0].value == 1 and nodes[1].value == 2
+    let first: Ref[byte]? = nodes[0].next
+    let second: Ref[byte]? = nodes[1].next
+    require first != nil and second != nil
+    require __abi_ref_address(first) == __abi_ref_address(second)
+    let target: Ref[embed_types.Embedded_Node] =
+        unsafe_cast[Ref[embed_types.Embedded_Node]] first
+    require target.__value.value == 22 and target.__value.next != nil
+    require enums.len() == 3
+    require enums[0] == embed_types.Embedded_Enum.first
+    require enums[1] == embed_types.Embedded_Enum.second
+    require enums[2] == embed_types.Embedded_Enum.second
+    let empty_variant: embed_types.Embedded_Variant = variants[0]
+    switch empty_variant {
+        case empty { }
+        else { require false }
+    }
+    let number_variant: embed_types.Embedded_Variant = variants[1]
+    switch number_variant {
+        case number { require number_variant.number == 42 }
+        else { require false }
+    }
+    let text_variant: embed_types.Embedded_Variant = variants[2]
+    switch text_variant {
+        case text {
+            require text_variant.text == "a variant string that is definitely not inline"
+        }
+        else { require false }
+    }
+    let node_variant: embed_types.Embedded_Variant = variants[3]
+    switch node_variant {
+        case node {
+            let linked: Ref[byte]? = node_variant.node
+            require linked != nil
+            let variant_node: Ref[embed_types.Embedded_Node] =
+                unsafe_cast[Ref[embed_types.Embedded_Node]] linked
+            require variant_node.__value.value == 22
+        }
+        else { require false }
+    }
+    require object.value == 77
+    require raw.len() == 6 and raw_u8.len() == 6
+    require raw[0] == 1 and raw[4] == 3
+    require raw_u8[2] == 2 and raw_u8[5] == 1
+
+    var changed: Array[u16] = fresh_words()
+    changed[0] = 99
+    require changed[0] == 99
+    let unchanged: Array[u16] = fresh_words()
+    require unchanged[0] == 1
+    raw_debug("PASS\n")
+}

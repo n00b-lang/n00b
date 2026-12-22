@@ -14,6 +14,7 @@
 #include "driver.h"
 #include "diagnostics.h"
 #include "compiler_cli.h"
+#include "compiler_embed.h"
 #include "config.h"
 #include "compiler_tu.h"
 #include "compiler_link.h"
@@ -2912,12 +2913,15 @@ abi_emit_source_unit(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                      n00bb_abi_artifact_t *artifact)
 {
     n00bb_tu_state_t *state = tu_state(unit);
+    const n00bb_abi_graph_source_t *graphs = n00bb_embed_graph_source(unit,
+        analysis, n00bb_comptime_graph(unit));
+    for (size_t i = 0; state && i < state->embed_inputs.len; i++)
+        if (state->embed_inputs.data[i].diagnosed) return false;
     return n00bb_abi_emit_unit(link, unit, n00bb_package_id(unit),
         state->annotations->symtab, state->lex->tokens, state->ir_module,
         &analysis->target, debug_enabled ? N00B_ABI_CAP_DEBUG : 0,
         abi_declaration_for_symbol, analysis,
-        abi_source_of_node, sources, abi_type_owner, sources,
-        n00bb_comptime_graph(unit),
+        abi_source_of_node, sources, abi_type_owner, sources, graphs,
         &artifact->packed, &artifact->index_table,
         &artifact->object, &artifact->object_bytes);
 }

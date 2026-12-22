@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 
 #include "preprocessor.h"
+#include "compiler_embed.h"
 #include "compiler_tu.h"
 #include "compiler_lower.h"
 #include "diagnostics.h"
@@ -222,6 +223,8 @@ static void pp_warn_cycle_dependency(pp_context_t *ctx,
                                     core_string_t module);
 bool n00bb_preprocessor_builtin_name(core_string_t name);
 static bool validate_expr_forms(pp_context_t *ctx, parse_tree_t *node);
+static bool process_embed_invocation(pp_context_t *ctx, parse_tree_t *node,
+                                     bool raw);
 static bool evaluate_when_condition(pp_context_t *ctx,
                                     parse_tree_t *condition,
                                     bool *selected);
@@ -1196,6 +1199,8 @@ binary_result_kind(core_string_t op, pp_kind_t left, pp_kind_t right)
          || core_string_eq(op, CORE_STRING_STATIC("/")))
         && same && numeric)
         return left == PP_ANY ? right : left;
+    if (core_string_eq(op, CORE_STRING_STATIC("+")) && same
+        && (left == PP_STRING || left == PP_ANY)) return PP_STRING;
     if ((core_string_eq(op, CORE_STRING_STATIC("%"))
          || core_string_eq(op, CORE_STRING_STATIC("&"))
          || core_string_eq(op, CORE_STRING_STATIC("^"))
@@ -1461,6 +1466,9 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         core_string_t resolved = core_os_real_path(path);
         int64_t slash = resolved.data
             ? core_string_rfind_byte(resolved, '/') : -1;
+        int64_t backslash = resolved.data
+            ? core_string_rfind_byte(resolved, '\\') : -1;
+        if (backslash > slash) slash = backslash;
         if (slash < 0) {
             core_free(resolved.data);
             pp_error(ctx, call, N00B_DIAG_COMPTIME_NO_SOURCE_DIR,
@@ -1738,6 +1746,21 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 *out = (pp_value_t){.kind = PP_BOOL,
                     .as.boolean = left.as.boolean != right.as.boolean};
             else goto type_error;
+            return true;
+        }
+        if (left.kind == PP_STRING && right.kind == PP_STRING
+            && core_string_eq(op, CORE_STRING_STATIC("+"))) {
+            if (left.as.string.u8_bytes
+                > SIZE_MAX - right.as.string.u8_bytes) {
+                pp_error(ctx, node, N00B_DIAG_COMPTIME_OVERFLOW,
+                    N00B_TEXT_STATIC_STRING_TOO_LARGE, N00BB_NO_ARGS);
+                return false;
+            }
+            core_buffer_t *joined = core_buffer_empty();
+            core_buffer_append_string(joined, left.as.string);
+            core_buffer_append_string(joined, right.as.string);
+            *out = (pp_value_t){.kind = PP_STRING,
+                .as.string = own_string(ctx, core_buffer_take_string(joined))};
             return true;
         }
         if (left.kind == PP_STRING && right.kind == PP_STRING
@@ -3013,6 +3036,20 @@ preprocess_prepare(parse_visit_t *visit)
         && postfix_has_token(node, CORE_STRING_STATIC("("));
     core_string_t processor_name = invocation ? builtin_name(ctx, node)
                                                : (core_string_t){0};
+    bool embed = core_string_eq(processor_name, CORE_STRING_STATIC("embed"));
+    bool embed_bytes = core_string_eq(processor_name,
+                                      CORE_STRING_STATIC("embed_bytes"));
+    size_t embed_arity = (embed || embed_bytes)
+        ? builtin_argument_count(ctx, node) : 0;
+    if ((embed || embed_bytes)
+        && (embed_arity == 1 || embed_arity == SIZE_MAX)) {
+        if (!process_embed_invocation(ctx, node, embed_bytes)
+            && !ctx->failed) {
+            pp_error(ctx, node, N00B_DIAG_EMBED_PATH_NOT_STRING,
+                N00B_TEXT_EMBED_PATH_NOT_STRING, N00BB_NO_ARGS);
+        }
+        return ctx->failed ? PARSE_VISIT_ERROR : PARSE_VISIT_CONTINUE;
+    }
     if (core_string_eq(processor_name, CORE_STRING_STATIC("compile_warning"))
         || core_string_eq(processor_name, CORE_STRING_STATIC("compile_error"))) {
         pp_value_t ignored;
@@ -3021,6 +3058,61 @@ preprocess_prepare(parse_visit_t *visit)
     }
     (void)replace_builtin(ctx, visit);
     return ctx->failed ? PARSE_VISIT_ERROR : PARSE_VISIT_CONTINUE;
+}
+
+static bool
+process_embed_invocation(pp_context_t *ctx, parse_tree_t *node, bool raw)
+{
+    parse_tree_t *args = parse_tree_find_direct_child_by_nt_name(ctx->grammar,
+        node, CORE_STRING_STATIC("call-args"));
+    parse_tree_t *positional = args
+        ? parse_tree_find_direct_child_by_nt_name(ctx->grammar, args,
+            CORE_STRING_STATIC("positional-args")) : nullptr;
+    parse_tree_t *argument = positional
+        ? parse_tree_find_direct_child_by_nt_name(ctx->grammar, positional,
+            CORE_STRING_STATIC("expression")) : nullptr;
+    pp_value_t value = {0};
+    if (builtin_argument_count(ctx, node) != 1 || !argument
+        || !eval_expr(ctx, argument, &value) || ctx->failed) return false;
+    if (value.kind != PP_STRING || !value.as.string.u8_bytes) {
+        pp_error(ctx, argument, N00B_DIAG_EMBED_PATH_NOT_STRING,
+            N00B_TEXT_EMBED_PATH_NOT_STRING, N00BB_NO_ARGS);
+        return false;
+    }
+    core_string_t source = core_os_real_path(
+        core_source_file_path(&ctx->unit->source));
+    int64_t slash = source.data ? core_string_rfind_byte(source, '/') : -1;
+    int64_t backslash = source.data
+        ? core_string_rfind_byte(source, '\\') : -1;
+    if (backslash > slash) slash = backslash;
+    core_string_t joined = {0};
+    if (core_os_is_absolute(value.as.string)) {
+        joined = core_string_dup(value.as.string);
+    }
+    else if (slash >= 0) {
+        core_string_t directory = core_string_slice(source, 0, (size_t)slash);
+        joined = core_os_path_join(directory, value.as.string);
+    }
+    core_string_t canonical = joined.data
+        ? core_os_real_path(joined) : (core_string_t){0};
+    if (!canonical.data && joined.data) canonical = core_string_dup(joined);
+    char *contents = nullptr;
+    size_t size = 0;
+    bool read = canonical.data
+        && core_os_read_file(canonical, &contents, &size);
+    if (!read) {
+        core_string_t shown = canonical.data ? canonical : value.as.string;
+        pp_error(ctx, node, N00B_DIAG_EMBED_READ_FAILED,
+            N00B_TEXT_EMBED_READ_FAILED, N00BB_ARGS(ARG_TEXT(shown)));
+    }
+    else if (!n00bb_embed_input_add(ctx->unit, node, canonical,
+            (uint8_t *)contents, size, raw)) {
+        pp_internal(ctx, node, "could not record an embed input");
+    }
+    core_free(source.data);
+    core_free(joined.data);
+    core_free(canonical.data);
+    return !ctx->failed;
 }
 
 static parse_visit_outcome_t

@@ -1,5 +1,6 @@
 import sys.fs
 import table_consts
+import span
 
 const base = 36
 const tmin = 1
@@ -131,11 +132,6 @@ require table[4] == 0xff
 require lanes.lanes[1] == 0x42
 require lanes.lanes[3] == 0xff
 
-record Span {
-    low:  u32
-    high: u32
-}
-
 fence litmod located(contents: string, site: Literal_Site) -> uint fail: string {
     if contents != "here" {
         fail "unexpected fence contents"
@@ -143,17 +139,17 @@ fence litmod located(contents: string, site: Literal_Site) -> uint fail: string 
     return site.line * 1000 + site.column
 }
 
-let words: Array[u16] = [- embed_u16.bin -]'embed
+let words: Array[u16] = embed(source_dir() + "/embed_u16.marshal")
 require __array_length(words) == 3
 require words[0] == 1 and words[1] == 2 and words[2] == 0x0103
 
-let spans: Array[Span] = [- embed_spans.bin -]'embed
+let spans: Array[span.Span] = embed(source_dir() + "/embed_spans.marshal")
 require __array_length(spans) == 2
 require spans[0].low == 1 and spans[0].high == 2
 require spans[1].low == 3 and spans[1].high == 4
 
 let where: uint = [- here -]'located
-require where == 155019
+require where == 151019
 
 alias litmod verbatim = raw_text
 quotes litmod raw_text(text: string) -> string fail: string {

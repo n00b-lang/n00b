@@ -1,6 +1,6 @@
 import internal.blob
 
-const bidi_bracket_index_values: Array[u32] = [- bidi_bracket_index.bin -]'embed
+const bidi_bracket_index_values: Array[u32] = embed(source_dir() + "/bidi_bracket_index.marshal")
 
 inline func bidi_bracket_index(row: u32, col: u32) -> u32 {
     return bidi_bracket_index_values[row * 2 + col]
@@ -8,7 +8,7 @@ inline func bidi_bracket_index(row: u32, col: u32) -> u32 {
 
 const bidi_bracket_index_len: u32 = 130
 
-const bidi_bracket_data_values: Array[u32] = [- bidi_bracket_data.bin -]'embed
+const bidi_bracket_data_values: Array[u32] = embed(source_dir() + "/bidi_bracket_data.marshal")
 
 inline func bidi_bracket_data(i: u32) -> u32 {
     return bidi_bracket_data_values[i]

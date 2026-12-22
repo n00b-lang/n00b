@@ -389,6 +389,20 @@ core_list_decl(n00bb_hoisted_literal_t);
 
 typedef struct {
     parse_tree_t *node;
+    core_string_t path;
+    core_string_t identifier;
+    uint8_t *bytes;
+    size_t size;
+    th_type *expected;
+    ir_global_t *global;
+    void *graph;
+    bool raw;
+    bool diagnosed;
+} n00bb_embed_input_t;
+core_list_decl(n00bb_embed_input_t);
+
+typedef struct {
+    parse_tree_t *node;
     bool variadic;
     bool has_type_node;
 } n00bb_function_parameter_ref_t;
@@ -579,6 +593,8 @@ typedef struct {
     core_dict_t integer_shift_seen;
     core_list_t(parse_tree_ptr_t) literal_site_nodes;
     core_list_t(n00bb_hoisted_literal_t) hoisted_literals;
+    core_list_t(n00bb_embed_input_t) embed_inputs;
+    void *embed_graph;
     core_dict_t *deferred_consts;
     core_list_t(parse_tree_ptr_t) shape_literal_nodes;
     core_dict_t flagset_values;

@@ -1,6 +1,7 @@
 #include "lower_internal.h"
 #include "sequence_transfer.h"
 
+#include "compiler_embed.h"
 #include "compiler_wrap.h"
 
 static ir_value_t *
@@ -952,6 +953,10 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             return (ir_lower_result_t){IR_LOWER_FAILED, nullptr};
         return lower_internal(context, span, "could not lower a slice");
     }
+    n00bb_embed_input_t *embed = n00bb_embed_input_for_node(caller_state,
+                                                              call_node);
+    if (embed)
+        return n00bb_lower_embed_call(context, visit, embed, result_type, span);
     parse_cf_label_t *call_label = lower && caller_state
         ? parse_cf_label_lookup(caller_state->annotations, call_node) : nullptr;
     parse_node_facts_t *facts = parse_tree_call_facts(call_node);

@@ -3,7 +3,7 @@ import internal.blob
 const script_common = 1
 const script_inherited = 59
 
-const script_ext_index_values: Array[u32] = [- script_ext_index.bin -]'embed
+const script_ext_index_values: Array[u32] = embed(source_dir() + "/script_ext_index.marshal")
 
 inline func script_ext_index(row: u32, col: u32) -> u32 {
     return script_ext_index_values[row * 2 + col]
@@ -11,7 +11,7 @@ inline func script_ext_index(row: u32, col: u32) -> u32 {
 
 const script_ext_index_len: u32 = 741
 
-const script_ext_data_values: Array[u32] = [- script_ext_data.bin -]'embed
+const script_ext_data_values: Array[u32] = embed(source_dir() + "/script_ext_data.marshal")
 
 inline func script_ext_data(i: u32) -> u32 {
     return script_ext_data_values[i]

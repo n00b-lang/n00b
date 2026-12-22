@@ -1,14 +1,14 @@
 import internal.blob
 
-const age_stage1_values: Array[u16] = [- age_stage1.bin -]'embed
+const age_stage1_values: Array[u16] = embed(source_dir() + "/age_stage1.marshal")
 
 inline func age_stage1(i: u32) -> u16 {
     return age_stage1_values[i]
 }
 
-const age_stage2: Array[u8] = [- age_stage2.bin -]'embed
+const age_stage2: Array[u8] = embed_bytes(source_dir() + "/age_stage2.bin")
 
-const age_names_bytes: Array[u8] = [- age_names.bin -]'embed
+const age_names_bytes: Array[u8] = embed_bytes(source_dir() + "/age_names.bin")
 
 func age_names(i: u32) -> string {
     return internal.blob.str_at(ref age_names_bytes, i)

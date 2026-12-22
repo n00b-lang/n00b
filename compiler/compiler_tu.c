@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "compiler_axioms.h"
+#include "compiler_embed.h"
 #include "compiler_system.h"
 #include "compiler_tu.h"
 #include "wrap_archive.h"
@@ -7147,6 +7148,7 @@ free_tu_state(void *data)
     core_dict_free(&state->import_alias_index);
     core_list_free(state->literal_site_nodes);
     core_list_free(state->hoisted_literals);
+    n00bb_embed_inputs_release(state);
     core_list_free(state->shape_literal_nodes);
     core_dict_free(&state->flagset_values);
     core_dict_free(&state->shared_state_types);
@@ -7218,6 +7220,7 @@ n00bb_tu_state_new(core_translation_unit_t *unit, n00bb_lex_result_t *lex,
     core_dict_init_string(&state->import_alias_index);
     state->literal_site_nodes = core_list_new(parse_tree_ptr_t);
     state->hoisted_literals = core_list_new(n00bb_hoisted_literal_t);
+    state->embed_inputs = core_list_new(n00bb_embed_input_t);
     state->shape_literal_nodes = core_list_new(parse_tree_ptr_t);
     core_dict_init(&state->flagset_values, nullptr, nullptr);
     core_dict_init(&state->constructor_types, nullptr, nullptr);

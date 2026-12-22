@@ -1,6 +1,1 @@
-import sys.io
-let words: Array[u32] = [- embed_u16.bin -]'embed
-try {
-        print(sys.io.stderr, "unexpected")!
-    } fail(e) {
-    }
+let words: Array[u32] = embed(source_dir() + "/embed_u16.marshal")
