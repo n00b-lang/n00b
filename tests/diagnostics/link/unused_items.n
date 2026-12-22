@@ -44,3 +44,7 @@ func main() {
     require box.held == 4
     require box.unset == 0
 }
+
+if !__imported() {
+    main()
+}

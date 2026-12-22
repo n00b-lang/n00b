@@ -1,8 +1,0 @@
-var x = "runtime"
-if comptime() {
-    x = "comptime"
-}
-
-func main() {
-    raw_debug(x)
-}

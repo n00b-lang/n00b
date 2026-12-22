@@ -10,11 +10,6 @@ func forwarded_value() -> int {
     return "root"'forwarded
 }
 
-if comptime() {
-    require litmod_import_dep.value() == 42
-    require forwarded_value() == 42
-}
-
 func run_test() {
     require litmod_import_dep.value() == 42
     require forwarded_value() == 42

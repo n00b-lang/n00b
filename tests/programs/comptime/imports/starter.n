@@ -1,9 +1,0 @@
-import shared
-
-func comptime_main() {
-    shared.count = 77
-}
-
-func main() {
-    if shared.count == 77 { raw_debug("comptime_main change kept\n") }
-}

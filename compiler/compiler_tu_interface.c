@@ -1124,8 +1124,8 @@ restore_interface_value_semantics(n00bb_interface_context_t *loader,
             || value_offset != size
             || !static_value_matches_type(value, symbol->type, state, 0))
             return false;
-        symbol->comptime_value = value;
-        symbol->has_comptime_value = true;
+        symbol->static_value = value;
+        symbol->has_static_value = true;
     }
     return true;
 }
@@ -1540,7 +1540,7 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
         if (kind == PARSE_SYM_ENUM_CONST) {
             entry->mutability = PARSE_SYM_CONST;
             parse_sym_set_storage_duration(entry,
-                PARSE_SYM_STORAGE_COMPTIME);
+                PARSE_SYM_STORAGE_STATIC);
             if (declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_BITSET) {
                 n00bb_flagset_value_t value = {0};
                 n00bb_flagset_info_t info = {0};
@@ -1563,7 +1563,7 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
                             stored_info)) { ok = false; break; }
                     *stored_info = info;
                 }
-                entry->comptime_value = stored;
+                entry->static_value = stored;
             }
             else {
                 n00bb_enum_value_t value = {0};
@@ -1577,9 +1577,9 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
                 if (!stored) { ok = false; break; }
                 *stored = value;
                 n00bb_enum_range_include(&range, value);
-                entry->comptime_value = stored;
+                entry->static_value = stored;
             }
-            entry->has_comptime_value = true;
+            entry->has_static_value = true;
         }
         if (declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_RECORD
             || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_OBJECT)

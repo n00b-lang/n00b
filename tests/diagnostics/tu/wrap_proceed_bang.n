@@ -7,7 +7,5 @@ wrapper BangWrap {
 
 record Item { value: int }
 
-func main() {
-    var item: BangWrap[Item] = new[BangWrap[Item]]()
-    _ = item.value()
-}
+var item: BangWrap[Item] = new[BangWrap[Item]]()
+_ = item.value()

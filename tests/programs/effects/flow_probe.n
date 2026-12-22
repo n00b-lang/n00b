@@ -132,3 +132,7 @@ func main() -> nil {
     _ = param_fields(pairs, 1, 2)
     _ = caller(p.a + pairs[0].b)
 }
+
+if !__imported() {
+    main()
+}

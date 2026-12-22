@@ -12,3 +12,7 @@ func main() {
         raw_debug("OTHER\n")
     }
 }
+
+if !__imported() {
+    main()
+}

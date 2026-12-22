@@ -235,6 +235,7 @@ func string_backing_at(s: string) -> uint {
     return string.core.string_backing_at(s)
 }
 
+private const read_only_segment: u32 = 1
 private const tls_segment: u32 = 3
 
 func relocate_thread_storage(index: u32, row: Ref[Storage_Record]) {
@@ -247,7 +248,20 @@ func relocate_thread_storage(index: u32, row: Ref[Storage_Record]) {
             __abi_tls_relocation(cast[u32]at)
         require relocation != nil
         let fixup: Ref[Tls_Relocation_Record] = relocation
-        if fixup.__value.target_kind == tls_segment {
+        if fixup.__value.target_kind == read_only_segment
+            and fixup.__value.addend_bytes == -0x8000000000000000 {
+            let source_row: Ref[Storage_Record]? =
+                __abi_storage(fixup.__value.referenced_storage_index)
+            let source: Ref[byte]? =
+                __abi_storage_address(fixup.__value.referenced_storage_index)
+            let destination: Ref[byte]? = __abi_storage_address(index)
+            require source_row != nil and source != nil and destination != nil
+            sys.abi.copy_tls_literal(source,
+                __gc_byte_offset(destination,
+                    cast[int]fixup.__value.write_byte_offset),
+                source_row.__value.type_index)
+        }
+        else if fixup.__value.target_kind == tls_segment {
             let base: Ref[byte]? = __abi_storage_address(index)
             let target: Ref[byte]? =
                 __abi_storage_address(fixup.__value.referenced_storage_index)

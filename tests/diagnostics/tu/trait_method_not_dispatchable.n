@@ -12,3 +12,7 @@ func main() {
     var l: Lamp = (on = true)
     require l.on
 }
+
+if !__imported() {
+    main()
+}

@@ -1,0 +1,31 @@
+import imported_dep
+
+func decorate(value: string) -> string {
+    var out = value
+    var i = 0
+    while i < 2 {
+        out += "!"
+        i += 1
+    }
+    return out
+}
+
+quotes litmod shout(raw: string) -> string fail: string {
+    return decorate(raw)
+}
+
+func dynamic(value: 'T) -> string {
+    return "hi"'shout
+}
+
+func main() {
+    require imported_dep.was_imported
+    require !__imported()
+    require "hi"'shout == "hi!!"
+    require dynamic(1) == "hi!!"
+    raw_debug("STATIC_EVAL_PASS\n")
+}
+
+if !__imported() {
+    main()
+}

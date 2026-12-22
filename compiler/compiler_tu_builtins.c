@@ -207,10 +207,10 @@ register_builtin_comparison_symbols(parse_symtab_t *symtab,
         member->type = symbol->type;
         member->owner_type = symbol;
         member->mutability = PARSE_SYM_CONST;
-        member->comptime_value = value;
-        member->has_comptime_value = true;
+        member->static_value = value;
+        member->has_static_value = true;
         parse_sym_set_storage_duration(member,
-                                       PARSE_SYM_STORAGE_COMPTIME);
+                                       PARSE_SYM_STORAGE_STATIC);
     }
     if (ok) ok = n00bb_bind_enum_range(state->types, &state->semantic_values,
                                  symbol, range);
@@ -874,11 +874,11 @@ register_builtin_gc_symbols(parse_symtab_t *symtab, th_ctx *types,
                 machine[i].address ? stack : fence,
                 CORE_STRING_STATIC("n00bb.machine"), nullptr))
             return false;
-    th_type *comptime_signature = boolean
+    th_type *imported_signature = boolean
         ? th_func_with_error(types, boolean, nil_type, nullptr, 0,
                              nullptr, nullptr, 0) : nullptr;
-    if (!add_builtin(symtab, types, nil_type, CORE_STRING_STATIC("comptime"),
-            comptime_signature, CORE_STRING_STATIC("n00bb.comptime"),
+    if (!add_builtin(symtab, types, nil_type, CORE_STRING_STATIC("__imported"),
+            imported_signature, CORE_STRING_STATIC("n00bb.imported"),
             nullptr)) return false;
     th_type *output_fd = th_name(types, CORE_STRING_STATIC("i32"));
     th_type *debug_arguments[] = {output_fd,
@@ -887,9 +887,6 @@ register_builtin_gc_symbols(parse_symtab_t *symtab, th_ctx *types,
     if (!register_builtin_native_function(symtab, types, nil_type,
             CORE_STRING_STATIC("__debug_fd_write"), output_fd,
             debug_arguments, 3)) return false;
-    if (!register_builtin_native_function(symtab, types, nil_type,
-            CORE_STRING_STATIC("__comptime_output_suppressed"), boolean,
-            &output_fd, 1)) return false;
     th_type *prefetch_item = th_var(types);
     th_type *prefetch_ref = prefetch_item
         ? th_ind(types, 0, prefetch_item) : nullptr;
@@ -1755,7 +1752,7 @@ n00bb_builtin_function(parse_sym_entry_t *symbol)
             || n00bb_builtin_volatile_load_function(symbol)
             || n00bb_builtin_signal_fence_function(symbol)
             || n00bb_builtin_machine_function(symbol)
-            || n00bb_builtin_comptime_function(symbol)
+            || n00bb_builtin_imported_function(symbol)
             || n00bb_builtin_prefetch_function(symbol)
             || n00bb_builtin_atomic_rmw_function(symbol)
             || n00bb_builtin_atomic_cas_function(symbol)
@@ -1860,11 +1857,11 @@ n00bb_builtin_signal_fence_function(parse_sym_entry_t *symbol)
 }
 
 bool
-n00bb_builtin_comptime_function(parse_sym_entry_t *symbol)
+n00bb_builtin_imported_function(parse_sym_entry_t *symbol)
 {
     return symbol && symbol->kind == PARSE_SYM_FUNCTION
         && !symbol->decl_node && parse_sym_binding(symbol,
-            CORE_STRING_STATIC("n00bb.comptime"));
+            CORE_STRING_STATIC("n00bb.imported"));
 }
 
 bool

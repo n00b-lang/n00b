@@ -6,11 +6,3 @@ func caller() -> int fail: string {
     return always(7)!
 }
 
-if comptime() {
-    let value = try {
-        -> caller()!
-    } fail(e) {
-        -> 0
-    }
-    require value == 7
-}

@@ -6,3 +6,7 @@ func main() {
     require c.ticks == 0
     require peer.peer_value() == 42
 }
+
+if !__imported() {
+    main()
+}

@@ -176,3 +176,7 @@ func write_missing(t: Tally, b: Buffer) {
     t.missing = 1
     b.lock = 0
 }
+
+if !__imported() {
+    main()
+}

@@ -7,10 +7,6 @@ quotes litmod make_number(raw: string) -> int fail: string {
     return 42
 }
 
-if comptime() {
-    require value() == 42
-}
-
 func run_test() {
     require value() == 42
 }

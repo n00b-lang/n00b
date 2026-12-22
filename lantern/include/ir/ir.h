@@ -25,7 +25,7 @@ typedef enum : uint8_t {
     IR_OPF_HASRESULT  = 0x01,
     IR_OPF_SIDEEFFECT = 0x02,
     IR_OPF_TERMINATOR = 0x04,
-    IR_OPF_COMPTIME   = 0x08,
+    IR_OPF_STATIC   = 0x08,
 } ir_opflag_t;
 
 typedef enum : uint8_t {
@@ -384,7 +384,7 @@ typedef enum : uint8_t {
 
 typedef enum : uint8_t {
     IR_STORAGE_DURATION_UNSPECIFIED,
-    IR_STORAGE_DURATION_COMPTIME,
+    IR_STORAGE_DURATION_STATIC,
     IR_STORAGE_DURATION_AUTOMATIC,
     IR_STORAGE_DURATION_MODULE,
     IR_STORAGE_DURATION_THREAD,

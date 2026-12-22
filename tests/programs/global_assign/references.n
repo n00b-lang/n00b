@@ -49,3 +49,7 @@ func main() -> nil {
     require held.values[0] == 101 and held.values[2] == 30
     require held.tag == 7 and held.after == 99
 }
+
+if !__imported() {
+    main()
+}

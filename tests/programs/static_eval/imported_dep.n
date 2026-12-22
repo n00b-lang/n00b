@@ -1,0 +1,1 @@
+const was_imported: bool = __imported()

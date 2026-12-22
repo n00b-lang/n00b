@@ -5,3 +5,7 @@ func main() {}
 trait Concrete {
     func g(self: int)
 }
+
+if !__imported() {
+    main()
+}

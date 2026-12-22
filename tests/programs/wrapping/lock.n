@@ -96,3 +96,7 @@ func main() {
     require shared.get() == 505
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

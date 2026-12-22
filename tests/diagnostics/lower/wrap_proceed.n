@@ -13,9 +13,7 @@ wrapper Bad_Nil {
     }
 }
 
-func main() {
-    let x = new[Bad_Uint[Item]]()
-    _ = x.get()
-    let y = new[Bad_Nil[Item]]()
-    y.set()
-}
+let x = new[Bad_Uint[Item]]()
+_ = x.get()
+let y = new[Bad_Nil[Item]]()
+y.set()

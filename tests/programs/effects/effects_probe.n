@@ -56,3 +56,7 @@ func main() -> nil {
     } fail(code) {
     }
 }
+
+if !__imported() {
+    main()
+}

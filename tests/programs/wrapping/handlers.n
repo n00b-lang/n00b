@@ -40,3 +40,7 @@ func main() {
     }
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

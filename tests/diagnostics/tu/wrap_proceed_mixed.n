@@ -15,3 +15,7 @@ func value(self: Item) -> int {
 func main() {
     var item: Mixed[Item] = new[Mixed[Item]]()
 }
+
+if !__imported() {
+    _ = main()
+}

@@ -1245,12 +1245,6 @@ n00bb_emit_intrinsic(ir_lower_context_t *context, parse_sym_entry_t *symbol,
                      bool copyouts, th_type *call_result_type,
                      ir_span_t span);
 
-ir_value_t *
-n00bb_comptime_flag(ir_module_t *module, th_type *type);
-bool
-n00bb_emit_comptime_call(ir_lower_context_t *context, ir_func_t *callee,
-                         ir_span_t span);
-
 ir_lower_result_t
 n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                  ir_value_t *const *operands, size_t operand_count,
@@ -1539,10 +1533,6 @@ typedef struct {
     const n00bb_cache_t *cache;
 } reachable_collection_t;
 
-ir_func_t *
-n00bb_root_entry(const n00bb_link_analysis_t *analysis, core_string_t name);
-
-
 bool
 build_reachable_functions(
     n00bb_link_analysis_t *analysis,
@@ -1556,7 +1546,7 @@ void
 runtime_global_final_state(
     n00bb_runtime_init_analysis_t *runtime,
     ir_func_t *const *roots, size_t root_count, ir_global_t *global,
-    bool *phase_succeeds, bool *definitely_initialized,
+    bool *runtime_succeeds, bool *definitely_initialized,
     bool *has_successful_write);
 
 bool
@@ -1683,6 +1673,9 @@ clause_applies(n00bb_link_analysis_t *analysis,
 
 bool
 user_span(const ir_instr_t *in);
+
+bool
+n00bb_fold_static_effect_queries(n00bb_link_analysis_t *analysis);
 
 bool
 visit_effect_queries(n00bb_link_analysis_t *analysis,
@@ -2076,7 +2069,7 @@ bool
 validate_thread_function_reads(
     core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     n00bb_runtime_init_analysis_t *runtime,
-    bool comptime_phase_succeeds);
+    bool initialization_succeeds);
 
 bool
 n00bb_dump_ir(const n00bb_link_analysis_t *analysis);

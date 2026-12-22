@@ -1,4 +1,3 @@
-#include "comptime.h"
 #include "lower/lower_internal.h"
 #include "sequence_transfer.h"
 #include "static_branches.h"
@@ -99,7 +98,7 @@ identifier_byte(uint8_t byte);
 static uint8_t
 thread_runtime_entry_state(
     n00bb_runtime_init_analysis_t *runtime, ir_global_t *global,
-    bool has_static_default, bool *phase_succeeds);
+    bool has_static_default, bool *runtime_succeeds);
 static size_t
 initializer_order_index(core_list_t(core_translation_unit_ptr_t) *order,
                         core_translation_unit_t *unit);
@@ -545,6 +544,12 @@ check_constant_condition(core_translation_unit_t *unit, ir_abcd_t *ranges,
         ? condition->def : nullptr;
     if (!test || !user_span(test) || test->n_operands != 2
         || !comparison_op(test->op)) return;
+    for (uint32_t i = 0; i < test->n_operands; i++) {
+        const ir_value_t *operand = ir_operand_value(&test->operands[i]);
+        if (operand && operand->kind == IR_VAL_INSTR && operand->def
+            && ir_annot_bool(&operand->def->annots,
+                CORE_STRING_STATIC("n00bb.imported"))) return;
+    }
     comparison_fact_t fact = condition_fact(ranges, condition, branch, 0);
     if (fact == COMPARISON_UNKNOWN) return;
     report_at(unit, N00B_DIAG_CONSTANT_CONDITION, test,
@@ -1962,13 +1967,13 @@ n00bb_recompute_summaries(n00bb_link_analysis_t *analysis)
 static uint8_t
 thread_runtime_entry_state(
     n00bb_runtime_init_analysis_t *runtime, ir_global_t *global,
-    bool has_static_default, bool *phase_succeeds)
+    bool has_static_default, bool *runtime_succeeds)
 {
     bool definitely_initialized, has_successful_write;
     runtime_global_final_state(runtime, runtime->initializer_roots.data,
-        runtime->initializer_roots.len, global, phase_succeeds,
+        runtime->initializer_roots.len, global, runtime_succeeds,
         &definitely_initialized, &has_successful_write);
-    if (!*phase_succeeds) return 0;
+    if (!*runtime_succeeds) return 0;
     if (has_static_default || definitely_initialized) return IR_PATH_PASSED;
     if (has_successful_write) return IR_PATH_UNPASSED | IR_PATH_PASSED;
     return IR_PATH_UNPASSED;
@@ -2175,10 +2180,8 @@ validate_thread_global_reads(runtime_scan_t *scan,
     uint8_t entry_state = thread_runtime_entry_state(
         runtime, global,
         global->has_static_initializer
-            || (thread_global->has_comptime_value
-                && thread_global->comptime_value)
-            || n00bb_comptime_seeds(unit_for_ir_module(analysis,
-                   ir_global_identity(global)->owner), global),
+            || (thread_global->has_static_value
+                && thread_global->static_value),
         &runtime_succeeds);
     for (size_t f = 0; runtime_succeeds
          && f < runtime->entry_functions.len; f++) {
@@ -2204,10 +2207,10 @@ bool
 validate_thread_function_reads(
     core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     n00bb_runtime_init_analysis_t *runtime,
-    bool comptime_phase_succeeds)
+    bool initialization_succeeds)
 {
     if (!link || !analysis || !runtime) return false;
-    if (!comptime_phase_succeeds) return true;
+    if (!initialization_succeeds) return true;
     runtime_scan_t scan = {analysis->grammar, analysis, runtime};
     return visit_runtime_symbols(&scan, validate_thread_global_reads);
 }

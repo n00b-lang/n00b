@@ -96,8 +96,8 @@ n00bb_lower_module_member(ir_lower_context_t *context, parse_visit_t *visit,
                 lower->unit, visit->node, member)) {
             parse_tree_t *base_node = core_tree_child(visit->node, 0);
             ir_value_t *base = ir_lower_node_value(context, base_node);
-            n00bb_flagset_value_t *value = member->has_comptime_value
-                ? member->comptime_value : nullptr;
+            n00bb_flagset_value_t *value = member->has_static_value
+                ? member->static_value : nullptr;
             ir_instr_t *mask = value
                 ? ir_lower_emit_instruction(context, IR_OP_BITSET_CONST, span)
                 : nullptr;
@@ -118,37 +118,11 @@ n00bb_lower_module_member(ir_lower_context_t *context, parse_visit_t *visit,
                                    "could not emit a flagset slice");
             return (ir_lower_result_t){IR_LOWER_VALUE, slice->dest};
         }
-        if (n00bb_flagset_member(member)) {
-            n00bb_flagset_value_t *value = member->has_comptime_value
-                ? member->comptime_value : nullptr;
-            if (!value || !member->type)
-                return lower_internal(context, span,
-                    "flagset constant has no matching resolved mask and type");
-            ir_instr_t *constant = ir_lower_emit_instruction(context,
-                IR_OP_BITSET_CONST, span);
-            if (!constant || !ir_lower_set_temp_dest(context, constant,
-                CORE_STRING_STATIC("__n00bb_"), member->type)
-                || !ir_instr_operand_name(constant, member->name)
-                || !ir_instr_operand_uint(constant, value->mask))
-                return lower_internal(context, span,
-                    "could not emit the flagset constant");
-            return (ir_lower_result_t){IR_LOWER_VALUE, constant->dest};
-        }
-        n00bb_enum_value_t *value = member->has_comptime_value
-            ? member->comptime_value : nullptr;
-        if (!value || !member->type)
+        ir_value_t *constant = n00bb_emit_enum_member(context, member, span);
+        if (!constant)
             return lower_internal(context, span,
-                "enum constant has no matching resolved value and type");
-        ir_instr_t *constant = ir_lower_emit_instruction(context,
-            IR_OP_ENUM_CONST, span);
-        if (!constant || !ir_lower_set_temp_dest(context, constant,
-            CORE_STRING_STATIC("__n00bb_"), member->type)
-            || !ir_instr_operand_name(constant, member->name)
-            || !ir_instr_operand_int_lit(constant,
-                (ir_lit_t){.mag = value->magnitude, .neg = value->negative}))
-            return lower_internal(context, span,
-                "could not emit the enum constant");
-        return (ir_lower_result_t){IR_LOWER_VALUE, constant->dest};
+                "could not emit the enum or flagset constant");
+        return (ir_lower_result_t){IR_LOWER_VALUE, constant};
     }
     if (resolution.kind == PARSE_NODE_RESOLUTION_NONE
         && core_tree_num_children(visit->node) == 3)

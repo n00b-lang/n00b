@@ -80,7 +80,7 @@ global_has_explicit_initializer(parse_grammar_t *grammar,
     if (parse_sym_binding(symbol,
             CORE_STRING_STATIC("n00bb.global-explicit-initializer")))
         return true;
-    if (symbol->has_comptime_value && symbol->comptime_value) return true;
+    if (symbol->has_static_value && symbol->static_value) return true;
     if (symbol->decl_node
         && child_nt(grammar, symbol->decl_node, CORE_STRING_STATIC("expression"))) return true;
     if (nt_is(grammar, n00bb_pattern_owner(grammar, symbol->decl_node),
@@ -2934,8 +2934,8 @@ populate_link_declaration_facts(parse_grammar_t *grammar,
     payload->semantic_type = symbol->type ? symbol->type
         : symbol->callable_contract;
     payload->static_value = symbol->kind == PARSE_SYM_VARIABLE
-            && symbol->has_comptime_value
-            ? symbol->comptime_value : nullptr;
+            && symbol->has_static_value
+            ? symbol->static_value : nullptr;
     payload->storage_duration = symbol->storage_duration;
     payload->requested_storage_class = symbol->requested_storage_class;
     payload->selected_storage_class = symbol->selected_storage_class;
@@ -2986,7 +2986,7 @@ dynamic_initializer_declaration(parse_grammar_t *grammar,
         if (core_string_eq(first_token_text(child_nt(grammar, prefix,
                 CORE_STRING_STATIC("binding-kind"))),
                 CORE_STRING_STATIC("const"))
-            && symbol->has_comptime_value && symbol->comptime_value)
+            && symbol->has_static_value && symbol->static_value)
             return false;
         break;
     }
@@ -3795,7 +3795,7 @@ register_link_declarations(core_link_unit_t *link, parse_grammar_t *grammar,
         CORE_STRING_STATIC("__thread_fence"),
         CORE_STRING_STATIC("__cpu_relax"),
         CORE_STRING_STATIC("__stack_pointer"),
-        CORE_STRING_STATIC("comptime"),
+        CORE_STRING_STATIC("__imported"),
         CORE_STRING_STATIC("__gc_prefetch"),
         CORE_STRING_STATIC("__atomic_fetch_or"),
         CORE_STRING_STATIC("__atomic_fetch_or_release"),

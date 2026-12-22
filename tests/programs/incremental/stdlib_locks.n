@@ -29,3 +29,7 @@ func main() {
     sys.locks.lock(mutex_reference)
     sys.locks.unlock(mutex_reference)
 }
+
+if !__imported() {
+    main()
+}

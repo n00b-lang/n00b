@@ -41,3 +41,7 @@ func main() {
     require y.read_hits == 1
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

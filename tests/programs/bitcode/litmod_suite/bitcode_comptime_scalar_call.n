@@ -1,7 +1,0 @@
-func identity(value: int) -> int {
-    return value
-}
-
-if comptime() {
-    require identity(7) == 7
-}

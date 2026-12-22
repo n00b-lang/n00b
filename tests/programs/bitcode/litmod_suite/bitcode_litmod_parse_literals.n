@@ -84,15 +84,6 @@ func check_failures() {
     expect_float_failure("abc")
 }
 
-if comptime() {
-    try {
-        require check_ints()!
-        require check_floats()!
-    } fail(e) {
-        require false
-    }
-}
-
 func run_test() {
     try {
         require check_ints()!

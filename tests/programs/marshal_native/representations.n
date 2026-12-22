@@ -159,3 +159,7 @@ func main() {
     bitptr_roundtrip()
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

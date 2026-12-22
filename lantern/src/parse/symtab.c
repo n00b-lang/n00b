@@ -619,7 +619,7 @@ core_string_t
 parse_sym_storage_duration_name(parse_sym_storage_duration_t duration)
 {
     static const core_string_t names[] = {
-        CORE_STRING_STATIC("unspecified"), CORE_STRING_STATIC("comptime"),
+        CORE_STRING_STATIC("unspecified"), CORE_STRING_STATIC("static"),
         CORE_STRING_STATIC("automatic"),   CORE_STRING_STATIC("module"),
         CORE_STRING_STATIC("thread"),      CORE_STRING_STATIC("dynamic"),
     };

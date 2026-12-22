@@ -1,7 +1,0 @@
-import sys.os
-
-var level: int = 1
-if comptime() {
-    level = 5
-    sys.os.exit(0)
-}

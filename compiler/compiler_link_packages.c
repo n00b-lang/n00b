@@ -540,11 +540,11 @@ register_enum_values_metadata(parse_grammar_t *grammar,
         && append_u32_le(&data, (uint32_t)count);
     for (size_t index = items.len; ok && index > 0; index--) {
         parse_sym_entry_t *item = items.data[index - 1];
-        if (!item->has_comptime_value || !item->comptime_value) {
+        if (!item->has_static_value || !item->static_value) {
             ok = false;
             break;
         }
-        n00bb_enum_value_t value = *(n00bb_enum_value_t *)item->comptime_value;
+        n00bb_enum_value_t value = *(n00bb_enum_value_t *)item->static_value;
         size_t name_size = item->name.u8_bytes;
         ok = name_size <= UINT32_MAX && append_u32_le(&data,
             (uint32_t)name_size);
@@ -594,8 +594,8 @@ register_flagset_values_metadata(parse_grammar_t *grammar,
          ok && item; item = item->next_in_scope) {
         if (!item->decl_node
             || !nt_is(grammar, item->decl_node, CORE_STRING_STATIC("flagset-item"))) continue;
-        n00bb_flagset_value_t *value = item->has_comptime_value
-            ? item->comptime_value : nullptr;
+        n00bb_flagset_value_t *value = item->has_static_value
+            ? item->static_value : nullptr;
         ok = value && item->name.u8_bytes <= UINT32_MAX
             && append_u32_le(&data, (uint32_t)item->name.u8_bytes);
         if (!ok) break;
@@ -835,9 +835,9 @@ register_unit_environment(parse_grammar_t *grammar, th_env *environment,
                     metadata[7] = global_has_explicit_initializer(grammar,
                         symbol) ? 1 : 0;
                     const n00bb_static_value_t *static_value =
-                        symbol->has_comptime_value && symbol->comptime_value
-                        && static_value_portable(symbol->comptime_value)
-                        ? symbol->comptime_value : nullptr;
+                        symbol->has_static_value && symbol->static_value
+                        && static_value_portable(symbol->static_value)
+                        ? symbol->static_value : nullptr;
                     n00bb_static_value_t trivial = {0};
                     parse_tree_t *initializer = !static_value
                             && symbol->mutability == PARSE_SYM_CONST

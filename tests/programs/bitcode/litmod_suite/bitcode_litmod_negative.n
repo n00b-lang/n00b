@@ -22,15 +22,6 @@ hex litmod hex_value(val: string) -> i128 fail: string {
     return parse_int_digits(val, 16)!
 }
 
-if comptime() {
-    require -5'signed_int == "-5"
-    require -5.5'signed_float == "-5.5"
-    require -0x10'signed_hex == "-10"
-    require -5'int_value == -5
-    require -5.5'float_value == -5.5
-    require -0x10'hex_value == -16
-}
-
 func run_test() {
     require 5'signed_int == "5"
     require -5'signed_int == "-5"

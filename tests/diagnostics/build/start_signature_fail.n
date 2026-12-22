@@ -1,3 +1,0 @@
-func main() -> nil fail: string {
-    pass
-}

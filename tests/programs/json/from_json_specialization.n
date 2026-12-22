@@ -43,3 +43,7 @@ func main() {
     require l.len() == 1
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

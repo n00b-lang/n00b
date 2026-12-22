@@ -99,3 +99,7 @@ func main() {
     sys.gc.image.close(owner)
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

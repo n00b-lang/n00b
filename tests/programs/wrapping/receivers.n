@@ -56,3 +56,7 @@ func main() {
     require g.tag == 0
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

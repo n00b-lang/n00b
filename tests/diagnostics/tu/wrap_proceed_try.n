@@ -15,3 +15,7 @@ func main() {
     var item: TryWrap[Item] = new[TryWrap[Item]]()
     _ = item.value()
 }
+
+if !__imported() {
+    main()
+}

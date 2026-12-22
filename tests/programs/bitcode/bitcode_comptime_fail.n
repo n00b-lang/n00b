@@ -1,7 +1,0 @@
-func comptime_main() -> nil {
-    require 2 + 3 == 6
-}
-
-func main() -> nil {
-    require 7 == 7
-}

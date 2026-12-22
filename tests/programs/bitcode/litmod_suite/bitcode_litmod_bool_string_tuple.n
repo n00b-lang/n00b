@@ -7,10 +7,6 @@ func value() -> Tuple[bool, string] {
     return "a long string that needs a relocation"'pair
 }
 
-if comptime() {
-    value()
-}
-
 func run_test() {
     value()
 }

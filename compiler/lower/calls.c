@@ -532,57 +532,7 @@ n00bb_lower_dispatch_call(ir_lower_context_t *context, parse_visit_t *visit,
         : lower_internal(context, span, "could not lower a dispatched call");
 }
 
-ir_value_t *
-n00bb_comptime_flag(ir_module_t *module, th_type *type)
-{
-    core_string_t name = CORE_STRING_STATIC(IR_COMPTIME_GLOBAL);
-    ir_global_t *global = ir_global_find(module, name);
-    if (!global) {
-        global = ir_global_add(module, name, type);
-        if (!global) return nullptr;
-        global->is_extern = true;
-    }
-    return ir_global_address(module, global);
-}
 
-bool
-n00bb_emit_comptime_call(ir_lower_context_t *context, ir_func_t *callee,
-                         ir_span_t span)
-{
-    n00bb_lower_context_t *lower = context->user;
-    ir_module_t *module = context->module;
-    th_type *bool_type = n00bb_ir_builtin_type(module,
-                                               CORE_STRING_STATIC("bool"));
-    th_type *nil_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("nil"));
-    ir_value_t *flag = bool_type ? n00bb_comptime_flag(module, bool_type)
-                                 : nullptr;
-    ir_instr_t *load = flag
-        ? ir_lower_emit_instruction(context, IR_OP_LOAD, span) : nullptr;
-    ir_block_t *run = load ? n00bb_branch_block(context, lower, "const_run")
-                           : nullptr;
-    ir_block_t *join = run ? n00bb_branch_block(context, lower, "const_join")
-                           : nullptr;
-    ir_instr_t *branch = join && ir_lower_set_temp_dest(context, load,
-            CORE_STRING_STATIC("__n00bb_"), bool_type)
-        && ir_instr_operand_value(load, flag)
-        ? ir_instr_add(context->block, IR_OP_BRANCH) : nullptr;
-    if (!branch || !ir_instr_operand_value(branch, load->dest)
-        || !ir_instr_operand_block(branch, run)
-        || !ir_instr_operand_block(branch, join)) return false;
-    branch->span = span;
-    context->block = run;
-    ir_instr_t *call = ir_lower_emit_instruction(context, IR_OP_CALL, span);
-    ir_instr_t *jump = call && nil_type && ir_lower_set_temp_dest(context,
-            call, CORE_STRING_STATIC("__n00bb_"), nil_type)
-        && ir_instr_operand_value(call, ir_func_address(module, callee))
-        ? ir_instr_add(context->block, IR_OP_JUMP) : nullptr;
-    if (!jump || !ir_instr_operand_block(jump, join)) return false;
-    jump->span = span;
-    context->block = join;
-    context->reachable = true;
-    return true;
-}
 
 ir_lower_result_t
 n00bb_emit_intrinsic(ir_lower_context_t *context, parse_sym_entry_t *symbol,
@@ -601,7 +551,7 @@ n00bb_emit_intrinsic(ir_lower_context_t *context, parse_sym_entry_t *symbol,
     bool volatile_load_builtin = n00bb_builtin_volatile_load_function(symbol);
     bool signal_fence_builtin = n00bb_builtin_signal_fence_function(symbol);
     bool machine_builtin = n00bb_builtin_machine_function(symbol);
-    bool comptime_builtin = n00bb_builtin_comptime_function(symbol);
+    bool imported_builtin = n00bb_builtin_imported_function(symbol);
     bool prefetch_builtin = n00bb_builtin_prefetch_function(symbol);
     bool atomic_rmw_builtin = n00bb_builtin_atomic_rmw_function(symbol);
     bool atomic_cas_builtin = n00bb_builtin_atomic_cas_function(symbol);
@@ -774,20 +724,23 @@ n00bb_emit_intrinsic(ir_lower_context_t *context, parse_sym_entry_t *symbol,
             : lower_builtin_failure(context, valid, span, symbol,
                 N00B_TEXT_PHRASE_TAKES_NO_ARGUMENTS);
     }
-    if (comptime_builtin) {
+    if (imported_builtin) {
         bool valid = !count && !copyouts;
-        ir_value_t *flag = valid
-            ? n00bb_comptime_flag(context->module, call_result_type)
-            : nullptr;
-        ir_instr_t *load = flag
-            ? ir_lower_emit_instruction(context, IR_OP_LOAD, span) : nullptr;
-        bool emitted = load
-            && ir_lower_set_temp_dest(context, load,
+        n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+        core_translation_unit_t *root = state && state->link
+            ? core_link_unit_root(state->link, 0) : nullptr;
+        bool imported = !root || lower->unit != root;
+        ir_instr_t *constant = valid
+            ? ir_lower_emit_instruction(context, IR_OP_CONST, span) : nullptr;
+        bool emitted = constant
+            && ir_lower_set_temp_dest(context, constant,
                                       CORE_STRING_STATIC("__n00bb_"),
                                       call_result_type)
-            && ir_instr_operand_value(load, flag);
+            && ir_instr_operand_uint(constant, imported ? 1 : 0)
+            && ir_annot_set_bool(lower->ir_context, &constant->annots,
+                CORE_STRING_STATIC("n00bb.imported"), true);
         return emitted
-            ? (ir_lower_result_t){IR_LOWER_VALUE, load->dest}
+            ? (ir_lower_result_t){IR_LOWER_VALUE, constant->dest}
             : lower_builtin_failure(context, valid, span, symbol,
                 N00B_TEXT_PHRASE_TAKES_NO_ARGUMENTS);
     }
@@ -1106,7 +1059,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     bool volatile_load_builtin = n00bb_builtin_volatile_load_function(symbol);
     bool signal_fence_builtin = n00bb_builtin_signal_fence_function(symbol);
     bool machine_builtin = n00bb_builtin_machine_function(symbol);
-    bool comptime_builtin = n00bb_builtin_comptime_function(symbol);
+    bool imported_builtin = n00bb_builtin_imported_function(symbol);
     bool prefetch_builtin = n00bb_builtin_prefetch_function(symbol);
     bool atomic_rmw_builtin = n00bb_builtin_atomic_rmw_function(symbol);
     bool atomic_cas_builtin = n00bb_builtin_atomic_cas_function(symbol);
@@ -1120,7 +1073,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         || volatile_load_builtin
         || signal_fence_builtin
         || machine_builtin
-        || comptime_builtin
+        || imported_builtin
         || prefetch_builtin
         || atomic_rmw_builtin
         || atomic_cas_builtin
@@ -1527,7 +1480,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
         || byte_diff_builtin || unsafe_arithmetic || bit_count_builtin
         || gc_memory_builtin || volatile_load_builtin || signal_fence_builtin
         || machine_builtin
-        || comptime_builtin || prefetch_builtin || atomic_rmw_builtin
+        || imported_builtin
+        || prefetch_builtin || atomic_rmw_builtin
         || atomic_cas_builtin || atomic_access_builtin;
     th_type *intrinsic_contract = n00bb_symbol_signature(symbol);
     bool open_intrinsic = intrinsic

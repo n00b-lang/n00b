@@ -9,3 +9,7 @@ func main() {
     require values.len() == 1
     raw_debug("first")
 }
+
+if !__imported() {
+    main()
+}

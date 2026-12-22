@@ -16,3 +16,7 @@ func main() {
         let z: errs.Zip_Error = e
     }
 }
+
+if !__imported() {
+    main()
+}

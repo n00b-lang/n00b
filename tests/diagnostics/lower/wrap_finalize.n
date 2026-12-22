@@ -6,3 +6,7 @@ func main() {
     let x = new[Item]()
     __finalize(ref x)
 }
+
+if !__imported() {
+    main()
+}

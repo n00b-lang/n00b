@@ -103,8 +103,7 @@ Here's a rough overview of the process for building (compiling) a program:
 - The *initial checking* pass does a first set of semantic checks, as it takes the parse tree, and converts it to a n00b-specific intermediate representation (NIR)-- a graph-based representation of the program.
 - The NIR lowering pass does full semantic checking on a module, including how it uses its dependencies.
 - The *backend lowering* pass generates code to pass off to a backend to finish the compilation process. Currently, the only backend is LLVM bitcode.
-- [Static pre-initialization](#Static pre-initialization) does initial folding and literal caching.
-- [*Comptime execution*](#Comptime execution) runs on modules, to let the user precompute data.
+- [Static evaluation](#Static evaluation) folds constants, evaluates eligible typed literal handlers, and emits static data without executing a second program.
 - *Object code generation* produces per-module object files, and caches information for [incrmental compilation](#Incremental Compilation).
 - *Program linking* assembles a final binary from object code, possibly performing [link-time optimizations](#Link Time Optimization).
 
@@ -172,47 +171,17 @@ Preprocessor definitions are expected to be valid literals, without any literal 
 
 A complete list of preprocessor builtins is available in the appendix.
 
-## Static pre-initialization
+## Static evaluation
 
-Before full compile time execution, the static initialization phase does the following:
-1. Integer folding.
-2. Literal "pre-baking". We pre-lay out template representations for strings and container literals.
-3. For modified literals, the appropriate `litmod` handler may run.
+The compiler evaluates eligible constants and static literals from typed IR. This includes scalar folding, structured values, and calls to ordinary n00b functions whose inputs are statically available. Evaluation uses a compiler-owned value heap and emits static data directly; it does not link or execute a second native program and does not run arbitrary module initializers.
 
-`litmod` handlers only run for container types statically if all their component items are themselves statically available literals; otherwise, the handler is called when needed.
+A `litmod` handler is called statically when the compiler has enough resolved information to evaluate its arguments. Otherwise, the same handler remains an ordinary dynamic call at the literal's execution site.
 
-## Comptime execution
+Arbitrary external precomputation belongs in explicit generators. Generators can produce source modules or versioned Marshal artifacts consumed with `embed`; raw resources use `embed_bytes`.
 
-n00b has full support for compile-time execution. You could even write a program that is a web server throughout compilation, and then, on shutdown, either outputs a binary that does nothing, or 'fail' the compilation.
+## Program initialization
 
-That's not the kind of thing comptime is intended for, but it should hint at the power. You can do whatever work you want, even if it's side effecting.
-
-When developing library code, you should not assume that `comptime` execution will happen, particularly because it's possible to skip compile time excecution with the `--no-comptime` flag.
-
-Comptime execution runs in import order. With incremental compilation, dependent module comptime initialization can get cached.
-
-When building an executable, once any comptime module initializers run, if the top module has a `comptime_main()` entry point defined, it then runs.
-
-There is an additional mechanism for separating `comptime` code from runtime that works in module initializers, the builtin predicate `comptime() -> bool`. It returns `true`; it returns `false` during runtime.
-
-This allows you to do things like:
-
-```n00b
-unicode_cache : Dict[char, Unicode_Properties]
-
-if comptime() {
-   let unicode_db = download_unicode_db()
-   unicode_cache  = compute_unicode_character_info_cache()
-}
-```
-
-Obviously that's pseudo-code, but at comptime, the downloading and precomputation would happen, and pre-bake the cache into the binary.
-
-And then, with link-time optimization on, `download_unicode_db()` and `compute_unicode_character_info_cache()` would get compiled out of the binary (assuming they're not used anywhere else).
-
-If `comptime` execution exits normally, then comptime "succeeds". Any module-level variables that were set at compile time that may be used at runtime are stored as starting values.
-
-Note that, for variables marked as thread-local, the starting values are taken from the main thread's value, and are available for any thread that launches.
+Module initializers run in import order. Statically evaluated values are installed before runtime initialization, so runtime analysis sees only runtime control flow.
 
 ## Modules and Packages
 Source code lives in modules; modules can live inside a package. Packages may have sub-packages, which must be imported seprately from their package.
@@ -228,13 +197,17 @@ Package definition is done via an export specification. While you may customize 
 The compiler treats the `builtin` module specially-- any of its public contents are automatically visible, as if the module imported the symbol directly in the namespace. All other modules require explicit importing to use.
 
 ## Program runtime entry points
-When running a program, module initializers always run first in import order, ending with the entry-point module's initializer. After all initializers run, if a `main()` is defined inside that module, then that will be run. Otherwise, the program exits.
+When running a program, module initializers run in import order, ending with the entry-point module's initializer. The root module's top-level code is the program body; there is no special `main()` function. A function named `main` is ordinary and is called only if source explicitly calls it.
 
-Using `main()` is optional-- if it does not exist, the entry-point module's initializer is simply considered the main body of the program.
+The zero-argument builtin `__imported()` returns `false` in the entry-point module and `true` in every imported module. Use it for code that should run only when a module is the program entry point:
 
-In Python, there's a common idiom for a module to behave differently based on whether it's being used as a program entry point, instead of as a module... comparing against the module name, which gets a special value inside the entry point module.
+```n00b
+if !__imported() {
+    run_command()
+}
+```
 
-For `n00b`, the correct idiom is to use `main()` entry point for command-specific items.
+The compiler gives the entry SCC a distinct cache identity, so the same module can also be built as an entry point without reusing imported-module code.
 
 ## Incremental Compilation
 n00b supports incremental compilation. That means, as you make changes to a code base, n00b doesn't have to re-process modules your changed code is dependent on. Changed modules get fully reprocessed. Modules that haven't changed, but are dependent on changed code, do need partial re-processing.
@@ -312,8 +285,7 @@ The bulk of the differences not only are expected but should be non-issues for t
 1. A compiled program may always access locally defined module-level symbols without regard to where those symbols are defined. In a REPL, top-level module statements are run immediately, and thus require the definition to appear statically before use, in those situations.
 2. Similarly, imports in a REPL must appear lexically before they are used.
 3. Initializer execution order with respect to imports is as if a compiled program dyamically imported them. We may fix a static import-before-use requirement globally.
-4. REPL gets no `comptime()`-- the `comptime()` predicate ALWAYS returns `false` and `comptime_main()` is never automaticall run, even if defined.
-5. The `REPL` context is considered to be a root module's initializer code; `main()` does not get automatically run during REPL evaluation.
+4. The `REPL` context is considered to be a root module's initializer code, so `__imported()` is false there.
 
 But, there is one more meaningful difference we expect, that might have some impact. In some cases, n00b compiler performs deep static analysis in order to prove correctness. And, if it cannot prove correctness, it will fail to compile statically.
 
@@ -1239,7 +1211,7 @@ Variables may be explicitly declared, and, in most cases, they may be implicitly
 |--|--|
 | var | The variable may be assigned to multiple times, as long as its type doesn't change. |
 | let | The variable may only be assigned once for any path through the block in which it's declared, and cannot be used beyond that block. |
-| const | At program run-time the value can only be read; during comptime execution it has the same semantics as `var` |
+| const | The value and everything reachable from it are immutable in every phase. |
 Every variable *must* be initialized in full before it is used. If a type has a constructor, invoking the constructor with the [`new` operator](#new Operator) instantiates the variable.
 
 Other complex object types generally need a full assignment, although arrays with defined bounds are allowed in many cases; see [Arrays](#Arrays).
@@ -1384,19 +1356,9 @@ x.cache[0] = 10 # THIS WORKS!
 That's because undetermined sizes require dynamic allocation, and imply the array is shared.
 
 ## `const` binding rules
-In n00b, `const` means, "completely immutable at runtime". Nothing reachable from a `const` object can change... once runtime starts.
+In n00b, `const` means completely immutable. Nothing reachable from a `const` value can change, and a `const` declaration has one initializer in every phase.
 
-But n00b supports `comptime` execution, which largely exists to support precomputation. Some pre-computed values are intended to be pre-initialized, but some are intended to never change!
-
-To support flexible `comptime` semantics, `const` binding's immutibility promise is strictly limited to *runtime execution*.
-
-During compile-time execution, `const` variables have `var` semantics.
-
-Meaning, you *can* do multiple assignments to a `const` variable, as long as those assignments are guarded so that assignments can only be run during comptime, which you can do by putting assignments inside blocks like: `if(comptime()) { }`
-
-Usually this is not necessary; you can declare `const` variable and assign once, using a function call to do the precomputation.
-
-For that reason, I will probably change `const` binding to accept only a single assignment during compile time.
+The initializer can use ordinary statically evaluable n00b expressions and functions. Values that need arbitrary external effects should be produced by an explicit generator and imported as source or a typed artifact. Runtime-computed or lazily initialized values should use `let` or `var` instead of `const`.
 
 ## Storage classes
 In most situations, the user doesn't need to specify where a variable should be stored.
@@ -1424,19 +1386,7 @@ Thread-local storage can only be specified with the `var` binding:
 - `const` variables are assigned at compile time and non-editable, so it's pointless to copy immutable values.
 - `let` module variables must be assigned during a module's initializer, and then never change; module initializers only ever run once.
 
-Thread local variables can be pre-computed at compilation time too. Any thread-local variable used by the runtime that is set in the main thread of the compile-time program will be initialized from the main thread's ending value, as long as a runtime thread might not overwrite that variable before use.
-
-Generally, to pre-compute a thread-local variable, you can add a comptime-specific code block to the module initializer, and then simply not set the variable in the runtime initializer:
-
-```n00b
-thread var starting_seed: uint
-
-if comptime() {
-   import util
-   
-   starting_seed = util.random()
-}
-```
+Thread-local storage starts zero-initialized. Literal initializers have a read-only source graph and are deep-copied with the ordinary literal-copy machinery when each thread's storage is relocated; they are not compile-time TLS templates. Dynamic initializers follow ordinary runtime initialization and thread-local storage rules.
 # Program analysis and checking
 The n00b compiler relies heavily on static analysis:
 
@@ -2260,8 +2210,6 @@ Two type descriptors are equal exactly when their deterministic type hashes are 
 ## import Statement
 ## bring Statement
 ## package Statement
-
-start() / comptime_start()
 
 # Error Handling
 - Try

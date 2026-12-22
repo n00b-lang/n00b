@@ -257,7 +257,7 @@ enum_has_zero(parse_sym_entry_t *symbol)
              ? symbol->member_scope->first_in_scope : nullptr;
          item; item = item->next_in_scope) {
         const n00bb_enum_value_t *value = item->kind == PARSE_SYM_ENUM_CONST
-            && item->has_comptime_value ? item->comptime_value : nullptr;
+            && item->has_static_value ? item->static_value : nullptr;
         if (value && !value->magnitude) return true;
     }
     return false;

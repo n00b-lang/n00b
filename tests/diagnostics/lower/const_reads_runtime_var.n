@@ -15,3 +15,7 @@ func main() {
     later = 5
     require FINE == 4
 }
+
+if !__imported() {
+    main()
+}

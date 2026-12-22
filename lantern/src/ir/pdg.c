@@ -1086,31 +1086,6 @@ static void find_components(ir_group_pdg_t *g)
     }
 }
 
-static ir_instr_t *entry_instr(const ir_group_pdg_t *g, ir_func_t *f)
-{
-    uint32_t    i     = group_index(g, f);
-    ir_block_t *entry = i != UINT32_MAX && g->graphs[i] ? ir_block_entry(f)
-                                                        : nullptr;
-
-    return entry && entry->n_instrs ? entry->instrs[0] : nullptr;
-}
-
-static void link_comptime(ir_group_pdg_t *g, ir_func_t *root)
-{
-    uint32_t    i     = group_index(g, root);
-    ir_instr_t *start = entry_instr(g, root);
-
-    for (uint32_t k = start ? g->exit_off[i] : 0;
-         start && k < g->exit_off[i + 1]; k++) {
-        if (g->exits[k]->op == IR_OP_RETURN) {
-            group_push(g, (ir_dep_edge_t){.from      = g->exits[k],
-                                          .to        = start,
-                                          .kind      = IR_DEP_CONTROL,
-                                          .certainty = IR_DEP_EXACT});
-        }
-    }
-}
-
 ir_group_pdg_t *ir_group_pdg_of(ir_func_t *const *functions, size_t count,
                                 const ir_pdg_hooks_t *hooks)
 {
@@ -1148,9 +1123,6 @@ ir_group_pdg_t *ir_group_pdg_of(ir_func_t *const *functions, size_t count,
     collect_exits(g);
     link_calls(g, hooks);
     index_calls(g);
-    if (hooks && hooks->comptime_root) {
-        link_comptime(g, hooks->comptime_root);
-    }
     index_group_edges(g);
     find_components(g);
 
@@ -1242,24 +1214,3 @@ uint32_t ir_group_pdg_component_of(const ir_group_pdg_t *g,
     return i == UINT32_MAX ? UINT32_MAX : g->component[i];
 }
 
-bool ir_pdg_reads_comptime(const ir_instr_t *in)
-{
-    const ir_value_t *v = in && in->op == IR_OP_LOAD && in->n_operands
-                            ? ir_operand_value(&in->operands[0])
-                            : nullptr;
-
-    return v && v->kind == IR_VAL_GLOBAL && v->global
-        && core_string_eq(v->global->name,
-                          CORE_STRING_STATIC(IR_COMPTIME_GLOBAL));
-}
-
-bool ir_pdg_asks_frozen(const ir_instr_t *in)
-{
-    const ir_value_t *callee = in && in->op == IR_OP_CALL && in->n_operands
-                                 ? ir_operand_value(&in->operands[0])
-                                 : nullptr;
-
-    return callee && callee->kind == IR_VAL_FUNC && callee->owner
-        && core_string_eq(callee->owner->name,
-                          CORE_STRING_STATIC(IR_COMPTIME_FROZEN));
-}

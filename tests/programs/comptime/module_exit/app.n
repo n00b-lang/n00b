@@ -1,5 +1,0 @@
-import dep
-
-func main() {
-    if dep.level == 5 { raw_debug("five\n") }
-}

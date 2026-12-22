@@ -733,14 +733,6 @@ report_interleaved_arguments(syntax_t *s, int32_t found)
     return changes > 1;
 }
 
-static bool
-previous_is_comptime(const syntax_t *s, int32_t at)
-{
-    parse_token_info_t *before = token_at(s, at - 1);
-    return before && tid_at(s, at) == '{'
-        && text_is(token_source(s, before), "comptime");
-}
-
 static void
 report_error(syntax_t *s, parse_pwz_parser_t *parser, int32_t at,
              int32_t window_first, int32_t window_end)
@@ -784,14 +776,6 @@ report_error(syntax_t *s, parse_pwz_parser_t *parser, int32_t at,
             N00B_TEXT_PASS_CANNOT_APPEAR_HERE,
             N00BB_NO_ARGS);
         n00bb_report_note(in->diagnostics, N00B_TEXT_PASS_MAY_ONLY_STAND_FOR,
-            N00BB_NO_ARGS);
-    }
-    else if (previous_is_comptime(s, found)) {
-        n00bb_report(in->diagnostics, in->unit, N00B_DIAG_SYNTAX_COMPTIME_BLOCK,
-            token_location(token_at(s, found - 1)),
-            N00B_TEXT_COMPTIME_IS_A_FUNCTION_NOT,
-            N00BB_NO_ARGS);
-        n00bb_report_help(in->diagnostics, N00B_TEXT_WRITE_IF_COMPTIME_ELSE,
             N00BB_NO_ARGS);
     }
     else {

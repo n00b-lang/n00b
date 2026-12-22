@@ -1,9 +1,6 @@
-import bitcode_comptime_ok
-import bitcode_comptime_scalar_call
 import bitcode_failable_success
 import bitcode_builtin_u32
 import bitcode_value_handles
-import bitcode_comptime_state
 import bitcode_litmod_runtime
 import bitcode_litmod_runtime_failure
 import bitcode_litmod_nested
@@ -21,7 +18,6 @@ import bitcode_litmod_bool
 import bitcode_litmod_parenthesized
 import bitcode_litmod_fence
 import bitcode_litmod_fence_nil
-import bitcode_litmod_comptime_value
 import bitcode_litmod_handler_dependency
 import bitcode_litmod_import_root
 import bitcode_litmod_forward_type
@@ -40,9 +36,7 @@ import bitcode_litmod_parse_literals
 import litmod_array_site
 
 func run_test() {
-    bitcode_comptime_ok.run_test()
     bitcode_builtin_u32.run_test()
-    bitcode_comptime_state.run_test()
     bitcode_litmod_runtime.run_test()
     bitcode_litmod_runtime_failure.run_test()
     bitcode_litmod_nested.run_test()
@@ -60,7 +54,6 @@ func run_test() {
     bitcode_litmod_parenthesized.run_test()
     bitcode_litmod_fence.run_test()
     bitcode_litmod_fence_nil.run_test()
-    bitcode_litmod_comptime_value.run_test()
     bitcode_litmod_handler_dependency.run_test()
     bitcode_litmod_import_root.run_test()
     bitcode_litmod_forward_type.run_test()

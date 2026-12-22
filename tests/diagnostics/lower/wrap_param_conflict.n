@@ -13,3 +13,7 @@ wrapper B {
 func main() {
     let x = new[B[A[Calc]]]()
 }
+
+if !__imported() {
+    main()
+}

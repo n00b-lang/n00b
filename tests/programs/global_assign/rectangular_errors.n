@@ -7,3 +7,7 @@ func wrong(modify g: Array[u32][4][3]) -> nil {
 func main() -> nil {
     wrong(grid)
 }
+
+if !__imported() {
+    main()
+}

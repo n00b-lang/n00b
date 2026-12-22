@@ -7,10 +7,6 @@ func values() -> string {
     return "ignored"'binary_result
 }
 
-if comptime() {
-    values()
-}
-
 func run_test() {
     values()
 }

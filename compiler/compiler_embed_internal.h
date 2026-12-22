@@ -1,7 +1,7 @@
 #pragma once
 
 #include "abi_storage.h"
-#include "comptime.h"
+#include "static_support.h"
 #include "compiler_embed.h"
 
 static inline uint32_t

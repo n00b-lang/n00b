@@ -570,8 +570,8 @@ initialize_static_global(parse_grammar_t *grammar,
     if (!n00bb_embed_initialize_global(grammar, unit, initializer, global,
                                        &embedded)) return false;
     if (embedded) return true;
-    if (!initializer && (!symbol->has_comptime_value
-                         || !symbol->comptime_value)) {
+    if (!initializer && (!symbol->has_static_value
+                         || !symbol->static_value)) {
         if (symbol->mutability == PARSE_SYM_CONST) {
             ir_lower_context_t span_context = {
                 .file_id = file_id, .diagnostics = diagnostics};
@@ -620,8 +620,8 @@ initialize_static_global(parse_grammar_t *grammar,
         th_type *fit = n00bb_integer_fit(state->types, folded);
         if (fit && th_var_bind(open, fit)) static_type = fit;
     }
-    const n00bb_static_value_t *static_value = symbol->has_comptime_value
-        ? symbol->comptime_value : nullptr;
+    const n00bb_static_value_t *static_value = symbol->has_static_value
+        ? symbol->static_value : nullptr;
     n00bb_static_value_t trivial = {0};
     if (!static_value && initializer
         && n00bb_trivial_static_value(grammar, state, initializer, &trivial))
@@ -776,8 +776,8 @@ register_module_globals(parse_grammar_t *grammar,
             ir_storage_duration_t duration =
                 IR_STORAGE_DURATION_UNSPECIFIED;
             switch (symbol->storage_duration) {
-            case PARSE_SYM_STORAGE_COMPTIME:
-                duration = IR_STORAGE_DURATION_COMPTIME;
+            case PARSE_SYM_STORAGE_STATIC:
+                duration = IR_STORAGE_DURATION_STATIC;
                 break;
             case PARSE_SYM_STORAGE_AUTOMATIC:
                 duration = IR_STORAGE_DURATION_AUTOMATIC;

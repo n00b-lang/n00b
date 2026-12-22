@@ -16,3 +16,7 @@ func main() {
     require names.len() == 1
     raw_debug("second")
 }
+
+if !__imported() {
+    main()
+}

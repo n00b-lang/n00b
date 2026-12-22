@@ -18,3 +18,7 @@ func main() -> nil {
     let handle: Handle = (fd = 3)
     require measure(handle) == 3
 }
+
+if !__imported() {
+    main()
+}

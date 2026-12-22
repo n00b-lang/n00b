@@ -9,3 +9,7 @@ record Item { value: int }
 func main() {
     var item: Anonymous[Item] = new[Anonymous[Item]]()
 }
+
+if !__imported() {
+    _ = main()
+}

@@ -23,21 +23,6 @@ builds_and_runs() {
 }
 
 case $part in
-const)
-    builds_and_runs zlib_const
-    nm "$tmp/zlib_const" | grep -q 'zlib\.__ffi___init___ffi_literal_1\.uncompress$'
-    if nm "$tmp/zlib_const" | grep -q 'zlib\.__ffi___init___ffi_literal_1\.compress$'; then
-        echo "zlib_const shipped the build-time compress call" >&2
-        exit 1
-    fi
-    ;;
-litmod)
-    builds_and_runs zlib_litmod
-    if nm "$tmp/zlib_litmod" | grep -qE 'n00b_ffi_zlib_| U _?(crc32|compress2|inflate|deflate)$'; then
-        echo "zlib_litmod linked zlib without using it at run time" >&2
-        exit 1
-    fi
-    ;;
 modules)
     builds_and_runs zlib_two_modules
     if grep -q 'duplicate libraries' "$tmp/zlib_two_modules.log"; then
@@ -45,8 +30,8 @@ modules)
         exit 1
     fi
 
-    "$compiler" build --contract-dir "$contract_dir" \
-        --show-ffi zlib.__init:1 zlib_const.n \
+    "$compiler" build --errors-only --contract-dir "$contract_dir" \
+        --show-ffi zlib.__init:1 zlib_two_modules.n \
         >"$tmp/show-ffi" 2>"$tmp/show-ffi.log" || {
         cat "$tmp/show-ffi.log" >&2
         exit 1
@@ -57,7 +42,7 @@ modules)
     esac
     diff -u "$expected" "$tmp/show-ffi"
     test ! -s "$tmp/show-ffi.log"
-    test ! -e zlib_const
+    test ! -e zlib_two_modules
 
     if ! "$compiler" check --contract-dir "$contract_dir" zlib_renamed_export.n \
         zlib_mixed_try.n >"$tmp/renamed.log" 2>&1; then

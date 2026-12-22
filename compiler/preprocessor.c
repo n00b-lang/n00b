@@ -984,7 +984,7 @@ parse_literal(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
         parse_token_info_t *token = leaf ? parse_node_token(leaf) : nullptr;
         if (!token) return false;
         if (core_option_is_set(parse_token_postfix_modifier(token))) {
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
                 N00B_TEXT_A_LITERAL_MODIFIER_CANNOT_BE,
                 N00BB_NO_ARGS);
             return false;
@@ -999,7 +999,7 @@ parse_literal(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 *out = (pp_value_t){.kind = PP_INT, .as.integer = integer};
                 return true;
             }
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_INTEGER_RANGE,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_INTEGER_RANGE,
                 N00B_TEXT_INTEGER_DOES_NOT_FIT_IN,
                 N00BB_ARGS(ARG_TEXT(text)));
             return false;
@@ -1010,7 +1010,7 @@ parse_literal(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 *out = (pp_value_t){.kind = PP_FLOAT, .as.real = value};
                 return true;
             }
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_FLOAT_RANGE,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_FLOAT_RANGE,
                 N00B_TEXT_NUMBER_IS_OUTSIDE_THE_RANGE,
                 N00BB_ARGS(ARG_TEXT(text)));
             return false;
@@ -1049,7 +1049,7 @@ parse_literal(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
             *out = (pp_value_t){.kind = PP_INT, .as.integer = integer};
             return true;
         }
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_INTEGER_RANGE,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_INTEGER_RANGE,
             N00B_TEXT_INTEGER_DOES_NOT_FIT_IN,
             N00BB_ARGS(ARG_TEXT(text)));
         return false;
@@ -1061,7 +1061,7 @@ parse_literal(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
             *out = (pp_value_t){.kind = PP_FLOAT, .as.real = value};
             return true;
         }
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_FLOAT_RANGE,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_FLOAT_RANGE,
             N00B_TEXT_NUMBER_IS_OUTSIDE_THE_RANGE,
             N00BB_ARGS(ARG_TEXT(text)));
         return false;
@@ -1260,7 +1260,7 @@ eval_leaf_identifier(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
         if (lookup == PP_LOOKUP_FOUND) return true;
     }
     if (lookup == PP_LOOKUP_AMBIGUOUS) {
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_AMBIGUOUS_NAME,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_AMBIGUOUS_NAME,
             N00B_TEXT_NAMES_A_CONST_IN_MORE,
             N00BB_ARGS(ARG_TEXT(name)));
         n00bb_report_help(core_translation_unit_diagnostics(ctx->unit),
@@ -1268,7 +1268,7 @@ eval_leaf_identifier(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
             N00BB_NO_ARGS);
         return false;
     }
-    pp_error(ctx, node, N00B_DIAG_COMPTIME_NOT_CONST,
+    pp_error(ctx, node, N00B_DIAG_PREPROC_NOT_CONST,
         N00B_TEXT_CANNOT_BE_USED_IN_A,
         N00BB_ARGS(ARG_TEXT(name)));
     n00bb_report_note(core_translation_unit_diagnostics(ctx->unit),
@@ -1300,7 +1300,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         || core_string_eq(name, CORE_STRING_STATIC("compile_warning"))
         || core_string_eq(name, CORE_STRING_STATIC("compile_error"));
     if (argument_count != (needs_string ? 1u : 0u)) {
-        pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARITY,
+        pp_error(ctx, call, N00B_DIAG_PREPROC_BUILTIN_ARITY,
                  needs_string ? N00B_TEXT_TAKES_ONE_ARGUMENT
                               : N00B_TEXT_TAKES_NO_ARGUMENTS,
                  N00BB_ARGS(ARG_TEXT(name), ARG_NUMBER(argument_count)));
@@ -1320,7 +1320,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         if (!eval_expr(ctx, arg, &arg_value)
             || (arg_value.kind != PP_STRING
                 && !(ctx->type_only && arg_value.kind == PP_ANY))) {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARGUMENT,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_BUILTIN_ARGUMENT,
                 N00B_TEXT_THE_ARGUMENT_OF_MUST_BE,
                 N00BB_ARGS(ARG_TEXT(name)));
             return false;
@@ -1355,7 +1355,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         }
         else if (n00bb_preprocessor_builtin_name(name)) kind = PP_INT;
         else {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_UNKNOWN_FUNCTION,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_UNKNOWN_FUNCTION,
                 N00B_TEXT_CANNOT_BE_CALLED_IN_A,
                 N00BB_ARGS(ARG_TEXT(name)));
             return false;
@@ -1366,7 +1366,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
     if (core_string_eq(name, CORE_STRING_STATIC("compile_warning"))
         || core_string_eq(name, CORE_STRING_STATIC("compile_error"))) {
         if (!arg) {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARGUMENT,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_BUILTIN_ARGUMENT,
                 N00B_TEXT_TAKES_ONE_STRING_ARGUMENT,
                 N00BB_ARGS(ARG_TEXT(name)));
             return false;
@@ -1418,7 +1418,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
             return false;
         }
         if (!argument.data || !argument.u8_bytes) {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARGUMENT,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_BUILTIN_ARGUMENT,
                 N00B_TEXT_THE_ARGUMENT_OF_MUST_BE,
                 N00BB_ARGS(ARG_TEXT(name)));
             return false;
@@ -1452,7 +1452,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
             PP_INT(version % 100);
         }
 #endif
-        pp_error(ctx, call, N00B_DIAG_COMPTIME_TARGET_QUERY_UNAVAILABLE,
+        pp_error(ctx, call, N00B_DIAG_PREPROC_TARGET_QUERY_UNAVAILABLE,
             N00B_TEXT_HAS_NO_VALUE_FOR_THIS,
             N00BB_ARGS(ARG_TEXT(name)));
         return false;
@@ -1471,7 +1471,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
         if (backslash > slash) slash = backslash;
         if (slash < 0) {
             core_free(resolved.data);
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_NO_SOURCE_DIR,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_NO_SOURCE_DIR,
                 N00B_TEXT_SOURCE_DIR_HAS_NO_VALUE,
                 N00BB_NO_ARGS);
             return false;
@@ -1486,7 +1486,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
 #undef PP_STRING
 
     if (needs_string && !arg) {
-        pp_error(ctx, call, N00B_DIAG_COMPTIME_BUILTIN_ARGUMENT,
+        pp_error(ctx, call, N00B_DIAG_PREPROC_BUILTIN_ARGUMENT,
             N00B_TEXT_TAKES_ONE_STRING_ARGUMENT,
             N00BB_ARGS(ARG_TEXT(name)));
         return false;
@@ -1515,7 +1515,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
             return true;
         }
         if (!defined) {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_UNDEFINED_VALUE,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_UNDEFINED_VALUE,
                 N00B_TEXT_NO_VALUE_WAS_SUPPLIED_FOR,
                 N00BB_ARGS(ARG_TEXT(argument)));
             n00bb_report_help(core_translation_unit_diagnostics(ctx->unit),
@@ -1535,7 +1535,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
             return true;
         }
         if (integer_syntax(raw)) {
-            pp_error(ctx, call, N00B_DIAG_COMPTIME_DEFINE_RANGE,
+            pp_error(ctx, call, N00B_DIAG_PREPROC_DEFINE_RANGE,
                 N00B_TEXT_THE_VALUE_SUPPLIED_FOR_DOES,
                 N00BB_ARGS(ARG_TEXT(raw), ARG_TEXT(argument)));
             return false;
@@ -1550,7 +1550,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
                 || core_string_find_byte(raw, 'E') >= 0);
         if (float_value) {
             if (errno == ERANGE || !isfinite(real)) {
-                pp_error(ctx, call, N00B_DIAG_COMPTIME_DEFINE_RANGE,
+                pp_error(ctx, call, N00B_DIAG_PREPROC_DEFINE_RANGE,
                     N00B_TEXT_THE_VALUE_SUPPLIED_FOR_IS,
                     N00BB_ARGS(ARG_TEXT(raw), ARG_TEXT(argument)));
                 return false;
@@ -1568,7 +1568,7 @@ eval_builtin(pp_context_t *ctx, parse_tree_t *call, pp_value_t *out)
                 (int64_t)raw.u8_bytes))};
         return true;
     }
-    pp_error(ctx, call, N00B_DIAG_COMPTIME_UNKNOWN_FUNCTION,
+    pp_error(ctx, call, N00B_DIAG_PREPROC_UNKNOWN_FUNCTION,
         N00B_TEXT_CANNOT_BE_CALLED_IN_A,
         N00BB_ARGS(ARG_TEXT(name)));
     return false;
@@ -1584,7 +1584,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
     if (is_literal_node(ctx->grammar, node)) {
         if (parse_literal(ctx, node, out)) return true;
         core_string_t literal = node_text(ctx, node);
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
             N00B_TEXT_CANNOT_BE_USED_IN_A_2,
             N00BB_ARGS(ARG_TEXT(literal)));
         return false;
@@ -1611,7 +1611,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
             if (lookup == PP_LOOKUP_FOUND) return true;
             if (lookup == PP_LOOKUP_AMBIGUOUS) {
                 core_string_t qualified = node_text(ctx, node);
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_AMBIGUOUS_NAME,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_AMBIGUOUS_NAME,
                     N00B_TEXT_THE_MODULE_NAMED_IN_MATCHES,
                     N00BB_ARGS(ARG_TEXT(qualified)));
                 n00bb_report_help(core_translation_unit_diagnostics(ctx->unit),
@@ -1620,7 +1620,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 return false;
             }
             core_string_t qualified = node_text(ctx, node);
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_NOT_CONST,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_NOT_CONST,
                 N00B_TEXT_CANNOT_BE_USED_IN_A,
                 N00BB_ARGS(ARG_TEXT(qualified)));
             n00bb_report_note(core_translation_unit_diagnostics(ctx->unit),
@@ -1668,7 +1668,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                              || operand.kind == PP_ANY))
                     result = operand.kind;
                 if (result == PP_INVALID) {
-                    pp_error(ctx, node, N00B_DIAG_COMPTIME_OPERAND_TYPE,
+                    pp_error(ctx, node, N00B_DIAG_PREPROC_OPERAND_TYPE,
                         N00B_TEXT_OPERATOR_CANNOT_BE_APPLIED_TO,
                         N00BB_ARGS(ARG_TEXT(op)));
                     return false;
@@ -1685,7 +1685,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 *out = (pp_value_t){.kind = PP_FLOAT, .as.real = -operand.as.real};
             else if (core_string_eq(op, CORE_STRING_STATIC("-")) && operand.kind == PP_INT) {
                 if (operand.as.integer == -((__int128)(((unsigned __int128)1 << 127) - 1)) - 1) {
-                    pp_error(ctx, node, N00B_DIAG_COMPTIME_OVERFLOW,
+                    pp_error(ctx, node, N00B_DIAG_PREPROC_OVERFLOW,
                         N00B_TEXT_NEGATING_THIS_VALUE_OVERFLOWS_A,
                         N00BB_NO_ARGS);
                     return false;
@@ -1693,7 +1693,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
                 *out = (pp_value_t){.kind = PP_INT, .as.integer = -operand.as.integer};
             }
             else {
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_OPERAND_TYPE,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_OPERAND_TYPE,
                     N00B_TEXT_OPERATOR_CANNOT_BE_APPLIED_TO,
                     N00BB_ARGS(ARG_TEXT(op)));
                 return false;
@@ -1724,7 +1724,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
         if (ctx->type_only) {
             pp_kind_t result = binary_result_kind(op, left.kind, right.kind);
             if (result == PP_INVALID) {
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_OPERAND_TYPE,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_OPERAND_TYPE,
                     N00B_TEXT_OPERATOR_CANNOT_BE_APPLIED_TO_2,
                     N00BB_ARGS(ARG_TEXT(op)));
                 return false;
@@ -1752,7 +1752,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
             && core_string_eq(op, CORE_STRING_STATIC("+"))) {
             if (left.as.string.u8_bytes
                 > SIZE_MAX - right.as.string.u8_bytes) {
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_OVERFLOW,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_OVERFLOW,
                     N00B_TEXT_STATIC_STRING_TOO_LARGE, N00BB_NO_ARGS);
                 return false;
             }
@@ -1824,7 +1824,7 @@ eval_expr(pp_context_t *ctx, parse_tree_t *node, pp_value_t *out)
 invalid:
     {
         core_string_t text = node_text(ctx, node);
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
             N00B_TEXT_CANNOT_BE_USED_IN_A,
             N00BB_ARGS(ARG_TEXT(text)));
     }
@@ -1832,7 +1832,7 @@ invalid:
 type_error:
     {
         core_string_t text = node_text(ctx, node);
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_OPERAND_TYPE,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_OPERAND_TYPE,
             N00B_TEXT_APPLIES_AN_OPERATOR_TO_VALUES,
             N00BB_ARGS(ARG_TEXT(text)));
     }
@@ -1840,7 +1840,7 @@ type_error:
 arithmetic_error:
     {
         core_string_t text = node_text(ctx, node);
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_OVERFLOW,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_OVERFLOW,
             N00B_TEXT_OVERFLOWS_A_128_BIT_INTEGER,
             N00BB_ARGS(ARG_TEXT(text)));
     }
@@ -2057,7 +2057,7 @@ validate_expr_forms(pp_context_t *ctx, parse_tree_t *node)
     }
     if (!permitted) {
         core_string_t text = node_text(ctx, node);
-        pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+        pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
             N00B_TEXT_CANNOT_BE_USED_IN_A,
             N00BB_ARGS(ARG_TEXT(text)));
         return false;
@@ -2083,7 +2083,7 @@ validate_expr_forms(pp_context_t *ctx, parse_tree_t *node)
             core_buffer_free(chain);
             if (!valid) {
                 core_string_t text = node_text(ctx, node);
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
                     N00B_TEXT_CANNOT_BE_USED_IN_A_3,
                     N00BB_ARGS(ARG_TEXT(text)));
                 return false;
@@ -2097,21 +2097,11 @@ validate_expr_forms(pp_context_t *ctx, parse_tree_t *node)
                 && collect_name_chain(ctx, core_tree_child(node, 0), callee);
             core_string_t callee_name = core_string_borrow(callee->data,
                                                            callee->byte_len);
-            bool comptime = named
-                && core_string_eq(callee_name, CORE_STRING_STATIC("comptime"));
             bool valid = named && n00bb_preprocessor_builtin_name(callee_name);
             core_buffer_free(callee);
-            if (comptime) {
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_IN_WHEN,
-                         N00B_TEXT_COMPTIME_IS_NOT_A_WHEN_VALUE,
-                         N00BB_NO_ARGS);
-                n00bb_report_help(core_translation_unit_diagnostics(ctx->unit),
-                                  N00B_TEXT_USE_IF_COMPTIME, N00BB_NO_ARGS);
-                return false;
-            }
             if (!valid) {
                 core_string_t text = node_text(ctx, node);
-                pp_error(ctx, node, N00B_DIAG_COMPTIME_UNKNOWN_FUNCTION,
+                pp_error(ctx, node, N00B_DIAG_PREPROC_UNKNOWN_FUNCTION,
                     N00B_TEXT_CALLS_A_FUNCTION_THAT_IS,
                     N00BB_ARGS(ARG_TEXT(text)));
                 return false;
@@ -2122,7 +2112,7 @@ validate_expr_forms(pp_context_t *ctx, parse_tree_t *node)
                      || parse_tree_leaf_is(operator,
                                            CORE_STRING_STATIC("!")))) {
             core_string_t text = node_text(ctx, node);
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
                 N00B_TEXT_CANNOT_BE_USED_IN_A_4,
                 N00BB_ARGS(ARG_TEXT(text)));
             return false;
@@ -2140,7 +2130,7 @@ validate_expr_forms(pp_context_t *ctx, parse_tree_t *node)
         }
         if (!allowed) {
             core_string_t text = node_text(ctx, node);
-            pp_error(ctx, node, N00B_DIAG_COMPTIME_EXPRESSION_FORM,
+            pp_error(ctx, node, N00B_DIAG_PREPROC_EXPRESSION_FORM,
                 N00B_TEXT_CANNOT_BE_USED_IN_A_5,
                 N00BB_ARGS(ARG_TEXT(text)));
             return false;

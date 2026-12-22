@@ -68,7 +68,7 @@ basics)
         fi
     done
 
-    if "$compiler" check unprovided_callback.n provided_missing.n \
+    if N00B_DIAGNOSTIC_CODES=1 "$compiler" check unprovided_callback.n provided_missing.n \
         provide_mismatch.n export_same_as.n missing.n \
         missing_library.n extern_hidden.n malformed.n \
         binding_error.n local.n not_const.n expression.n \
@@ -99,7 +99,7 @@ basics)
         reported "$name.n:" "literal modifier \`'ffi\` for fence literals is already declared in module \`builtin.ffi\`"
     done
 
-    if "$compiler" check --contract-dir broken broken_contract.n \
+    if N00B_DIAGNOSTIC_CODES=1 "$compiler" check --contract-dir broken broken_contract.n \
         >"$tmp/broken_contract.log" 2>&1; then
         echo "broken_contract unexpectedly checked" >&2
         exit 1

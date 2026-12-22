@@ -2272,8 +2272,8 @@ n00bb_rewrite_flag_slice(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                         ir_value_t *flags, parse_sym_entry_t *flag)
 {
     ir_lower_context_t *context = &rewrite->context;
-    const n00bb_flagset_value_t *value = flag->has_comptime_value
-        ? flag->comptime_value : nullptr;
+    const n00bb_flagset_value_t *value = flag->has_static_value
+        ? flag->static_value : nullptr;
     ir_instr_t *mask = value && flag->type
         ? ir_lower_emit_instruction(context, IR_OP_BITSET_CONST, in->span)
         : nullptr;

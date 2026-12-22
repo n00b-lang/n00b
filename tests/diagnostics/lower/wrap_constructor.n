@@ -16,3 +16,7 @@ func main() {
     let x = new[Forwarding[Inner]]()
     let y = new[Erasing[Inner]]()
 }
+
+if !__imported() {
+    main()
+}

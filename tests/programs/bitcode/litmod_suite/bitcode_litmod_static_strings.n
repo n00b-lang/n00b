@@ -15,10 +15,6 @@ func observe(items: Array[string]) {
     require true
 }
 
-if comptime() {
-    observe(["compile-time cached string"]'bundle_static_strings)
-}
-
 func run_test() {
     values()
     empty()

@@ -24,11 +24,6 @@ func observe(item: Tuple[string, int]) {
     require true
 }
 
-if comptime() {
-    observe("comptime result"'bundle)
-    observe([3, 4]'dynamic)
-}
-
 func run_test() {
     value()
     static_container()

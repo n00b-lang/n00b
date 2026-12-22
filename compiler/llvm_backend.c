@@ -24,7 +24,6 @@
 #include "runtime_panic.h"
 #include "static_branches.h"
 #include "llvm_diagnostics.h"
-#include "comptime_output.h"
 #include <time.h>
 #include <llvm-c/Analysis.h>
 #include <llvm-c/BitReader.h>
@@ -308,7 +307,6 @@ struct n00bb_llvm_backend_t {
     const ir_module_t *source;
     bool lowered;
     bool debug_enabled;
-    bool comptime_variant;
     uint8_t opt_level;
     core_string_t cpu_name;
     core_string_t cpu_features;
@@ -328,8 +326,6 @@ struct n00bb_llvm_backend_t {
     size_t boxed_mutable_address_count;
     pointer_set_t reachable;
     bool reachable_bound;
-    pointer_set_t runtime;
-    bool runtime_bound;
     pointer_set_t cached;
     bool cached_bound;
     ir_storage_origin_t *storage_origin;
@@ -428,7 +424,6 @@ typedef struct {
     core_list_t(member_match_t) *member_matches;
     const core_list_t(callback_binding_t) *callback_bindings;
     core_string_t failure_detail;
-    bool comptime_variant;
 } lower_state_t;
 
 #define TEXT_ARGS(text) (int)(text).u8_bytes, (text).data
@@ -10215,10 +10210,6 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         return true;
     }
     case IR_OP_LOAD: {
-        if (ir_pdg_reads_comptime(instruction)) {
-            result = lowered_value(state, operands[0].value);
-            return result && save_result(state, instruction, result);
-        }
         if (count != 1 || operands[0].kind != IR_OPD_VALUE
             || !instruction->dest
             || instruction->n_mods > 2
@@ -12040,17 +12031,6 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             ? save_result(state, instruction, result) : true;
     }
     case IR_OP_CALL: {
-        if (!state->comptime_variant && count
-            && operands[0].kind == IR_OPD_VALUE && operands[0].value
-            && operands[0].value->kind == IR_VAL_FUNC
-            && core_string_eq(operands[0].value->owner->name,
-                              CORE_STRING_STATIC("__comptime_output_suppressed"))) {
-            LLVMTypeRef result_type = instruction->dest
-                ? value_type(state->function->owner, instruction->dest->type,
-                             LLVMGetModuleContext(state->module)) : nullptr;
-            return result_type && save_result(state, instruction,
-                                              LLVMConstNull(result_type));
-        }
         if (!count || operands[0].kind != IR_OPD_VALUE
             || !operands[0].value) break;
         ir_func_t *target = operands[0].value->kind == IR_VAL_FUNC
@@ -13406,19 +13386,6 @@ append_used_global(LLVMModuleRef module, LLVMValueRef global)
     core_free(items);
 }
 
-static LLVMValueRef
-comptime_output_intent(lower_state_t *state, LLVMValueRef enabled)
-{
-    LLVMTypeRef byte = LLVMInt8TypeInContext(LLVMGetModuleContext(state->module));
-    LLVMTypeRef signature = LLVMFunctionType(byte, &byte, 1, false);
-    core_string_t name = CORE_STRING_STATIC("n00b_comptime_output_intent");
-    LLVMValueRef function = named_function(state->module, name);
-    if (!function) function = add_function(state->module, name, signature);
-    return function && LLVMGlobalGetValueType(function) == signature
-        ? LLVMBuildCall2(state->builder, signature, function, &enabled, 1, "output.intent") : nullptr;
-}
-
-
 static bool
 lower_function(LLVMModuleRef target, const ir_module_t *source,
                ir_func_t *function,
@@ -13435,8 +13402,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
                const core_list_t(callback_binding_t) *callback_bindings,
                core_list_t(layout_match_t) *layout_matches,
                core_list_t(member_match_t) *member_matches,
-               index_slots_t *index_slots, bool comptime_variant,
-               core_diagnostics_t *diagnostics)
+               index_slots_t *index_slots, core_diagnostics_t *diagnostics)
 {
     LLVMContextRef context = LLVMGetModuleContext(target);
     core_buffer_t symbol = {0};
@@ -13473,7 +13439,6 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
     }
     lower_state_t state = {.module = target, .function = function,
         .source_module = source,
-        .comptime_variant = comptime_variant,
         .target_function = target_function, .with_mutator = with_mutator,
         .parameter_base = parameter_base,
         .result_box = parameter_base ? LLVMGetParam(target_function, 0)
@@ -13557,8 +13522,6 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             ok = backend_error(diagnostics,
                 "LLVM backend could not prepare parameter addresses");
     }
-    bool *explicit_comptime = comptime_variant
-        ? n00bb_explicit_comptime_blocks(function) : nullptr;
     for (uint32_t at = 0; ok && at < reachable_blocks; at++) {
         uint32_t i = block_order[at];
         LLVMPositionBuilderAtEnd(state.builder, state.blocks[i]);
@@ -13568,16 +13531,7 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
             debug_location(state.builder, subprogram, function,
                            debug_file_id, instruction->span);
 
-            ir_func_t *intent_target = instruction->op == IR_OP_CALL ? n00bb_direct_call_target(instruction) : nullptr;
-            bool explicit_call = explicit_comptime && explicit_comptime[i]
-                && (instruction->op == IR_OP_CALLBACK_INVOKE
-                    || (instruction->op == IR_OP_CALL && (!intent_target
-                        || summary_has(intent_target, IR_SUMMARY_MAY_OUTPUT | IR_SUMMARY_CALLS_UNKNOWN, true))));
-            LLVMValueRef prior_intent = explicit_call ? comptime_output_intent(&state,
-                LLVMConstInt(LLVMInt8TypeInContext(LLVMGetModuleContext(target)), 1, false)) : nullptr;
-            ok = (!explicit_call || prior_intent) && lower_instruction(&state, instruction);
-            if (ok && prior_intent && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(state.builder)))
-                ok = comptime_output_intent(&state, prior_intent) != nullptr;
+            ok = lower_instruction(&state, instruction);
             if (ok && state.conservative_frame
                 && instruction->op == IR_OP_PHI
                 && (j + 1 == block->n_instrs
@@ -13602,7 +13556,6 @@ lower_function(LLVMModuleRef target, const ir_module_t *source,
         }
         state.block_tails[i] = LLVMGetInsertBlock(state.builder);
     }
-    core_free(explicit_comptime);
     for (uint32_t at = reachable_blocks; ok && at < function->n_blocks; at++) {
         uint32_t i = block_order[at];
         LLVMPositionBuilderAtEnd(state.builder, state.blocks[i]);
@@ -13875,7 +13828,6 @@ lower_module(LLVMModuleRef target, const ir_module_t *source,
              const pointer_set_t *reachable,
              const core_list_t(callback_binding_t) *callback_bindings,
              const n00bb_llvm_index_table_t *index_table,
-             bool comptime_variant,
              core_diagnostics_t *diagnostics)
 {
     for (size_t i = 0; i < ir_global_count(source); i++) {
@@ -14119,7 +14071,7 @@ lower_module(LLVMModuleRef target, const ir_module_t *source,
                               global_bindings, global_binding_count,
                               storage_origin, callback_bindings,
                               &layout_matches, &member_matches,
-                              &index_slots, comptime_variant, diagnostics);
+                              &index_slots, diagnostics);
     }
     pointer_set_free(&mutator_functions);
     pointer_set_free(&inline_callees);
@@ -14284,12 +14236,6 @@ fail:
 }
 
 void
-n00bb_llvm_backend_comptime_variant(n00bb_llvm_backend_t *backend, bool enabled)
-{
-    if (backend) backend->comptime_variant = enabled;
-}
-
-void
 n00bb_llvm_backend_free(n00bb_llvm_backend_t *backend)
 {
     if (!backend) return;
@@ -14303,7 +14249,6 @@ n00bb_llvm_backend_free(n00bb_llvm_backend_t *backend)
     core_free(backend->cpu_name.data);
     core_free(backend->cpu_features.data);
     if (backend->reachable_bound) pointer_set_free(&backend->reachable);
-    if (backend->runtime_bound) pointer_set_free(&backend->runtime);
     if (backend->cached_bound) pointer_set_free(&backend->cached);
     core_buffer_release(&backend->mutator_entries);
     core_free(backend);
@@ -14399,22 +14344,7 @@ n00bb_llvm_callback_bindings_free(n00bb_llvm_callback_bindings_t *bindings)
 static const pointer_set_t *
 backend_reachable(const n00bb_llvm_backend_t *backend)
 {
-    return backend->runtime_bound ? &backend->runtime
-        : backend->reachable_bound ? &backend->reachable : nullptr;
-}
-
-bool
-n00bb_llvm_backend_restrict_functions(n00bb_llvm_backend_t *backend,
-                                      ir_func_t *const *functions,
-                                      size_t count)
-{
-    if (!backend || (count && !functions) || backend->lowered) return false;
-    if (backend->runtime_bound) pointer_set_free(&backend->runtime);
-    backend->runtime = pointer_set_new();
-    for (size_t i = 0; i < count; i++)
-        pointer_set_add(&backend->runtime, functions[i]);
-    backend->runtime_bound = true;
-    return true;
+    return backend->reachable_bound ? &backend->reachable : nullptr;
 }
 
 bool
@@ -14595,7 +14525,7 @@ lower_backend(n00bb_llvm_backend_t *backend, core_diagnostics_t *diagnostics)
         backend_reachable(backend),
         backend->callback_bindings ? &backend->callback_bindings->list
                                    : nullptr,
-        backend->index_table, backend->comptime_variant, diagnostics);
+        backend->index_table, diagnostics);
     active_mutator_decisions = previous_decisions;
     active_mutator_entries = previous_entries;
     ir_analysis_bind_summaries(previous_summaries);
@@ -15405,8 +15335,8 @@ static bool
 cached_body_linked(const n00bb_llvm_backend_t *backend,
                    const ir_func_t *function, ir_func_t *body)
 {
-    const pointer_set_t *reached = backend->runtime_bound ? &backend->runtime
-        : backend->cached_bound ? &backend->cached : nullptr;
+    const pointer_set_t *reached = backend->cached_bound ? &backend->cached
+                                                         : nullptr;
     if (reached)
         return pointer_set_has(reached, function)
             || pointer_set_has(reached, body);

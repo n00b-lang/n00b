@@ -605,3 +605,10 @@ N00B_DIAG(PROPAGATE_OPTION_NIL, "N00B-S0100", ERROR,
     "otherwise fails with `nil`. That needs the function's failure type to\n"
     "be an option, as in `fail: string?`. Change the failure type, or test\n"
     "the option against `nil` instead.")
+N00B_DIAG(STATIC_EVALUATION_FAILED, "N00B-S0103", ERROR,
+    "this static initializer cannot be evaluated",
+    "Static initialization executes typed functions without running the\n"
+    "program. External effects, unresolved host addresses, dependency\n"
+    "cycles, traps, and excessive evaluation are rejected. Move effectful\n"
+    "precomputation to an explicit generator, or initialize this value when\n"
+    "the module runs.")

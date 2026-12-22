@@ -11,8 +11,4 @@ func value() -> int {
     return "dependency"'stamp
 }
 
-if comptime() {
-    require value() == 42
-    require ((1, 2), "three")'count_pair == 2
-} else {
-}
+const pair_count: int = ((1, 2), "three")'count_pair

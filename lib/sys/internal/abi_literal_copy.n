@@ -1,0 +1,5 @@
+import internal.literal_copy
+
+func copy_tls_literal(source: Ref[byte], destination: Ref[byte], type_index: u32) {
+    internal.literal_copy.copy_literal(source, destination, type_index)
+}

@@ -17,8 +17,6 @@ func read_set_here() -> int {
 
 set_here = 1
 
-func main() {
-    _ = read_counted()
-    _ = read_after_setting()
-    _ = read_set_here()
-}
+_ = read_counted()
+_ = read_after_setting()
+_ = read_set_here()

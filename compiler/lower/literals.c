@@ -1462,7 +1462,7 @@ n00bb_lower_user_literal(ir_lower_context_t *context, parse_visit_t *visit,
             || !ir_instr_operand_value(store, produced.value)
             || !ir_instr_set_binding_initialization(store, true))
             return lower_internal(context, span,
-                                  "could not store the literal's comptime value");
+                                  "could not store the literal's static value");
         return produced;
     }
     th_type *type = site && site->signature ? th_func_ret(site->signature)
@@ -1474,7 +1474,7 @@ n00bb_lower_user_literal(ir_lower_context_t *context, parse_visit_t *visit,
     if (!hoisted->global) return (ir_lower_result_t){IR_LOWER_NO_VALUE, nullptr};
     return fresh_global_copy(context, hoisted->global, type,
         CORE_STRING_STATIC("__n00bb_literal_"), span,
-        "could not copy the literal's comptime value");
+        "could not copy the literal's static value");
 }
 
 bool

@@ -7,10 +7,6 @@ func values() -> Array[char] {
     return "ignored"'chars
 }
 
-if comptime() {
-    values()
-}
-
 func run_test() {
     values()
 }

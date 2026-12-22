@@ -1,4 +1,5 @@
 #include "lower/lower_internal.h"
+#include "static_eval_internal.h"
 #include "parse/pwz.h"
 #include "scanner/token_stream.h"
 #include "scanner/tokenizer.h"
@@ -171,36 +172,101 @@ effects_answer(n00bb_link_analysis_t *analysis, ir_instr_t *in,
     return 0;
 }
 
+static bool
+fold_effect_query(n00bb_link_analysis_t *analysis, ir_instr_t *in,
+                  effects_query_t query)
+{
+    uint64_t bits = effects_answer(analysis, in, query);
+    in->op = IR_OP_CONST;
+    in->n_operands = 0;
+    in->n_mods = 0;
+    return ir_instr_operand_uint(in, bits);
+}
+
+static void
+collect_query_summary_body(ir_func_t *function,
+    core_list_t(n00bb_ir_func_ptr_t) *roots, core_dict_t *seen)
+{
+    ir_func_t *body = n00bb_cached_body(function);
+    if (!body || core_dict_contains(seen, body)) return;
+    core_dict_put(seen, body, body);
+    core_list_push(*roots, body);
+    for (uint32_t b = 0; b < body->n_blocks; b++)
+        for (uint32_t i = 0; i < body->blocks[b]->n_instrs; i++) {
+            ir_instr_t *in = body->blocks[b]->instrs[i];
+            if (in->op != IR_OP_CALL) continue;
+            ir_func_t *callee = ir_call_function(in);
+            if (callee) collect_query_summary_body(callee, roots, seen);
+        }
+}
+
+static bool visit_effect_queries_kind(n00bb_link_analysis_t *analysis,
+    core_list_t(n00bb_ir_func_ptr_t) *roots, bool static_only,
+    core_dict_t *seen);
+
 bool
-visit_effect_queries(n00bb_link_analysis_t *analysis,
-                     core_list_t(n00bb_ir_func_ptr_t) *roots)
+n00bb_fold_static_effect_queries(n00bb_link_analysis_t *analysis)
+{
+    core_list_t(n00bb_ir_func_ptr_t) roots =
+        core_list_new(n00bb_ir_func_ptr_t);
+    core_dict_t seen;
+    core_dict_init(&seen, nullptr, nullptr);
+    (void)visit_effect_queries_kind(analysis, &roots, true, &seen);
+    core_dict_free(&seen);
+    if (!roots.len) {
+        core_list_free(roots);
+        return true;
+    }
+    bind_summary_hooks(analysis, false);
+    ir_summaries_t *previous = analysis->summaries;
+    ir_summaries_t *local = ir_summaries_recompute(roots.data, roots.len,
+        &analysis->summary_hooks, previous);
+    analysis->summaries = local;
+    bool valid = local
+        && visit_effect_queries_kind(analysis, nullptr, true, nullptr);
+    analysis->summaries = previous;
+    ir_summaries_free(local);
+    core_list_free(roots);
+    return valid;
+}
+
+static bool
+visit_effect_queries_kind(n00bb_link_analysis_t *analysis,
+    core_list_t(n00bb_ir_func_ptr_t) *roots, bool static_only, core_dict_t *seen)
 {
     for (size_t u = 0; u < analysis->units.len; u++) {
         n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
         if (!state || !state->ir_module || state->interface_module) continue;
         for (size_t f = 0; f < ir_func_count(state->ir_module); f++) {
             ir_func_t *function = ir_func_at(state->ir_module, f);
-            for (uint32_t b = 0; b < function->n_blocks; b++)
-                for (uint32_t i = 0; i < function->blocks[b]->n_instrs;
-                     i++) {
+            ir_func_t *body = n00bb_cached_body(function);
+            if (static_only && (!body || !n00bb_const_initializer(body)))
+                continue;
+            for (uint32_t b = 0; body && b < body->n_blocks; b++)
+                for (uint32_t i = 0; i < body->blocks[b]->n_instrs; i++) {
                     ir_instr_t *in = function->blocks[b]->instrs[i];
                     effects_query_t query = effects_query(in);
                     if (!query) continue;
                     if (roots) {
                         ir_func_t *subject = effects_subject(in);
-                        if (subject && subject->n_blocks)
+                        if (seen) collect_query_summary_body(subject, roots,
+                                                             seen);
+                        else if (subject && subject->n_blocks)
                             core_list_push(*roots, subject);
                         continue;
                     }
-                    uint64_t bits = effects_answer(analysis, in, query);
-                    in->op         = IR_OP_CONST;
-                    in->n_operands = 0;
-                    in->n_mods     = 0;
-                    if (!ir_instr_operand_uint(in, bits)) return false;
+                    if (!fold_effect_query(analysis, in, query)) return false;
                 }
         }
     }
     return true;
+}
+
+bool
+visit_effect_queries(n00bb_link_analysis_t *analysis,
+                     core_list_t(n00bb_ir_func_ptr_t) *roots)
+{
+    return visit_effect_queries_kind(analysis, roots, false, nullptr);
 }
 
 ir_func_t *
@@ -288,6 +354,7 @@ collect_callback_handlers(n00bb_link_analysis_t *analysis)
     core_list_t(n00bb_ir_func_ptr_t) program =
         n00bb_program_functions(analysis);
     visit_function_values(&program, note_referenced, note_handler, &scan);
+    n00bb_static_eval_callback_handlers(analysis);
     core_list_free(program);
     core_dict_free(&scan.known);
     core_dict_free(&scan.referenced);

@@ -74,3 +74,7 @@ func main() -> nil {
     c.cells[0][0] = 1
     require copy[0][0] == 7
 }
+
+if !__imported() {
+    main()
+}

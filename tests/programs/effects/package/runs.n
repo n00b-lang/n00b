@@ -14,3 +14,7 @@ func main() {
     alpha.flush()
     sys.env.exit(sorter.pick(callback[sorter.Pick](ref larger), 3, 9))
 }
+
+if !__imported() {
+    main()
+}

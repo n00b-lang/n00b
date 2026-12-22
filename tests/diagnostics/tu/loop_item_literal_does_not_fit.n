@@ -11,3 +11,7 @@ func main() -> nil {
         return
     }
 }
+
+if !__imported() {
+    main()
+}

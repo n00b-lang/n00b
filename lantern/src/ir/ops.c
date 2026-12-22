@@ -9,7 +9,7 @@
 #define HASRESULT  IR_OPF_HASRESULT
 #define SIDEEFFECT IR_OPF_SIDEEFFECT
 #define TERMINATOR IR_OPF_TERMINATOR
-#define COMPTIME   IR_OPF_COMPTIME
+#define STATIC   IR_OPF_STATIC
 #define NOMEM      {0, -1, -1, -1, false}
 #define MEM(access, address, stored, source, element)                          \
     {IR_MEM_##access, address, stored, source, element}
@@ -24,7 +24,7 @@ static const ir_opinfo_t table[IR_OP_COUNT] = {
 #undef HASRESULT
 #undef SIDEEFFECT
 #undef TERMINATOR
-#undef COMPTIME
+#undef STATIC
 #undef VAR
 
 const ir_opinfo_t *ir_op_info(ir_op_t op)

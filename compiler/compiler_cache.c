@@ -14,7 +14,6 @@
 #include "compiler_lower.h"
 #include "compiler_phases.h"
 #include "compiler_tu.h"
-#include "comptime.h"
 #include "config.h"
 #include "driver.h"
 #include "builtin_types.h"
@@ -763,13 +762,15 @@ stdlib_path(const n00bb_cache_t *cache, core_string_t path)
 }
 
 static uint64_t
-scc_key(const n00bb_cache_t *cache, bool stdlib, uint64_t freshness,
+scc_key(const n00bb_cache_t *cache, bool stdlib, bool entry_root,
+        uint64_t freshness,
         const uint64_t *imports, size_t import_count,
         const uint64_t *inlined, size_t inlined_count)
 {
     core_buffer_t key = {0};
     core_buffer_puts(&key, "n00b.scc.key.v7");
     core_put_text(&key, phase_name());
+    core_put_u32(&key, entry_root);
     core_put_u64(&key, freshness);
     core_put_u32(&key, (uint32_t)import_count);
     for (size_t i = 0; i < import_count; i++) core_put_u64(&key, imports[i]);
@@ -1180,8 +1181,12 @@ entry_validate(n00bb_cache_t *cache, cache_entry_t *entry)
         if (ok) inlined[i] = callee->freshness;
     }
     const cache_member_t *lead = entry->members.data;
+    bool entry_root = false;
+    for (size_t i = 0; i < entry->members.len; i++)
+        entry_root |= core_string_eq(entry->members.data[i].path,
+                                     cache->root_path);
     ok = ok && scc_key(cache, stdlib_path(cache, lead->owner.data
-                           ? lead->owner_path : lead->path),
+                           ? lead->owner_path : lead->path), entry_root,
                        entry->freshness, imports, entry->imports.len, inlined,
                        entry->inlined.len) == entry->key;
     core_free(imports);
@@ -1547,7 +1552,7 @@ record_key(const n00bb_cache_t *cache)
     core_buffer_puts(&root, "n00b.program.record.v1");
     core_put_text(&root, cache->root_path);
     core_put_text(&root, core_buffer_string(&cache->libraries));
-    uint64_t key = scc_key(cache, false, buffer_hash(&root), nullptr, 0,
+    uint64_t key = scc_key(cache, false, false, buffer_hash(&root), nullptr, 0,
                            nullptr, 0);
     core_buffer_release(&root);
     return key;
@@ -1558,12 +1563,6 @@ read_record(n00bb_cache_t *cache)
 {
     uint8_t *bytes = nullptr;
     size_t length = 0;
-    bool starts = !cache_check_only
-        && read_source(cache, cache->root_path, &bytes, &length)
-        && core_string_find(core_string_borrow((const char *)bytes, length),
-               CORE_STRING_STATIC(N00BB_COMPTIME_START_NAME)) >= 0;
-    core_free(bytes);
-    bytes = nullptr;
     core_buffer_t path = {0};
     cache->record = (cache_entry_t){.key = record_key(cache)};
     object_path_in(cache->directory, cache->record.key, &path);
@@ -1583,9 +1582,8 @@ read_record(n00bb_cache_t *cache)
         core_string_t phase = phase_name();
         cache_log("%.*s reuse record", (int)phase.u8_bytes, phase.data);
     }
-    cache->unrecorded = starts && !cache->recorded;
-    return starts && cache->recorded ? phase_section(&cache->record,
-        CORE_STRING_STATIC("changed"), (core_string_t){0}) : nullptr;
+    cache->unrecorded = false;
+    return nullptr;
 }
 
 n00bb_cache_t *
@@ -1923,14 +1921,6 @@ n00bb_cache_replay_warnings(const n00bb_cache_t *cache,
     return true;
 }
 
-void
-n00bb_cache_log_runtime_object(core_string_t module)
-{
-    core_string_t phase = phase_name();
-    cache_log("%.*s runtime object %.*s", (int)phase.u8_bytes, phase.data,
-              (int)module.u8_bytes, module.data);
-}
-
 static bool
 entry_used(const cache_entry_t *entry, n00bb_cache_module_used_fn used,
            void *context)
@@ -2047,6 +2037,17 @@ n00bb_cache_type(n00bb_cache_t *cache, uint64_t hash)
                          nullptr);
 }
 
+core_string_t
+n00bb_cache_embed_path(const n00bb_cache_t *cache, core_string_t module,
+                       size_t ordinal)
+{
+    const cache_entry_t *entry = nullptr;
+    const cache_member_t *member = module.data
+        ? loaded_member(cache, module, &entry) : nullptr;
+    return member && ordinal < member->embeds.len
+        ? member->embeds.data[ordinal] : (core_string_t){0};
+}
+
 bool
 n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
                           n00bb_cache_module_object_t *object)
@@ -2064,18 +2065,10 @@ n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
         ? phase_section(entry, CORE_STRING_STATIC("mutators"), member->name)
         : nullptr;
     if (!code || !abi || !mutators) return false;
-    const cache_section_t *runtime = phase_section(entry,
-        CORE_STRING_STATIC("runtime-object"), member->name);
-    const cache_section_t *comptime = phase_section(entry,
-        CORE_STRING_STATIC("comptime-object"), member->name);
     *object = (n00bb_cache_module_object_t){
         .module = member->name,
         .object = code->data, .object_bytes = code->length,
         .abi = abi->data, .abi_bytes = abi->length,
-        .runtime_object = runtime ? runtime->data : nullptr,
-        .runtime_object_bytes = runtime ? runtime->length : 0,
-        .comptime_object = comptime ? comptime->data : nullptr,
-        .comptime_object_bytes = comptime ? comptime->length : 0,
         .mutators = mutators->data, .mutators_bytes = mutators->length,
         .ir = member->module,
     };
@@ -2518,19 +2511,6 @@ put_members(core_buffer_t *manifest, const cache_scc_t *scc)
     }
 }
 
-static bool
-holds_state(core_translation_unit_t *unit)
-{
-    ir_module_t *module = tu_state(unit)->ir_module;
-    for (size_t g = 0; !n00bb_runtime_internal(unit)
-         && g < ir_global_count(module); g++) {
-        ir_global_t *global = ir_global_at(module, g);
-        if (!global->is_extern && global->mutability != IR_MUT_CONST)
-            return true;
-    }
-    return false;
-}
-
 static void
 store_record(n00bb_cache_t *cache, const core_list_t(cache_scc_t) *sccs)
 {
@@ -2651,12 +2631,6 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("mutators"), !present ? nullptr
                 : object->mutators ? object->mutators : (const uint8_t *)"",
              present ? object->mutators_bytes : 0},
-            {CORE_STRING_STATIC("runtime-object"),
-             present ? object->runtime_object : nullptr,
-             present ? object->runtime_object_bytes : 0},
-            {CORE_STRING_STATIC("comptime-object"),
-             present ? object->comptime_object : nullptr,
-             present ? object->comptime_object_bytes : 0},
             {CORE_STRING_STATIC("warnings"), warnings.data ? warnings.data : "",
              warnings.byte_len},
             {CORE_STRING_STATIC("unused"), state->unused_facts.data
@@ -2664,8 +2638,6 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("sites"), state->declaration_sites.data
                 ? state->declaration_sites.data : "",
              state->declaration_sites.byte_len},
-            {CORE_STRING_STATIC("state"),
-             holds_state(scc->members.data[m]) ? "" : nullptr, 0},
         };
         for (size_t s = 0; ok && s < sizeof(parts) / sizeof(*parts); s++) {
             if (!parts[s].data) continue;
@@ -2771,8 +2743,13 @@ scc_key_of(const n00bb_cache_t *cache, core_list_t(cache_scc_t) *sccs,
         imports[i] = scc_key_of(cache, sccs, scc->imports.data[i]);
     for (size_t i = 0; i < scc->inlined.len; i++)
         inlined[i] = sccs->data[scc->inlined.data[i]].freshness;
-    scc->key = scc_key(cache, scc_in_stdlib(cache, scc), scc->freshness,
-                       imports, scc->imports.len, inlined, scc->inlined.len);
+    bool entry_root = false;
+    for (size_t i = 0; i < scc->members.len; i++)
+        entry_root |= core_string_eq(core_source_file_path(
+            &scc->members.data[i]->source), cache->root_path);
+    scc->key = scc_key(cache, scc_in_stdlib(cache, scc), entry_root,
+                       scc->freshness, imports, scc->imports.len, inlined,
+                       scc->inlined.len);
     core_free(imports);
     core_free(inlined);
     return scc->key;

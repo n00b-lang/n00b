@@ -17,3 +17,7 @@ func main() -> nil {
     var items: List[int] = []
     _ = len_of(items)
 }
+
+if !__imported() {
+    main()
+}

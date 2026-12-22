@@ -1,2 +1,3 @@
 tests/diagnostics/lower/global_unset.n:6:12: error N00B-S0052: this may read global `counted`, which has no initializer, before anything sets it
-tests/diagnostics/lower/global_unset.n:21:9: error N00B-S0052: this may read global `counted`, which has no initializer, before anything sets it
+tests/diagnostics/lower/global_unset.n:20:5: error N00B-S0052: this initializer reads global `counted` which has no explicit initializer through the call to `read_counted`
+  tests/diagnostics/lower/global_unset.n:1:5: note: `counted` is declared here

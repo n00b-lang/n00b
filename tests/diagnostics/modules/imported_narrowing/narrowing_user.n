@@ -18,3 +18,7 @@ func main() {
     }
     }
 }
+
+if !__imported() {
+    main()
+}
