@@ -26,6 +26,10 @@ typedef struct {
     const uint8_t *dependencies;
     size_t dependencies_bytes;
     uint64_t native_key;
+    uint64_t native_semantic;
+    uint64_t native_compiler;
+    uint64_t dependencies_hash;
+    uint64_t content_hash;
     ir_module_t *ir;
 } n00bb_cache_module_object_t;
 core_list_decl(n00bb_cache_module_object_t);
@@ -55,6 +59,8 @@ bool n00bb_cache_module_source(const n00bb_cache_t *cache,
                                core_string_t module, core_string_t *path,
                                uint64_t *source_hash,
                                core_string_t generated[3]);
+bool n00bb_cache_module_changed(const n00bb_cache_t *cache,
+                                const core_translation_unit_t *unit);
 bool n00bb_cache_module_section(const n00bb_cache_t *cache,
                                 core_string_t module, core_string_t kind,
                                 const uint8_t **data, size_t *length,
@@ -75,6 +81,9 @@ const th_env *n00bb_cache_interface(const n00bb_cache_t *cache,
 bool n00bb_cache_has_module(const n00bb_cache_t *cache,
                             core_string_t module);
 void n00bb_cache_skip_store(n00bb_cache_t *cache, core_string_t module);
+void n00bb_cache_note_native_refresh(n00bb_cache_t *cache,
+                                     core_string_t modules,
+                                     core_string_t semantic);
 typedef bool (*n00bb_cache_module_used_fn)(void *context,
                                            core_string_t module);
 bool n00bb_cache_load_ir(n00bb_cache_t *cache, ir_module_lookup_fn lookup,
@@ -102,6 +111,15 @@ uint64_t n00bb_cache_native_identity(n00bb_cache_t *cache,
     core_string_t module);
 bool n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
     n00bb_cache_module_object_t *object);
+bool n00bb_cache_native_provider_candidates(n00bb_cache_t *cache,
+    core_string_t symbol, uint64_t **keys, size_t *count);
+uint64_t n00bb_cache_content_hash(const n00bb_cache_module_object_t *object);
+bool n00bb_cache_native_plan_load(n00bb_cache_t *cache, uint64_t identity,
+    uint64_t **adopted, size_t *count, uint8_t **root_manifest,
+    size_t *root_manifest_bytes);
+void n00bb_cache_native_plan_store(n00bb_cache_t *cache, uint64_t identity,
+    const n00bb_cache_module_object_t *adopted, size_t count,
+    const uint8_t *root_manifest, size_t root_manifest_bytes);
 bool n00bb_cache_snapshot(n00bb_cache_t *cache, core_link_unit_t *link,
                           n00bb_link_analysis_t *analysis, bool clean_only);
 void n00bb_cache_capture_summaries(n00bb_cache_t *cache,

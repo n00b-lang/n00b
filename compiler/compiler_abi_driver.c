@@ -627,6 +627,8 @@ debug_bundle_path(core_string_t executable)
     return path;
 }
 
+core_list_decl(uint64_t);
+
 typedef struct {
     n00bb_link_analysis_t *analysis;
     core_link_unit_t *link;
@@ -645,8 +647,12 @@ typedef struct {
     n00bb_native_frames_t *native_frames;
     core_diagnostics_t *diagnostics;
     core_list_t(n00bb_cache_module_object_t) *kept;
+    ir_func_t *const *native_functions;
+    size_t native_function_count;
     const n00bb_llvm_cached_facts_t *mutator_decisions;
     n00bb_native_dependencies_t *dependencies;
+    core_list_t(uint64_t) *native_plan_keys;
+    size_t *native_root_plan_index;
 } module_emission_t;
 
 typedef struct {
@@ -677,6 +683,8 @@ typedef struct {
     core_diagnostics_t *diagnostics;
     double seconds;
     uint64_t native_key;
+    uint64_t native_plan_key;
+    uint64_t native_semantic;
     bool needs_native;
     bool linked_indices;
     bool ok;
@@ -684,6 +692,18 @@ typedef struct {
 } module_object_t;
 
 core_list_decl(module_object_t);
+
+static uint64_t
+native_plan_object_key(core_string_t module, uint64_t content_hash)
+{
+    core_buffer_t input = {0};
+    core_buffer_puts(&input, "n00b.native.plan-object.v1");
+    core_put_text(&input, module);
+    core_put_u64(&input, content_hash);
+    uint64_t key = core_xxh3_64bits_raw(input.data, input.byte_len);
+    core_buffer_release(&input);
+    return key;
+}
 
 static double
 monotonic_seconds(void)
@@ -729,9 +749,9 @@ begin_module_object(const module_emission_t *emission, module_object_t *item,
             || n00bb_llvm_backend_bind_index_table(backend, &index_table))
         && n00bb_llvm_backend_bind_reachable_functions(backend,
             item->reachable.data ? item->reachable.data
-                                 : analysis->emitted_functions.data,
+                                 : emission->native_functions,
             item->reachable.data ? item->reachable.len
-                                 : analysis->emitted_functions.len,
+                                 : emission->native_function_count,
             emission->callback_bindings)
         && n00bb_llvm_backend_bind_cached_functions(backend,
             analysis->cached_functions.data, analysis->cached_functions.len)
@@ -878,15 +898,11 @@ complete_module_object(const module_emission_t *emission,
         return true;
     }
     if (item->cached) {
-        n00bb_native_dependencies_note(emission->dependencies,
+        bool ok = n00bb_native_dependencies_add_stored(emission->dependencies,
             ir_module_name(item->module), item->native_key,
-            item->cached, item->cached_bytes,
-            emission->analysis->target.object_format, nullptr);
-        n00bb_native_dependencies_use_stored(emission->dependencies,
-            item->native_key, item->stored_dependencies,
-            item->stored_dependencies_bytes);
-        bool ok = n00bb_native_frames_add(emission->native_frames,
-                                          item->cached, item->cached_bytes);
+            item->stored_dependencies, item->stored_dependencies_bytes);
+        if (ok) ok = n00bb_native_frames_add(emission->native_frames,
+                                             item->cached, item->cached_bytes);
         if (ok) *item->object_path = temporary_object_argument(item->cached,
                                                                item->cached_bytes);
         return ok && *item->object_path;
@@ -903,13 +919,27 @@ complete_module_object(const module_emission_t *emission,
     uint8_t *mutators = malloc(mutators_bytes ? mutators_bytes : 1);
     if (mutators && mutators_bytes)
         memcpy(mutators, entries.data, mutators_bytes);
-    item->native_key = n00bb_native_object_key(
-        n00bb_cache_native_identity(emission->analysis->cache, emission->link,
-            emission->analysis, ir_module_name(item->module)),
-        ir_module_name(item->module), item->object.data, item->object.byte_len,
-        item->artifact ? item->artifact->object : nullptr,
-        item->artifact ? item->artifact->object_bytes : 0,
-        entries.data, entries.u8_bytes);
+    if (!emission->lto) {
+        item->native_semantic = n00bb_cache_native_identity(
+            emission->analysis->cache, emission->link, emission->analysis,
+            ir_module_name(item->module));
+        item->native_key = n00bb_native_object_key(item->native_semantic,
+            ir_module_name(item->module), item->object.data,
+            item->object.byte_len,
+            item->artifact ? item->artifact->object : nullptr,
+            item->artifact ? item->artifact->object_bytes : 0,
+            entries.data, entries.u8_bytes);
+        n00bb_cache_module_object_t content = {
+            .object = (const uint8_t *)item->object.data,
+            .object_bytes = item->object.byte_len,
+            .abi = item->artifact ? item->artifact->object : nullptr,
+            .abi_bytes = item->artifact ? item->artifact->object_bytes : 0,
+            .mutators = (const uint8_t *)entries.data,
+            .mutators_bytes = entries.u8_bytes,
+        };
+        item->native_plan_key = native_plan_object_key(
+            ir_module_name(item->module), n00bb_cache_content_hash(&content));
+    }
     n00bb_llvm_backend_free(item->backend);
     item->backend = nullptr;
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE)) {
@@ -920,7 +950,7 @@ complete_module_object(const module_emission_t *emission,
     core_buffer_t object = item->object;
     item->object = (core_buffer_t){0};
     if (ok && !emission->lto)
-        n00bb_native_dependencies_note(emission->dependencies,
+        n00bb_native_dependencies_note_fresh(emission->dependencies,
             ir_module_name(item->module), item->native_key,
             object.data, object.byte_len,
             emission->analysis->target.object_format, &item->dependencies);
@@ -937,6 +967,7 @@ complete_module_object(const module_emission_t *emission,
                 .dependencies = (const uint8_t *)item->dependencies.data,
                 .dependencies_bytes = item->dependencies.byte_len,
                 .native_key = item->native_key,
+                .native_semantic = item->native_semantic,
             }));
             item->dependencies = (core_buffer_t){0};
             mutators = nullptr;
@@ -1003,6 +1034,17 @@ module_emitter_complete_one(module_emitter_t *emitter)
     native_pipeline_wait(&emitter->pipeline, item);
     if (emitter->ok)
         emitter->ok = complete_module_object(emitter->emission, item);
+    if (emitter->ok && !emitter->emission->lto
+        && emitter->emission->native_plan_keys) {
+        if (emitter->emission->native_root_plan_index
+            && core_string_eq(ir_module_name(item->module),
+                core_link_unit_root(emitter->emission->link,
+                                    0)->module.identifier))
+            *emitter->emission->native_root_plan_index =
+                emitter->emission->native_plan_keys->len;
+        core_list_push(*emitter->emission->native_plan_keys,
+                       item->native_plan_key);
+    }
     release_module_object(item);
 }
 
@@ -1646,6 +1688,37 @@ lto_link(const program_link_t *program, bool runtime, char **objects,
 }
 
 
+static bool
+native_cached_module(const n00bb_link_analysis_t *analysis,
+                     core_string_t module,
+                     n00bb_cache_module_object_t *cached)
+{
+    return n00bb_cache_module_object(analysis->cache, module, cached);
+}
+
+static void
+native_item_from_cache(module_object_t *item,
+                       const n00bb_cache_module_object_t *cached,
+                       n00bb_link_analysis_t *analysis,
+                       core_link_unit_t *link)
+{
+    item->cached = cached->object;
+    item->cached_bytes = cached->object_bytes;
+    item->native_semantic = n00bb_cache_native_identity(
+        analysis->cache, link, analysis, ir_module_name(item->module));
+    item->native_key = n00bb_native_object_key(item->native_semantic,
+        ir_module_name(item->module), cached->object, cached->object_bytes,
+        cached->abi, cached->abi_bytes, cached->mutators,
+        cached->mutators_bytes);
+    uint64_t content_hash = cached->content_hash
+        ? cached->content_hash : n00bb_cache_content_hash(cached);
+    item->native_plan_key = native_plan_object_key(
+        ir_module_name(item->module), content_hash);
+    item->stored_dependencies = cached->dependencies;
+    item->stored_dependencies_bytes = cached->dependencies_bytes;
+    item->ok = true;
+}
+
 static void
 cached_mutator_decisions(core_link_unit_t *link,
                          n00bb_link_analysis_t *analysis,
@@ -1667,7 +1740,7 @@ cached_mutator_decisions(core_link_unit_t *link,
                 core_list_push(facts->allocators, body);
         }
         if (!analysis->cache || !state->interface_module
-            || !n00bb_cache_module_object(analysis->cache,
+            || !native_cached_module(analysis,
                    ir_module_name(state->ir_module), &cached))
             continue;
         n00bb_llvm_mutator_decisions_add(&facts->decisions, state->ir_module,
@@ -1702,6 +1775,199 @@ cached_mutator_decisions(core_link_unit_t *link,
 
 
 
+static bool
+native_cached_coverage(const n00bb_link_analysis_t *analysis,
+                       core_string_t module,
+                       const n00bb_cache_module_object_t *cached)
+{
+    core_list_t(core_string_t) symbols = core_list_new(core_string_t);
+    for (size_t i = 0; i < analysis->emitted_functions.len
+         + analysis->cached_functions.len; i++) {
+        ir_func_t *function = i < analysis->emitted_functions.len
+            ? analysis->emitted_functions.data[i]
+            : analysis->cached_functions.data[
+                i - analysis->emitted_functions.len];
+        ir_func_t *body = ir_func_definition(function);
+        if (!body || !body->n_blocks
+            || !core_string_eq(ir_module_name(body->owner), module)) continue;
+        core_buffer_t symbol = {0};
+        core_buffer_append_string(&symbol, module);
+        core_buffer_putc(&symbol, '.');
+        core_buffer_append_string(&symbol, body->name);
+        core_list_push(symbols, core_string_dup(core_buffer_string(&symbol)));
+        core_buffer_release(&symbol);
+    }
+    bool valid = n00bb_native_dependencies_covers(cached->dependencies,
+        cached->dependencies_bytes, symbols.data, symbols.len);
+    for (size_t i = 0; i < symbols.len; i++) core_free(symbols.data[i].data);
+    core_list_free(symbols);
+    return valid;
+}
+
+static bool
+native_cached_valid(const n00bb_cache_module_object_t *cached,
+                    core_target_object_format_t format)
+{
+    if (cached->content_hash && cached->dependencies_hash)
+        return n00bb_cache_content_hash(cached) == cached->content_hash
+            && core_xxh3_64bits_raw(cached->dependencies,
+                                    cached->dependencies_bytes)
+                == cached->dependencies_hash;
+    return n00bb_native_dependencies_validate(cached->dependencies,
+        cached->dependencies_bytes, cached->object, cached->object_bytes,
+        format);
+}
+
+static uint64_t
+native_execution_plan_identity(const core_list_t(uint64_t) *keys,
+    size_t expected, uint64_t abi_hash, size_t root_index)
+{
+    if (!abi_hash || keys->len != expected || root_index >= expected) return 0;
+    core_buffer_t input = {0};
+    core_buffer_puts(&input, "n00b.native.execution.v2");
+    core_put_u64(&input, abi_hash);
+    core_put_u64(&input, root_index);
+    for (size_t i = 0; i < keys->len; i++) {
+        if (i == root_index) continue;
+        if (!keys->data[i]) {
+            core_buffer_release(&input);
+            return 0;
+        }
+        core_put_u64(&input, keys->data[i]);
+    }
+    uint64_t identity = core_xxh3_64bits_raw(input.data, input.byte_len);
+    core_buffer_release(&input);
+    return identity;
+}
+
+static bool
+native_plan_restore(n00bb_cache_t *cache, uint64_t identity,
+    core_target_object_format_t format,
+    core_list_t(n00bb_cache_module_object_t) *adopted,
+    uint8_t **root_manifest, size_t *root_manifest_bytes)
+{
+    uint64_t *keys = nullptr;
+    size_t count = 0;
+    bool ok = n00bb_cache_native_plan_load(cache, identity, &keys, &count,
+        root_manifest, root_manifest_bytes);
+    for (size_t i = 0; ok && i < count; i++) {
+        n00bb_cache_module_object_t object = {0};
+        ok = n00bb_cache_native_provider(cache, keys[i], &object)
+            && native_cached_valid(&object, format);
+        if (ok) core_list_push(*adopted, object);
+    }
+    core_free(keys);
+    if (!ok) adopted->len = 0;
+    return ok;
+}
+
+static bool
+native_retry_preflight(n00bb_link_analysis_t *analysis)
+{
+    if (!analysis->final_program_emission) return true;
+    bool expand = false;
+    for (size_t i = 0; i < analysis->units.len; i++) {
+        core_translation_unit_t *unit = analysis->units.data[i];
+        n00bb_tu_state_t *state = tu_state(unit);
+        if (!state || !state->interface_module) continue;
+        n00bb_cache_module_object_t cached = {0};
+        if (!native_cached_module(analysis, unit->module.identifier,
+                                  &cached)) continue;
+        bool valid = native_cached_valid(&cached,
+                                         analysis->target.object_format)
+            && native_cached_coverage(analysis, unit->module.identifier,
+                                      &cached);
+        if (valid) continue;
+        expand = true;
+        if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+            fprintf(stderr, "PROFILE native-coverage-retry %.*s\n",
+                (int)unit->module.identifier.u8_bytes,
+                unit->module.identifier.data);
+        core_list_push(analysis->native_retry_modules,
+                       unit->module.identifier);
+    }
+    if (!expand) return true;
+    analysis->native_retry_expand = true;
+    return false;
+}
+
+static void
+native_retry_add(n00bb_link_analysis_t *analysis, core_string_t module)
+{
+    for (size_t i = 0; i < analysis->native_retry_modules.len; i++)
+        if (core_string_eq(analysis->native_retry_modules.data[i], module))
+            return;
+    core_list_push(analysis->native_retry_modules, module);
+}
+
+static bool
+native_retry_missing(n00bb_native_dependencies_t *dependencies,
+                     n00bb_link_analysis_t *analysis)
+{
+    core_list_t(core_string_t) symbols = core_list_new(core_string_t);
+    n00bb_native_dependencies_unresolved(dependencies, &symbols);
+    bool unknown = false;
+    for (size_t i = 0; i < symbols.len; i++) {
+        core_string_t symbol = symbols.data[i];
+        core_translation_unit_t *owner = nullptr;
+        for (size_t u = 0; u < analysis->units.len; u++) {
+            core_translation_unit_t *unit = analysis->units.data[u];
+            core_string_t module = unit->module.identifier;
+            if (symbol.u8_bytes <= module.u8_bytes
+                || !core_string_starts_with(symbol, module)
+                || symbol.data[module.u8_bytes] != '.') continue;
+            if (!owner || module.u8_bytes > owner->module.identifier.u8_bytes)
+                owner = unit;
+        }
+        if (!owner) {
+            if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+                fprintf(stderr, "PROFILE native-unknown-provider %.*s\n",
+                    (int)symbol.u8_bytes, symbol.data);
+            unknown = true;
+            continue;
+        }
+        n00bb_tu_state_t *state = tu_state(owner);
+        if (state && state->interface_module) {
+            if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+                fprintf(stderr, "PROFILE native-expansion-retry %.*s\n",
+                    (int)owner->module.identifier.u8_bytes,
+                    owner->module.identifier.data);
+            native_retry_add(analysis, owner->module.identifier);
+        }
+    }
+    if (unknown)
+        for (size_t u = 0; u < analysis->units.len; u++) {
+            core_translation_unit_t *unit = analysis->units.data[u];
+            n00bb_tu_state_t *state = tu_state(unit);
+            if (state && state->interface_module)
+                native_retry_add(analysis, unit->module.identifier);
+        }
+    for (size_t i = 0; i < symbols.len; i++) core_free(symbols.data[i].data);
+    core_list_free(symbols);
+    analysis->native_retry_expand = analysis->native_retry_modules.len != 0;
+    return analysis->native_retry_expand;
+}
+
+static bool
+native_initializer_selected(const n00bb_link_analysis_t *analysis,
+                            core_string_t module)
+{
+    if (!analysis->final_program_emission) return true;
+    for (size_t i = 0; i < analysis->emitted_functions.len
+         + analysis->cached_functions.len; i++) {
+        ir_func_t *function = i < analysis->emitted_functions.len
+            ? analysis->emitted_functions.data[i]
+            : analysis->cached_functions.data[
+                i - analysis->emitted_functions.len];
+        ir_func_t *body = ir_func_definition(function);
+        if (body && body->n_blocks
+            && core_string_eq(ir_module_name(body->owner), module)
+            && core_string_eq(body->name,
+                CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME))) return true;
+    }
+    return false;
+}
+
 bool
 n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
                        parse_cmdr_result_t *args, bool debug_enabled,
@@ -1712,8 +1978,9 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     const n00bb_native_inputs_t no_native = {0};
     n00bb_native_dependencies_t *dependencies =
         n00bb_native_dependencies_new(
-            n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE)
-                || (analysis && analysis->cache),
+            (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE)
+                || (analysis && analysis->cache))
+                && !n00bb_setting_bool(N00BB_KEY_BUILD_LTO),
             n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE));
     if (!native) native = &no_native;
     core_list_t(core_translation_unit_ptr_t) order =
@@ -1737,6 +2004,11 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         n00bb_native_dependencies_free(dependencies);
         return false;
     }
+    if (!native_retry_preflight(analysis)) {
+        core_list_free(order);
+        n00bb_native_dependencies_free(dependencies);
+        return false;
+    }
     output_plan_t plan = {0};
     if (!prepare_output(args, &plan, diagnostics)) {
         core_list_free(order);
@@ -1754,6 +2026,9 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     ok = names && objects && (!lto || lto_modules);
     uint8_t *linked_abi = nullptr;
     size_t linked_abi_bytes = 0;
+    uint64_t linked_abi_hash = 0;
+    uint64_t native_plan_identity = 0;
+    bool native_plan_reused = false;
     n00bb_llvm_type_index_t *type_indices = nullptr;
     size_t type_index_count = 0;
     n00bb_llvm_global_binding_t *global_bindings = nullptr;
@@ -1767,8 +2042,11 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     n00bb_llvm_function_binding_t *function_indices = nullptr;
     size_t function_index_count = 0;
     const char *build_stage = "linking ABI metadata";
+    double abi_started = n00bb_profile_seconds();
     if (ok) ok = n00bb_link_abi_artifact(link, analysis, &analysis->target,
         true, &linked_abi, &linked_abi_bytes, diagnostics);
+    if (ok) linked_abi_hash = core_xxh3_64bits_raw(linked_abi,
+                                                   linked_abi_bytes);
     if (ok) build_stage = "reading linked ABI metadata";
     if (ok) {
         const char *read_stage = "opening ABI object";
@@ -1852,7 +2130,11 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         nullptr);
     ok = ok && objects[modules];
     core_free(linked_abi);
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-abi %.3f\n",
+            n00bb_profile_seconds() - abi_started);
     size_t initializer_count = 0;
+    double prepare_started = n00bb_profile_seconds();
     core_string_t initializer = CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME);
     for (size_t i = 0; ok && i < count; i++) {
         n00bb_tu_state_t *state = tu_state(order.data[i]);
@@ -1864,7 +2146,10 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             break;
         }
         if (state->interface_module && state->package_interface) continue;
-        if (!ir_func_find(state->ir_module, initializer)) continue;
+        if (!ir_func_find(state->ir_module, initializer)
+            || !native_initializer_selected(analysis,
+                                            ir_module_name(state->ir_module)))
+            continue;
         names[initializer_count] = qualified_function_name(
             ir_module_name(state->ir_module), initializer);
         ok = names[initializer_count++].data != nullptr;
@@ -1874,10 +2159,11 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             CORE_STRING_STATIC("--link-object")) != 0,
         .analysis = analysis,
     };
+    core_list_t(n00bb_ir_func_ptr_t) native_functions =
+        n00bb_program_functions(analysis);
     ir_storage_origin_t *storage_origin = ok
         ? ir_storage_origin_new(
-            analysis->emitted_functions.data,
-            analysis->emitted_functions.len,
+            native_functions.data, native_functions.len,
             n00bb_unmanaged_os_mapping, n00bb_native_unmanaged_parameter,
             n00bb_closed_callers, false,
             &origin_context) : nullptr;
@@ -1888,8 +2174,8 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         ok = false;
     }
     n00bb_llvm_callback_bindings_t *callback_bindings = ok
-        ? n00bb_llvm_callback_bindings_new(analysis->emitted_functions.data,
-                                           analysis->emitted_functions.len)
+        ? n00bb_llvm_callback_bindings_new(native_functions.data,
+                                           native_functions.len)
         : nullptr;
     if (ok && !callback_bindings) ok = false;
     n00bb_native_frames_t *native_frames = ok
@@ -1899,6 +2185,8 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         core_list_new(n00bb_cache_module_object_t);
     core_list_t(n00bb_cache_module_object_t) adopted =
         core_list_new(n00bb_cache_module_object_t);
+    core_list_t(uint64_t) native_plan_keys = core_list_new(uint64_t);
+    size_t native_root_plan_index = SIZE_MAX;
     n00bb_llvm_cached_facts_t mutator_decisions;
     cached_mutator_decisions(link, analysis, order.data, count,
                              &mutator_decisions);
@@ -1917,6 +2205,10 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .global_binding_count = global_binding_count,
         .native_frames = native_frames, .diagnostics = diagnostics,
         .dependencies = dependencies,
+        .native_plan_keys = &native_plan_keys,
+        .native_root_plan_index = &native_root_plan_index,
+        .native_functions = native_functions.data,
+        .native_function_count = native_functions.len,
     };
     int64_t requested_workers = n00bb_setting_int(
         N00BB_KEY_BUILD_JOBS);
@@ -1933,6 +2225,10 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         .boxed_mutable_address_count = boxed_mutable_address_count,
     };
     module_emitter_t emitter;
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-prepare %.3f\n",
+            n00bb_profile_seconds() - prepare_started);
+    double modules_started = n00bb_profile_seconds();
     module_emitter_start(&emitter, &emission,
                          count + analysis->specializations.len,
                          native_workers);
@@ -1952,21 +2248,13 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         };
         n00bb_cache_module_object_t cached = {0};
         bool interface = tu_state(order.data[i])->interface_module;
-        if (interface && n00bb_cache_module_object(analysis->cache,
+        if (interface && native_cached_module(analysis,
                 ir_module_name(item->module), &cached)
-            && (lto || n00bb_native_dependencies_validate(cached.dependencies,
-                cached.dependencies_bytes, cached.object, cached.object_bytes,
-                analysis->target.object_format))) {
-            item->cached = cached.object;
-            item->cached_bytes = cached.object_bytes;
-            item->native_key = n00bb_native_object_key(
-                n00bb_cache_native_identity(analysis->cache, link, analysis,
-                    ir_module_name(item->module)), ir_module_name(item->module),
-                cached.object, cached.object_bytes, cached.abi,
-                cached.abi_bytes, cached.mutators, cached.mutators_bytes);
-            item->stored_dependencies = cached.dependencies;
-            item->stored_dependencies_bytes = cached.dependencies_bytes;
-            item->ok = true;
+            && (!analysis->final_program_emission || lto
+                || n00bb_native_dependencies_validate(cached.dependencies,
+                    cached.dependencies_bytes, cached.object,
+                    cached.object_bytes, analysis->target.object_format))) {
+            native_item_from_cache(item, &cached, analysis, link);
             module_emitter_publish(&emitter);
             continue;
         }
@@ -1993,19 +2281,9 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         n00bb_cache_module_object_t cached = {0};
         if (n00bb_cache_instance_object(analysis->cache, link,
                 analysis, &analysis->specializations.data[i], &cached)
-            && (lto || n00bb_native_dependencies_validate(cached.dependencies,
-                cached.dependencies_bytes, cached.object, cached.object_bytes,
-                analysis->target.object_format))) {
-            item->cached = cached.object;
-            item->cached_bytes = cached.object_bytes;
-            item->native_key = n00bb_native_object_key(
-                n00bb_cache_native_identity(analysis->cache, link, analysis,
-                    ir_module_name(item->module)), ir_module_name(item->module),
-                cached.object, cached.object_bytes, cached.abi,
-                cached.abi_bytes, cached.mutators, cached.mutators_bytes);
-            item->stored_dependencies = cached.dependencies;
-            item->stored_dependencies_bytes = cached.dependencies_bytes;
-            item->ok = true;
+            && (lto || native_cached_valid(&cached,
+                                           analysis->target.object_format))) {
+            native_item_from_cache(item, &cached, analysis, link);
         }
         else {
             core_link_artifact_view_t artifact_view = {0};
@@ -2020,12 +2298,41 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         module_emitter_publish(&emitter);
     }
     bool emitted = module_emitter_finish(&emitter);
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-modules %.3f\n",
+            n00bb_profile_seconds() - modules_started);
     ok = ok && emitted;
+    double support_started = n00bb_profile_seconds();
     if (ok && !lto) {
-        n00bb_native_dependencies_resolve(dependencies, kept.data, kept.len);
-        (void)n00bb_native_dependencies_adopt(dependencies, analysis->cache,
-            analysis->target.object_format, &adopted);
-        if (adopted.len) {
+        double resolve_started = n00bb_profile_seconds();
+        native_plan_identity = analysis->final_program_emission
+            ? native_execution_plan_identity(&native_plan_keys, modules,
+                linked_abi_hash, native_root_plan_index) : 0;
+        uint8_t *root_manifest = nullptr;
+        size_t root_manifest_bytes = 0;
+        if (native_plan_identity && native_plan_restore(analysis->cache,
+                native_plan_identity, analysis->target.object_format,
+                &adopted, &root_manifest, &root_manifest_bytes)) {
+            native_plan_reused = n00bb_native_dependencies_reuse(dependencies,
+                core_link_unit_root(link, 0)->module.identifier,
+                root_manifest, root_manifest_bytes);
+            if (!native_plan_reused) adopted.len = 0;
+        }
+        core_free(root_manifest);
+        if (!native_plan_reused) {
+            n00bb_native_dependencies_resolve(dependencies,
+                                              kept.data, kept.len);
+            bool complete = n00bb_native_dependencies_adopt(dependencies,
+                analysis->cache, link, analysis,
+                analysis->target.object_format, &adopted);
+            if (!complete && native_retry_missing(dependencies, analysis))
+                ok = false;
+        }
+        if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+            fprintf(stderr, "PROFILE native-resolve %.3f%s\n",
+                n00bb_profile_seconds() - resolve_started,
+                native_plan_reused ? " plan-reuse" : "");
+        if (ok && adopted.len) {
             size_t previous_slots = object_slots;
             object_slots += adopted.len;
             char **grown = realloc(objects, object_slots * sizeof(*objects));
@@ -2064,6 +2371,9 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
         core_free(frame_object);
         ok = ok && objects[modules + 1];
     }
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-support %.3f\n",
+            n00bb_profile_seconds() - support_started);
     char *output = plan.output;
     char *staging = plan.staging;
     core_string_t output_name = core_string_borrow(output, plan.output_length);
@@ -2126,8 +2436,13 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             build_stage = "linking native executable";
         }
         n00bb_native_dependencies_finish(dependencies);
+        double link_started = n00bb_profile_seconds();
         ok = ok && link_program(&program, nullptr, staging, output,
                                 diagnostics);
+        if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+            fprintf(stderr, "PROFILE native-link %.3f\n",
+                n00bb_profile_seconds() - link_started);
+        double output_started = n00bb_profile_seconds();
         if (ok) ok = finish_output(&plan, diagnostics);
 #ifdef __APPLE__
         if (ok && debug_enabled && !plan.device
@@ -2142,10 +2457,34 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
             core_free(native_bundle);
         }
 #endif
+        if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+            fprintf(stderr, "PROFILE native-output %.3f\n",
+                n00bb_profile_seconds() - output_started);
     } else ok = false;
-    if (ok)
-        (void)n00bb_cache_store(analysis->cache, link, analysis, kept.data,
-                                kept.len);
+    double cache_started = n00bb_profile_seconds();
+    if (ok) {
+        bool stored = n00bb_cache_store(analysis->cache, link, analysis,
+            native_plan_reused ? nullptr : kept.data,
+            native_plan_reused ? 0 : kept.len);
+        if (!lto && native_plan_identity && !native_plan_reused && stored) {
+            const uint8_t *root_manifest = nullptr;
+            size_t root_manifest_bytes = 0;
+            for (size_t i = 0; i < kept.len; i++)
+                if (core_string_eq(kept.data[i].module,
+                        core_link_unit_root(link, 0)->module.identifier)) {
+                    root_manifest = kept.data[i].dependencies;
+                    root_manifest_bytes = kept.data[i].dependencies_bytes;
+                    break;
+                }
+            n00bb_cache_native_plan_store(analysis->cache,
+                native_plan_identity, adopted.data, adopted.len,
+                root_manifest, root_manifest_bytes);
+        }
+    }
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-cache %.3f\n",
+            n00bb_profile_seconds() - cache_started);
+    double cleanup_started = n00bb_profile_seconds();
     for (size_t i = 0; i < kept.len; i++) {
         free((void *)kept.data[i].object);
         free((void *)kept.data[i].mutators);
@@ -2153,6 +2492,7 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     }
     core_list_free(kept);
     core_list_free(adopted);
+    core_list_free(native_plan_keys);
     core_dict_free(&mutator_decisions.decisions);
     core_dict_free(&mutator_decisions.definitions);
     core_list_free(mutator_decisions.allocators);
@@ -2186,12 +2526,16 @@ n00bb_build_executable(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     n00bb_native_frames_free(native_frames);
     ir_storage_origin_free(storage_origin);
     n00bb_llvm_callback_bindings_free(callback_bindings);
+    core_list_free(native_functions);
     core_list_free(order);
     if (!ok && !core_diagnostics_failed(diagnostics))
         n00bb_internal_error(diagnostics, nullptr, (core_diag_location_t){},
             build_stage, "could not build the native executable `%.*s`",
             (int)output_name.u8_bytes, output_name.data);
     core_free(output);
+    if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
+        fprintf(stderr, "PROFILE native-cleanup %.3f\n",
+            n00bb_profile_seconds() - cleanup_started);
     n00bb_native_dependencies_free(dependencies);
     return ok;
 }

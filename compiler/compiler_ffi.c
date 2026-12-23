@@ -521,6 +521,17 @@ n00bb_ffi_select(n00bb_ffi_t *ffi, const core_string_t *symbols, size_t count)
     refresh_selection(ffi);
 }
 
+void
+n00bb_ffi_select_all(n00bb_ffi_t *ffi)
+{
+    if (!ffi) return;
+    for (size_t i = 0; i < ffi->records.len; i++) {
+        ffi->records.data[i].used = true;
+        ffi->records.data[i].shims_used = true;
+    }
+    refresh_selection(ffi);
+}
+
 static n00bb_native_type_t *
 keep_type(const writ_n00b_type_t *type)
 {

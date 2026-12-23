@@ -11,6 +11,7 @@
 
 #include "cache_location.h"
 #include "compiler_cache.h"
+#include "native_dependencies.h"
 #include "compiler_lower.h"
 #include "compiler_phases.h"
 #include "compiler_tu.h"
@@ -32,6 +33,8 @@
 
 #define CACHE_MAGIC   UINT32_C(0x4f42304e)
 #define CACHE_VERSION UINT32_C(5)
+
+core_list_decl(uint64_t);
 
 core_list_decl(size_t);
 
@@ -700,6 +703,13 @@ typedef struct {
 } cache_native_provider_t;
 core_list_decl(cache_native_provider_t);
 
+typedef struct {
+    core_string_t symbol;
+    core_list_t(uint64_t) keys;
+} cache_provider_entry_t;
+typedef cache_provider_entry_t *cache_provider_entry_ptr_t;
+core_list_decl(cache_provider_entry_ptr_t);
+
 struct n00bb_cache_t {
     core_dict_t loaded_members;
     core_string_t directory;
@@ -723,6 +733,9 @@ struct n00bb_cache_t {
     core_list_t(core_string_t) wrap_refresh_modules;
     core_list_t(cache_instance_t) instances;
     core_list_t(cache_native_provider_t) providers;
+    core_list_t(cache_provider_entry_ptr_t) provider_entries;
+    core_dict_t native_directory;
+    bool native_directory_ready;
     n00bb_cache_locate_fn locate;
     void *locate_context;
     bool unrecorded;
@@ -731,6 +744,8 @@ struct n00bb_cache_t {
     core_list_t(cache_section_t) recording;
     th_type_writer_t *recording_types;
     core_buffer_t unstored;
+    core_buffer_t native_refresh;
+    core_buffer_t semantic_refresh;
     core_buffer_t bypass;
     core_buffer_t libraries;
     core_dict_t *types_by_hash;
@@ -962,6 +977,24 @@ selected_entry(n00bb_cache_t *cache, core_string_t module)
         if (entry && entry->state == ENTRY_VALID) return entry;
     }
     return nullptr;
+}
+
+bool
+n00bb_cache_module_changed(const n00bb_cache_t *cache,
+                           const core_translation_unit_t *unit)
+{
+    if (!cache || !unit) return true;
+    core_string_t module = unit->module.identifier;
+    cache_entry_t *entry = selected_entry((n00bb_cache_t *)cache, module);
+    const cache_member_t *stored = nullptr;
+    for (size_t i = 0; entry && i < entry->members.len; i++)
+        if (core_string_eq(entry->members.data[i].name, module))
+            stored = &entry->members.data[i];
+    if (!stored) return true;
+    core_string_t source = core_source_file_contents(&unit->source);
+    uint64_t hash = core_xxh3_64bits_raw(source.data,
+        core_source_file_size(&unit->source));
+    return stored->source_hash != hash;
 }
 
 static bool entry_validate(n00bb_cache_t *cache, cache_entry_t *entry);
@@ -1652,6 +1685,8 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
     cache->sccs = core_list_new(cache_scc_t);
     cache->instances = core_list_new(cache_instance_t);
     cache->providers = core_list_new(cache_native_provider_t);
+    cache->provider_entries = core_list_new(cache_provider_entry_ptr_t);
+    core_dict_init_string(&cache->native_directory);
     cache->recording = core_list_new(cache_section_t);
     core_buffer_append_string(&cache->libraries, libraries);
     core_buffer_append_string(&cache->bypass, bypass);
@@ -1747,6 +1782,16 @@ n00bb_cache_free(n00bb_cache_t *cache)
     for (size_t i = 0; i < cache->providers.len; i++)
         sections_release(&cache->providers.data[i].sections);
     core_list_free(cache->providers);
+    core_dict_foreach(&cache->native_directory, entry)
+        core_dict_string_key_free(entry->key);
+    core_dict_free(&cache->native_directory);
+    for (size_t i = 0; i < cache->provider_entries.len; i++) {
+        cache_provider_entry_t *entry = cache->provider_entries.data[i];
+        core_free(entry->symbol.data);
+        core_list_free(entry->keys);
+        core_free(entry);
+    }
+    core_list_free(cache->provider_entries);
     for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
         core_free(cache->wrap_refresh_modules.data[i].data);
     core_list_free(cache->wrap_refresh_modules);
@@ -1755,6 +1800,8 @@ n00bb_cache_free(n00bb_cache_t *cache)
     th_type_writer_free(cache->recording_types);
     core_buffer_release(&cache->flags);
     core_buffer_release(&cache->unstored);
+    core_buffer_release(&cache->native_refresh);
+    core_buffer_release(&cache->semantic_refresh);
     core_buffer_release(&cache->bypass);
     core_buffer_release(&cache->libraries);
     core_free(cache->directory.data);
@@ -1996,6 +2043,24 @@ n00bb_cache_load_ir(n00bb_cache_t *cache, ir_module_lookup_fn lookup,
 }
 
 void
+n00bb_cache_note_native_refresh(n00bb_cache_t *cache,
+                                core_string_t modules,
+                                core_string_t semantic)
+{
+    if (!cache) return;
+    if (modules.u8_bytes) {
+        if (cache->native_refresh.byte_len)
+            core_buffer_putc(&cache->native_refresh, ',');
+        core_buffer_append_string(&cache->native_refresh, modules);
+    }
+    if (semantic.u8_bytes) {
+        if (cache->semantic_refresh.byte_len)
+            core_buffer_putc(&cache->semantic_refresh, ',');
+        core_buffer_append_string(&cache->semantic_refresh, semantic);
+    }
+}
+
+void
 n00bb_cache_skip_store(n00bb_cache_t *cache, core_string_t module)
 {
     if (!cache || !module.u8_bytes) return;
@@ -2059,6 +2124,54 @@ n00bb_cache_embed_path(const n00bb_cache_t *cache, core_string_t module,
         ? member->embeds.data[ordinal] : (core_string_t){0};
 }
 
+typedef struct {
+    const cache_section_t *code;
+    const cache_section_t *abi;
+    const cache_section_t *mutators;
+    const cache_section_t *dependencies;
+    const cache_section_t *native;
+    const cache_section_t *semantic;
+    const cache_section_t *dependencies_hash;
+    const cache_section_t *content_hash;
+    const cache_section_t *native_compiler;
+} native_sections_view_t;
+
+static n00bb_cache_module_object_t
+native_object_read(core_string_t module, const native_sections_view_t *view,
+                   ir_module_t *ir)
+{
+    const cache_section_t *code = view->code;
+    const cache_section_t *abi = view->abi;
+    const cache_section_t *mutators = view->mutators;
+    const cache_section_t *dependencies = view->dependencies;
+    const cache_section_t *native = view->native;
+    const cache_section_t *semantic = view->semantic;
+    const cache_section_t *dependencies_hash = view->dependencies_hash;
+    const cache_section_t *content_hash = view->content_hash;
+    const cache_section_t *native_compiler = view->native_compiler;
+    return (n00bb_cache_module_object_t){
+        .module = module,
+        .object = code->data, .object_bytes = code->length,
+        .abi = abi ? abi->data : nullptr,
+        .abi_bytes = abi ? abi->length : 0,
+        .mutators = mutators->data, .mutators_bytes = mutators->length,
+        .dependencies = dependencies ? dependencies->data : nullptr,
+        .dependencies_bytes = dependencies ? dependencies->length : 0,
+        .native_key = native && native->length == 8
+            ? core_le_load_u64(native->data) : 0,
+        .native_semantic = semantic && semantic->length == 8
+            ? core_le_load_u64(semantic->data) : 0,
+        .dependencies_hash = dependencies_hash
+            && dependencies_hash->length == 8
+            ? core_le_load_u64(dependencies_hash->data) : 0,
+        .content_hash = content_hash && content_hash->length == 8
+            ? core_le_load_u64(content_hash->data) : 0,
+        .native_compiler = native_compiler && native_compiler->length == 8
+            ? core_le_load_u64(native_compiler->data) : 0,
+        .ir = ir,
+    };
+}
+
 bool
 n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
                           n00bb_cache_module_object_t *object)
@@ -2078,16 +2191,30 @@ n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
     const cache_section_t *dependencies = member
         ? phase_section(entry, CORE_STRING_STATIC("dependencies"), member->name)
         : nullptr;
+    const cache_section_t *native = member
+        ? phase_section(entry, CORE_STRING_STATIC("native"), member->name)
+        : nullptr;
+    const cache_section_t *semantic = member
+        ? phase_section(entry, CORE_STRING_STATIC("semantic"), member->name)
+        : nullptr;
+    const cache_section_t *dependencies_hash = member
+        ? phase_section(entry, CORE_STRING_STATIC("dependencies_hash"),
+                        member->name)
+        : nullptr;
+    const cache_section_t *content_hash = member
+        ? phase_section(entry, CORE_STRING_STATIC("content_hash"), member->name)
+        : nullptr;
+    const cache_section_t *native_compiler = member
+        ? phase_section(entry, CORE_STRING_STATIC("compiler"), member->name)
+        : nullptr;
     if (!code || !abi || !mutators) return false;
-    *object = (n00bb_cache_module_object_t){
-        .module = member->name,
-        .object = code->data, .object_bytes = code->length,
-        .abi = abi->data, .abi_bytes = abi->length,
-        .mutators = mutators->data, .mutators_bytes = mutators->length,
-        .dependencies = dependencies ? dependencies->data : nullptr,
-        .dependencies_bytes = dependencies ? dependencies->length : 0,
-        .ir = member->module,
+    native_sections_view_t view = {
+        .code = code, .abi = abi, .mutators = mutators,
+        .dependencies = dependencies, .native = native, .semantic = semantic,
+        .dependencies_hash = dependencies_hash, .content_hash = content_hash,
+        .native_compiler = native_compiler,
     };
+    *object = native_object_read(member->name, &view, member->module);
     return true;
 }
 
@@ -2350,6 +2477,136 @@ module_object(const n00bb_cache_module_object_t *objects, size_t count,
             && core_string_eq(objects[i].module, module))
             return &objects[i];
     return nullptr;
+}
+
+static uint64_t
+native_content_hash(const n00bb_cache_module_object_t *object)
+{
+    core_buffer_t input = {0};
+    core_put_bytes(&input, object->object_bytes ? object->object
+        : (const void *)"", object->object_bytes);
+    core_put_bytes(&input, object->abi_bytes ? object->abi : (const void *)"",
+                   object->abi_bytes);
+    core_put_bytes(&input, object->mutators_bytes ? object->mutators
+        : (const void *)"", object->mutators_bytes);
+    uint64_t hash = core_xxh3_64bits_raw(input.data, input.byte_len);
+    core_buffer_release(&input);
+    return hash;
+}
+
+uint64_t
+n00bb_cache_content_hash(const n00bb_cache_module_object_t *object)
+{
+    return native_content_hash(object);
+}
+
+static uint64_t
+native_plan_key(const n00bb_cache_t *cache, uint64_t identity)
+{
+    core_buffer_t input = {0};
+    core_buffer_puts(&input, "n00b.native.plan.v1");
+    core_put_u64(&input, record_key(cache));
+    core_put_u64(&input, cache->compiler);
+    core_put_u64(&input, identity);
+    core_put_text(&input, cache->triple);
+    core_put_bytes(&input, cache->flags.data, cache->flags.byte_len);
+    uint64_t key = core_xxh3_64bits_raw(input.data, input.byte_len);
+    core_buffer_release(&input);
+    return key;
+}
+
+static core_string_t
+native_plan_root(const n00bb_cache_t *cache)
+{
+    return core_os_path_join(cache->directory,
+                             CORE_STRING_STATIC("native-plans"));
+}
+
+bool
+n00bb_cache_native_plan_load(n00bb_cache_t *cache, uint64_t identity,
+    uint64_t **adopted, size_t *count, uint8_t **root_manifest,
+    size_t *root_manifest_bytes)
+{
+    if (adopted) *adopted = nullptr;
+    if (count) *count = 0;
+    if (root_manifest) *root_manifest = nullptr;
+    if (root_manifest_bytes) *root_manifest_bytes = 0;
+    if (!cache || !identity || !adopted || !count || !root_manifest
+        || !root_manifest_bytes) return false;
+    core_string_t root = native_plan_root(cache);
+    core_buffer_t path = {0};
+    object_path_in(root, native_plan_key(cache, identity), &path);
+    uint8_t *bytes = nullptr;
+    size_t length = 0;
+    bool ok = read_file(core_buffer_string(&path), &bytes, &length);
+    core_free(root.data);
+    core_buffer_release(&path);
+    if (!ok) return false;
+    core_byte_cursor_t in = core_cursor(bytes, length);
+    uint32_t magic = core_cursor_u32(&in);
+    uint32_t version = core_cursor_u32(&in);
+    uint64_t stored_identity = core_cursor_u64(&in);
+    uint64_t compiler = core_cursor_u64(&in);
+    uint32_t stored_count = core_cursor_u32(&in);
+    ok = magic == UINT32_C(0x4e504c4e) && version == 2
+        && stored_identity == identity && compiler == cache->compiler
+        && !in.failed && stored_count <= (size_t)(in.end - in.at) / 8;
+    uint64_t *keys = ok && stored_count
+        ? core_alloc_array(uint64_t, stored_count) : nullptr;
+    ok = ok && (!stored_count || keys);
+    for (uint32_t i = 0; ok && i < stored_count; i++)
+        keys[i] = core_cursor_u64(&in);
+    size_t stored_root_bytes = 0;
+    const uint8_t *stored_root = ok
+        ? core_cursor_bytes(&in, &stored_root_bytes) : nullptr;
+    uint8_t *root_copy = stored_root
+        ? core_alloc_array(uint8_t, stored_root_bytes ? stored_root_bytes : 1)
+        : nullptr;
+    ok = ok && stored_root && root_copy;
+    if (ok && stored_root_bytes)
+        memcpy(root_copy, stored_root, stored_root_bytes);
+    ok = ok && !in.failed && in.at == in.end;
+    if (ok) {
+        *adopted = keys;
+        *count = stored_count;
+        *root_manifest = root_copy;
+        *root_manifest_bytes = stored_root_bytes;
+    }
+    else {
+        core_free(keys);
+        core_free(root_copy);
+    }
+    core_free(bytes);
+    return ok;
+}
+
+void
+n00bb_cache_native_plan_store(n00bb_cache_t *cache, uint64_t identity,
+    const n00bb_cache_module_object_t *adopted, size_t count,
+    const uint8_t *root_manifest, size_t root_manifest_bytes)
+{
+    if (!cache || !identity || (count && !adopted) || count > UINT32_MAX
+        || (root_manifest_bytes && !root_manifest)) return;
+    core_buffer_t encoded = {0};
+    core_put_u32(&encoded, UINT32_C(0x4e504c4e));
+    core_put_u32(&encoded, 2);
+    core_put_u64(&encoded, identity);
+    core_put_u64(&encoded, cache->compiler);
+    core_put_u32(&encoded, (uint32_t)count);
+    for (size_t i = 0; i < count; i++)
+        core_put_u64(&encoded, adopted[i].native_key);
+    core_put_bytes(&encoded, root_manifest_bytes ? root_manifest : "",
+                   root_manifest_bytes);
+    core_string_t root = native_plan_root(cache);
+    core_buffer_t path = {0};
+    if (n00bb_make_directories(root))
+        object_path_in(root, native_plan_key(cache, identity), &path);
+    if (path.byte_len)
+        (void)core_os_write_file_atomic(core_buffer_string(&path),
+                                       encoded.data, encoded.byte_len);
+    core_buffer_release(&path);
+    core_free(root.data);
+    core_buffer_release(&encoded);
 }
 
 static void
@@ -2638,6 +2895,15 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             put_warnings(&warnings, scc->members.data[m]);
         else core_put_u32(&warnings, 0);
         n00bb_tu_state_t *state = tu_state(scc->members.data[m]);
+        uint8_t native[8], semantic[8], dependencies_hash[8], content_hash[8];
+        uint8_t native_compiler[8];
+        if (present) {
+            core_le_store_u64(native, object->native_key);
+            core_le_store_u64(semantic, object->native_semantic);
+            core_le_store_u64(native_compiler, cache->compiler);
+            core_le_store_u64(dependencies_hash, object->dependencies_hash);
+            core_le_store_u64(content_hash, native_content_hash(object));
+        }
         struct { core_string_t kind; const void *data; size_t length; }
             parts[] = {
             {CORE_STRING_STATIC("object"), present ? object->object : nullptr,
@@ -2650,6 +2916,17 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("dependencies"),
              present ? object->dependencies : nullptr,
              present ? object->dependencies_bytes : 0},
+            {CORE_STRING_STATIC("native"), present ? native : nullptr,
+             present ? sizeof(native) : 0},
+            {CORE_STRING_STATIC("semantic"), present ? semantic : nullptr,
+             present ? sizeof(semantic) : 0},
+            {CORE_STRING_STATIC("dependencies_hash"),
+             present ? dependencies_hash : nullptr,
+             present ? sizeof(dependencies_hash) : 0},
+            {CORE_STRING_STATIC("content_hash"), present ? content_hash : nullptr,
+             present ? sizeof(content_hash) : 0},
+            {CORE_STRING_STATIC("compiler"), present ? native_compiler : nullptr,
+             present ? sizeof(native_compiler) : 0},
             {CORE_STRING_STATIC("warnings"), warnings.data ? warnings.data : "",
              warnings.byte_len},
             {CORE_STRING_STATIC("unused"), state->unused_facts.data
@@ -2958,7 +3235,8 @@ n00bb_cache_native_identity(n00bb_cache_t *cache,
         uint64_t key = 0;
         return instance_key(cache, item, &key) ? key : 0;
     }
-    return 0;
+    const cache_entry_t *known = selected_entry(cache, module);
+    return known ? known->key : 0;
 }
 
 static const cache_instance_t *
@@ -3018,19 +3296,67 @@ n00bb_cache_instance_object(n00bb_cache_t *cache, core_link_unit_t *link,
     }
     const cache_section_t *code = section_named(&found->sections,
         CORE_STRING_STATIC("object"));
+    const cache_section_t *abi = section_named(&found->sections,
+        CORE_STRING_STATIC("abi"));
     const cache_section_t *mutators = section_named(&found->sections,
         CORE_STRING_STATIC("mutators"));
     const cache_section_t *dependencies = section_named(&found->sections,
         CORE_STRING_STATIC("dependencies"));
+    const cache_section_t *native = section_named(&found->sections,
+        CORE_STRING_STATIC("native"));
+    const cache_section_t *semantic = section_named(&found->sections,
+        CORE_STRING_STATIC("semantic"));
+    const cache_section_t *dependencies_hash = section_named(&found->sections,
+        CORE_STRING_STATIC("dependencies_hash"));
+    const cache_section_t *content_hash = section_named(&found->sections,
+        CORE_STRING_STATIC("content_hash"));
+    const cache_section_t *native_compiler = section_named(&found->sections,
+        CORE_STRING_STATIC("compiler"));
     if (!code || !mutators) return false;
-    *object = (n00bb_cache_module_object_t){
-        .module = ir_module_name(module),
-        .object = code->data, .object_bytes = code->length,
-        .mutators = mutators->data, .mutators_bytes = mutators->length,
-        .dependencies = dependencies ? dependencies->data : nullptr,
-        .dependencies_bytes = dependencies ? dependencies->length : 0,
+    native_sections_view_t view = {
+        .code = code, .abi = abi, .mutators = mutators,
+        .dependencies = dependencies, .native = native, .semantic = semantic,
+        .dependencies_hash = dependencies_hash, .content_hash = content_hash,
+        .native_compiler = native_compiler,
     };
+    *object = native_object_read(ir_module_name(module), &view, nullptr);
     return true;
+}
+
+static bool
+native_sections_write(core_list_t(cache_section_t) *sections,
+                      core_string_t module,
+                      const n00bb_cache_module_object_t *object,
+                      uint64_t compiler)
+{
+    uint8_t native[8], semantic[8], dependencies_hash[8], content_hash[8];
+    uint8_t native_compiler[8];
+    core_le_store_u64(native, object->native_key);
+    core_le_store_u64(semantic, object->native_semantic);
+    core_le_store_u64(native_compiler, compiler);
+    core_le_store_u64(dependencies_hash, object->dependencies_hash);
+    core_le_store_u64(content_hash, native_content_hash(object));
+    bool ok = sections_set(sections, CORE_STRING_STATIC("module"),
+                           module.data, module.u8_bytes)
+        && sections_set(sections, CORE_STRING_STATIC("native"), native, 8)
+        && sections_set(sections, CORE_STRING_STATIC("semantic"), semantic, 8)
+        && sections_set(sections, CORE_STRING_STATIC("dependencies_hash"),
+                        dependencies_hash, 8)
+        && sections_set(sections, CORE_STRING_STATIC("content_hash"),
+                        content_hash, 8)
+        && sections_set(sections, CORE_STRING_STATIC("compiler"),
+                        native_compiler, 8)
+        && sections_set(sections, CORE_STRING_STATIC("object"),
+                        object->object, object->object_bytes)
+        && sections_set(sections, CORE_STRING_STATIC("mutators"),
+            object->mutators ? object->mutators : (const uint8_t *)"",
+            object->mutators_bytes)
+        && sections_set(sections, CORE_STRING_STATIC("dependencies"),
+            object->dependencies, object->dependencies_bytes);
+    if (ok && object->abi)
+        ok = sections_set(sections, CORE_STRING_STATIC("abi"),
+                          object->abi, object->abi_bytes);
+    return ok;
 }
 
 static bool
@@ -3042,13 +3368,9 @@ store_instance(n00bb_cache_t *cache, const n00bb_specialization_t *item,
     core_buffer_t path = {0};
     object_path(cache, key, &path);
     core_list_t(cache_section_t) sections = core_list_new(cache_section_t);
-    bool ok = sections_set(&sections, CORE_STRING_STATIC("object"),
-                           object->object, object->object_bytes)
-        && sections_set(&sections, CORE_STRING_STATIC("mutators"),
-            object->mutators ? object->mutators : (const uint8_t *)"",
-            object->mutators_bytes)
-        && sections_set(&sections, CORE_STRING_STATIC("dependencies"),
-            object->dependencies, object->dependencies_bytes);
+    core_string_t module = ir_module_name(item->instance->owner);
+    bool ok = native_sections_write(&sections, module, object,
+                                    cache->compiler);
     core_buffer_t serialized = {0};
     if (ok) sections_serialize(&sections, &serialized);
     ok = ok && core_os_write_file_atomic(core_buffer_string(&path), serialized.data,
@@ -3236,49 +3558,228 @@ n00bb_cache_refresh_snapshots(n00bb_cache_t *cache,
     return ok;
 }
 
-static core_string_t
-native_provider_root(n00bb_cache_t *cache, n00bb_link_analysis_t *analysis,
-    core_list_t(cache_scc_t) *sccs,
-    const n00bb_cache_module_object_t *object)
+static void
+native_directory_add(n00bb_cache_t *cache, core_string_t symbol,
+                     uint64_t native_key)
 {
-    size_t index = scc_of_module_name(sccs, object->module);
-    if (index != SIZE_MAX) return scc_directory(cache, &sccs->data[index]);
-    for (size_t i = 0; i < analysis->specializations.len; i++) {
-        n00bb_specialization_t *item = &analysis->specializations.data[i];
-        if (!core_string_eq(ir_module_name(item->instance->owner),
-                            object->module)) continue;
-        index = scc_of_module_name(sccs, ir_module_name(item->generic->owner));
-        if (index != SIZE_MAX)
-            return scc_directory(cache, &sccs->data[index]);
+    bool found = false;
+    cache_provider_entry_t *entry = core_dict_get(&cache->native_directory,
+                                                  &symbol, &found);
+    if (!found) {
+        entry = core_alloc(cache_provider_entry_t);
+        *entry = (cache_provider_entry_t){
+            .symbol = core_string_dup(symbol),
+            .keys = core_list_new(uint64_t),
+        };
+        core_list_push(cache->provider_entries, entry);
+        core_dict_put(&cache->native_directory,
+                      core_dict_string_key_copy(symbol), entry);
     }
-    return cache->directory;
+    for (size_t i = 0; i < entry->keys.len; i++)
+        if (entry->keys.data[i] == native_key) return;
+    core_list_push(entry->keys, native_key);
 }
 
 static bool
-store_native_provider(n00bb_cache_t *cache,
-    n00bb_link_analysis_t *analysis, core_list_t(cache_scc_t) *sccs,
-    const n00bb_cache_module_object_t *object)
+write_native_provider(core_string_t root,
+                      const n00bb_cache_module_object_t *object);
+
+static void
+scan_native_object(n00bb_cache_t *cache, core_string_t root,
+                   const char *file,
+                   const n00bb_cache_module_object_t *object)
+{
+    if (!object->native_key || !object->dependencies) return;
+    char expected[32];
+    snprintf(expected, sizeof(expected), "%016llx.n00bo",
+             (unsigned long long)object->native_key);
+    if (strcmp(file, expected)) (void)write_native_provider(root, object);
+    core_list_t(core_string_t) exports =
+        n00bb_native_dependencies_exports(object->dependencies,
+                                          object->dependencies_bytes);
+    for (size_t i = 0; i < exports.len; i++) {
+        native_directory_add(cache, exports.data[i], object->native_key);
+        core_free(exports.data[i].data);
+    }
+    core_list_free(exports);
+}
+
+static void
+scan_native_scc(n00bb_cache_t *cache, core_string_t root, const char *file,
+                const core_list_t(cache_section_t) *sections)
+{
+    core_buffer_t name = {0};
+    for (size_t i = 0; i < sections->len; i++) {
+        core_string_t section_name = sections->data[i].name;
+        core_string_t prefix = CORE_STRING_STATIC("object.");
+        if (!core_string_starts_with(section_name, prefix)) continue;
+        core_string_t module = core_string_slice(section_name,
+            prefix.u8_bytes, section_name.u8_bytes - prefix.u8_bytes);
+        module_section_name(&name, CORE_STRING_STATIC("native"), module);
+        const cache_section_t *native = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("semantic"), module);
+        const cache_section_t *semantic = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("dependencies"), module);
+        const cache_section_t *dependencies = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("abi"), module);
+        const cache_section_t *abi = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("mutators"), module);
+        const cache_section_t *mutators = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("dependencies_hash"),
+                            module);
+        const cache_section_t *dependencies_hash = section_named(sections,
+            core_buffer_string(&name));
+        module_section_name(&name, CORE_STRING_STATIC("compiler"), module);
+        const cache_section_t *native_compiler = section_named(sections,
+            core_buffer_string(&name));
+        if (!native || native->length != 8 || !semantic
+            || semantic->length != 8 || !dependencies || !mutators
+            || !dependencies_hash || dependencies_hash->length != 8
+            || !native_compiler || native_compiler->length != 8
+            || core_le_load_u64(native_compiler->data) != cache->compiler)
+            continue;
+        n00bb_cache_module_object_t object = {
+            .module = module,
+            .object = sections->data[i].data,
+            .object_bytes = sections->data[i].length,
+            .abi = abi ? abi->data : nullptr,
+            .abi_bytes = abi ? abi->length : 0,
+            .mutators = mutators->data, .mutators_bytes = mutators->length,
+            .dependencies = dependencies->data,
+            .dependencies_bytes = dependencies->length,
+            .native_key = core_le_load_u64(native->data),
+            .native_semantic = core_le_load_u64(semantic->data),
+            .native_compiler = core_le_load_u64(native_compiler->data),
+            .dependencies_hash = core_le_load_u64(dependencies_hash->data),
+        };
+        scan_native_object(cache, root, file, &object);
+    }
+    core_buffer_release(&name);
+}
+
+static void
+native_directory_scan_root(n00bb_cache_t *cache, core_string_t root)
+{
+    char *path = core_string_to_cstr(root);
+    DIR *directory = path ? opendir(path) : nullptr;
+    core_free(path);
+    if (!directory) return;
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        size_t length = strlen(entry->d_name);
+        if (length < 6 || strcmp(entry->d_name + length - 6, ".n00bo"))
+            continue;
+        core_buffer_t file = {0};
+        core_buffer_printf(&file, "%.*s/%s", (int)root.u8_bytes, root.data,
+                           entry->d_name);
+        uint8_t *bytes = nullptr;
+        size_t size = 0;
+        core_list_t(cache_section_t) sections = core_list_new(cache_section_t);
+        bool ok = read_file(core_buffer_string(&file), &bytes, &size)
+            && sections_parse(bytes, size, &sections);
+        core_free(bytes);
+        core_buffer_release(&file);
+        const cache_section_t *module = section_named(&sections,
+            CORE_STRING_STATIC("module"));
+        const cache_section_t *native = section_named(&sections,
+            CORE_STRING_STATIC("native"));
+        const cache_section_t *semantic = section_named(&sections,
+            CORE_STRING_STATIC("semantic"));
+        const cache_section_t *code = section_named(&sections,
+            CORE_STRING_STATIC("object"));
+        const cache_section_t *abi = section_named(&sections,
+            CORE_STRING_STATIC("abi"));
+        const cache_section_t *mutators = section_named(&sections,
+            CORE_STRING_STATIC("mutators"));
+        const cache_section_t *dependencies = section_named(&sections,
+            CORE_STRING_STATIC("dependencies"));
+        const cache_section_t *dependencies_hash = section_named(&sections,
+            CORE_STRING_STATIC("dependencies_hash"));
+        const cache_section_t *native_compiler = section_named(&sections,
+            CORE_STRING_STATIC("compiler"));
+        if (ok && module && native && native->length == 8 && semantic
+            && semantic->length == 8 && code && mutators && dependencies
+            && dependencies_hash && dependencies_hash->length == 8
+            && native_compiler && native_compiler->length == 8
+            && core_le_load_u64(native_compiler->data) == cache->compiler) {
+            n00bb_cache_module_object_t object = {
+                .module = core_string_borrow((const char *)module->data,
+                                             module->length),
+                .object = code->data, .object_bytes = code->length,
+                .abi = abi ? abi->data : nullptr,
+                .abi_bytes = abi ? abi->length : 0,
+                .mutators = mutators->data,
+                .mutators_bytes = mutators->length,
+                .dependencies = dependencies->data,
+                .dependencies_bytes = dependencies->length,
+                .native_key = core_le_load_u64(native->data),
+                .native_semantic = core_le_load_u64(semantic->data),
+                .native_compiler = core_le_load_u64(native_compiler->data),
+                .dependencies_hash = core_le_load_u64(dependencies_hash->data),
+            };
+            scan_native_object(cache, root, entry->d_name, &object);
+        }
+        if (ok) scan_native_scc(cache, root, entry->d_name, &sections);
+        sections_release(&sections);
+    }
+    closedir(directory);
+}
+
+static int
+compare_provider_keys(const void *left, const void *right)
+{
+    uint64_t a = *(const uint64_t *)left, b = *(const uint64_t *)right;
+    return (a > b) - (a < b);
+}
+
+static void
+native_directory_open(n00bb_cache_t *cache)
+{
+    if (cache->native_directory_ready) return;
+    cache->native_directory_ready = true;
+    native_directory_scan_root(cache, cache->directory);
+    if (!core_string_eq(cache->directory, cache->shared))
+        native_directory_scan_root(cache, cache->shared);
+}
+
+bool
+n00bb_cache_native_provider_candidates(n00bb_cache_t *cache,
+    core_string_t symbol, uint64_t **keys, size_t *count)
+{
+    if (!cache || !keys || !count) return false;
+    *keys = nullptr;
+    *count = 0;
+    native_directory_open(cache);
+    bool found = false;
+    cache_provider_entry_t *entry = core_dict_get(&cache->native_directory,
+                                                  &symbol, &found);
+    if (!found || !entry->keys.len) return false;
+    if (entry->keys.len > 1)
+        qsort(entry->keys.data, entry->keys.len, sizeof(*entry->keys.data),
+              compare_provider_keys);
+    uint64_t *result = core_alloc_array(uint64_t, entry->keys.len);
+    if (!result) return false;
+    memcpy(result, entry->keys.data, entry->keys.len * sizeof(*result));
+    *keys = result;
+    *count = entry->keys.len;
+    return true;
+}
+
+static bool
+write_native_provider(core_string_t root,
+                      const n00bb_cache_module_object_t *object)
 {
     if (!object->native_key || !object->dependencies) return true;
-    core_string_t root = native_provider_root(cache, analysis, sccs, object);
     core_buffer_t path = {0};
     object_path_in(root, object->native_key, &path);
     core_list_t(cache_section_t) sections = core_list_new(cache_section_t);
-    uint8_t native[8];
-    core_le_store_u64(native, object->native_key);
-    bool ok = sections_set(&sections, CORE_STRING_STATIC("module"),
-                           object->module.data, object->module.u8_bytes)
-        && sections_set(&sections, CORE_STRING_STATIC("native"), native, 8)
-        && sections_set(&sections, CORE_STRING_STATIC("object"),
-                        object->object, object->object_bytes)
-        && sections_set(&sections, CORE_STRING_STATIC("mutators"),
-            object->mutators ? object->mutators : (const uint8_t *)"",
-            object->mutators_bytes)
-        && sections_set(&sections, CORE_STRING_STATIC("dependencies"),
-                        object->dependencies, object->dependencies_bytes);
-    if (ok && object->abi)
-        ok = sections_set(&sections, CORE_STRING_STATIC("abi"),
-                          object->abi, object->abi_bytes);
+    bool ok = native_sections_write(&sections, object->module, object,
+                                    object->native_compiler);
     core_buffer_t serialized = {0};
     if (ok) sections_serialize(&sections, &serialized);
     ok = ok && core_os_write_file_atomic(core_buffer_string(&path),
@@ -3299,21 +3800,22 @@ n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
         if (cache->providers.data[i].key == key)
             loaded = &cache->providers.data[i];
     if (!loaded) {
-        core_buffer_t path = {0};
-        object_path(cache, key, &path);
-        uint8_t *bytes = nullptr;
-        size_t length = 0;
-        cache_native_provider_t candidate = {
-            .key = key, .sections = core_list_new(cache_section_t),
-        };
-        bool ok = read_file(core_buffer_string(&path), &bytes, &length)
-            && sections_parse(bytes, length, &candidate.sections);
-        core_free(bytes);
-        core_buffer_release(&path);
-        if (!ok) {
-            sections_release(&candidate.sections);
-            return false;
+        bool ok = false;
+        cache_native_provider_t candidate = {.key = key};
+        for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+            candidate.sections = core_list_new(cache_section_t);
+            core_buffer_t path = {0};
+            object_path(cache, key, &path);
+            uint8_t *bytes = nullptr;
+            size_t length = 0;
+            ok = read_file(core_buffer_string(&path), &bytes, &length)
+                && sections_parse(bytes, length, &candidate.sections);
+            core_free(bytes);
+            core_buffer_release(&path);
+            if (!ok) sections_release(&candidate.sections);
+            if (!ok && !attempt) native_directory_open(cache);
         }
+        if (!ok) return false;
         core_list_push(cache->providers, candidate);
         loaded = &cache->providers.data[cache->providers.len - 1];
     }
@@ -3321,6 +3823,8 @@ n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
         CORE_STRING_STATIC("module"));
     const cache_section_t *native = section_named(&loaded->sections,
         CORE_STRING_STATIC("native"));
+    const cache_section_t *semantic = section_named(&loaded->sections,
+        CORE_STRING_STATIC("semantic"));
     const cache_section_t *code = section_named(&loaded->sections,
         CORE_STRING_STATIC("object"));
     const cache_section_t *abi = section_named(&loaded->sections,
@@ -3329,20 +3833,39 @@ n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
         CORE_STRING_STATIC("mutators"));
     const cache_section_t *dependencies = section_named(&loaded->sections,
         CORE_STRING_STATIC("dependencies"));
+    const cache_section_t *dependencies_hash = section_named(&loaded->sections,
+        CORE_STRING_STATIC("dependencies_hash"));
+    const cache_section_t *content_hash = section_named(&loaded->sections,
+        CORE_STRING_STATIC("content_hash"));
+    const cache_section_t *native_compiler = section_named(&loaded->sections,
+        CORE_STRING_STATIC("compiler"));
     if (!module || !native || native->length != 8 || !code || !mutators
-        || !dependencies || core_le_load_u64(native->data) != key)
+        || !dependencies || core_le_load_u64(native->data) != key
+        || !semantic || semantic->length != 8
+        || !dependencies_hash || dependencies_hash->length != 8
+        || !content_hash || content_hash->length != 8
+        || !native_compiler || native_compiler->length != 8
+        || core_le_load_u64(native_compiler->data) != cache->compiler)
         return false;
-    *object = (n00bb_cache_module_object_t){
-        .module = core_string_borrow((const char *)module->data,
-                                     module->length),
-        .object = code->data, .object_bytes = code->length,
-        .abi = abi ? abi->data : nullptr,
-        .abi_bytes = abi ? abi->length : 0,
-        .mutators = mutators->data, .mutators_bytes = mutators->length,
-        .dependencies = dependencies->data,
-        .dependencies_bytes = dependencies->length,
-        .native_key = key,
+    native_sections_view_t view = {
+        .code = code, .abi = abi, .mutators = mutators,
+        .dependencies = dependencies, .native = native, .semantic = semantic,
+        .dependencies_hash = dependencies_hash, .content_hash = content_hash,
+        .native_compiler = native_compiler,
     };
+    core_string_t module_name = core_string_borrow(
+        (const char *)module->data, module->length);
+    *object = native_object_read(module_name, &view, nullptr);
+    return true;
+}
+
+static bool
+scc_native_refresh(const n00bb_cache_t *cache, const cache_scc_t *scc)
+{
+    if (!scc->members.len || !cache->native_refresh.byte_len) return false;
+    for (size_t i = 0; i < scc->members.len; i++)
+        if (name_listed(core_buffer_string(&cache->semantic_refresh),
+                        scc->members.data[i]->module.identifier)) return false;
     return true;
 }
 
@@ -3387,14 +3910,16 @@ n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
                     scc->members.data[m]->module.identifier);
             }
             core_string_t phase = phase_name();
-            cache_log("%.*s store scc %.*s", (int)phase.u8_bytes, phase.data,
+            core_string_t action = scc_native_refresh(cache, scc)
+                ? CORE_STRING_STATIC("grow native")
+                : CORE_STRING_STATIC("store scc");
+            cache_log("%.*s %.*s %.*s", (int)phase.u8_bytes, phase.data,
+                      (int)action.u8_bytes, action.data,
                       (int)members.byte_len,
                       members.data ? members.data : "");
             core_buffer_release(&members);
         }
     }
-    for (size_t i = 0; ok && i < object_count; i++)
-        ok = store_native_provider(cache, analysis, sccs, &objects[i]);
     for (size_t i = 0; ok && i < analysis->specializations.len; i++) {
         const n00bb_specialization_t *item =
             &analysis->specializations.data[i];

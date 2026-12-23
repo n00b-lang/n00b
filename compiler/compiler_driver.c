@@ -5736,6 +5736,18 @@ n00bb_compile_analyze(n00bb_compile_t *c)
     return located;
 }
 
+static bool
+narrow_native_program(n00bb_link_analysis_t *analysis,
+                      core_diagnostics_t *diagnostics,
+                      bool external_interfaces)
+{
+    if (analysis->final_program_emission || analysis->may_link_further
+        || analysis->closed_world || external_interfaces
+        || analysis->native_root_count) return true;
+    analysis->final_program_emission = true;
+    return build_reachable_functions(analysis, &analysis->units, diagnostics);
+}
+
 bool
 n00bb_compile_emit(n00bb_compile_t *c)
 {
@@ -5751,6 +5763,15 @@ n00bb_compile_emit(n00bb_compile_t *c)
     if (located && c->emit_program) {
         located = n00bb_emit_abi_artifacts(link, link_analysis,
             !c->preprocessor_options.release_mode);
+        if (located && n00bb_setting_bool(N00BB_KEY_BUILD_NATIVE)
+            && !parse_cmdr_flag_present(args,
+                CORE_STRING_STATIC("--generic"))
+            && !parse_cmdr_flag_present(args,
+                CORE_STRING_STATIC("--no-specialize"))
+            && !parse_cmdr_flag_value_count(args,
+                CORE_STRING_STATIC("--link-object")))
+            located = narrow_native_program(link_analysis, cli_diagnostics,
+                                            c->interface_count != 0);
         profile_step(c, "abi");
         core_string_t compiler_executable = located
             ? core_os_executable_path(c->argv0) : (core_string_t){0};
@@ -5782,7 +5803,9 @@ n00bb_compile_emit(n00bb_compile_t *c)
                     }
                 }
             }
-            n00bb_ffi_select(ffi, externs.data, externs.len);
+            if (link_analysis->final_program_emission)
+                n00bb_ffi_select_all(ffi);
+            else n00bb_ffi_select(ffi, externs.data, externs.len);
             core_list_free(externs);
         }
         native_selection_t natives = {0};
@@ -5911,16 +5934,60 @@ n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
                   const n00bb_compile_source_t *source)
 {
     core_buffer_t bypass = {0};
+    core_buffer_t native_refresh = {0};
+    core_buffer_t semantic_refresh = {0};
     int status = 1;
     for (size_t attempt = 0; attempt < 8; attempt++) {
         n00bb_compile_t *compile = compile_open(args, argv0, source,
                                                 core_buffer_string(&bypass));
+        n00bb_cache_note_native_refresh(compile->cache,
+            core_buffer_string(&native_refresh),
+            core_buffer_string(&semantic_refresh));
         n00bb_compile_lower(compile);
         n00bb_compile_analyze(compile);
         n00bb_link_analysis_t *analysis = compile->link_analysis;
         if (!analysis || !analysis->wrap_retry_module.data) {
             n00bb_compile_emit(compile);
+            bool retry_native = analysis && analysis->native_retry_expand
+                && attempt + 1 < 8;
+            if (retry_native) {
+                for (size_t i = 0; i < analysis->units.len; i++) {
+                    core_translation_unit_t *unit = analysis->units.data[i];
+                    core_string_t module = unit->module.identifier;
+                    if (!n00bb_cache_name_listed(
+                            core_buffer_string(&native_refresh), module)) {
+                        if (native_refresh.byte_len)
+                            core_buffer_putc(&native_refresh, ',');
+                        core_buffer_append_string(&native_refresh, module);
+                    }
+                    n00bb_tu_state_t *state = tu_state(unit);
+                    bool source = state && !state->interface_module
+                        && !n00bb_generated_source(
+                            core_source_file_path(&unit->source))
+                        && (!state->link
+                            || unit != core_link_unit_root(state->link, 0));
+                    if (source && n00bb_cache_module_changed(compile->cache, unit)
+                        && !n00bb_cache_name_listed(
+                            core_buffer_string(&semantic_refresh), module)) {
+                        if (semantic_refresh.byte_len)
+                            core_buffer_putc(&semantic_refresh, ',');
+                        core_buffer_append_string(&semantic_refresh, module);
+                    }
+                }
+                bool added = false;
+                for (size_t i = 0; i < analysis->native_retry_modules.len; i++) {
+                    core_string_t module = analysis->native_retry_modules.data[i];
+                    if (n00bb_cache_name_listed(core_buffer_string(&bypass),
+                                                module)) continue;
+                    if (bypass.byte_len) core_buffer_putc(&bypass, ',');
+                    core_buffer_append_string(&bypass, module);
+                    added = true;
+                }
+                retry_native = added;
+            }
+            if (retry_native) compile->quiet_close = true;
             status = n00bb_compile_close(compile);
+            if (retry_native) continue;
             break;
         }
         core_string_t module = analysis->wrap_retry_module;
@@ -5957,6 +6024,8 @@ n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
         if (!retry) break;
     }
     core_buffer_release(&bypass);
+    core_buffer_release(&native_refresh);
+    core_buffer_release(&semantic_refresh);
     return status;
 }
 

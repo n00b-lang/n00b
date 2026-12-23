@@ -1,5 +1,6 @@
 #include "lower_internal.h"
 #include "static_eval_internal.h"
+#include "native_dependencies.h"
 
 static void
 collect_dynamic_sym_declarations(parse_grammar_t *grammar,
@@ -476,6 +477,7 @@ collect_program_roots(
         const n00bb_runtime_native_root_t *native;
         while ((native = n00bb_native_root_in_module(module_name,
                                                      &cursor))) {
+            if (native->late && !analysis->closed_world) continue;
             ir_func_t *function = ir_func_find(module,
                 n00bb_native_root_function(native, prefix));
             if (function && function_has_body(function))
@@ -606,6 +608,59 @@ polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function)
     return true;
 }
 
+static bool
+native_function_already_emitted(const n00bb_link_analysis_t *analysis,
+                                ir_func_t *function)
+{
+    for (size_t i = 0; i < analysis->emitted_functions.len
+         + analysis->cached_functions.len; i++) {
+        ir_func_t *present = i < analysis->emitted_functions.len
+            ? analysis->emitted_functions.data[i]
+            : analysis->cached_functions.data[
+                i - analysis->emitted_functions.len];
+        if (present == function
+            || reachable_function_body(present, nullptr) == function)
+            return true;
+    }
+    return false;
+}
+
+static void
+collect_cached_source_roots(n00bb_link_analysis_t *analysis,
+                            core_translation_unit_t *unit,
+                            ir_module_t *module,
+                            core_list_t(n00bb_ir_func_ptr_t) *roots)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    if (!state || state->interface_module || !analysis->cache
+        || (state->link && unit == core_link_unit_root(state->link, 0)))
+        return;
+    n00bb_cache_module_object_t cached = {0};
+    if (!n00bb_cache_module_object(analysis->cache, unit->module.identifier,
+                                   &cached)) return;
+    core_string_t prefix = unit->module.identifier;
+    core_list_t(core_string_t) definitions =
+        n00bb_native_dependencies_definitions(cached.dependencies,
+                                              cached.dependencies_bytes);
+    for (size_t i = 0; i < definitions.len; i++) {
+        core_string_t symbol = definitions.data[i];
+        if (symbol.u8_bytes <= prefix.u8_bytes
+            || !core_string_starts_with(symbol, prefix)
+            || symbol.data[prefix.u8_bytes] != '.') continue;
+        core_string_t name = core_string_slice(symbol, prefix.u8_bytes + 1,
+            symbol.u8_bytes - prefix.u8_bytes - 1);
+        ir_func_t *function = ir_func_find(module, name);
+        ir_func_t *body = function
+            ? reachable_function_body(function, nullptr) : nullptr;
+        if (body && body->n_blocks
+            && native_function_already_emitted(analysis, body))
+            core_list_push(*roots, body);
+    }
+    for (size_t i = 0; i < definitions.len; i++)
+        core_free(definitions.data[i].data);
+    core_list_free(definitions);
+}
+
 static void
 collect_emission_roots(n00bb_link_analysis_t *analysis,
                        core_list_t(n00bb_ir_func_ptr_t) *roots,
@@ -626,7 +681,25 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
             core_source_file_path(&unit->source));
         bool root = state && state->link && !state->initializer_excluded
             && unit == core_link_unit_root(state->link, 0);
-        ir_module_t *module = unit_module(state);
+        ir_module_t *module = analysis->final_program_emission
+                && state && state->interface_module
+            ? interface_body_module(analysis, unit->module.identifier)
+            : unit_module(state);
+        if (analysis->final_program_emission) {
+            collect_cached_source_roots(analysis, unit, module, roots);
+            core_string_t module_name = unit->module.identifier;
+            size_t cursor = 0;
+            const n00bb_runtime_native_root_t *native;
+            while ((native = n00bb_native_root_in_module(module_name,
+                                                         &cursor))) {
+                if (!native->late) continue;
+                ir_func_t *declared = ir_func_find(module,
+                    n00bb_native_root_function(native, module_name.u8_bytes));
+                ir_func_t *body = declared
+                    ? reachable_function_body(declared, nullptr) : nullptr;
+                if (body && body->n_blocks) core_list_push(*roots, body);
+            }
+        }
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *declared = ir_func_at(module, j);
             ir_func_t *function = declared ? n00bb_cached_body(declared)
@@ -642,14 +715,16 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
                                 function->type))
                 core_list_push(*roots, function);
             else if (function && function->n_blocks && value_method
-                && core_string_starts_with(function->name,
+                && (core_string_starts_with(function->name,
                        CORE_STRING_STATIC("__n00bb_dispatch_"))
-                && (!analysis->closed_world
-                    || polymorphic_backup_lowerable(function->owner,
-                                                    function)))
+                    || analysis->final_program_emission)
+                && (!analysis->final_program_emission
+                    || native_function_already_emitted(analysis, function))
+                && polymorphic_backup_lowerable(function->owner, function))
                 core_list_push(*roots, function);
         }
         if (root || (generated && !generated_whole)) continue;
+        if (analysis->final_program_emission) continue;
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *function = ir_func_at(module, j);
             ir_func_t *body = function ? n00bb_cached_body(function) : nullptr;
@@ -672,7 +747,8 @@ collect_dynamic_implementations(n00bb_link_analysis_t *analysis,
     core_list_t(n00bb_ir_func_ptr_t) *roots, core_dict_t *processed)
 {
     for (size_t f = 0; f < functions->len; f++) {
-        ir_func_t *function = functions->data[f];
+        ir_func_t *declared = functions->data[f];
+        ir_func_t *function = reachable_function_body(declared, nullptr);
         for (uint32_t b = 0; function && b < function->n_blocks; b++) {
             ir_block_t *block = function->blocks[b];
             for (uint32_t n = 0; block && n < block->n_instrs; n++) {
@@ -720,6 +796,8 @@ build_emitted_functions(n00bb_link_analysis_t *analysis)
         size_t before = roots.len;
         if (ok) collect_dynamic_implementations(analysis,
             &analysis->emitted_functions, &roots, &processed);
+        if (ok) collect_dynamic_implementations(analysis,
+            &analysis->cached_functions, &roots, &processed);
         again = roots.len != before;
     }
     core_dict_free(&processed);

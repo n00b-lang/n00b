@@ -4090,6 +4090,7 @@ n00bb_link_analysis_new(parse_grammar_t *grammar, ir_ctx_t *ir_context,
         .effect_natives = core_list_new(core_string_t),
         .specialization_requests =
             core_list_new(n00bb_specialization_request_t),
+        .native_retry_modules = core_list_new(core_string_t),
         .linked_interfaces = interfaces,
         .linked_interface_count = linked_interface_count,
         .native_roots = native_roots,
@@ -4136,6 +4137,7 @@ n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
     core_list_free(analysis->reachable_functions);
     core_list_free(analysis->emitted_functions);
     core_list_free(analysis->cached_functions);
+    core_list_free(analysis->native_retry_modules);
     core_list_free(analysis->callback_handlers);
     core_list_free(analysis->callback_handler_types);
     core_list_free(analysis->referenced_functions);

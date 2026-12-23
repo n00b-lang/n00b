@@ -15362,9 +15362,8 @@ runtime_function_address_table(n00bb_llvm_backend_t *backend,
     for (size_t i = 0; i < backend->function_index_count; i++) {
         ir_func_t *function = backend->function_indices[i].function;
         ir_func_t *body = n00bb_cached_body(function);
-        if (body == function
-            ? !function_body_emitted(function, backend_reachable(backend))
-            : !cached_body_linked(backend, function, body)) continue;
+        if (!function_body_emitted(function, backend_reachable(backend))
+            && !cached_body_linked(backend, function, body)) continue;
         LLVMTypeRef signature = function_type(module, body);
         core_buffer_t name = {0};
         append_function_symbol(&name, function);
