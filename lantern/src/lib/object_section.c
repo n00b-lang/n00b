@@ -802,6 +802,42 @@ bool core_object_symbol_at(const void *image, size_t image_size,
     return true;
 }
 
+bool core_object_symbol_count(const void *image, size_t image_size,
+                              core_target_object_format_t format,
+                              const core_object_section_t *section,
+                              uint32_t *out_count)
+{
+    symbol_table_t table;
+    if (!out_count || !symbol_table(image, image_size, format, section,
+                                    &table)
+        || table.count > UINT32_MAX) return false;
+    *out_count = (uint32_t)table.count;
+    return true;
+}
+
+bool core_object_symbol_next(const void *image, size_t image_size,
+                             core_target_object_format_t format,
+                             const core_object_section_t *section,
+                             uint32_t *native_symbol_index,
+                             core_object_symbol_t *out)
+{
+    symbol_table_t table;
+    if (!native_symbol_index || !out
+        || !symbol_table(image, image_size, format, section, &table))
+        return false;
+    while (*native_symbol_index < table.count) {
+        uint32_t current = *native_symbol_index;
+        uint64_t next = (uint64_t)current + 1;
+        if (format == CORE_TARGET_OBJECT_COFF)
+            next += table.entries[(uint64_t)current * table.width + 17];
+        *native_symbol_index = next > table.count ? (uint32_t)table.count
+                                                 : (uint32_t)next;
+        if (core_object_symbol_at(image, image_size, format, section,
+                                  current, out)) return true;
+    }
+    return false;
+}
+
 bool core_object_symbol_extent(const void *image, size_t image_size,
                                core_target_object_format_t format,
                                const core_object_section_t *section,

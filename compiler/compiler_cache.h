@@ -23,6 +23,9 @@ typedef struct {
     size_t abi_bytes;
     const uint8_t *mutators;
     size_t mutators_bytes;
+    const uint8_t *dependencies;
+    size_t dependencies_bytes;
+    uint64_t native_key;
     ir_module_t *ir;
 } n00bb_cache_module_object_t;
 core_list_decl(n00bb_cache_module_object_t);
@@ -94,6 +97,11 @@ void n00bb_cache_seeds(const n00bb_cache_t *cache, th_ctx *types,
 bool n00bb_cache_instance_object(n00bb_cache_t *cache,
     core_link_unit_t *link, n00bb_link_analysis_t *analysis,
     const n00bb_specialization_t *item, n00bb_cache_module_object_t *object);
+uint64_t n00bb_cache_native_identity(n00bb_cache_t *cache,
+    core_link_unit_t *link, n00bb_link_analysis_t *analysis,
+    core_string_t module);
+bool n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
+    n00bb_cache_module_object_t *object);
 bool n00bb_cache_snapshot(n00bb_cache_t *cache, core_link_unit_t *link,
                           n00bb_link_analysis_t *analysis, bool clean_only);
 void n00bb_cache_capture_summaries(n00bb_cache_t *cache,

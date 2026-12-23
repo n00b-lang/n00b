@@ -694,6 +694,12 @@ typedef struct {
 } cache_instance_t;
 core_list_decl(cache_instance_t);
 
+typedef struct {
+    uint64_t key;
+    core_list_t(cache_section_t) sections;
+} cache_native_provider_t;
+core_list_decl(cache_native_provider_t);
+
 struct n00bb_cache_t {
     core_dict_t loaded_members;
     core_string_t directory;
@@ -716,6 +722,7 @@ struct n00bb_cache_t {
     bool wrap_refresh;
     core_list_t(core_string_t) wrap_refresh_modules;
     core_list_t(cache_instance_t) instances;
+    core_list_t(cache_native_provider_t) providers;
     n00bb_cache_locate_fn locate;
     void *locate_context;
     bool unrecorded;
@@ -1644,6 +1651,7 @@ n00bb_cache_open(core_string_t root_path, core_string_t root_text,
     cache->wrap_refresh_modules = core_list_new(core_string_t);
     cache->sccs = core_list_new(cache_scc_t);
     cache->instances = core_list_new(cache_instance_t);
+    cache->providers = core_list_new(cache_native_provider_t);
     cache->recording = core_list_new(cache_section_t);
     core_buffer_append_string(&cache->libraries, libraries);
     core_buffer_append_string(&cache->bypass, bypass);
@@ -1736,6 +1744,9 @@ n00bb_cache_free(n00bb_cache_t *cache)
     for (size_t i = 0; i < cache->instances.len; i++)
         sections_release(&cache->instances.data[i].sections);
     core_list_free(cache->instances);
+    for (size_t i = 0; i < cache->providers.len; i++)
+        sections_release(&cache->providers.data[i].sections);
+    core_list_free(cache->providers);
     for (size_t i = 0; i < cache->wrap_refresh_modules.len; i++)
         core_free(cache->wrap_refresh_modules.data[i].data);
     core_list_free(cache->wrap_refresh_modules);
@@ -2064,12 +2075,17 @@ n00bb_cache_module_object(const n00bb_cache_t *cache, core_string_t module,
     const cache_section_t *mutators = member
         ? phase_section(entry, CORE_STRING_STATIC("mutators"), member->name)
         : nullptr;
+    const cache_section_t *dependencies = member
+        ? phase_section(entry, CORE_STRING_STATIC("dependencies"), member->name)
+        : nullptr;
     if (!code || !abi || !mutators) return false;
     *object = (n00bb_cache_module_object_t){
         .module = member->name,
         .object = code->data, .object_bytes = code->length,
         .abi = abi->data, .abi_bytes = abi->length,
         .mutators = mutators->data, .mutators_bytes = mutators->length,
+        .dependencies = dependencies ? dependencies->data : nullptr,
+        .dependencies_bytes = dependencies ? dependencies->length : 0,
         .ir = member->module,
     };
     return true;
@@ -2631,6 +2647,9 @@ store_scc(const n00bb_cache_t *cache, const n00bb_link_analysis_t *analysis,
             {CORE_STRING_STATIC("mutators"), !present ? nullptr
                 : object->mutators ? object->mutators : (const uint8_t *)"",
              present ? object->mutators_bytes : 0},
+            {CORE_STRING_STATIC("dependencies"),
+             present ? object->dependencies : nullptr,
+             present ? object->dependencies_bytes : 0},
             {CORE_STRING_STATIC("warnings"), warnings.data ? warnings.data : "",
              warnings.byte_len},
             {CORE_STRING_STATIC("unused"), state->unused_facts.data
@@ -2924,6 +2943,24 @@ instance_key(n00bb_cache_t *cache, const n00bb_specialization_t *item,
     return saved;
 }
 
+uint64_t
+n00bb_cache_native_identity(n00bb_cache_t *cache,
+    core_link_unit_t *link, n00bb_link_analysis_t *analysis,
+    core_string_t module)
+{
+    if (!cache || !prepare_sccs(cache, link, analysis)) return 0;
+    size_t index = scc_of_module_name(&cache->sccs, module);
+    if (index != SIZE_MAX) return cache->sccs.data[index].key;
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        n00bb_specialization_t *item = &analysis->specializations.data[i];
+        if (!core_string_eq(ir_module_name(item->instance->owner), module))
+            continue;
+        uint64_t key = 0;
+        return instance_key(cache, item, &key) ? key : 0;
+    }
+    return 0;
+}
+
 static const cache_instance_t *
 loaded_instance(const n00bb_cache_t *cache, const ir_module_t *module)
 {
@@ -2983,11 +3020,15 @@ n00bb_cache_instance_object(n00bb_cache_t *cache, core_link_unit_t *link,
         CORE_STRING_STATIC("object"));
     const cache_section_t *mutators = section_named(&found->sections,
         CORE_STRING_STATIC("mutators"));
+    const cache_section_t *dependencies = section_named(&found->sections,
+        CORE_STRING_STATIC("dependencies"));
     if (!code || !mutators) return false;
     *object = (n00bb_cache_module_object_t){
         .module = ir_module_name(module),
         .object = code->data, .object_bytes = code->length,
         .mutators = mutators->data, .mutators_bytes = mutators->length,
+        .dependencies = dependencies ? dependencies->data : nullptr,
+        .dependencies_bytes = dependencies ? dependencies->length : 0,
     };
     return true;
 }
@@ -3005,7 +3046,9 @@ store_instance(n00bb_cache_t *cache, const n00bb_specialization_t *item,
                            object->object, object->object_bytes)
         && sections_set(&sections, CORE_STRING_STATIC("mutators"),
             object->mutators ? object->mutators : (const uint8_t *)"",
-            object->mutators_bytes);
+            object->mutators_bytes)
+        && sections_set(&sections, CORE_STRING_STATIC("dependencies"),
+            object->dependencies, object->dependencies_bytes);
     core_buffer_t serialized = {0};
     if (ok) sections_serialize(&sections, &serialized);
     ok = ok && core_os_write_file_atomic(core_buffer_string(&path), serialized.data,
@@ -3193,6 +3236,116 @@ n00bb_cache_refresh_snapshots(n00bb_cache_t *cache,
     return ok;
 }
 
+static core_string_t
+native_provider_root(n00bb_cache_t *cache, n00bb_link_analysis_t *analysis,
+    core_list_t(cache_scc_t) *sccs,
+    const n00bb_cache_module_object_t *object)
+{
+    size_t index = scc_of_module_name(sccs, object->module);
+    if (index != SIZE_MAX) return scc_directory(cache, &sccs->data[index]);
+    for (size_t i = 0; i < analysis->specializations.len; i++) {
+        n00bb_specialization_t *item = &analysis->specializations.data[i];
+        if (!core_string_eq(ir_module_name(item->instance->owner),
+                            object->module)) continue;
+        index = scc_of_module_name(sccs, ir_module_name(item->generic->owner));
+        if (index != SIZE_MAX)
+            return scc_directory(cache, &sccs->data[index]);
+    }
+    return cache->directory;
+}
+
+static bool
+store_native_provider(n00bb_cache_t *cache,
+    n00bb_link_analysis_t *analysis, core_list_t(cache_scc_t) *sccs,
+    const n00bb_cache_module_object_t *object)
+{
+    if (!object->native_key || !object->dependencies) return true;
+    core_string_t root = native_provider_root(cache, analysis, sccs, object);
+    core_buffer_t path = {0};
+    object_path_in(root, object->native_key, &path);
+    core_list_t(cache_section_t) sections = core_list_new(cache_section_t);
+    uint8_t native[8];
+    core_le_store_u64(native, object->native_key);
+    bool ok = sections_set(&sections, CORE_STRING_STATIC("module"),
+                           object->module.data, object->module.u8_bytes)
+        && sections_set(&sections, CORE_STRING_STATIC("native"), native, 8)
+        && sections_set(&sections, CORE_STRING_STATIC("object"),
+                        object->object, object->object_bytes)
+        && sections_set(&sections, CORE_STRING_STATIC("mutators"),
+            object->mutators ? object->mutators : (const uint8_t *)"",
+            object->mutators_bytes)
+        && sections_set(&sections, CORE_STRING_STATIC("dependencies"),
+                        object->dependencies, object->dependencies_bytes);
+    if (ok && object->abi)
+        ok = sections_set(&sections, CORE_STRING_STATIC("abi"),
+                          object->abi, object->abi_bytes);
+    core_buffer_t serialized = {0};
+    if (ok) sections_serialize(&sections, &serialized);
+    ok = ok && core_os_write_file_atomic(core_buffer_string(&path),
+        serialized.data, serialized.byte_len);
+    core_buffer_release(&serialized);
+    sections_release(&sections);
+    core_buffer_release(&path);
+    return ok;
+}
+
+bool
+n00bb_cache_native_provider(n00bb_cache_t *cache, uint64_t key,
+    n00bb_cache_module_object_t *object)
+{
+    if (!cache || !key || !object) return false;
+    cache_native_provider_t *loaded = nullptr;
+    for (size_t i = 0; i < cache->providers.len; i++)
+        if (cache->providers.data[i].key == key)
+            loaded = &cache->providers.data[i];
+    if (!loaded) {
+        core_buffer_t path = {0};
+        object_path(cache, key, &path);
+        uint8_t *bytes = nullptr;
+        size_t length = 0;
+        cache_native_provider_t candidate = {
+            .key = key, .sections = core_list_new(cache_section_t),
+        };
+        bool ok = read_file(core_buffer_string(&path), &bytes, &length)
+            && sections_parse(bytes, length, &candidate.sections);
+        core_free(bytes);
+        core_buffer_release(&path);
+        if (!ok) {
+            sections_release(&candidate.sections);
+            return false;
+        }
+        core_list_push(cache->providers, candidate);
+        loaded = &cache->providers.data[cache->providers.len - 1];
+    }
+    const cache_section_t *module = section_named(&loaded->sections,
+        CORE_STRING_STATIC("module"));
+    const cache_section_t *native = section_named(&loaded->sections,
+        CORE_STRING_STATIC("native"));
+    const cache_section_t *code = section_named(&loaded->sections,
+        CORE_STRING_STATIC("object"));
+    const cache_section_t *abi = section_named(&loaded->sections,
+        CORE_STRING_STATIC("abi"));
+    const cache_section_t *mutators = section_named(&loaded->sections,
+        CORE_STRING_STATIC("mutators"));
+    const cache_section_t *dependencies = section_named(&loaded->sections,
+        CORE_STRING_STATIC("dependencies"));
+    if (!module || !native || native->length != 8 || !code || !mutators
+        || !dependencies || core_le_load_u64(native->data) != key)
+        return false;
+    *object = (n00bb_cache_module_object_t){
+        .module = core_string_borrow((const char *)module->data,
+                                     module->length),
+        .object = code->data, .object_bytes = code->length,
+        .abi = abi ? abi->data : nullptr,
+        .abi_bytes = abi ? abi->length : 0,
+        .mutators = mutators->data, .mutators_bytes = mutators->length,
+        .dependencies = dependencies->data,
+        .dependencies_bytes = dependencies->length,
+        .native_key = key,
+    };
+    return true;
+}
+
 bool
 n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
                   n00bb_link_analysis_t *analysis,
@@ -3240,6 +3393,8 @@ n00bb_cache_store(n00bb_cache_t *cache, core_link_unit_t *link,
             core_buffer_release(&members);
         }
     }
+    for (size_t i = 0; ok && i < object_count; i++)
+        ok = store_native_provider(cache, analysis, sccs, &objects[i]);
     for (size_t i = 0; ok && i < analysis->specializations.len; i++) {
         const n00bb_specialization_t *item =
             &analysis->specializations.data[i];
