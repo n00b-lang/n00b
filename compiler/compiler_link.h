@@ -453,6 +453,9 @@ typedef struct n00bb_link_analysis_t {
     size_t native_root_count;
     bool may_link_further;
     bool closed_world;
+    bool final_program_emission;
+    bool native_retry_expand;
+    core_list_t(core_string_t) native_retry_modules;
     bool keep_summaries;
     n00bb_resolver_t *resolver;
     struct n00bb_cache_t *cache;

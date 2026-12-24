@@ -13,10 +13,10 @@ func set_bits(modify b: Array[bool][10]) -> nil {
     b[9] = true
 }
 
-func count_at_comptime() -> nil {
+func count_at_startup() -> nil {
     flags[3] = true
 }
-count_at_comptime()
+count_at_startup()
 
 func main() -> nil {
     require flags[3] and !flags[2]
@@ -32,4 +32,8 @@ func main() -> nil {
     flags = [true, true, false, false, false, false, false, false, false, true]
     require flags[1] and !flags[3] and flags[9]
     require after == 9
+}
+
+if !__imported() {
+    main()
 }

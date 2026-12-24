@@ -94,3 +94,7 @@ func main() {
     require pointee.__value == word
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

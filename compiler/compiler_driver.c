@@ -40,6 +40,7 @@ double n00bb_profile_seconds(void);
 #include "abi_emit.h"
 #include "abi_link.h"
 #include "static_branches.h"
+#include "static_support.h"
 #include "abi_semantics.h"
 #include "abi_record_layout.h"
 #include "record_layout_request.h"
@@ -624,7 +625,7 @@ dump_symbols(core_translation_unit_t *unit)
                        (int)symbol->owner_type->name.u8_bytes,
                        symbol->owner_type->name.data);
             if (symbol->kind == PARSE_SYM_ENUM_CONST &&
-                symbol->has_comptime_value && symbol->comptime_value) {
+                symbol->has_static_value && symbol->static_value) {
                 bool flagset = symbol->owner_type
                     && symbol->owner_type->member_scope
                     && core_string_eq(
@@ -632,7 +633,7 @@ dump_symbols(core_translation_unit_t *unit)
                         CORE_STRING_STATIC("flagset"));
                 if (flagset) {
                     const n00bb_flagset_value_t *flag =
-                        symbol->comptime_value;
+                        symbol->static_value;
                     printf(", mask=0x%016llx%016llx, flag-kind=%s",
                         (unsigned long long)(flag->mask >> 64),
                         (unsigned long long)flag->mask,
@@ -640,7 +641,7 @@ dump_symbols(core_translation_unit_t *unit)
                 }
                 else {
                     const n00bb_enum_value_t *enum_value =
-                        symbol->comptime_value;
+                        symbol->static_value;
                     printf(", value=%s0x%016llx%016llx",
                         enum_value->negative ? "-" : "",
                         (unsigned long long)(enum_value->magnitude >> 64),
@@ -815,7 +816,6 @@ dump_link_unit(core_link_unit_t *link)
     }
     static const core_string_t binding_roles[] = {
         CORE_STRING_STATIC("n00bb.ir.function"),
-        CORE_STRING_STATIC("n00bb.ir.comptime.function"),
         CORE_STRING_STATIC("n00bb.ir.global"),
         CORE_STRING_STATIC("n00bb.semantic.type"),
         CORE_STRING_STATIC("ir.array-shape"),
@@ -2264,39 +2264,6 @@ fill_native_selection(n00bb_ffi_t *ffi, core_string_t triple,
         .search_paths = out->search_paths.data,
         .search_path_count = out->search_paths.len,
     };
-    return ok;
-}
-
-typedef struct {
-    n00bb_ffi_t *ffi;
-    core_string_t triple;
-    core_string_t executable;
-    core_diagnostics_t *diagnostics;
-    native_selection_t *selection;
-    bool libc;
-} runtime_selection_t;
-
-static bool
-select_runtime_natives(void *context, const core_string_t *symbols,
-                       size_t count, n00bb_native_inputs_t *out)
-{
-    runtime_selection_t *runtime = context;
-    n00bb_ffi_select(runtime->ffi, symbols, count);
-    bool ok = fill_native_selection(runtime->ffi, runtime->triple,
-        runtime->executable, runtime->diagnostics, runtime->selection);
-    bool libc = false;
-    for (size_t i = 0; i < runtime->selection->libraries.len; i++)
-        libc |= core_string_eq(runtime->selection->libraries.data[i],
-                               CORE_STRING_STATIC("c"));
-    if (ok && runtime->libc && !libc) {
-        core_list_push(runtime->selection->libraries,
-                       core_string_dup(CORE_STRING_STATIC("c")));
-        runtime->selection->inputs.libraries =
-            runtime->selection->libraries.data;
-        runtime->selection->inputs.library_count =
-            runtime->selection->libraries.len;
-    }
-    *out = runtime->selection->inputs;
     return ok;
 }
 
@@ -4775,25 +4742,10 @@ trait_implementation(void *context, th_ctx *types, th_type *receiver,
     ir_func_t *known = core_dict_get(&state->found,
                                      (const void *)(uintptr_t)key, nullptr);
     if (known) return known;
-    core_string_t root = n00bb_function_root(
-        n00bb_name_leaf(chosen.qualified_name));
-    for (size_t u = 0; u < analysis->units.len; u++) {
-        core_translation_unit_t *unit = analysis->units.data[u];
-        ir_module_t *module = tu_state(unit)->ir_module;
-        if (!module || (!core_string_eq(ir_module_name(module), chosen.module)
-                && !core_string_eq(unit->module.identifier, chosen.module)))
-            continue;
-        for (size_t f = 0; f < ir_func_count(module); f++) {
-            ir_func_t *function = ir_func_at(module, f);
-            if (n00bb_names_function(root, function->name)
-                && th_hash(ir_module_types(module), function->type) == wanted) {
-                core_dict_put(&state->found, (const void *)(uintptr_t)key,
-                              function);
-                return function;
-            }
-        }
-    }
-    return nullptr;
+    ir_func_t *function = n00bb_trait_method_function(analysis, &chosen);
+    if (function)
+        core_dict_put(&state->found, (const void *)(uintptr_t)key, function);
+    return function;
 }
 
 static void
@@ -5752,9 +5704,6 @@ n00bb_compile_analyze(n00bb_compile_t *c)
         located = (!specializing || analyzed_late
                    || n00bb_recompute_summaries(link_analysis))
             && check_post_specialization(link_analysis);
-    if (located && check_command && link_analysis)
-        located = n00bb_check_start_signature(link, link_analysis,
-                                              cli_diagnostics);
     if (located && emit_program && specialize
         && parse_cmdr_flag_present(args,
             CORE_STRING_STATIC("--report-specialization-gaps")))
@@ -5787,6 +5736,18 @@ n00bb_compile_analyze(n00bb_compile_t *c)
     return located;
 }
 
+static bool
+narrow_native_program(n00bb_link_analysis_t *analysis,
+                      core_diagnostics_t *diagnostics,
+                      bool external_interfaces)
+{
+    if (analysis->final_program_emission || analysis->may_link_further
+        || analysis->closed_world || external_interfaces
+        || analysis->native_root_count) return true;
+    analysis->final_program_emission = true;
+    return build_reachable_functions(analysis, &analysis->units, diagnostics);
+}
+
 bool
 n00bb_compile_emit(n00bb_compile_t *c)
 {
@@ -5802,6 +5763,15 @@ n00bb_compile_emit(n00bb_compile_t *c)
     if (located && c->emit_program) {
         located = n00bb_emit_abi_artifacts(link, link_analysis,
             !c->preprocessor_options.release_mode);
+        if (located && n00bb_setting_bool(N00BB_KEY_BUILD_NATIVE)
+            && !parse_cmdr_flag_present(args,
+                CORE_STRING_STATIC("--generic"))
+            && !parse_cmdr_flag_present(args,
+                CORE_STRING_STATIC("--no-specialize"))
+            && !parse_cmdr_flag_value_count(args,
+                CORE_STRING_STATIC("--link-object")))
+            located = narrow_native_program(link_analysis, cli_diagnostics,
+                                            c->interface_count != 0);
         profile_step(c, "abi");
         core_string_t compiler_executable = located
             ? core_os_executable_path(c->argv0) : (core_string_t){0};
@@ -5833,33 +5803,21 @@ n00bb_compile_emit(n00bb_compile_t *c)
                     }
                 }
             }
-            n00bb_ffi_select(ffi, externs.data, externs.len);
+            if (link_analysis->final_program_emission)
+                n00bb_ffi_select_all(ffi);
+            else n00bb_ffi_select(ffi, externs.data, externs.len);
             core_list_free(externs);
         }
-        native_selection_t comptime_natives = {0};
-        native_selection_t runtime_natives = {0};
-        runtime_selection_t runtime_selection = {
-            .ffi = ffi,
-            .triple = link_analysis->target.triple,
-            .executable = compiler_executable,
-            .diagnostics = cli_diagnostics,
-            .selection = &runtime_natives,
-        };
+        native_selection_t natives = {0};
         if (located)
             located = fill_native_selection(ffi, link_analysis->target.triple,
-                compiler_executable, cli_diagnostics, &comptime_natives);
-        for (size_t i = 0; i < comptime_natives.libraries.len; i++)
-            runtime_selection.libc |= core_string_eq(
-                comptime_natives.libraries.data[i], CORE_STRING_STATIC("c"));
-        comptime_natives.inputs.select_runtime = select_runtime_natives;
-        comptime_natives.inputs.select_context = &runtime_selection;
+                compiler_executable, cli_diagnostics, &natives);
         if (located)
             located = n00bb_build_executable(link, link_analysis, args,
                 !c->preprocessor_options.release_mode, c->native_cpu,
-                &comptime_natives.inputs, cli_diagnostics);
+                &natives.inputs, cli_diagnostics);
         core_free(compiler_executable.data);
-        native_selection_release(&comptime_natives);
-        native_selection_release(&runtime_natives);
+        native_selection_release(&natives);
         profile_step(c, "native");
     }
     if (located && library_command
@@ -5976,16 +5934,60 @@ n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
                   const n00bb_compile_source_t *source)
 {
     core_buffer_t bypass = {0};
+    core_buffer_t native_refresh = {0};
+    core_buffer_t semantic_refresh = {0};
     int status = 1;
     for (size_t attempt = 0; attempt < 8; attempt++) {
         n00bb_compile_t *compile = compile_open(args, argv0, source,
                                                 core_buffer_string(&bypass));
+        n00bb_cache_note_native_refresh(compile->cache,
+            core_buffer_string(&native_refresh),
+            core_buffer_string(&semantic_refresh));
         n00bb_compile_lower(compile);
         n00bb_compile_analyze(compile);
         n00bb_link_analysis_t *analysis = compile->link_analysis;
         if (!analysis || !analysis->wrap_retry_module.data) {
             n00bb_compile_emit(compile);
+            bool retry_native = analysis && analysis->native_retry_expand
+                && attempt + 1 < 8;
+            if (retry_native) {
+                for (size_t i = 0; i < analysis->units.len; i++) {
+                    core_translation_unit_t *unit = analysis->units.data[i];
+                    core_string_t module = unit->module.identifier;
+                    if (!n00bb_cache_name_listed(
+                            core_buffer_string(&native_refresh), module)) {
+                        if (native_refresh.byte_len)
+                            core_buffer_putc(&native_refresh, ',');
+                        core_buffer_append_string(&native_refresh, module);
+                    }
+                    n00bb_tu_state_t *state = tu_state(unit);
+                    bool source = state && !state->interface_module
+                        && !n00bb_generated_source(
+                            core_source_file_path(&unit->source))
+                        && (!state->link
+                            || unit != core_link_unit_root(state->link, 0));
+                    if (source && n00bb_cache_module_changed(compile->cache, unit)
+                        && !n00bb_cache_name_listed(
+                            core_buffer_string(&semantic_refresh), module)) {
+                        if (semantic_refresh.byte_len)
+                            core_buffer_putc(&semantic_refresh, ',');
+                        core_buffer_append_string(&semantic_refresh, module);
+                    }
+                }
+                bool added = false;
+                for (size_t i = 0; i < analysis->native_retry_modules.len; i++) {
+                    core_string_t module = analysis->native_retry_modules.data[i];
+                    if (n00bb_cache_name_listed(core_buffer_string(&bypass),
+                                                module)) continue;
+                    if (bypass.byte_len) core_buffer_putc(&bypass, ',');
+                    core_buffer_append_string(&bypass, module);
+                    added = true;
+                }
+                retry_native = added;
+            }
+            if (retry_native) compile->quiet_close = true;
             status = n00bb_compile_close(compile);
+            if (retry_native) continue;
             break;
         }
         core_string_t module = analysis->wrap_retry_module;
@@ -6022,6 +6024,8 @@ n00bb_compile_run(parse_cmdr_result_t *args, core_string_t argv0,
         if (!retry) break;
     }
     core_buffer_release(&bypass);
+    core_buffer_release(&native_refresh);
+    core_buffer_release(&semantic_refresh);
     return status;
 }
 

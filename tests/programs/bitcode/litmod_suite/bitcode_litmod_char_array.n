@@ -11,10 +11,6 @@ func dynamic_values(value: char) -> Array[char] {
     return ['a', value]'wrap
 }
 
-if comptime() {
-    static_values()
-}
-
 func run_test() {
     static_values()
     dynamic_values('b')

@@ -86,3 +86,7 @@ func main() {
         require false
     }
 }
+
+if !__imported() {
+    main()
+}

@@ -7,9 +7,6 @@
 #include "ir/pdg_memory.h"
 #include "lib/string.h"
 
-#define IR_COMPTIME_GLOBAL "n00b_comptime"
-#define IR_COMPTIME_FROZEN "n00b_comptime_frozen"
-
 typedef enum : uint8_t {
     IR_DEP_CONTROL,
     IR_DEP_DATA,
@@ -79,7 +76,6 @@ typedef struct {
     void *context;
     bool (*call_targets)(void *context, const ir_instr_t *call,
                          ir_pdg_target_fn add, void *sink);
-    ir_func_t *comptime_root;
 } ir_pdg_hooks_t;
 
 typedef struct ir_group_pdg_t ir_group_pdg_t;
@@ -106,8 +102,5 @@ ir_func_t *ir_group_pdg_component_at(const ir_group_pdg_t *g, uint32_t c,
                                      uint32_t i);
 uint32_t   ir_group_pdg_component_of(const ir_group_pdg_t *g,
                                      const ir_func_t *f);
-
-bool ir_pdg_reads_comptime(const ir_instr_t *in);
-bool ir_pdg_asks_frozen(const ir_instr_t *in);
 
 #endif

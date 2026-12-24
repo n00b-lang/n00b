@@ -10,9 +10,7 @@ func worker() {
     shared += 1
 }
 
-func comptime_main() {
-    state.count = 77
-}
+state.count = 77
 
 func term(name: string, depth: int) -> letters.Word? {
     if depth > 0 {
@@ -43,4 +41,8 @@ func main() {
     spell(words, "alpha", 1)
     seen["words"] = words.len()
     raw_debug("ok")
+}
+
+if !__imported() {
+    main()
 }

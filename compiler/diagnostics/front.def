@@ -31,12 +31,6 @@ N00B_DIAG(SYNTAX_INTERLEAVED_ARGUMENTS, "N00B-P0041", ERROR,
     "positional arguments or after them:\n"
     "    total(1, 2, 3, bias = 4)\n"
     "    total(bias = 4, 1, 2, 3)")
-N00B_DIAG(COMPTIME_IN_WHEN, "N00B-P0042", ERROR,
-    "`comptime()` is used in a `when` condition",
-    "`when` selects code before the program is compiled, but `comptime()`\n"
-    "is a value of the running program: it is true while the module's\n"
-    "build-time initializer runs and false at runtime. Write\n"
-    "`if comptime() { ... }` instead.")
 N00B_DIAG(ANNOTATION_AMONG_SEPARATORS, "N00B-P0043", ERROR,
     "a type annotation appears where `:` separates",
     "In a dict or set literal, a slice, a range or a `case` range, `:`\n"
@@ -63,10 +57,6 @@ N00B_DIAG(SYNTAX_MISPLACED_PASS, "N00B-P0009", ERROR,
     "`pass` stands for an empty body of a block, case branch, package or\n"
     "union. It cannot appear next to other statements or inside\n"
     "an expression.")
-N00B_DIAG(SYNTAX_COMPTIME_BLOCK, "N00B-P0010", ERROR,
-    "`comptime` is used as a block keyword",
-    "`comptime` is a function that reports whether code runs at build time.\n"
-    "Write `if comptime() { ... } else { ... }` instead of `comptime { }`.")
 N00B_DIAG(LEX_UNTERMINATED_STRING, "N00B-L0001", ERROR,
     "a string or character literal is not closed",
     "A quoted literal must end with its closing quote on the same line.\n"
@@ -149,61 +139,61 @@ N00B_DIAG(COMPILE_WARNING_CALLED, "N00B-P0014", WARNING,
     "a `compile_warning` call was reached while compiling",
     "`compile_warning(\"message\")` prints your message as a warning when the\n"
     "compiler evaluates it. The build continues.")
-N00B_DIAG(COMPTIME_EXPRESSION_FORM, "N00B-P0015", ERROR,
+N00B_DIAG(PREPROC_EXPRESSION_FORM, "N00B-P0015", ERROR,
     "an expression that is evaluated while compiling uses a form it cannot",
     "`when` conditions and other compile-time expressions may use literals,\n"
     "`const` names, compile-time functions such as `target_os()`, and\n"
     "arithmetic, comparison and logical operators. Member access, indexing,\n"
     "casts, references and literal modifiers are not available there.")
-N00B_DIAG(COMPTIME_INTEGER_RANGE, "N00B-P0016", ERROR,
+N00B_DIAG(PREPROC_INTEGER_RANGE, "N00B-P0016", ERROR,
     "an integer in a compile-time expression is out of range",
     "Compile-time integers are 128-bit signed values. Use a smaller value.")
-N00B_DIAG(COMPTIME_FLOAT_RANGE, "N00B-P0017", ERROR,
+N00B_DIAG(PREPROC_FLOAT_RANGE, "N00B-P0017", ERROR,
     "a floating-point number in a compile-time expression is out of range",
     "Compile-time floating-point values are 64-bit. Use a value that fits.")
-N00B_DIAG(COMPTIME_AMBIGUOUS_NAME, "N00B-P0018", ERROR,
+N00B_DIAG(PREPROC_AMBIGUOUS_NAME, "N00B-P0018", ERROR,
     "a name in a compile-time expression refers to more than one module",
     "Several imported modules provide a `const` or module with this name.\n"
     "Qualify the name with its module path, for example `config.DEBUG`.")
-N00B_DIAG(COMPTIME_NOT_CONST, "N00B-P0019", ERROR,
+N00B_DIAG(PREPROC_NOT_CONST, "N00B-P0019", ERROR,
     "a compile-time expression uses a value that is not a compile-time const",
     "Only `const` declarations whose initializers are themselves\n"
     "compile-time expressions can be used in `when` conditions and other\n"
     "compile-time expressions. Variables cannot.")
-N00B_DIAG(COMPTIME_BUILTIN_ARITY, "N00B-P0020", ERROR,
+N00B_DIAG(PREPROC_BUILTIN_ARITY, "N00B-P0020", ERROR,
     "a compile-time function is called with the wrong number of arguments",
     "Functions such as `target_os()` take no arguments, and functions such\n"
     "as `preproc_value(\"NAME\")` take exactly one. Check the call.")
-N00B_DIAG(COMPTIME_BUILTIN_ARGUMENT, "N00B-P0021", ERROR,
+N00B_DIAG(PREPROC_BUILTIN_ARGUMENT, "N00B-P0021", ERROR,
     "a compile-time function needs a string argument",
     "`compile_error`, `compile_warning`, `preproc_value` and similar\n"
     "functions take one string literal or string `const`.")
-N00B_DIAG(COMPTIME_UNKNOWN_FUNCTION, "N00B-P0022", ERROR,
+N00B_DIAG(PREPROC_UNKNOWN_FUNCTION, "N00B-P0022", ERROR,
     "a compile-time expression calls a function that is not available there",
     "Only the compile-time functions, such as `target_os()`, `target_arch()`\n"
     "and `preproc_value()`, can be called in `when` conditions and other\n"
     "compile-time expressions.")
-N00B_DIAG(COMPTIME_TARGET_QUERY_UNAVAILABLE, "N00B-P0023", ERROR,
+N00B_DIAG(PREPROC_TARGET_QUERY_UNAVAILABLE, "N00B-P0023", ERROR,
     "a compile-time target query has no answer for the current target",
     "Some target queries are only defined for some platforms. Guard the\n"
     "call with a `when` on `target_os()` or `target_arch()`.")
-N00B_DIAG(COMPTIME_NO_SOURCE_DIR, "N00B-P0024", ERROR,
+N00B_DIAG(PREPROC_NO_SOURCE_DIR, "N00B-P0024", ERROR,
     "`source_dir()` is used in a module that has no source file",
     "Generated modules have no directory. Use `source_dir()` only in modules\n"
     "that come from files.")
-N00B_DIAG(COMPTIME_UNDEFINED_VALUE, "N00B-P0025", ERROR,
+N00B_DIAG(PREPROC_UNDEFINED_VALUE, "N00B-P0025", ERROR,
     "`preproc_value` asks for a value that was not supplied",
     "Supply the value on the command line with `--define NAME=VALUE`, or\n"
     "check `preproc_defines(\"NAME\")` before reading it.")
-N00B_DIAG(COMPTIME_DEFINE_RANGE, "N00B-P0026", ERROR,
+N00B_DIAG(PREPROC_DEFINE_RANGE, "N00B-P0026", ERROR,
     "a value supplied with `--define` is out of range",
     "Integers supplied with `--define` must fit in 128 bits and\n"
     "floating-point values in 64 bits.")
-N00B_DIAG(COMPTIME_OPERAND_TYPE, "N00B-P0027", ERROR,
+N00B_DIAG(PREPROC_OPERAND_TYPE, "N00B-P0027", ERROR,
     "a compile-time operator is applied to values of the wrong type",
     "Arithmetic needs numbers, logical operators need `bool`, and both sides\n"
     "of a comparison must have the same type.")
-N00B_DIAG(COMPTIME_OVERFLOW, "N00B-P0028", ERROR,
+N00B_DIAG(PREPROC_OVERFLOW, "N00B-P0028", ERROR,
     "compile-time arithmetic overflows",
     "Compile-time integer arithmetic is checked 128-bit arithmetic; the\n"
     "result does not fit, or the expression divides by zero.")

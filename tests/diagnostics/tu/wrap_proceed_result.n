@@ -11,3 +11,7 @@ func main() {
     var item: ResultWrap[Item] = new[ResultWrap[Item]]()
     _ = item.value()
 }
+
+if !__imported() {
+    main()
+}

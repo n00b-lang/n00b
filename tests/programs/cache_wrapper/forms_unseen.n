@@ -13,3 +13,7 @@ func main() {
     require b.later() == 8
     raw_debug("unseen")
 }
+
+if !__imported() {
+    main()
+}

@@ -211,6 +211,7 @@ encode_string(n00bb_abi_name_pool_t *pool,
 static th_type *
 array_element_type(th_type *type)
 {
+    type = th_resolve(type);
     if (th_kind_of(type) == TH_SEQUENCE) return th_seq_elem(type);
     if (!th_builtin_applied(type, TH_BUILTIN_ARRAY, 1)) return nullptr;
     const th_arg *argument = th_named_arg(type, 0);
@@ -789,7 +790,8 @@ encode_array(array_writer_t *writer, th_type *type,
     if (!alignment || (alignment & (alignment - 1))
         || (!stride && item_bits) || (row->kind != N00B_ABI_TYPE_RECORD
             && row->kind != N00B_ABI_TYPE_VARIANT
-            && row->kind != N00B_ABI_TYPE_TUPLE && stride > 16)
+            && row->kind != N00B_ABI_TYPE_TUPLE
+            && row->kind != N00B_ABI_TYPE_OPTION && stride > 16)
         || (packed && (!width || width > 128
             || shape.total_count > (SIZE_MAX - 7) / width))
         || (!packed && (shape.total_count > SIZE_MAX
@@ -1017,7 +1019,9 @@ graph_placement_plan(const n00bb_abi_graph_source_t *graphs,
                 global->static_initializer->phase_result.identifier, &root))
             continue;
         if (root >= graphs->node_count) { valid = false; break; }
-        uint8_t state = global->mutability == IR_MUT_CONST ? 1 : 3;
+        uint8_t state = ir_global_storage_duration(global)
+                == IR_STORAGE_DURATION_THREAD
+            ? 1 : global->mutability == IR_MUT_CONST ? 1 : 3;
         places[root].root = true;
         if ((places[root].reachability | state)
             != places[root].reachability) {
@@ -1412,6 +1416,57 @@ n00bb_abi_storage_rows_build(
             ? &built.tls_alignment : kind == N00B_ABI_STORAGE_READ_ONLY
                 ? &built.read_only_alignment : &built.writable_alignment;
         size_t byte_length = (size_t)(bits / 8 + (bits % 8 != 0));
+        if (phase_graph && duration == IR_STORAGE_DURATION_THREAD) {
+            if (graph_size != byte_length || graph_alignment > alignment
+                || graph_places[graph_root].placed) {
+                valid = false;
+                break;
+            }
+            valid = append_padding(buffer, alignment)
+                && append_padding(&built.read_only, graph_alignment);
+            if (!valid) break;
+            size_t tls_offset = buffer->byte_len;
+            size_t source_offset = built.read_only.byte_len;
+            static const char zero[16] = {0};
+            for (size_t left = byte_length; left;) {
+                size_t amount = left < sizeof zero ? left : sizeof zero;
+                core_buffer_append(buffer, zero, amount);
+                left -= amount;
+            }
+            core_buffer_append(&built.read_only, (const char *)graph_bytes,
+                               graph_size);
+            size_t tls_index = rows.len;
+            core_list_push(rows, ((n00b_abi_storage_v1){
+                .module_index = 1, .symbol_index = (uint32_t)i,
+                .type_index = type_index, .segment_kind = N00B_ABI_STORAGE_TLS,
+                .byte_offset = tls_offset, .byte_length = byte_length,
+            }));
+            core_list_push(locals, (uint32_t)tls_index);
+            core_dict_put(&global_rows, ir_global_identity(global),
+                          (void *)(uintptr_t)tls_index);
+            size_t source_index = rows.len;
+            core_list_push(rows, ((n00b_abi_storage_v1){
+                .module_index = 1, .symbol_index = (uint32_t)i,
+                .type_index = type_index,
+                .segment_kind = N00B_ABI_STORAGE_READ_ONLY,
+                .byte_offset = source_offset, .byte_length = graph_size,
+            }));
+            core_list_push(statics, (uint32_t)source_index);
+            graph_places[graph_root].placed = true;
+            graph_places[graph_root].kind = N00B_ABI_STORAGE_READ_ONLY;
+            graph_places[graph_root].offset = source_offset;
+            core_list_push(relocations, ((n00bb_abi_storage_relocation_t){
+                .source_kind = N00B_ABI_STORAGE_TLS,
+                .byte_offset = tls_offset,
+                .target_kind = N00BB_ABI_RELOC_TLS_LITERAL,
+                .target_offset = source_offset,
+            }));
+            if (*section_alignment < alignment) *section_alignment = alignment;
+            if (built.read_only_alignment < graph_alignment)
+                built.read_only_alignment = graph_alignment;
+            matched_globals++;
+            continue;
+        }
         uint64_t inline_count = is_array && kind != N00B_ABI_STORAGE_TLS
             ? n00bb_inline_global_count(runtime, global) : 0;
         const ir_final_layout_t *element_layout = inline_count

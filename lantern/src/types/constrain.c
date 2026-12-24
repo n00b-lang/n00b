@@ -440,9 +440,6 @@ static th_type *result_of(gen_t *g, ir_instr_t *in, bool *handled)
         }
         return nullptr;
     case IR_OP_LOAD:
-        if (ir_pdg_reads_comptime(in)) {
-            return operand_type(in, 0);
-        }
         if ((!referent(operand_type(in, 0)) || open_field(in))
             && in->dest
             && !ir_instr_has_mod(in, CORE_STRING_STATIC("atomic"))) {

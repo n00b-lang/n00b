@@ -8,10 +8,6 @@ func values() -> Array[Tuple[bool, string]] {
                   (false, "a long second string")]'bundle
 }
 
-if comptime() {
-    values()
-}
-
 func run_test() {
     values()
 }

@@ -282,77 +282,16 @@ merge_state(uint8_t *into, uint8_t state)
     return changed;
 }
 
-typedef enum : uint8_t {
-    PHASE_ANY,
-    PHASE_COMPTIME,
-    PHASE_RUNTIME,
-} phase_t;
-
 static uint8_t *paths_solve(ir_func_t *f, uint8_t entry, ir_path_step_fn step,
-                            void *context, phase_t phase,
-                            ir_path_exits_t *exits);
-
-static const ir_instr_t *
-branch_condition(const ir_instr_t *terminator)
-{
-    const ir_value_t *condition = terminator && terminator->op == IR_OP_BRANCH
-            && terminator->n_operands == 3
-        ? ir_operand_value(&terminator->operands[0]) : nullptr;
-    return condition && condition->kind == IR_VAL_INSTR ? condition->def
-                                                        : nullptr;
-}
-
-static uint32_t
-phase_successor(const ir_instr_t *terminator, phase_t phase)
-{
-    const ir_instr_t *condition = branch_condition(terminator);
-    if (phase == PHASE_ANY || !condition) return UINT32_MAX;
-    if (ir_pdg_reads_comptime(condition))
-        return phase == PHASE_COMPTIME ? 0 : 1;
-    return phase == PHASE_COMPTIME && ir_pdg_asks_frozen(condition)
-        ? 1 : UINT32_MAX;
-}
-
-uint32_t
-ir_phase_successor(const ir_instr_t *terminator, bool comptime)
-{
-    return phase_successor(terminator,
-                           comptime ? PHASE_COMPTIME : PHASE_RUNTIME);
-}
-
-static bool
-branches_on_phase(ir_func_t *f)
-{
-    for (uint32_t b = 0; f && b < f->n_blocks; b++)
-        if (ir_pdg_reads_comptime(branch_condition(
-                ir_block_terminator(f->blocks[b])))) return true;
-    return false;
-}
+                            void *context, ir_path_exits_t *exits);
 
 bool
 ir_paths_flow(ir_func_t *f, uint8_t entry, ir_path_step_fn step,
               void *context, ir_path_exits_t *exits)
 {
-    if (!branches_on_phase(f)) {
-        uint8_t *incoming = paths_solve(f, entry, step, context, PHASE_ANY,
-                                        exits);
-        bool solved = incoming != nullptr;
-        core_free(incoming);
-        return solved;
-    }
-    ir_path_exits_t comptime = {0}, runtime = {0};
-    uint8_t *first = paths_solve(f, entry, step, context, PHASE_COMPTIME,
-                                 &comptime);
-    uint8_t *second = first ? paths_solve(f,
-        comptime.returned ? comptime.returned : entry, step, context,
-        PHASE_RUNTIME, &runtime) : nullptr;
-    *exits = (ir_path_exits_t){
-        .returned = comptime.returned | runtime.returned,
-        .failed = comptime.failed | runtime.failed,
-    };
-    bool solved = second != nullptr;
-    core_free(first);
-    core_free(second);
+    uint8_t *incoming = paths_solve(f, entry, step, context, exits);
+    bool solved = incoming != nullptr;
+    core_free(incoming);
     return solved;
 }
 
@@ -372,8 +311,6 @@ struct ir_paths_solution_t {
     ir_path_step_fn step;
     void           *context;
     uint8_t        *first;
-    uint8_t        *second;
-    bool            phased;
 };
 
 ir_paths_solution_t *
@@ -381,15 +318,9 @@ ir_paths_solve(ir_func_t *f, uint8_t entry, ir_path_step_fn step,
                void *context)
 {
     ir_paths_solution_t *solution = core_alloc(ir_paths_solution_t);
-    *solution = (ir_paths_solution_t){.step = step, .context = context,
-                                      .phased = branches_on_phase(f)};
+    *solution = (ir_paths_solution_t){.step = step, .context = context};
     ir_path_exits_t exits;
-    solution->first = paths_solve(f, entry, step, context,
-        solution->phased ? PHASE_COMPTIME : PHASE_ANY, &exits);
-    if (solution->phased && solution->first)
-        solution->second = paths_solve(f,
-            exits.returned ? exits.returned : entry, step, context,
-            PHASE_RUNTIME, &exits);
+    solution->first = paths_solve(f, entry, step, context, &exits);
     return solution;
 }
 
@@ -398,12 +329,8 @@ ir_paths_solution_state(const ir_paths_solution_t *solution,
                         const ir_instr_t *at)
 {
     if (!solution || !solution->first) return IR_PATH_UNPASSED;
-    uint8_t state = state_at(solution->step, solution->context,
-                             solution->first, at);
-    if (!solution->phased) return state;
-    if (!solution->second) return IR_PATH_UNPASSED;
-    return state | state_at(solution->step, solution->context,
-                            solution->second, at);
+    return state_at(solution->step, solution->context,
+                    solution->first, at);
 }
 
 void
@@ -411,7 +338,6 @@ ir_paths_solution_free(ir_paths_solution_t *solution)
 {
     if (!solution) return;
     core_free(solution->first);
-    core_free(solution->second);
     core_free(solution);
 }
 
@@ -427,7 +353,7 @@ ir_paths_state(ir_func_t *f, uint8_t entry, ir_path_step_fn step,
 
 static uint8_t *
 paths_solve(ir_func_t *f, uint8_t entry, ir_path_step_fn step, void *context,
-            phase_t phase, ir_path_exits_t *exits)
+            ir_path_exits_t *exits)
 {
     *exits = (ir_path_exits_t){0};
     ir_doms_t  *doms  = f ? ir_func_doms(f) : nullptr;
@@ -472,11 +398,10 @@ paths_solve(ir_func_t *f, uint8_t entry, ir_path_step_fn step, void *context,
             }
             ir_block_t *true_block = deferred
                 ? ir_succ_of(&terminator->operands[1]) : nullptr;
-            uint32_t only = phase_successor(terminator, phase);
             for (uint32_t s = 0; terminator && s < ir_succ_count(terminator);
                  s++) {
                 ir_block_t *succ = ir_succ_at(terminator, s);
-                if (!succ || (only != UINT32_MAX && s != only)) continue;
+                if (!succ) continue;
                 uint8_t edge = state;
                 if (deferred) {
                     bool success = (succ == true_block) == true_is_success;

@@ -1,5 +1,6 @@
 #include "lower_internal.h"
-#include "comptime.h"
+#include "static_eval.h"
+#include "static_support.h"
 #include "compiler_wrap.h"
 #include "static_branches.h"
 
@@ -494,6 +495,8 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
             n00bb_profile_seconds() - rewrite_start);
     ok = ok && publish_declared_aggregate_layouts(analysis)
         && publish_interned_variant_layouts(analysis)
+        && n00bb_fold_static_effect_queries(analysis)
+        && n00bb_static_evaluate(analysis, &units, diagnostics)
         && build_reachable_functions(analysis, &units, diagnostics);
 
     bool members_bound = ok && bind_field_member_uses(analysis);
@@ -610,7 +613,7 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
             }
         }
     }
-    if (ok) n00bb_comptime_drop_declarations(analysis);
+    if (ok) n00bb_static_drop_declarations(analysis);
     if (n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE))
         fprintf(stderr, "PROFILE lower-passes %.3f\n",
             n00bb_profile_seconds() - profile_start);

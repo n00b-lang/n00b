@@ -287,24 +287,16 @@ func union_kind(flag: bool) -> string {
 }
 require union_kind(true) == "int" and union_kind(false) == "three"
 
-var comptime_counter: int = 0
-if comptime() {
-    comptime_counter = 42
-}
+var static_counter: int = 42
 var runtime_bumped: int = 0
 runtime_bumped += 1
 var rewritten_at_runtime: int = 0
-if comptime() {
-    rewritten_at_runtime = 5
-}
 rewritten_at_runtime += 1
-func comptime_values() -> int {
+func static_values() -> int {
     let tens: int = runtime_bumped * 10 + rewritten_at_runtime
-    return comptime_counter * 100 + tens
+    return static_counter * 100 + tens
 }
-if !comptime() {
-    require comptime_values() == 4200 + 10 + 1
-}
+require static_values() == 4200 + 10 + 1
 
 trait Opener {
     func opened(self: 'T) -> 'V fail: 'F
@@ -345,16 +337,14 @@ func closed_plainly(o: 'O) -> int fail: string where 'O: Opener {
     return o.closed(o.opened()!, note = note)!
 }
 
-if !comptime() {
-    let calm: Calm = (n = 2)
-    let jumpy: Jumpy = (n = 3)
-    require (try { -> open_and_close(calm)! } fail (e) { -> -1 }) == 22
-    require (try { -> open_and_close(jumpy)! } fail (e) { -> -1 }) == 303
-    let wild: Jumpy = (n = 9)
-    require (try { -> open_and_close(wild)! } fail (e) { -> -1 }) == -1
-    require (try { -> opened_only(jumpy)! } fail (e) { -> -1 }) == 0
-    require (try { -> closed_plainly(calm)! } fail (e) { -> -1 }) == 20
-}
+let calm: Calm = (n = 2)
+let jumpy: Jumpy = (n = 3)
+require (try { -> open_and_close(calm)! } fail (e) { -> -1 }) == 22
+require (try { -> open_and_close(jumpy)! } fail (e) { -> -1 }) == 303
+let wild: Jumpy = (n = 9)
+require (try { -> open_and_close(wild)! } fail (e) { -> -1 }) == -1
+require (try { -> opened_only(jumpy)! } fail (e) { -> -1 }) == 0
+require (try { -> closed_plainly(calm)! } fail (e) { -> -1 }) == 20
 
 var with_log: string = ""
 
@@ -612,73 +602,69 @@ func loop_in_switch(x: int) -> int {
     return n
 }
 
-if !comptime() {
-    with_log = ""
-    require loop_sum() == 4
-    require loop_break() == 3
-    require loop_return() == 40
-    require (try { -> loop_fails()! } fail (e) { -> -1 }) == -1
-    require loop_caught() == -1
-    require with_log == "ccccc"
-    with_log = ""
-    require loop_managed() == 2
-    require with_log == "+m-m+m-mc"
-    with_log = ""
-    require (try { -> managed_loop()! } fail (e) { -> -1 }) == -1
-    require with_log == "+oc-o"
-    with_log = ""
-    require switch_break(1) == 1
-    require with_log == "+s-s"
-    with_log = ""
-    require loop_in_switch(1) == 103
-    require with_log == "c"
-    with_log = ""
-    require with_value() == 20
-    require with_log == "+v-v"
-    require with_value_bound() == 21
-    with_log = ""
-    require with_values_in_block() == "a!bb!"
-    require with_log == "<+a+bb-bb-a"
-    with_log = ""
-    require with_value_looped() == 6
-    require with_log == "+l-l+l-l+l-lc"
-    with_log = ""
-    require (try { -> with_value_failing()! } fail (e) { -> -1 }) == -1
-    require with_log == "+f-f"
-}
+with_log = ""
+require loop_sum() == 4
+require loop_break() == 3
+require loop_return() == 40
+require (try { -> loop_fails()! } fail (e) { -> -1 }) == -1
+require loop_caught() == -1
+require with_log == "ccccc"
+with_log = ""
+require loop_managed() == 2
+require with_log == "+m-m+m-mc"
+with_log = ""
+require (try { -> managed_loop()! } fail (e) { -> -1 }) == -1
+require with_log == "+oc-o"
+with_log = ""
+require switch_break(1) == 1
+require with_log == "+s-s"
+with_log = ""
+require loop_in_switch(1) == 103
+require with_log == "c"
+with_log = ""
+require with_value() == 20
+require with_log == "+v-v"
+require with_value_bound() == 21
+with_log = ""
+require with_values_in_block() == "a!bb!"
+require with_log == "<+a+bb-bb-a"
+with_log = ""
+require with_value_looped() == 6
+require with_log == "+l-l+l-l+l-lc"
+with_log = ""
+require (try { -> with_value_failing()! } fail (e) { -> -1 }) == -1
+require with_log == "+f-f"
 
-if !comptime() {
-    require (try { -> gated_value(true)! } fail (e) { -> -1 }) == 1
-    require (try { -> gated_value(false)! } fail (e) { -> -1 }) == -1
-    require gated_or(true) == 1
-    require gated_or(false) == -1
-    with_log = ""
-    require with_bound() == "+a+b[a!]-b-a"
-    with_log = ""
-    require with_return(1) == 1
-    require with_log == "+r-r"
-    with_log = ""
-    require (try { -> with_failing()! } fail (e) { -> -1 }) == -1
-    require with_log == "+f-f"
-    with_log = ""
-    require (try { -> with_swallowed()! } fail (e) { -> 0 }) == 7
-    require with_log == "+eat-eat"
-    with_log = ""
-    require (try { -> with_enter_fails()! } fail (e) { -> -1 }) == -1
-    require with_log == "+a-a"
-    with_log = ""
-    require (try { -> with_exit_fails()! } fail (e) { -> -2 }) == -2
-    require with_log == "+a+badbody-bad-a"
-    with_log = ""
-    require with_loop() == 4
-    require with_log == "-box-box-box"
-    let counted = visits()
-    with counted { require counted.n == 1 }
-    require counted.n == 11
-    with_log = ""
-    entered_twice(tag_named("g"))
-    require with_log == "+g+g[]-g-g"
-}
+require (try { -> gated_value(true)! } fail (e) { -> -1 }) == 1
+require (try { -> gated_value(false)! } fail (e) { -> -1 }) == -1
+require gated_or(true) == 1
+require gated_or(false) == -1
+with_log = ""
+require with_bound() == "+a+b[a!]-b-a"
+with_log = ""
+require with_return(1) == 1
+require with_log == "+r-r"
+with_log = ""
+require (try { -> with_failing()! } fail (e) { -> -1 }) == -1
+require with_log == "+f-f"
+with_log = ""
+require (try { -> with_swallowed()! } fail (e) { -> 0 }) == 7
+require with_log == "+eat-eat"
+with_log = ""
+require (try { -> with_enter_fails()! } fail (e) { -> -1 }) == -1
+require with_log == "+a-a"
+with_log = ""
+require (try { -> with_exit_fails()! } fail (e) { -> -2 }) == -2
+require with_log == "+a+badbody-bad-a"
+with_log = ""
+require with_loop() == 4
+require with_log == "-box-box-box"
+let counted = visits()
+with counted { require counted.n == 1 }
+require counted.n == 11
+with_log = ""
+entered_twice(tag_named("g"))
+require with_log == "+g+g[]-g-g"
 
 trait Tc_Size {
     func tc_size(self: 'T) -> int

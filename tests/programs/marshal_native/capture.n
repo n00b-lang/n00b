@@ -131,3 +131,7 @@ func main() {
     array_capture_roundtrip(child)
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

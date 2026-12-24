@@ -39,3 +39,7 @@ func main() -> nil {
     set_corner(grid)
     require grid[1][1] and !grid[0][0]
 }
+
+if !__imported() {
+    main()
+}

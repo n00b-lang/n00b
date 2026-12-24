@@ -49,3 +49,7 @@ func main() -> nil {
     let m = maybe[1]
     require m != nil and m == 5
 }
+
+if !__imported() {
+    main()
+}

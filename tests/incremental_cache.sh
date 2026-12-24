@@ -56,8 +56,8 @@ edits() {
     if grep -q '^program store instance ' "$tmp/log"; then
         fail "unchanged rebuild stored an instantiation"
     fi
-    grep -q '^program runtime object ' "$tmp/log" \
-        || fail "unchanged rebuild: no cached runtime-only object was used"
+    grep -q '^program reuse scc ' "$tmp/log" \
+        || fail "unchanged rebuild: no cached SCC was reused"
 
     build work main_literal.n
     build work main_literal.n
@@ -221,8 +221,8 @@ lto() {
     expect_stored "unchanged lto rebuild" ""
     grep -q '^program reuse scc leaf$' "$tmp/log" \
         || fail "unchanged lto rebuild: leaf was not reused"
-    grep -q '^program runtime object ' "$tmp/log" \
-        || fail "unchanged lto rebuild: no cached runtime-only object was used"
+    grep -q '^program reuse scc ' "$tmp/log" \
+        || fail "unchanged lto rebuild: no cached SCC was reused"
     if grep -q '^program store instance ' "$tmp/log"; then
         fail "unchanged lto rebuild stored an instantiation"
     fi

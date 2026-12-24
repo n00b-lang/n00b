@@ -1,2 +1,0 @@
-tests/diagnostics/build/start_signature.n:1:1: error N00B-B0105: `main` must take no parameters, return nil and not fail, but it is `() -> int`
-  help: declare it as `func main() -> nil`

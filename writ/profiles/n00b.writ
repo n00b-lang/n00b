@@ -33,7 +33,7 @@ profile n00b {
     naming const upper
     naming field snake
     naming module snake
-    reserved "alias", "and", "as", "assert", "break", "callback", "case", "cast", "comptime", "const", "consume",
+    reserved "alias", "and", "as", "assert", "break", "callback", "case", "cast", "const", "consume",
              "context", "continue", "elif", "else", "ensure", "enter", "enum", "error", "exit", "export", "fail",
              "false", "flagset", "for", "from", "func", "if", "import", "in", "inline", "let", "litmod", "modify",
              "new", "nil", "or", "out", "package", "private", "provides", "record", "ref", "require",

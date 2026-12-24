@@ -546,11 +546,8 @@ int32_t n00b_os_thread_start(n00b_os_thread_entry entry, void *argument)
     return -1;
 }
 
-extern void (*n00b_comptime_exit)(int64_t code);
-
 void n00b_os_exit(int64_t code)
 {
-    if (n00b_comptime_exit) n00b_comptime_exit(code);
     os_exit_raw(code);
 }
 

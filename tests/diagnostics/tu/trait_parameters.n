@@ -14,3 +14,7 @@ func main() {
     let q: Q = (n = 1)
     require both(q, 1, "x")
 }
+
+if !__imported() {
+    main()
+}

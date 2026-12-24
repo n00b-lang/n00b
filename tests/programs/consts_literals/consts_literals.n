@@ -122,7 +122,7 @@ record Lanes {
     lanes: Array[u8][4]
 }
 
-const table: Array[u8] = sys.fs.data_file(source_dir() + "/data_file.bin")
+const table: Array[u8] = embed_bytes(source_dir() + "/data_file.bin")
 const lanes: Lanes = (lanes = [table[0], table[1], table[2], table[4]])
 
 require __array_length(table) == 5

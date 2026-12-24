@@ -37,6 +37,7 @@
 #include "signature_typevars.h"
 
 core_list_decl(core_object_emit_section_t);
+core_list_decl(uint64_t);
 
 static bool abi_unit_error(core_translation_unit_t *unit,
                            core_string_t message);
@@ -463,6 +464,10 @@ build_tls_metadata(n00bb_abi_storage_rows_t *storage,
         if (reloc->source_kind != N00B_ABI_STORAGE_TLS
             || reloc->target_kind == N00B_ABI_STORAGE_READ_ONLY
             || reloc->target_kind == N00B_ABI_STORAGE_WRITABLE) continue;
+        if (reloc->target_kind == N00BB_ABI_RELOC_TLS_LITERAL) {
+            count++;
+            continue;
+        }
         if (reloc->target_kind == N00BB_ABI_RELOC_AGGREGATE)
             aggregate_pool = true;
         else if (reloc->target_kind != N00BB_ABI_RELOC_STRING_POOL)
@@ -572,6 +577,36 @@ build_tls_metadata(n00bb_abi_storage_rows_t *storage,
         for (size_t j = 0; j < storage->relocation_count; j++) {
             const n00bb_abi_storage_relocation_t *source =
                 &storage->relocations[j];
+            if (source->target_kind == N00BB_ABI_RELOC_TLS_LITERAL
+                && source->source_kind == N00B_ABI_STORAGE_TLS
+                && source->byte_offset >= row->byte_offset
+                && source->byte_offset - row->byte_offset <= row->byte_length) {
+                uint32_t referenced = 0;
+                bool found = false;
+                for (uint32_t k = 1; k < storage->row_count; k++) {
+                    const n00b_abi_storage_v1 *candidate = &storage->rows[k];
+                    if (candidate->segment_kind == N00B_ABI_STORAGE_READ_ONLY
+                        && candidate->byte_offset == source->target_offset) {
+                        referenced = k;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    valid = false;
+                    break;
+                }
+                out->rows[relocation_row] = (n00b_abi_tls_relocation_v1){
+                    .template_storage_index = (uint32_t)i,
+                    .referenced_storage_index = referenced,
+                    .write_byte_offset = source->byte_offset - row->byte_offset,
+                    .addend_bytes = INT64_MIN,
+                    .target_kind = N00B_ABI_STORAGE_READ_ONLY,
+                };
+                out->stream_indexes[stream_position++] =
+                    (uint32_t)relocation_row++;
+                continue;
+            }
             if (source->source_kind != N00B_ABI_STORAGE_TLS
                 || source->target_kind == N00B_ABI_STORAGE_READ_ONLY
                 || source->target_kind == N00B_ABI_STORAGE_WRITABLE
@@ -737,11 +772,13 @@ n00bb_abi_packed_tables_release(n00bb_abi_packed_tables_t *packed)
     *packed = (n00bb_abi_packed_tables_t){0};
 }
 
+typedef struct graph_type_set_t graph_type_set_t;
+
 static bool
 publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
     ir_module_t *module, const core_target_desc_t *target,
     n00bb_abi_type_owner_lookup_fn type_owner, void *type_owner_context,
-    const n00bb_abi_graph_source_t *graphs);
+    const graph_type_set_t *graph_types);
 
 bool
 n00bb_abi_write_object(
@@ -1136,70 +1173,109 @@ publish_catalog_direct_layouts(core_translation_unit_t *unit,
     return true;
 }
 
+struct graph_type_set_t {
+    uint64_t *hashes;
+    size_t count;
+};
+
 static bool
-type_reaches_hash(th_ctx *types, th_type *type, uint64_t hash, uint32_t depth)
+type_collect_hashes(th_ctx *types, th_type *type, core_dict_t *visited,
+                    core_list_t(uint64_t) *hashes, uint32_t depth)
 {
     type = type ? th_resolve(type) : nullptr;
-    if (!type || depth > 128) return false;
-    if (th_hash(types, type) == hash) return true;
+    if (!type || depth > 128) return true;
+    if (core_dict_contains(visited, type)) return true;
+    if (!core_dict_add(visited, type, 1)) return false;
+    uint64_t hash = th_hash(types, type);
+    if (hash) core_list_push(*hashes, hash);
     th_kind kind = th_kind_of(type);
     if (kind == TH_NAMED) {
         for (size_t i = 0; i < th_named_nargs(type); i++) {
             const th_arg *argument = th_named_arg(type, i);
             if (argument && argument->kind == TH_ARG_TYPE
-                && type_reaches_hash(types, argument->type, hash, depth + 1))
-                return true;
+                && !type_collect_hashes(types, argument->type, visited,
+                    hashes, depth + 1)) return false;
         }
     }
     if (kind == TH_SEQUENCE)
-        return type_reaches_hash(types, th_seq_elem(type), hash, depth + 1);
+        return type_collect_hashes(types, th_seq_elem(type), visited,
+                                   hashes, depth + 1);
     if (kind == TH_INDIRECTION)
-        return type_reaches_hash(types, th_ind_referent(type), hash, depth + 1);
+        return type_collect_hashes(types, th_ind_referent(type), visited,
+                                   hashes, depth + 1);
     if (kind == TH_RECORD) {
         for (size_t i = 0; i < th_record_len(type); i++) {
             const th_member *member = th_record_member(type, i);
-            if (member && type_reaches_hash(types, member->type, hash,
-                    depth + 1)) return true;
+            if (member && !type_collect_hashes(types, member->type, visited,
+                    hashes, depth + 1)) return false;
         }
     }
     th_type *definition = kind == TH_NAMED
         ? th_type_definition(types, type) : nullptr;
-    return definition && th_resolve(definition) != type
-        && type_reaches_hash(types, definition, hash, depth + 1);
+    return !definition || th_resolve(definition) == type
+        || type_collect_hashes(types, definition, visited, hashes, depth + 1);
+}
+
+static int
+compare_type_hash(const void *left, const void *right)
+{
+    uint64_t a = *(const uint64_t *)left, b = *(const uint64_t *)right;
+    return a < b ? -1 : a > b;
 }
 
 static bool
-graph_requires_type(const n00bb_abi_graph_source_t *graphs, th_ctx *types,
-                    th_type *type)
+graph_type_set_build(const n00bb_abi_graph_source_t *graphs, th_ctx *types,
+                     graph_type_set_t *set)
 {
-    uint64_t hash = type ? th_hash(types, type) : 0;
-    if (!graphs || !graphs->collect_all || !hash) return false;
-    for (size_t i = 0; i < graphs->node_count; i++) {
+    if (!graphs || !graphs->collect_all) return true;
+    core_dict_t visited;
+    core_dict_init(&visited, nullptr, nullptr);
+    core_list_t(uint64_t) hashes = core_list_new(uint64_t);
+    bool valid = true;
+    for (size_t i = 0; valid && i < graphs->node_count; i++) {
         const uint8_t *bytes = nullptr;
         size_t size = 0;
         uint32_t alignment = 0;
         uint64_t found = 0;
-        if (graphs->node(graphs->context, i, &bytes, &size, &alignment, &found)
-            && type_reaches_hash(types, graphs->type(graphs->context, found),
-                hash, 0)) return true;
+        if (graphs->node(graphs->context, i, &bytes, &size, &alignment, &found))
+            valid = type_collect_hashes(types,
+                graphs->type(graphs->context, found), &visited, &hashes, 0);
     }
-    for (size_t i = 0; i < graphs->extra_type_count; i++) {
+    for (size_t i = 0; valid && i < graphs->extra_type_count; i++) {
         uint64_t found = graphs->extra_type
             ? graphs->extra_type(graphs->context, i) : 0;
-        if (type_reaches_hash(types, graphs->type(graphs->context, found),
-                hash, 0)) return true;
+        valid = type_collect_hashes(types,
+            graphs->type(graphs->context, found), &visited, &hashes, 0);
     }
-    return false;
+    core_dict_free(&visited);
+    if (!valid) {
+        core_list_free(hashes);
+        return false;
+    }
+    if (hashes.len > 1)
+        qsort(hashes.data, hashes.len, sizeof(*hashes.data), compare_type_hash);
+    set->hashes = hashes.data;
+    set->count = hashes.len;
+    return true;
+}
+
+static bool
+graph_requires_type(const graph_type_set_t *set, th_ctx *types, th_type *type)
+{
+    uint64_t hash = type ? th_hash(types, type) : 0;
+    if (!set || !hash) return false;
+    return bsearch(&hash, set->hashes, set->count, sizeof(hash),
+                   compare_type_hash) != nullptr;
 }
 
 static bool
 publish_graph_type_rows(n00bb_abi_type_index_t *index, ir_module_t *runtime,
-    const n00bb_abi_graph_source_t *graphs,
+    const n00bb_abi_graph_source_t *graphs, const graph_type_set_t *graph_types,
     n00bb_abi_type_identity_rows_t *types)
 {
     for (size_t i = 1; graphs && i < types->count; i++) {
         th_type *type = n00bb_abi_type_index_at(index, (uint32_t)i);
-        if (!graph_requires_type(graphs, ir_module_types(runtime), type))
+        if (!graph_requires_type(graph_types, ir_module_types(runtime), type))
             continue;
         const ir_final_layout_t *final = ir_layout_final(runtime, type,
             ir_module_target(runtime));
@@ -1219,7 +1295,7 @@ publish_graph_type_rows(n00bb_abi_type_index_t *index, ir_module_t *runtime,
             && final->intrinsic_bits <= UINT32_MAX)
             types->rows[i].unpacked_storage_bits =
                 (uint32_t)final->intrinsic_bits;
-        if (types->declared_elsewhere
+        if (graphs->prepare && types->declared_elsewhere
             && (types->rows[i].kind == N00B_ABI_TYPE_RECORD
                 || types->rows[i].kind == N00B_ABI_TYPE_VARIANT
                 || types->rows[i].kind == N00B_ABI_TYPE_TUPLE))
@@ -1232,7 +1308,7 @@ static bool
 publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
     ir_module_t *module, const core_target_desc_t *target,
     n00bb_abi_type_owner_lookup_fn type_owner, void *type_owner_context,
-    const n00bb_abi_graph_source_t *graphs)
+    const graph_type_set_t *graph_types)
 {
     bool progress;
     do {
@@ -1240,7 +1316,7 @@ publish_catalog_record_specializations(n00bb_abi_type_index_t *index,
         for (size_t i = 1; i < n00bb_abi_type_index_count(index); i++) {
             th_type *type = n00bb_abi_type_index_at(index, (uint32_t)i);
             size_t arguments = 0;
-            bool required = graph_requires_type(graphs,
+            bool required = graph_requires_type(graph_types,
                 ir_module_types(module), type);
             if (!type || !th_named_info(th_resolve(type), nullptr,
                     nullptr, &arguments) || (!arguments && !required)
@@ -1867,6 +1943,7 @@ n00bb_abi_emit_unit(
         return false;
     uint64_t index_table_offset = 0;
     n00bb_abi_graph_source_t graph_storage;
+    graph_type_set_t graph_types = {0};
     if (graphs) {
         graph_storage = *graphs;
         graphs = &graph_storage;
@@ -2088,13 +2165,16 @@ n00bb_abi_emit_unit(
             !graphs || n00bb_abi_graph_types_collect(type_index,
                 declarations, (ir_module_t *)runtime_ir, lookup,
                 lookup_context, graphs))
+        && ABI_STAGE("graph type closure",
+            graph_type_set_build(graphs,
+                ir_module_types((ir_module_t *)runtime_ir), &graph_types))
         && ABI_STAGE("direct type layouts",
             publish_catalog_direct_layouts(unit, type_index,
                 (ir_module_t *)runtime_ir, target))
         && ABI_STAGE("imported record specialization layouts",
             publish_catalog_record_specializations(type_index,
                 (ir_module_t *)runtime_ir, target, type_owner,
-                type_owner_context, graphs))
+                type_owner_context, &graph_types))
         && ABI_STAGE("frame payload type collection",
             collect_frame_payload_types(unit, type_index,
                 (ir_module_t *)runtime_ir, target))
@@ -2104,7 +2184,7 @@ n00bb_abi_emit_unit(
                 &type_rows))
         && ABI_STAGE("frozen graph type layouts",
             publish_graph_type_rows(type_index, (ir_module_t *)runtime_ir,
-                graphs, &type_rows))
+                graphs, &graph_types, &type_rows))
         && ABI_STAGE("imported function requirements",
             append_imported_symbol_requirements(link, unit, type_index,
                 ir_module_types((ir_module_t *)runtime_ir), &type_rows, pool,
@@ -2914,6 +2994,7 @@ n00bb_abi_emit_unit(
         core_buffer_release(&message);
     }
 cleanup:
+    core_free(graph_types.hashes);
     core_free(index_patches);
     core_free(parameters);
     core_free(stream);

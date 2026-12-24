@@ -48,8 +48,6 @@ n00bb_llvm_backend_t *n00bb_llvm_backend_prepare(const ir_module_t *ir,
     bool debug_enabled, bool native_cpu, uint64_t target_features,
     core_diagnostics_t *diagnostics);
 void n00bb_llvm_backend_free(n00bb_llvm_backend_t *backend);
-void n00bb_llvm_backend_comptime_variant(n00bb_llvm_backend_t *backend,
-                                         bool enabled);
 bool n00bb_llvm_backend_bind_type_indices(
     n00bb_llvm_backend_t *backend, const n00bb_llvm_type_index_t *types,
     size_t count);
@@ -80,9 +78,6 @@ void n00bb_llvm_callback_bindings_free(
 bool n00bb_llvm_backend_bind_reachable_functions(
     n00bb_llvm_backend_t *backend, ir_func_t *const *functions, size_t count,
     const n00bb_llvm_callback_bindings_t *bindings);
-bool n00bb_llvm_backend_restrict_functions(n00bb_llvm_backend_t *backend,
-                                           ir_func_t *const *functions,
-                                           size_t count);
 bool n00bb_llvm_backend_bind_cached_functions(n00bb_llvm_backend_t *backend,
                                               ir_func_t *const *functions,
                                               size_t count);

@@ -7,3 +7,7 @@ func main() {
     require x.seen
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

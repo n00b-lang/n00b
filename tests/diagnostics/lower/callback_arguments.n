@@ -41,3 +41,7 @@ func main() {
     _ = loud()
 }
 main()
+
+if !__imported() {
+    main()
+}

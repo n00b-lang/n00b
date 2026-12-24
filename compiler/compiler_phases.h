@@ -18,14 +18,8 @@ struct n00bb_native_inputs {
     size_t framework_count;
     const core_string_t *search_paths;
     size_t search_path_count;
-    bool (*select_runtime)(void *context, const core_string_t *symbols,
-                           size_t count, n00bb_native_inputs_t *out);
-    void *select_context;
 };
 
-bool n00bb_check_start_signature(core_link_unit_t *link,
-                                 n00bb_link_analysis_t *analysis,
-                                 core_diagnostics_t *diagnostics);
 bool n00bb_build_executable(core_link_unit_t *link,
                             n00bb_link_analysis_t *analysis,
                             parse_cmdr_result_t *args,

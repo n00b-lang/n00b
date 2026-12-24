@@ -16,11 +16,6 @@ func observe(items: Array[Array[string]]) {
     require true
 }
 
-if comptime() {
-    observe([["a comptime long string payload", "five"]'array,
-                   ["six"]'array]'bundle_nested_strings)
-}
-
 func run_test() {
     observe(values())
     observe(dynamic("a runtime long string payload"))

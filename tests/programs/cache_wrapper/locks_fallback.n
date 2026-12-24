@@ -13,3 +13,7 @@ func main() {
     require door.open(3, "ok") == "ok"
     raw_debug("lock-fallback")
 }
+
+if !__imported() {
+    main()
+}

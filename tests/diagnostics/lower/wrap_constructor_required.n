@@ -8,3 +8,7 @@ wrapper Silent {
 func main() {
     let x = new[Silent[Needs_Init]]()
 }
+
+if !__imported() {
+    main()
+}

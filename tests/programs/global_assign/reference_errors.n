@@ -18,3 +18,7 @@ func main() -> nil {
     fill(loose)
     three(table)
 }
+
+if !__imported() {
+    main()
+}

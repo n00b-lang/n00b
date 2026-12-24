@@ -6,3 +6,7 @@ func main() {
     let x = new[A[Calc]]()
     require x.base == 0
 }
+
+if !__imported() {
+    main()
+}

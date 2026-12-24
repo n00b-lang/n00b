@@ -18,3 +18,7 @@ func main() {
     require C_LIMIT == 40
     require LIMIT == 1
 }
+
+if !__imported() {
+    main()
+}

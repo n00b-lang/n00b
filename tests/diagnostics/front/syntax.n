@@ -15,11 +15,6 @@ func name(c: Color) -> int {
 }
 
 require name(Color.Red) == 1
-comptime {
-    var x = 1
-} else {
-    var y = 2
-}
 let x =
 require 1 == 1
 func f(a int) -> int {

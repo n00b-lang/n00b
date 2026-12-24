@@ -12,10 +12,6 @@ func observe(value: string) {
     require true
 }
 
-if comptime() {
-    observe("ignored"'outer_handler_dependency)
-}
-
 func run_test() {
     observe("ignored"'outer_handler_dependency)
 }

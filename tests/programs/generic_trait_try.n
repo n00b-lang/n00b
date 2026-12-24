@@ -17,3 +17,7 @@ func main() {
     require show(ref l) == "lit"
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

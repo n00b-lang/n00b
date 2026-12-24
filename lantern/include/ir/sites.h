@@ -55,7 +55,6 @@ typedef uint8_t (*ir_path_step_fn)(void *context, const ir_instr_t *in,
 ir_instr_t *ir_call_outcome_branch(const ir_instr_t *terminator,
                                    bool *true_is_success);
 uint8_t     ir_path_apply(uint8_t state, uint8_t effect);
-uint32_t    ir_phase_successor(const ir_instr_t *terminator, bool comptime);
 bool        ir_paths_flow(ir_func_t *f, uint8_t entry, ir_path_step_fn step,
                           void *context, ir_path_exits_t *exits);
 uint8_t     ir_paths_state(ir_func_t *f, uint8_t entry, ir_path_step_fn step,

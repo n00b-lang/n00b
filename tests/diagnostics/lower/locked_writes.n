@@ -57,3 +57,7 @@ func main() {
     require sys.threads.thread_start(
         callback[sys.threads.Thread_Entry](ref worker))
 }
+
+if !__imported() {
+    main()
+}

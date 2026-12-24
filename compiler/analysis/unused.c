@@ -12,7 +12,6 @@ typedef enum : uint8_t {
 enum : uint8_t {
     UNUSED_PRIVATE = 1u << 0,
     UNUSED_ROOT = 1u << 1,
-    UNUSED_ENTRY = 1u << 2,
     UNUSED_SHARED_OUTSIDE = 1u << 3,
     UNUSED_HIDDEN = 1u << 4,
 };
@@ -273,13 +272,6 @@ literal_handler(n00bb_tu_state_t *state, parse_sym_entry_t *symbol)
     return false;
 }
 
-static bool
-entry_name(core_string_t name)
-{
-    return core_string_eq(name, CORE_STRING_STATIC("main"))
-        || core_string_eq(name, CORE_STRING_STATIC("comptime_main"));
-}
-
 static core_string_t
 field_record(n00bb_tu_state_t *state, parse_sym_entry_t *owner)
 {
@@ -347,7 +339,6 @@ record_item(recorder_t *recorder, unit_facts_t *facts,
             || native_root(analysis, module, symbol->name)
             || literal_handler(state, symbol))
             flags |= UNUSED_ROOT;
-        if (entry_name(symbol->name)) flags |= UNUSED_ENTRY;
         ir_func_t *function = link_ir_function_for_symbol(analysis, symbol);
         if (function && function->owner)
             put_link(&link, function->owner, function->name);
@@ -1032,7 +1023,7 @@ index_bodies(liveness_t *liveness, ir_module_t *module)
 
 static void
 solve_liveness(n00bb_link_analysis_t *analysis, liveness_t *liveness,
-               core_translation_unit_t *entry_unit, bool whole_program)
+               bool whole_program)
 {
     core_list_t(unused_item_t) *items = liveness->items;
     core_list_t(unused_use_t) *uses = liveness->uses;
@@ -1078,8 +1069,7 @@ solve_liveness(n00bb_link_analysis_t *analysis, liveness_t *liveness,
         unused_item_t *item = &items->data[i];
         bool exported = !whole_program && !(item->flags & UNUSED_PRIVATE);
         if ((item->kind == UNUSED_FUNCTION || item->kind == UNUSED_TYPE)
-            && ((item->flags & UNUSED_ROOT) || exported
-                || ((item->flags & UNUSED_ENTRY) && item->unit == entry_unit)))
+            && ((item->flags & UNUSED_ROOT) || exported))
             mark_live(liveness, i);
     }
     for (size_t a = 0; a < always.len; a++)
@@ -1161,9 +1151,6 @@ n00bb_report_unused_items(n00bb_link_analysis_t *analysis)
         return;
     }
     bool whole_program = !analysis->may_link_further;
-    n00bb_tu_state_t *root_state = tu_state(root);
-    core_translation_unit_t *entry_unit = root_state->link
-        ? core_link_unit_root(root_state->link, 0) : root;
     liveness_t liveness = {
         .items = &items,
         .uses = &uses,
@@ -1179,7 +1166,7 @@ n00bb_report_unused_items(n00bb_link_analysis_t *analysis)
         core_dict_put(&liveness.generics,
                       analysis->specializations.data[s].instance,
                       analysis->specializations.data[s].generic);
-    solve_liveness(analysis, &liveness, entry_unit, whole_program);
+    solve_liveness(analysis, &liveness, whole_program);
     core_list_free(liveness.scan);
     core_list_free(liveness.work);
     core_dict_free(&liveness.scanned);

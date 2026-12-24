@@ -111,3 +111,7 @@ func main() {
 
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

@@ -75,3 +75,7 @@ func main() {
     require unchanged[0] == 1
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

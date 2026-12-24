@@ -42,7 +42,7 @@ n00bb_abi_enum_rows_build(n00bb_abi_type_index_t *index,
              item; item = item->next_in_scope) {
             if (item->kind != PARSE_SYM_ENUM_CONST) continue;
             if (item->owner_type != owner || !item->decl_node
-                || !item->has_comptime_value || !item->comptime_value) {
+                || !item->has_static_value || !item->static_value) {
                 valid = false;
                 break;
             }
@@ -75,13 +75,13 @@ n00bb_abi_enum_rows_build(n00bb_abi_type_index_t *index,
             ir_uint_t pattern;
             uint32_t flags = 0;
             if (flagset) {
-                const n00bb_flagset_value_t *value = item->comptime_value;
+                const n00bb_flagset_value_t *value = item->static_value;
                 pattern = value->mask;
                 if (value->atomic)
                     flags = N00B_ABI_ENUM_ITEM_FLAG_PRIMITIVE;
             }
             else {
-                const n00bb_enum_value_t *value = item->comptime_value;
+                const n00bb_enum_value_t *value = item->static_value;
                 pattern = value->negative
                     ? (ir_uint_t)0 - value->magnitude : value->magnitude;
             }

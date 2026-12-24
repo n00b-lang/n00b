@@ -359,12 +359,9 @@ axiom	__array_prefix	existing
 axiom	__bitptr	existing
 axiom	__box_as	existing
 axiom	__box_of	existing
-axiom	__comptime_freeze	existing
-axiom	__comptime_frozen	existing
 axiom	__dispatch_arm	existing
 axiom	__dispatch_record	existing
 axiom	__effect_query	existing
-axiom	__comptime_output_suppressed	write paths query the comptime output policy so only comptime-only regions print during the comptime pass
 axiom	__debug_fd_write	debug channel output uses a separate native so debug statements carry the debug effect instead of ordinary I/O effects
 axiom	__ffi_borrow	existing
 axiom	__ffi_libc_thread_check	existing
@@ -513,8 +510,6 @@ key	n00bb.case.kind	existing
 key	n00bb.case.patterns	existing
 key	n00bb.comparison	existing
 key	n00bb.compound	existing
-key	n00bb.comptime	existing
-key	n00bb.comptime.transition	existing
 key	n00bb.condition	existing
 key	n00bb.declaration	existing
 key	n00bb.declared-function-failure	existing
@@ -559,6 +554,7 @@ key	n00bb.global-explicit-initializer	existing
 key	n00bb.immutable-storage	existing
 key	n00bb.implicit-package	existing
 key	n00bb.import-preprocessing	existing
+key	n00bb.imported	suppresses constant-condition warnings only for folded module-role branches
 key	n00bb.init	existing
 key	n00bb.initializer-expression	existing
 key	n00bb.injected-member	existing
@@ -572,7 +568,6 @@ key	n00bb.intrinsic	existing
 key	n00bb.ir-bindings	existing
 key	n00bb.ir-bindings.v1	existing
 key	n00bb.ir-module-initialization	existing
-key	n00bb.ir.comptime.function	existing
 key	n00bb.ir.function	existing
 key	n00bb.ir.global	existing
 key	n00bb.link-unit-semantic-analysis	existing
@@ -678,7 +673,6 @@ macro	N00BB_CASE_KIND_KEY	existing
 macro	N00BB_CASE_PATTERNS_KEY	existing
 macro	N00BB_COMPARISON_KEY	existing
 macro	N00BB_COMPOUND_KEY	existing
-macro	N00BB_COMPTIME_TRANSITION_KEY	existing
 macro	N00BB_CONDITION_KEY	existing
 macro	N00BB_DECLARATION_KEY	existing
 macro	N00BB_DECLARED_WHERE_KEY	existing

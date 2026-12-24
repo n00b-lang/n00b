@@ -86,9 +86,6 @@
          "native object to link into an executable"), \
     DEV_FLAG("--native-root", NO_ALIAS, WORD, true, \
              "qualified n00b function used by native code"), \
-    KEYED_FLAG("--comptime-timeout", NO_ALIAS, INT, true, \
-               "seconds a module's comptime may run; 0 for no limit", \
-               SETS(BUILD_COMPTIME_TIMEOUT, true)), \
     KEYED_FLAG("--lto", NO_ALIAS, BOOL, false, \
                "optimize runtime modules and C support together", \
                SETS(BUILD_LTO, true)), \

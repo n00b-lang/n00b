@@ -1,8 +1,0 @@
-var count: int
-if comptime() {
-    count = 3
-}
-var next: int = count + 1
-func main() {
-    if next == 4 { raw_debug("loop-back ok\n") }
-}

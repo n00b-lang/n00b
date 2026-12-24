@@ -116,12 +116,12 @@ IR_OP(CALL,            "call",            1, VAR, CALLEE_RET,  "vk*", 0,        
 IR_OP(CALLBACK_CREATE, "callback.create", 1, VAR, ANNOTATED,   "vk*", 0,                              HASRESULT | SIDEEFFECT, NOMEM)
 IR_OP(CALLBACK_INVOKE, "callback.invoke", 1, VAR, ANNOTATED,   "vk*", 0,                              HASRESULT | SIDEEFFECT, NOMEM)
 
-IR_OP(SIZEOF,          "sizeof",          1, 1,  U64,         "t",   0,                              HASRESULT | COMPTIME, NOMEM)
-IR_OP(ALIGNOF,         "alignof",         1, 1,  U64,         "t",   0,                              HASRESULT | COMPTIME, NOMEM)
-IR_OP(OFFSETOF,        "offsetof",        2, 2,  U64,         "tn",  0,                              HASRESULT | COMPTIME, NOMEM)
-IR_OP(TYPEHASH,        "typehash",        1, 1,  U64,         "t",   0,                              HASRESULT | COMPTIME, NOMEM)
-IR_OP(TYPENAME,        "typename",        1, 1,  STR,         "t",   0,                              HASRESULT | COMPTIME, NOMEM)
-IR_OP(ARMTAG,          "armtag",          1, 1,  U64,         "n",   0,                              HASRESULT | COMPTIME, NOMEM)
+IR_OP(SIZEOF,          "sizeof",          1, 1,  U64,         "t",   0,                              HASRESULT | STATIC, NOMEM)
+IR_OP(ALIGNOF,         "alignof",         1, 1,  U64,         "t",   0,                              HASRESULT | STATIC, NOMEM)
+IR_OP(OFFSETOF,        "offsetof",        2, 2,  U64,         "tn",  0,                              HASRESULT | STATIC, NOMEM)
+IR_OP(TYPEHASH,        "typehash",        1, 1,  U64,         "t",   0,                              HASRESULT | STATIC, NOMEM)
+IR_OP(TYPENAME,        "typename",        1, 1,  STR,         "t",   0,                              HASRESULT | STATIC, NOMEM)
+IR_OP(ARMTAG,          "armtag",          1, 1,  U64,         "n",   0,                              HASRESULT | STATIC, NOMEM)
 
 IR_OP(JUMP,            "jump",            1, 1,  NONE,        "b",   0,                              TERMINATOR, NOMEM)
 IR_OP(BRANCH,          "branch",          3, 3,  NONE,        "vbb", 0,                              TERMINATOR, NOMEM)

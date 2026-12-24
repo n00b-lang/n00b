@@ -10,3 +10,7 @@ func main() {
     var item: SuccessWrap[Item] = new[SuccessWrap[Item]]()
     _ = item.value()
 }
+
+if !__imported() {
+    main()
+}

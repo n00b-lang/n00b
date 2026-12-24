@@ -1,5 +1,6 @@
 #include "lower_internal.h"
-#include "comptime.h"
+#include "static_eval_internal.h"
+#include "native_dependencies.h"
 
 static void
 collect_dynamic_sym_declarations(parse_grammar_t *grammar,
@@ -34,14 +35,7 @@ lower_module_initializer(ir_lowerer_t *lowerer,
                          core_translation_unit_t *unit,
                          core_list_t(core_translation_unit_ptr_t) *units,
                          ir_ctx_t *ir_context);
-static ir_func_t *
-comptime_main_function(core_translation_unit_t *unit, bool *ok);
-static ir_func_t *
-comptime_native(ir_ctx_t *ir_context, ir_module_t *module, core_string_t name,
-                core_string_t result);
-static bool
-add_comptime_transition(ir_ctx_t *ir_context, core_translation_unit_t *unit,
-                        ir_func_t *function);
+
 static bool
 collect_phase_reachable_function(ir_func_t *function, void *raw);
 static ir_func_t *
@@ -248,82 +242,50 @@ const_root(parse_grammar_t *grammar, parse_tree_t *root)
                                    CORE_STRING_STATIC("binding-pattern")));
 }
 
-static bool
-add_comptime_prologue(ir_ctx_t *ir_context, ir_func_t *function,
-                      ir_func_t *constants)
+static parse_tree_t *
+static_literal_declaration(parse_grammar_t *grammar, parse_tree_t *node)
 {
-    ir_module_t *module = function->owner;
-    th_type *bool_type = n00bb_ir_builtin_type(module,
-                                               CORE_STRING_STATIC("bool"));
-    th_type *nil_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("nil"));
-    th_type *key_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("u64"));
-    ir_value_t *flag = bool_type ? n00bb_comptime_flag(module, bool_type)
-                                 : nullptr;
-    ir_func_t *frozen = comptime_native(ir_context, module,
-        CORE_STRING_STATIC(IR_COMPTIME_FROZEN),
-        CORE_STRING_STATIC("bool"));
-    ir_block_t *entry = ir_block_entry(function);
-    ir_instr_t *first = entry && entry->n_instrs ? entry->instrs[0] : nullptr;
-    if (!flag || !nil_type || !key_type || !frozen || !first) return false;
-    ir_span_t span = function->span;
-    core_string_t pass = CORE_STRING_STATIC("n00bb.comptime");
-    ir_block_t *body = ir_block_split(entry, 0,
-                                      CORE_STRING_STATIC("comptime.body"));
-    ir_block_t *check = body ? ir_block_add(function,
-        CORE_STRING_STATIC("comptime.check")) : nullptr;
-    ir_block_t *skip = check ? ir_block_add(function,
-        CORE_STRING_STATIC("comptime.frozen")) : nullptr;
-    ir_block_t *run = skip ? ir_block_add(function,
-        CORE_STRING_STATIC("comptime.constants")) : nullptr;
-    ir_instr_t *load = run ? ir_instr_generated(entry, IR_OP_LOAD, span, pass,
-                                                entry->n_instrs) : nullptr;
-    if (!load || !ir_instr_set_fresh_dest(load, "comptime", bool_type)
-        || !ir_instr_operand_value(load, flag)
-        || !ir_annot_set(ir_context, &load->annots, (ir_annot_t){
-               .key = CORE_STRING_STATIC(N00BB_COMPTIME_TRANSITION_KEY),
-               .kind = IR_ANNOT_BOOL, .b = true})) return false;
-    ir_instr_t *enter = ir_instr_generated(entry, IR_OP_BRANCH, span, pass,
-                                           entry->n_instrs);
-    if (!enter || !ir_instr_operand_value(enter, load->dest)
-        || !ir_instr_operand_block(enter, check)
-        || !ir_instr_operand_block(enter, body)) return false;
-    ir_instr_t *key = ir_instr_generated(check, IR_OP_CONST, span, pass, 0);
-    ir_instr_t *ask = key ? ir_instr_generated(check, IR_OP_CALL, span, pass,
-                                               1) : nullptr;
-    ir_instr_t *decide = ask ? ir_instr_generated(check, IR_OP_BRANCH, span,
-                                                  pass, 2) : nullptr;
-    if (!decide || !ir_instr_set_fresh_dest(key, "comptime", key_type)
-        || !ir_instr_operand_uint(key,
-               n00bb_comptime_module_key(ir_module_name(module)))
-        || !ir_instr_set_fresh_dest(ask, "comptime", bool_type)
-        || !ir_instr_operand_value(ask, ir_func_address(module, frozen))
-        || !ir_instr_operand_value(ask, key->dest)
-        || !ir_instr_operand_value(decide, ask->dest)
-        || !ir_instr_operand_block(decide, skip)
-        || !ir_instr_operand_block(decide, run)) return false;
-    ir_func_t *freeze = comptime_native(ir_context, module,
-        CORE_STRING_STATIC(N00BB_COMPTIME_FREEZE_NATIVE),
-        CORE_STRING_STATIC("nil"));
-    ir_instr_t *settle = freeze ? ir_instr_generated(skip, IR_OP_CALL, span,
-                                                     pass, 0) : nullptr;
-    if (!settle || !ir_instr_set_fresh_dest(settle, "comptime", nil_type)
-        || !ir_instr_operand_value(settle, ir_func_address(module, freeze))
-        || !ir_instr_operand_value(settle, key->dest)
-        || !ir_instr_generated(skip, IR_OP_RETURN, span, pass, 1))
-        return false;
-    if (constants) {
-        ir_instr_t *call = ir_instr_generated(run, IR_OP_CALL, span, pass,
-                                              run->n_instrs);
-        if (!call || !ir_instr_set_fresh_dest(call, "constants", nil_type)
-            || !ir_instr_operand_value(call,
-                   ir_func_address(module, constants))) return false;
+    if (nt_is(grammar, node, CORE_STRING_STATIC("sym-decl"))) {
+        parse_sym_entry_t *symbol = parse_tree_sym(node);
+        return symbol && (symbol->is_thread_local
+            || symbol->mutability == PARSE_SYM_IMMUTABLE) ? node : nullptr;
     }
-    ir_instr_t *jump = ir_instr_generated(run, IR_OP_JUMP, span, pass,
-                                          run->n_instrs);
-    return jump && ir_instr_operand_block(jump, body);
+    for (size_t i = 0; node && !core_tree_is_leaf(node)
+         && i < core_tree_num_children(node); i++) {
+        parse_tree_t *found = static_literal_declaration(grammar,
+            core_tree_child(node, i));
+        if (found) return found;
+    }
+    return nullptr;
 }
+
+static bool
+literal_global_root(parse_grammar_t *grammar, n00bb_tu_state_t *state,
+                    parse_tree_t *root)
+{
+    if (!nt_is(grammar, root, CORE_STRING_STATIC("variable-decl"))
+        && !nt_is(grammar, root, CORE_STRING_STATIC("sym-decl"))) return false;
+    parse_tree_t *declaration = static_literal_declaration(grammar, root);
+    parse_tree_t *initializer = declaration
+        ? child_nt(grammar, declaration, CORE_STRING_STATIC("expression"))
+        : nullptr;
+    n00bb_static_value_t value = {0};
+    parse_sym_entry_t *symbol = parse_tree_sym(declaration);
+    if (initializer && n00bb_trivial_static_value(grammar, state,
+                                                   initializer, &value))
+        return (symbol && symbol->is_thread_local)
+            || value.kind == N00BB_STATIC_VALUE_SEQUENCE;
+    if (!symbol || !symbol->is_thread_local) return false;
+    parse_tree_t *node = initializer;
+    while (node && !core_tree_is_leaf(node)
+           && core_tree_num_children(node) == 1)
+        node = core_tree_child(node, 0);
+    return node && (nt_is(grammar, node, CORE_STRING_STATIC("brace_literal"))
+        || nt_is(grammar, node, CORE_STRING_STATIC("list-lit"))
+        || (nt_is(grammar, node, CORE_STRING_STATIC("tuple-or-paren"))
+            && child_nt(grammar, node, CORE_STRING_STATIC("named-field-list"))));
+}
+
 
 static bool
 lower_module_initializer(ir_lowerer_t *lowerer,
@@ -343,7 +305,8 @@ lower_module_initializer(ir_lowerer_t *lowerer,
     core_dict_init(&deferred, nullptr, nullptr);
     bool ok = collect_module_initializer_roots(grammar, unit, &roots);
     for (size_t i = 0; ok && i < roots.len; i++) {
-        if (!const_root(grammar, roots.data[i])) continue;
+        if (!const_root(grammar, roots.data[i])
+            && !literal_global_root(grammar, state, roots.data[i])) continue;
         char buffer[64];
         core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
             "%s.%zu", N00BB_CONST_INIT_NAME, i);
@@ -361,149 +324,23 @@ lower_module_initializer(ir_lowerer_t *lowerer,
                                       ir_context, function, &roots);
     state->deferred_consts = nullptr;
     core_dict_free(&deferred);
-    core_list_t(n00bb_tree_ptr_t) constants = core_list_new(n00bb_tree_ptr_t);
-    for (size_t i = 0; ok && i < state->hoisted_literals.len; i++)
-        core_list_push(constants, state->hoisted_literals.data[i].node);
-    ir_func_t *initializer = ok && constants.len
-        ? add_module_initializer(ir_context, unit,
-              CORE_STRING_STATIC(N00BB_CONST_INIT_NAME))
-        : nullptr;
-    if (initializer && !ir_func_set_initializer(ir_context, initializer,
-                                                false))
-        initializer = nullptr;
-    ok = ok && (!constants.len || (initializer
+    for (size_t i = 0; ok && i < state->hoisted_literals.len; i++) {
+        char buffer[64];
+        core_string_t name = n00bb_format_name(buffer, sizeof(buffer),
+            "%s.literal.%zu", N00BB_CONST_INIT_NAME, i);
+        ir_func_t *initializer = add_module_initializer(ir_context, unit, name);
+        core_list_t(n00bb_tree_ptr_t) single = core_list_new(n00bb_tree_ptr_t);
+        core_list_push(single, state->hoisted_literals.data[i].node);
+        ok = initializer && ir_func_set_initializer(ir_context, initializer,
+                                                    false)
             && lower_initializer_body(lowerer, grammar, unit, units,
-                                      ir_context, initializer, &constants)))
-        && add_comptime_transition(ir_context, unit, function)
-        && add_comptime_prologue(ir_context, function, initializer);
+                                      ir_context, initializer, &single);
+        core_list_free(single);
+    }
     core_list_free(roots);
-    core_list_free(constants);
     return ok;
 }
 
-static ir_func_t *
-comptime_main_function(core_translation_unit_t *unit, bool *ok)
-{
-    n00bb_tu_state_t *state = tu_state(unit);
-    *ok = true;
-    if (!state->link || unit != core_link_unit_root(state->link, 0))
-        return nullptr;
-    ir_module_t *module = unit_module(state);
-    ir_func_t *function = ir_func_find(module,
-        CORE_STRING_STATIC(N00BB_COMPTIME_START_NAME));
-    if (!function) return nullptr;
-    th_type *type = th_resolve(function->type);
-    th_type *result = th_resolve(th_func_ret(type));
-    if (!th_func_nparams(type)
-        && (th_is_nil(result) || th_kind_of(result) == TH_VAR))
-        return function;
-    parse_scope_t *scope = module_scope(state);
-    parse_sym_entry_t *symbol = scope ? parse_symtab_lookup_in(scope,
-        CORE_STRING_STATIC(N00BB_COMPTIME_START_NAME)) : nullptr;
-    core_diag_location_t location = symbol && symbol->decl_node
-        ? link_source_location(symbol->decl_node)
-        : (core_diag_location_t){0};
-    core_diagnostics_t *sink = core_translation_unit_diagnostics(unit);
-    core_string_t found = n00bb_print_type(ir_module_types(module), type);
-    n00bb_report(sink, unit, N00B_DIAG_COMPTIME_START_SIGNATURE, location,
-        N00B_TEXT_COMPTIME_START_MUST_TAKE_NO, N00BB_ARGS(ARG_TEXT(found)));
-    n00bb_report_help(sink, N00B_TEXT_DECLARE_IT_AS_FUNC_COMPTIME_START,
-        N00BB_NO_ARGS);
-    *ok = false;
-    return nullptr;
-}
-
-static ir_func_t *
-comptime_native(ir_ctx_t *ir_context, ir_module_t *module, core_string_t name,
-                core_string_t result)
-{
-    ir_func_t *function = ir_func_find(module, name);
-    if (function) return function;
-    th_ctx *types = ir_module_types(module);
-    th_type *nil_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("nil"));
-    th_type *result_type = n00bb_ir_builtin_type(module, result);
-    th_param key = {.mode = TH_IN, .type = n00bb_ir_builtin_type(module,
-                                               CORE_STRING_STATIC("u64"))};
-    th_type *type = nil_type && result_type && key.type
-        ? th_func_with_error(types, result_type, nil_type, &key, 1, nullptr,
-                             nullptr, 0)
-        : nullptr;
-    function = type ? ir_func_add(module, name, type, IR_LINK_EXTERN)
-                    : nullptr;
-    bool annotated = function && ir_annot_set(ir_context, &function->annots,
-        (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.abi.native"),
-                     .kind = IR_ANNOT_STR, .s = name});
-    return annotated ? function : nullptr;
-}
-
-static bool
-add_comptime_transition(ir_ctx_t *ir_context, core_translation_unit_t *unit,
-                        ir_func_t *function)
-{
-    bool ok = true;
-    ir_func_t *start = comptime_main_function(unit, &ok);
-    if (!ok) return false;
-    ir_module_t *module = function->owner;
-    th_type *bool_type = n00bb_ir_builtin_type(module,
-                                               CORE_STRING_STATIC("bool"));
-    th_type *nil_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("nil"));
-    ir_value_t *flag = bool_type ? n00bb_comptime_flag(module, bool_type)
-                                 : nullptr;
-    th_type *key_type = n00bb_ir_builtin_type(module,
-                                              CORE_STRING_STATIC("u64"));
-    ir_func_t *freeze = comptime_native(ir_context, module,
-        CORE_STRING_STATIC(N00BB_COMPTIME_FREEZE_NATIVE),
-        CORE_STRING_STATIC("nil"));
-    if (!flag || !freeze || !nil_type || !key_type) return false;
-    uint64_t key = n00bb_comptime_module_key(ir_module_name(module));
-    core_string_t pass = CORE_STRING_STATIC("n00bb.comptime");
-    uint32_t blocks = function->n_blocks;
-    for (uint32_t i = 0; i < blocks; i++) {
-        ir_block_t *block = function->blocks[i];
-        ir_instr_t *exit = ir_block_terminator(block);
-        if (!exit || exit->op != IR_OP_RETURN) continue;
-        ir_span_t span = function->span;
-        ir_block_t *done = ir_block_split(block, block->n_instrs - 1,
-            CORE_STRING_STATIC("comptime.done"));
-        ir_block_t *transition = done ? ir_block_add(function,
-            CORE_STRING_STATIC("comptime.transition")) : nullptr;
-        ir_instr_t *load = transition ? ir_instr_generated(block, IR_OP_LOAD,
-            span, pass, block->n_instrs) : nullptr;
-        if (!load || !ir_instr_set_fresh_dest(load, "comptime", bool_type)
-            || !ir_instr_operand_value(load, flag)
-            || !ir_annot_set(ir_context, &load->annots, (ir_annot_t){
-                   .key = CORE_STRING_STATIC(N00BB_COMPTIME_TRANSITION_KEY),
-                   .kind = IR_ANNOT_BOOL, .b = true})) return false;
-        ir_instr_t *branch = ir_instr_generated(block, IR_OP_BRANCH, span,
-            pass, block->n_instrs);
-        if (!branch || !ir_instr_operand_value(branch, load->dest)
-            || !ir_instr_operand_block(branch, transition)
-            || !ir_instr_operand_block(branch, done)) return false;
-        ir_instr_t *constant = ir_instr_generated(transition, IR_OP_CONST,
-            span, pass, transition->n_instrs);
-        if (!constant || !ir_instr_set_fresh_dest(constant, "comptime",
-                                                  key_type)
-            || !ir_instr_operand_uint(constant, key)) return false;
-        ir_func_t *callees[] = {start, freeze};
-        for (size_t c = 0; c < 2; c++) {
-            if (!callees[c]) continue;
-            ir_instr_t *call = ir_instr_generated(transition, IR_OP_CALL,
-                span, pass, transition->n_instrs);
-            if (!call || !ir_instr_set_fresh_dest(call, "comptime", nil_type)
-                || !ir_instr_operand_value(call,
-                       ir_func_address(module, callees[c]))
-                || (callees[c] == freeze
-                    && !ir_instr_operand_value(call, constant->dest)))
-                return false;
-        }
-        ir_instr_t *jump = ir_instr_generated(transition, IR_OP_JUMP, span,
-            pass, transition->n_instrs);
-        if (!jump || !ir_instr_operand_block(jump, done)) return false;
-    }
-    return true;
-}
 
 static bool
 collect_phase_reachable_function(ir_func_t *function, void *raw)
@@ -536,18 +373,6 @@ walk_reachable_functions(const n00bb_link_analysis_t *analysis,
     return ir_walk_reachable_functions(roots->data, roots->len,
         collect_phase_reachable_function, reachable_function_body,
         &collection);
-}
-
-ir_func_t *
-n00bb_root_entry(const n00bb_link_analysis_t *analysis, core_string_t name)
-{
-    n00bb_tu_state_t *any = analysis && analysis->units.len
-        ? tu_state(analysis->units.data[0]) : nullptr;
-    core_translation_unit_t *root = any && any->link
-        ? core_link_unit_root(any->link, 0) : nullptr;
-    ir_module_t *module = root ? unit_module(tu_state(root)) : nullptr;
-    ir_func_t *function = module ? ir_func_find(module, name) : nullptr;
-    return function && function->n_blocks ? function : nullptr;
 }
 
 static bool
@@ -630,9 +455,7 @@ collect_program_roots(
             CORE_STRING_STATIC(N00BB_MODULE_INIT_NAME)) : nullptr;
         if (initializer) core_list_push(roots, initializer);
     }
-    ir_func_t *entry = n00bb_root_entry(analysis,
-                                        CORE_STRING_STATIC(N00BB_START_NAME));
-    if (entry) core_list_push(roots, entry);
+    n00bb_static_eval_function_roots(analysis, &roots);
     for (size_t i = 0; i < initializer_order->len; i++) {
         core_string_t module_name;
         ir_module_t *module = ordered_module(initializer_order, i,
@@ -654,6 +477,7 @@ collect_program_roots(
         const n00bb_runtime_native_root_t *native;
         while ((native = n00bb_native_root_in_module(module_name,
                                                      &cursor))) {
+            if (native->late && !analysis->closed_world) continue;
             ir_func_t *function = ir_func_find(module,
                 n00bb_native_root_function(native, prefix));
             if (function && function_has_body(function))
@@ -740,43 +564,6 @@ static void collect_emission_roots(n00bb_link_analysis_t *analysis,
                                    core_list_t(n00bb_ir_func_ptr_t) *roots,
                                    bool generated_whole);
 
-static bool
-collect_any_function(ir_func_t *function, void *raw)
-{
-    core_list_t(n00bb_ir_func_ptr_t) *functions = raw;
-    core_list_push(*functions, function);
-    ir_func_t *body = n00bb_cached_body(function);
-    if (body && body != function) core_list_push(*functions, body);
-    return true;
-}
-
-bool
-n00bb_runtime_functions(n00bb_link_analysis_t *analysis,
-                        core_list_t(n00bb_ir_func_ptr_t) *out)
-{
-    core_list_t(n00bb_ir_func_ptr_t) roots = {0};
-    if (!collect_program_roots(analysis, &analysis->initializer_order,
-                               nullptr, &roots)) return false;
-    collect_emission_roots(analysis, &roots, false);
-    n00bb_comptime_function_roots(analysis, &roots);
-    *out = core_list_new(n00bb_ir_func_ptr_t);
-    core_dict_t processed;
-    core_dict_init(&processed, nullptr, nullptr);
-    bool ok = true;
-    bool again = true;
-    while (ok && again) {
-        ok = ir_walk_reachable_functions(roots.data, roots.len,
-            collect_any_function, reachable_function_body, out);
-        size_t before = roots.len;
-        if (ok) collect_dynamic_implementations(analysis, out, &roots,
-                                                &processed);
-        again = roots.len != before;
-    }
-    core_dict_free(&processed);
-    core_list_free(roots);
-    return ok;
-}
-
 bool
 n00bb_boxed_signature_position(ir_module_t *module, th_type *type)
 {
@@ -821,6 +608,59 @@ polymorphic_backup_lowerable(ir_module_t *module, ir_func_t *function)
     return true;
 }
 
+static bool
+native_function_already_emitted(const n00bb_link_analysis_t *analysis,
+                                ir_func_t *function)
+{
+    for (size_t i = 0; i < analysis->emitted_functions.len
+         + analysis->cached_functions.len; i++) {
+        ir_func_t *present = i < analysis->emitted_functions.len
+            ? analysis->emitted_functions.data[i]
+            : analysis->cached_functions.data[
+                i - analysis->emitted_functions.len];
+        if (present == function
+            || reachable_function_body(present, nullptr) == function)
+            return true;
+    }
+    return false;
+}
+
+static void
+collect_cached_source_roots(n00bb_link_analysis_t *analysis,
+                            core_translation_unit_t *unit,
+                            ir_module_t *module,
+                            core_list_t(n00bb_ir_func_ptr_t) *roots)
+{
+    n00bb_tu_state_t *state = tu_state(unit);
+    if (!state || state->interface_module || !analysis->cache
+        || (state->link && unit == core_link_unit_root(state->link, 0)))
+        return;
+    n00bb_cache_module_object_t cached = {0};
+    if (!n00bb_cache_module_object(analysis->cache, unit->module.identifier,
+                                   &cached)) return;
+    core_string_t prefix = unit->module.identifier;
+    core_list_t(core_string_t) definitions =
+        n00bb_native_dependencies_definitions(cached.dependencies,
+                                              cached.dependencies_bytes);
+    for (size_t i = 0; i < definitions.len; i++) {
+        core_string_t symbol = definitions.data[i];
+        if (symbol.u8_bytes <= prefix.u8_bytes
+            || !core_string_starts_with(symbol, prefix)
+            || symbol.data[prefix.u8_bytes] != '.') continue;
+        core_string_t name = core_string_slice(symbol, prefix.u8_bytes + 1,
+            symbol.u8_bytes - prefix.u8_bytes - 1);
+        ir_func_t *function = ir_func_find(module, name);
+        ir_func_t *body = function
+            ? reachable_function_body(function, nullptr) : nullptr;
+        if (body && body->n_blocks
+            && native_function_already_emitted(analysis, body))
+            core_list_push(*roots, body);
+    }
+    for (size_t i = 0; i < definitions.len; i++)
+        core_free(definitions.data[i].data);
+    core_list_free(definitions);
+}
+
 static void
 collect_emission_roots(n00bb_link_analysis_t *analysis,
                        core_list_t(n00bb_ir_func_ptr_t) *roots,
@@ -841,7 +681,25 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
             core_source_file_path(&unit->source));
         bool root = state && state->link && !state->initializer_excluded
             && unit == core_link_unit_root(state->link, 0);
-        ir_module_t *module = unit_module(state);
+        ir_module_t *module = analysis->final_program_emission
+                && state && state->interface_module
+            ? interface_body_module(analysis, unit->module.identifier)
+            : unit_module(state);
+        if (analysis->final_program_emission) {
+            collect_cached_source_roots(analysis, unit, module, roots);
+            core_string_t module_name = unit->module.identifier;
+            size_t cursor = 0;
+            const n00bb_runtime_native_root_t *native;
+            while ((native = n00bb_native_root_in_module(module_name,
+                                                         &cursor))) {
+                if (!native->late) continue;
+                ir_func_t *declared = ir_func_find(module,
+                    n00bb_native_root_function(native, module_name.u8_bytes));
+                ir_func_t *body = declared
+                    ? reachable_function_body(declared, nullptr) : nullptr;
+                if (body && body->n_blocks) core_list_push(*roots, body);
+            }
+        }
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *declared = ir_func_at(module, j);
             ir_func_t *function = declared ? n00bb_cached_body(declared)
@@ -857,17 +715,21 @@ collect_emission_roots(n00bb_link_analysis_t *analysis,
                                 function->type))
                 core_list_push(*roots, function);
             else if (function && function->n_blocks && value_method
-                && core_string_starts_with(function->name,
+                && (core_string_starts_with(function->name,
                        CORE_STRING_STATIC("__n00bb_dispatch_"))
-                && (!analysis->closed_world
-                    || polymorphic_backup_lowerable(function->owner,
-                                                    function)))
+                    || analysis->final_program_emission)
+                && (!analysis->final_program_emission
+                    || native_function_already_emitted(analysis, function))
+                && polymorphic_backup_lowerable(function->owner, function))
                 core_list_push(*roots, function);
         }
         if (root || (generated && !generated_whole)) continue;
+        if (analysis->final_program_emission) continue;
         for (size_t j = 0; module && j < ir_func_count(module); j++) {
             ir_func_t *function = ir_func_at(module, j);
             ir_func_t *body = function ? n00bb_cached_body(function) : nullptr;
+            if (n00bb_const_initializer(function)
+                || n00bb_const_initializer(body)) continue;
             bool wrap_template = body && ir_annot_get(&body->annots,
                 CORE_STRING_STATIC("n00bb.wrap.template"));
             if (body && body->n_blocks && !wrap_template
@@ -885,7 +747,8 @@ collect_dynamic_implementations(n00bb_link_analysis_t *analysis,
     core_list_t(n00bb_ir_func_ptr_t) *roots, core_dict_t *processed)
 {
     for (size_t f = 0; f < functions->len; f++) {
-        ir_func_t *function = functions->data[f];
+        ir_func_t *declared = functions->data[f];
+        ir_func_t *function = reachable_function_body(declared, nullptr);
         for (uint32_t b = 0; function && b < function->n_blocks; b++) {
             ir_block_t *block = function->blocks[b];
             for (uint32_t n = 0; block && n < block->n_instrs; n++) {
@@ -933,6 +796,8 @@ build_emitted_functions(n00bb_link_analysis_t *analysis)
         size_t before = roots.len;
         if (ok) collect_dynamic_implementations(analysis,
             &analysis->emitted_functions, &roots, &processed);
+        if (ok) collect_dynamic_implementations(analysis,
+            &analysis->cached_functions, &roots, &processed);
         again = roots.len != before;
     }
     core_dict_free(&processed);
@@ -944,20 +809,20 @@ void
 runtime_global_final_state(
     n00bb_runtime_init_analysis_t *runtime,
     ir_func_t *const *roots, size_t root_count, ir_global_t *global,
-    bool *phase_succeeds, bool *definitely_initialized,
+    bool *runtime_succeeds, bool *definitely_initialized,
     bool *has_successful_write)
 {
     ir_splace_t place = ir_splace_global(global);
     uint8_t state = global->has_static_initializer ? IR_PATH_PASSED
                                                    : IR_PATH_UNPASSED;
     uint8_t write_state = IR_PATH_UNPASSED;
-    *phase_succeeds = true;
+    *runtime_succeeds = true;
     for (size_t i = 0; i < root_count; i++) {
         uint8_t effects = ir_summary_effect(
             ir_summary_of(runtime->summaries, roots[i]), &place,
             IR_PATH_SUCCESS);
         if (!effects) {
-            *phase_succeeds = false;
+            *runtime_succeeds = false;
             state = 0;
             break;
         }

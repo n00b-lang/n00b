@@ -3,8 +3,6 @@
 #include <limits.h>
 #include <stdint.h>
 
-extern int32_t n00b_comptime_diagnostic_fd(int32_t fd);
-
 #if defined(__linux__)
 #include "builtin_os_syscall.h"
 
@@ -106,7 +104,6 @@ int32_t n00b_abi_v1_raw_fd_write(int32_t fd, const uint8_t *bytes,
 {
     if (!count) return 0;
     if (fd < 0 || !bytes) return -1;
-    fd = n00b_comptime_diagnostic_fd(fd);
     return write_bytes(fd, bytes,
                        count > INT32_MAX ? INT32_MAX : (uint32_t)count);
 }
@@ -115,6 +112,5 @@ int32_t n00bb_runtime_write_bytes(int32_t fd, const uint8_t *bytes,
                                   uint32_t count)
 {
     if (fd < 0 || !bytes) return -1;
-    fd = n00b_comptime_diagnostic_fd(fd);
     return count ? write_bytes(fd, bytes, count) : 0;
 }

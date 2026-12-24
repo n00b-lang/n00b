@@ -35,9 +35,11 @@ n00bb_embed_input_add(core_translation_unit_t *unit, parse_tree_t *node,
     };
     parse_token_info_t *token = parse_tree_find_first_terminal(node);
     core_buffer_t identifier = {0};
-    core_buffer_printf(&identifier, "%.*s:__n00bb_embed_%llu",
+    core_buffer_printf(&identifier, "%.*s:__n00bb_embed_%s_%llu_%llu",
         (int)unit->module.identifier.u8_bytes, unit->module.identifier.data,
-        (unsigned long long)(token ? parse_token_start_byte(token) : 0));
+        raw ? "raw" : "typed",
+        (unsigned long long)(token ? parse_token_start_byte(token) : 0),
+        (unsigned long long)state->embed_inputs.len);
     input.identifier = core_string_dup(core_buffer_string(&identifier));
     core_buffer_release(&identifier);
     if (!input.path.data || !input.identifier.data

@@ -82,6 +82,15 @@ bool core_object_symbol_at(const void *image, size_t image_size,
                            const core_object_section_t *section,
                            uint32_t native_symbol_index,
                            core_object_symbol_t *out);
+bool core_object_symbol_count(const void *image, size_t image_size,
+                              core_target_object_format_t format,
+                              const core_object_section_t *section,
+                              uint32_t *out_count);
+bool core_object_symbol_next(const void *image, size_t image_size,
+                             core_target_object_format_t format,
+                             const core_object_section_t *section,
+                             uint32_t *native_symbol_index,
+                             core_object_symbol_t *out);
 
 bool core_object_symbol_extent(const void *image, size_t image_size,
                                core_target_object_format_t format,

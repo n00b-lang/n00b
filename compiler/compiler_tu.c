@@ -1,5 +1,6 @@
 #include "call_plan.h"
 #include "parse/rewrite.h"
+#include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -2384,8 +2385,8 @@ cache_enum_item_value(parse_grammar_t *grammar, n00bb_tu_state_t *state,
         &state->semantic_values, sizeof(*stored));
     if (!stored) return false;
     *stored = (n00bb_enum_value_t){value.mag, negative && value.mag != 0};
-    symbol->comptime_value = stored;
-    symbol->has_comptime_value = true;
+    symbol->static_value = stored;
+    symbol->has_static_value = true;
     return true;
 }
 
@@ -2621,8 +2622,8 @@ recorded_const_integer(const parse_sym_entry_t *symbol, __int128 *value)
     const n00bb_static_value_t *known = symbol
             && symbol->kind == PARSE_SYM_VARIABLE
             && symbol->mutability == PARSE_SYM_CONST
-            && symbol->has_comptime_value
-        ? symbol->comptime_value : nullptr;
+            && symbol->has_static_value
+        ? symbol->static_value : nullptr;
     return known && known->kind == N00BB_STATIC_VALUE_INT
         && trivial_in_range(known->as.integer)
         && ((*value = known->as.integer), true);
@@ -2646,10 +2647,10 @@ trivial_integer(parse_grammar_t *grammar, parse_tree_t *expression,
     parse_sym_entry_t *symbol = resolution.kind == PARSE_NODE_RESOLUTION_SYMBOL
         ? resolution.target.symbol : nullptr;
     if (symbol && symbol->kind == PARSE_SYM_ENUM_CONST) {
-        if (!symbol->has_comptime_value || !symbol->comptime_value
+        if (!symbol->has_static_value || !symbol->static_value
             || n00bb_flagset_member(symbol))
             return false;
-        const n00bb_enum_value_t *member = symbol->comptime_value;
+        const n00bb_enum_value_t *member = symbol->static_value;
         if (member->magnitude > UINT64_MAX) return false;
         *value = member->negative ? -(__int128)member->magnitude
                                   : (__int128)member->magnitude;
@@ -2787,6 +2788,26 @@ n00bb_trivial_static_value(parse_grammar_t *grammar, n00bb_tu_state_t *state,
     }
     parse_token_info_t *token = node && core_tree_is_leaf(node)
         ? core_tree_leaf_value(node) : nullptr;
+    if (token && state && core_string_eq(
+            parse_terminal_name(grammar, parse_token_tid(token)),
+            CORE_STRING_STATIC("FLOAT_LIT"))) {
+        core_string_t text = parse_tree_leaf_text(node);
+        char *digits = core_alloc_array(char, text.u8_bytes + 1);
+        size_t length = 0;
+        if (!digits) return false;
+        for (size_t i = 0; i < text.u8_bytes; i++)
+            if (text.data[i] != '_') digits[length++] = text.data[i];
+        size_t consumed = 0;
+        double real = 0;
+        errno = 0;
+        bool valid = core_string_parse_f64(core_string_borrow(digits, length),
+            &real, &consumed) && consumed == length && errno != ERANGE;
+        core_free(digits);
+        if (valid)
+            *out = (n00bb_static_value_t){.kind = N00BB_STATIC_VALUE_FLOAT,
+                                          .as.real = real};
+        return valid;
+    }
     if (!token || !state || !core_string_eq(
             parse_terminal_name(grammar, parse_token_tid(token)),
             CORE_STRING_STATIC("STRING_LIT"))) return false;
@@ -4792,8 +4813,8 @@ finalize_enum_symbol_type(parse_grammar_t *grammar, parse_tree_t *node,
     for (size_t index = items.len; ok && index > 0; index--) {
         parse_sym_entry_t *item = items.data[index - 1];
         n00bb_enum_value_t value = {0};
-        if (item->has_comptime_value && item->comptime_value)
-            value = *(n00bb_enum_value_t *)item->comptime_value;
+        if (item->has_static_value && item->static_value)
+            value = *(n00bb_enum_value_t *)item->static_value;
         else if (have_previous) {
             if (previous.negative) {
                 value.magnitude = previous.magnitude - 1;
@@ -4807,8 +4828,8 @@ finalize_enum_symbol_type(parse_grammar_t *grammar, parse_tree_t *node,
         ok = stored != nullptr;
         if (!ok) break;
         *stored = value;
-        item->comptime_value = stored;
-        item->has_comptime_value = true;
+        item->static_value = stored;
+        item->has_static_value = true;
         previous = value;
         have_previous = true;
         n00bb_enum_range_include(&range, value);
@@ -4948,8 +4969,8 @@ cache_flagset_semantics(parse_grammar_t *grammar,
             ? parse_symtab_lookup_in(owner->member_scope,
                                      parse_tree_leaf_text(name_node))
             : nullptr;
-        n00bb_flagset_value_t *value = symbol && symbol->has_comptime_value
-            ? symbol->comptime_value : nullptr;
+        n00bb_flagset_value_t *value = symbol && symbol->has_static_value
+            ? symbol->static_value : nullptr;
         if (!value && name_node && core_tree_is_leaf(name_node)
             && n00bb_flagset_first_problem(owner)) {
             core_string_t name = parse_tree_leaf_text(name_node);
@@ -5051,8 +5072,8 @@ cache_flagset_semantics(parse_grammar_t *grammar,
             if (!item->decl_node || item->decl_node == node
                 || core_tree_node_value(item->decl_node).start
                        >= declaration_start) continue;
-            n00bb_flagset_value_t *prior = item->has_comptime_value
-                ? item->comptime_value : nullptr;
+            n00bb_flagset_value_t *prior = item->has_static_value
+                ? item->static_value : nullptr;
             if (prior && prior->mask == mask) {
                 if (n00bb_flagset_first_problem(owner)
                     && n00bb_report(diagnostics, unit,
@@ -5076,12 +5097,12 @@ cache_flagset_semantics(parse_grammar_t *grammar,
             .declaration_order = order,
             .atomic = atomic,
         };
-        symbol->comptime_value = value;
-        symbol->has_comptime_value = true;
+        symbol->static_value = value;
+        symbol->has_static_value = true;
         symbol->kind = PARSE_SYM_ENUM_CONST;
         symbol->type = owner->type;
         symbol->mutability = PARSE_SYM_CONST;
-        parse_sym_set_storage_duration(symbol, PARSE_SYM_STORAGE_COMPTIME);
+        parse_sym_set_storage_duration(symbol, PARSE_SYM_STORAGE_STATIC);
         if (atomic) {
             info->all_mask |= mask;
             info->atomic_count++;
@@ -6605,8 +6626,7 @@ bool
 scope_has_lexical_lifetime(parse_scope_t *scope)
 {
     static const core_string_t local_scopes[] = {
-        CORE_STRING_STATIC("block"), CORE_STRING_STATIC("comptime"),
-        CORE_STRING_STATIC("for"), CORE_STRING_STATIC("function"),
+        CORE_STRING_STATIC("block"), CORE_STRING_STATIC("for"), CORE_STRING_STATIC("function"),
         CORE_STRING_STATIC("if"), CORE_STRING_STATIC("switch"),
         CORE_STRING_STATIC("try"), CORE_STRING_STATIC("try-error"),
         CORE_STRING_STATIC("typecase"), CORE_STRING_STATIC("while"),

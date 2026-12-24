@@ -1,4 +1,1 @@
-var count: int
-if comptime() {
-    count = 2
-}
+var count: int = 2

@@ -688,14 +688,7 @@ lower_ir_body(ir_lowerer_t *lowerer, parse_grammar_t *grammar,
                 ? core_dict_get(state->deferred_consts, roots->data[i],
                                 nullptr)
                 : nullptr;
-            if (deferred) {
-                if (!n00bb_emit_comptime_call(&context, deferred,
-                        lower_span_for_tree(&context, roots->data[i]))) {
-                    lowered.status = IR_LOWER_FAILED;
-                    break;
-                }
-                continue;
-            }
+            if (deferred) continue;
             ir_instr_t *entry = nullptr;
             ir_block_t *start = statement_block(&context, i, &entry);
             frame_marks_t marks = frame_marks(&lower_data);

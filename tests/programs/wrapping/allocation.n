@@ -188,3 +188,7 @@ func main() {
     require paged_allocations == 5002
     raw_debug("ok")
 }
+
+if !__imported() {
+    main()
+}

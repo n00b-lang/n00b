@@ -9,3 +9,7 @@ func spin() {
 func main() {
     spin()
 }
+
+if !__imported() {
+    main()
+}

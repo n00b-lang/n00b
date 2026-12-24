@@ -16,14 +16,14 @@ var counted: Array[u32][3]
 var tiny: u8 = 7
 var wide: Array[u128][2] = [1, 340282366920938463463374607431768211455]
 
-func count_at_comptime() -> nil {
+func count_at_startup() -> nil {
     var i: uint = 0
     while i < 3 {
         counted[i] = counted[i] + cast[u32](i + 1)
         i += 1
     }
 }
-count_at_comptime()
+count_at_startup()
 
 func total(words: Array[u64]) -> u64 {
     var sum: u64 = 0
@@ -53,4 +53,8 @@ func main() -> nil {
     require wide[1] == 340282366920938463463374607431768211455
     wide[0] = wide[0] + 1
     require wide[0] == 2 and tiny == 7
+}
+
+if !__imported() {
+    main()
 }

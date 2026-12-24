@@ -8,11 +8,6 @@ quotes litmod is_no(raw: string) -> bool fail: string {
     return false
 }
 
-if comptime() {
-    require "yes"'yes
-    require "no"'no == false
-}
-
 func run_test() {
     require "yes"'yes
     require "no"'no == false

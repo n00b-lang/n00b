@@ -1,5 +1,9 @@
 #if defined(__linux__) && defined(N00B_LIBC_FREE)
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -10,6 +14,12 @@
 #include "runtime_panic.h"
 
 #include <elf.h>
+#include <pthread.h>
+
+#pragma weak pthread_self
+#pragma weak pthread_getattr_np
+#pragma weak pthread_attr_getstack
+#pragma weak pthread_attr_destroy
 
 int main(int argc, char **argv);
 
@@ -625,6 +635,21 @@ n00b_linux_stack_high(uintptr_t sp)
             high = base + area->bytes - page_bytes();
     }
     unlock_threads();
+    if (!high && pthread_self && pthread_getattr_np && pthread_attr_getstack
+        && pthread_attr_destroy) {
+        pthread_attr_t attributes;
+        if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
+            void *base = nullptr;
+            size_t bytes = 0;
+            if (pthread_attr_getstack(&attributes, &base, &bytes) == 0
+                && base && bytes <= UINTPTR_MAX - (uintptr_t)base) {
+                uintptr_t low = (uintptr_t)base;
+                uintptr_t end = low + bytes;
+                if (sp >= low && sp < end) high = end;
+            }
+            pthread_attr_destroy(&attributes);
+        }
+    }
     return high;
 }
 

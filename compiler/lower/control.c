@@ -3632,7 +3632,7 @@ n00bb_case_flags_mask(ir_lower_context_t *context, parse_grammar_t *grammar,
         parse_sym_entry_t *member = owner->member_scope
             ? parse_symtab_lookup_in(owner->member_scope, name) : nullptr;
         n00bb_flagset_value_t *value = n00bb_flagset_member(member)
-            && member->has_comptime_value ? member->comptime_value : nullptr;
+            && member->has_static_value ? member->static_value : nullptr;
         if (!value) {
             lower_report(context, N00B_DIAG_FLAGSET_CASE_UNKNOWN_FLAG,
                 lower_span_for_tree(context, node),
@@ -3982,7 +3982,7 @@ n00bb_switch_flag_slice(ir_lower_context_t *context,
     parse_sym_entry_t *flag = parse_symtab_lookup_in(owner->member_scope,
                                                      def->operands[1].name);
     const n00bb_flagset_value_t *value = n00bb_flagset_member(flag)
-        && flag->has_comptime_value ? flag->comptime_value : nullptr;
+        && flag->has_static_value ? flag->static_value : nullptr;
     if (!value) return nullptr;
     ir_instr_t *mask = ir_lower_emit_instruction(context, IR_OP_BITSET_CONST,
                                                  def->span);

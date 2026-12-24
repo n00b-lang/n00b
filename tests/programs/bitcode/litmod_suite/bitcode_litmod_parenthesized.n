@@ -46,14 +46,6 @@ func dynamic_mixed_record(value: string) -> int {
     return (first: int = 1, second: string = value)'mixed_record_count
 }
 
-if comptime() {
-    require true'flip_bool == false
-    require false'flip_bool
-    require nil'nil_number == 7
-    require (1, "two")'mixed_tuple_count == 2
-    require (first: int = 1, second: string = "two")'mixed_record_count == 2
-}
-
 func run_test() {
     require true'flip_bool == false
     require false'flip_bool

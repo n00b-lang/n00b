@@ -7,3 +7,7 @@ func main() {
     require a.seen == 1
     raw_debug("fallback")
 }
+
+if !__imported() {
+    main()
+}

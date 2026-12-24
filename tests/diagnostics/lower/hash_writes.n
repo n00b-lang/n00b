@@ -11,3 +11,7 @@ func main() {
     var tags: Dict[Tag, int] = {}
     tags[(parts = [3, 4])] = 2
 }
+
+if !__imported() {
+    main()
+}

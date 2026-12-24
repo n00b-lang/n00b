@@ -53,3 +53,7 @@ func main() {
     require items.seen == 1
     raw_debug("forms")
 }
+
+if !__imported() {
+    main()
+}

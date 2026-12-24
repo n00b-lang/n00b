@@ -68,3 +68,7 @@ func main() {
     require c3.__value == 0
     raw_debug("PASS\n")
 }
+
+if !__imported() {
+    main()
+}

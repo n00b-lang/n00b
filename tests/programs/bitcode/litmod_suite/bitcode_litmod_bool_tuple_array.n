@@ -11,10 +11,6 @@ func dynamic_values(value: int) -> Array[Tuple[bool, int]] {
     return [(true, value)]'bundle_bool_tuple_array
 }
 
-if comptime() {
-    static_values()
-}
-
 func run_test() {
     static_values()
     dynamic_values(9)

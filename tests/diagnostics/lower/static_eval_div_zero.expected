@@ -1,0 +1,2 @@
+tests/diagnostics/lower/static_eval_div_zero.n:2:12: error N00B-S0103: division by zero during static evaluation in static_eval_div_zero.divide (div)
+  tests/diagnostics/lower/static_eval_div_zero.n:4:21: note: the static value is requested here

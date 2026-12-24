@@ -1,7 +1,9 @@
 import internal.abi
+import internal.abi_literal_copy
 
 package sys.abi {
     export internal.abi
+    export internal.abi_literal_copy
     export builtin.copy_items
     export builtin.compare_items
     export builtin.list_with_length

@@ -28,3 +28,7 @@ func main() -> nil {
     var loose: Array[u32] = [1]
     filler.call(loose)
 }
+
+if !__imported() {
+    main()
+}

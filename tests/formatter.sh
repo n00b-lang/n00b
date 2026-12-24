@@ -85,7 +85,7 @@ func comment_layout(flag: bool) -> int {
     return 0
 }
 
-when comptime() {
+when true {
     /* empty body */
 } else {
     require comment_layout(true) == 1

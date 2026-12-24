@@ -5,3 +5,7 @@ func main() -> nil {
     table = ["a", "b", "c", "d"]
     names = {"a": "x"}
 }
+
+if !__imported() {
+    main()
+}

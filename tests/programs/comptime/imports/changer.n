@@ -1,9 +1,0 @@
-import shared
-
-if comptime() {
-    shared.count = 99
-}
-
-func main() {
-    if shared.count == 2 { raw_debug("imported state kept\n") }
-}

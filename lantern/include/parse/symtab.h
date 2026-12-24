@@ -30,7 +30,7 @@ typedef struct core_translation_unit_t core_translation_unit_t;
 
 typedef enum {
     PARSE_SYM_STORAGE_UNSPECIFIED,
-    PARSE_SYM_STORAGE_COMPTIME,
+    PARSE_SYM_STORAGE_STATIC,
     PARSE_SYM_STORAGE_AUTOMATIC,
     PARSE_SYM_STORAGE_MODULE,
     PARSE_SYM_STORAGE_THREAD,
@@ -80,8 +80,8 @@ struct parse_sym_entry_t {
     uint64_t                 bit_width;
     bool                     has_bit_offset;
     bool                     has_bit_width;
-    void                    *comptime_value;
-    bool                     has_comptime_value;
+    void                    *static_value;
+    bool                     has_static_value;
     core_string_t            requested_storage_class;
     core_string_t            selected_storage_class;
     bool                     storage_class_required;

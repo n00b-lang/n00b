@@ -26,20 +26,18 @@ record Deferred_Array {
     items: Array[int][extent]
 }
 
-record Comptime_Pair layout(c) {
+record Static_Pair layout(c) {
     left: int
     right: int
 }
 
-if comptime() {
-    var sample: Sample
-    sample.weight = 1.25
-    require sample.weight * 2.0 == 2.5
-    var pair: Comptime_Pair
-    pair.left = 3
-    pair.right = 4
-    require pair.left + pair.right == 7
-}
+var sample: Sample
+sample.weight = 1.25
+require sample.weight * 2.0 == 2.5
+var pair: Static_Pair
+pair.left = 3
+pair.right = 4
+require pair.left + pair.right == 7
 
 when false {
     let unused = new[Unavailable_Type]()
@@ -1793,7 +1791,7 @@ func make_root() -> Root {
     return made
 }
 
-const root: Root = make_root()
+var root: Root = make_root()
 
 func item_at(index: uint) -> Item {
     let base: Ref[byte] = unsafe_cast[Ref[byte]] root.items
@@ -1803,7 +1801,6 @@ func item_at(index: uint) -> Item {
 
 func bake_foreign_check() {
     let items: uint = unsafe_cast[uint] root.items
-    require __abi_baked_address(items)
     require root.total == 4
     require item_at(0).key == 1
     require item_at(3).value == 40
@@ -1815,12 +1812,13 @@ func bake_foreign_check() {
     require last.__value == 0
     require unsafe_cast[uint](item_at(0).label) == unsafe_cast[uint] root.other
     require unsafe_cast[uint](item_at(2).label) == unsafe_cast[uint] root.other
-    require __abi_baked_address(unsafe_cast[uint] root.other)
     let label: string? = foreign_text(item_at(1).label)
     require label != nil and label == "odd"
     require root.kind == 2 and root.quantity() == nil
     let text: string? = foreign_text(root.caption())
     require text != nil and text == "word"
+    require anchors.len() == 3
+    require item_anchors.len() == 1 and code_anchors.len() == 1
 }
 
 func foreign_bytes_check() {
@@ -2367,4 +2365,8 @@ func main() -> nil {
     ascii_check()
     loop_field_index_check()
     raw_debug("ok")
+}
+
+if !__imported() {
+    main()
 }

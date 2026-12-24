@@ -12,7 +12,7 @@ rejects() {
     name=$1
     pattern=$2
     printf '%b' "$3" >"$tmp/$name.n"
-    if "$compiler" check "$tmp/$name.n" >"$tmp/$name.log" 2>&1; then
+    if N00B_DIAGNOSTIC_CODES=1 "$compiler" check "$tmp/$name.n" >"$tmp/$name.log" 2>&1; then
         echo "$name unexpectedly checked" >&2
         exit 1
     fi
