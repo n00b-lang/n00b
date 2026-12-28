@@ -13,7 +13,7 @@ for expected in "field \`spare\` of \`Point\` is never used" \
     "field \`note\` of \`Point\` is set but never read" \
     "bitcode_closed_world.n:4:5" \
     "field \`unused\` of \`Wire\` is never used" \
-    "bitcode_closed_world.n:62:1: warning N00B-S0062"; do
+    "bitcode_closed_world.n:60:1: warning N00B-S0062"; do
     if ! grep -Fq "$expected" "$tmp/closed.log"; then
         echo "missing: $expected" >&2
         cat "$tmp/closed.log" >&2

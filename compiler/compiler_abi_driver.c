@@ -29,6 +29,7 @@
 #include "qualified_names.h"
 #include "compiler_object_io.h"
 #include "abi_emit.h"
+#include "abi_type_rows.h"
 #include "compiler_axioms.h"
 #include "abi_link.h"
 #include "abi_semantics.h"
@@ -244,6 +245,41 @@ linked_instance(const core_list_t(n00bb_specialization_t) *specializations,
     return nullptr;
 }
 
+static bool
+runtime_function_type_matches(n00bb_tu_state_t *state,
+                              ir_func_t *candidate, ir_func_t *body,
+                              uint64_t typehash)
+{
+    th_ctx *types = state && state->ir_module
+        ? ir_module_types(state->ir_module) : nullptr;
+    if (!types || !candidate || !body || !body->type) return false;
+    uint64_t body_hash = th_hash(types, body->type);
+    if (body_hash == typehash) return true;
+    core_list_t(parse_scope_ptr_t) scopes =
+        link_declaration_scopes(state, CORE_STRING_STATIC(""));
+    bool matches = false;
+    for (size_t s = 0; !matches && s < scopes.len; s++)
+        for (parse_sym_entry_t *symbol = scopes.data[s]->first_in_scope;
+             symbol; symbol = symbol->next_in_scope) {
+            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type
+                || th_hash(types, symbol->type) != typehash
+                || th_hash(types, th_func_collect_rest(types, symbol->type))
+                    != body_hash) continue;
+            ir_func_t *declared = link_ir_function_for_symbol(
+                state->link_analysis, symbol);
+            ir_annot_t *cached = declared
+                ? ir_annot_get(&declared->annots,
+                    CORE_STRING_STATIC("n00bb.cached_body")) : nullptr;
+            if (declared == candidate || declared == body
+                || (cached && cached->kind == IR_ANNOT_VALUE && cached->v
+                    && cached->v->kind == IR_VAL_FUNC
+                    && cached->v->owner == body)) matches = true;
+            if (matches) break;
+        }
+    core_list_free(scopes);
+    return matches;
+}
+
 static ir_func_t *
 unique_runtime_function(core_translation_unit_t *const *units,
                         size_t unit_count, core_string_t module,
@@ -265,7 +301,8 @@ unique_runtime_function(core_translation_unit_t *const *units,
                     && core_string_find(candidate->name,
                                         CORE_STRING_STATIC("$spec$")) >= 0)
                 || !n00bb_names_function(root, candidate->name)
-                || th_hash(ir_module_types(runtime), body->type) != typehash)
+                || !runtime_function_type_matches(state, candidate, body,
+                                                  typehash))
                 continue;
             if (matched) {
                 *ambiguous = true;
@@ -2676,6 +2713,185 @@ free_abi_artifact(void *payload)
     core_free(artifact);
 }
 
+typedef struct {
+    core_translation_unit_t *unit;
+    ir_module_t *source;
+    th_type *layer;
+    th_type *shape;
+} n00bb_wrapper_abi_instance_t;
+core_list_decl(n00bb_wrapper_abi_instance_t);
+
+static bool
+collect_wrapper_abi_instances(core_link_unit_t *link,
+    core_list_t(n00bb_wrapper_abi_instance_t) *instances)
+{
+    size_t count = core_link_unit_translation_unit_count(link);
+    for (size_t i = 0; i < count; i++) {
+        core_translation_unit_t *unit = core_link_unit_translation_unit(link,
+            i);
+        n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+        if (!state || !state->ir_module || !state->wrap_layer_types.buckets)
+            continue;
+        core_dict_foreach(&state->wrap_layer_types, entry) {
+            th_type *layer = entry->value;
+            if (!n00bb_abi_wrapper_instance_type(layer)) continue;
+            th_type *shape = ir_type_definition(state->ir_module, layer);
+            shape = shape ? th_resolve(shape) : nullptr;
+            if (shape && th_kind_of(shape) == TH_INDIRECTION)
+                shape = th_resolve(th_ind_referent(shape));
+            if (!shape || !n00bb_abi_wrapper_instance_type(shape)) return false;
+            n00bb_wrapper_abi_instance_t candidate = {
+                .unit = unit, .source = state->ir_module,
+                .layer = layer, .shape = shape,
+            };
+            size_t found = instances->len;
+            for (size_t j = 0; j < instances->len; j++) {
+                n00bb_wrapper_abi_instance_t *item = &instances->data[j];
+                if (ir_type_eq(state->ir_module, item->layer, layer)) {
+                    found = j;
+                    break;
+                }
+            }
+            if (found == instances->len)
+                core_list_push(*instances, candidate);
+            else if (!ir_layout_final(instances->data[found].source,
+                    instances->data[found].shape,
+                    ir_module_target(instances->data[found].source)))
+                instances->data[found] = candidate;
+        }
+    }
+    return true;
+}
+
+static bool
+copy_wrapper_layouts(ir_module_t *source, ir_module_t *target, th_type *type,
+                     core_dict_t *seen, uint32_t depth)
+{
+    type = type ? th_resolve(type) : nullptr;
+    if (!type || depth > 128 || core_dict_contains(seen, type)) return true;
+    if (!core_dict_add(seen, type, 1) || !ir_type_intern(target, type))
+        return false;
+    core_string_t name = ir_module_target(target);
+    const ir_final_layout_t *layout = ir_layout_final(source, type, name);
+    if (layout && !ir_layout_final(target, type, name)
+        && !ir_layout_publish_final(target, type, name, layout)) return false;
+    switch (th_kind_of(type)) {
+    case TH_NAMED:
+        for (size_t i = 0; i < th_named_nargs(type); i++) {
+            const th_arg *arg = th_named_arg(type, i);
+            if (arg && arg->kind == TH_ARG_TYPE
+                && !copy_wrapper_layouts(source, target, arg->type, seen,
+                    depth + 1)) return false;
+        }
+        return copy_wrapper_layouts(source, target,
+            ir_type_definition(source, type), seen, depth + 1);
+    case TH_INDIRECTION:
+        return copy_wrapper_layouts(source, target, th_ind_referent(type),
+            seen, depth + 1);
+    case TH_SEQUENCE:
+        return copy_wrapper_layouts(source, target, th_seq_elem(type), seen,
+            depth + 1);
+    case TH_RECORD:
+        for (size_t i = 0; i < th_record_len(type); i++) {
+            const th_member *member = th_record_member(type, i);
+            if (!member || !copy_wrapper_layouts(source, target, member->type,
+                    seen, depth + 1)) return false;
+        }
+        return true;
+    default:
+        return true;
+    }
+}
+
+static bool
+finish_emitted_abi(core_link_unit_t *link, core_string_t name,
+    core_translation_unit_t *unit, core_source_file_t *source,
+    parse_symtab_t *symbols, n00bb_abi_artifact_t *artifact, bool valid)
+{
+    if (!valid && unit->diagnostics)
+        core_diagnostics_merge(core_link_unit_diagnostics(link),
+                               unit->diagnostics);
+    if (valid) {
+        valid = core_link_unit_add_artifact(link, name,
+            CORE_STRING_STATIC("n00bb.abi.object"), 1, 0, artifact,
+            CORE_LINK_PAYLOAD_OWNED, free_abi_artifact);
+        if (valid) artifact = nullptr;
+    }
+    free_abi_artifact(artifact);
+    core_translation_unit_release(unit);
+    core_source_file_release(source);
+    if (symbols) parse_symtab_free(symbols);
+    return valid;
+}
+
+static bool
+emit_synthetic_abi(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
+    core_translation_unit_t *source_unit, ir_module_t *module,
+    core_string_t name, bool debug_enabled,
+    n00bb_abi_source_context_t *sources, bool valid)
+{
+    core_source_file_t source = {0};
+    core_translation_unit_t unit = {0};
+    parse_symtab_t *symbols = parse_symtab_new();
+    if (symbols) {
+        parse_symtab_push_scope_all(symbols, CORE_STRING_STATIC("module"));
+        parse_scope_t *scope = parse_symtab_current_scope(symbols,
+                                                          core_string_empty());
+        if (scope) scope->scope_tag = CORE_STRING_STATIC("module");
+    }
+    n00bb_abi_artifact_t *artifact = core_alloc(n00bb_abi_artifact_t);
+    n00bb_tu_state_t *source_state = tu_state(source_unit);
+    valid = valid && module && source_state && source_state->lex
+        && source_state->lex->tokens && symbols && artifact
+        && core_source_file_init(&source,
+            core_source_file_path(&source_unit->source),
+            core_source_file_contents(&source_unit->source));
+    if (valid)
+        core_source_file_set_identity(&source,
+            core_source_file_identity(&source_unit->source));
+    valid = valid
+        && core_translation_unit_init(&unit,
+            &(core_module_spec_t){.identifier = name}, &source)
+        && core_translation_unit_finalize_imports(&unit)
+        && n00bb_abi_emit_unit(nullptr, &unit, n00bb_package_id(source_unit),
+            symbols, source_state->lex->tokens, module, &analysis->target,
+            debug_enabled ? N00B_ABI_CAP_DEBUG : 0,
+            abi_declaration_for_symbol, analysis, nullptr, nullptr,
+            abi_type_owner, sources, nullptr,
+            &artifact->packed, &artifact->index_table,
+            &artifact->object, &artifact->object_bytes);
+    return finish_emitted_abi(link, name, &unit, &source, symbols, artifact,
+                              valid);
+}
+
+static bool
+emit_wrapper_abi(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
+    const n00bb_wrapper_abi_instance_t *instance, bool debug_enabled,
+    n00bb_abi_source_context_t *sources)
+{
+    core_buffer_t *module_name = core_buffer_empty();
+    core_buffer_printf(module_name, "$wrap$%016llx",
+        (unsigned long long)th_hash(ir_module_types(instance->source),
+            instance->layer));
+    core_string_t name = core_buffer_take_string(module_name);
+    ir_module_t *module = name.data ? ir_module_new(
+        ir_module_ctx(instance->source), name,
+        ir_module_profile(instance->source),
+        ir_module_target(instance->source)) : nullptr;
+    core_dict_t seen;
+    core_dict_init(&seen, nullptr, nullptr);
+    bool valid = module
+        && ir_layout_final(instance->source, instance->shape,
+            ir_module_target(instance->source))
+        && copy_wrapper_layouts(instance->source, module, instance->layer,
+            &seen, 0);
+    core_dict_free(&seen);
+    valid = emit_synthetic_abi(link, analysis, instance->unit, module, name,
+        debug_enabled, sources, valid);
+    if (valid) core_list_push(analysis->wrapper_abi_modules, module);
+    return valid;
+}
+
 static bool
 emit_specialization_abi(core_link_unit_t *link,
                         n00bb_link_analysis_t *analysis,
@@ -2688,50 +2904,8 @@ emit_specialization_abi(core_link_unit_t *link,
     core_translation_unit_t *generic = unit_for_ir_module(analysis, owner);
     if (!generic) generic = n00bb_unit_named(analysis, ir_module_name(owner));
     core_string_t name = core_string_dup(ir_module_name(module));
-    core_source_file_t source = {0};
-    core_translation_unit_t unit = {0};
-    parse_symtab_t *symbols = parse_symtab_new();
-    if (symbols) {
-        parse_symtab_push_scope_all(symbols, CORE_STRING_STATIC("module"));
-        parse_scope_t *scope = parse_symtab_current_scope(symbols,
-                                                          core_string_empty());
-        if (scope) scope->scope_tag = CORE_STRING_STATIC("module");
-    }
-    n00bb_abi_artifact_t *artifact = core_alloc(n00bb_abi_artifact_t);
-    n00bb_tu_state_t *generic_state = generic ? tu_state(generic) : nullptr;
-    bool valid = generic_state && generic_state->lex
-        && generic_state->lex->tokens && symbols && artifact
-        && core_source_file_init(&source,
-            core_source_file_path(&generic->source),
-            core_source_file_contents(&generic->source));
-    if (valid)
-        core_source_file_set_identity(&source,
-            core_source_file_identity(&generic->source));
-    valid = valid
-        && core_translation_unit_init(&unit,
-            &(core_module_spec_t){.identifier = name}, &source)
-        && core_translation_unit_finalize_imports(&unit)
-        && n00bb_abi_emit_unit(nullptr, &unit, n00bb_package_id(generic),
-            symbols, generic_state->lex->tokens, module, &analysis->target,
-            debug_enabled ? N00B_ABI_CAP_DEBUG : 0,
-            abi_declaration_for_symbol, analysis, nullptr, nullptr,
-            abi_type_owner, sources, nullptr,
-            &artifact->packed, &artifact->index_table,
-            &artifact->object, &artifact->object_bytes);
-    if (!valid && unit.diagnostics)
-        core_diagnostics_merge(core_link_unit_diagnostics(link),
-                               unit.diagnostics);
-    if (valid) {
-        valid = core_link_unit_add_artifact(link, name,
-            CORE_STRING_STATIC("n00bb.abi.object"), 1, 0, artifact,
-            CORE_LINK_PAYLOAD_OWNED, free_abi_artifact);
-        if (valid) artifact = nullptr;
-    }
-    free_abi_artifact(artifact);
-    core_translation_unit_release(&unit);
-    core_source_file_release(&source);
-    if (symbols) parse_symtab_free(symbols);
-    return valid;
+    return emit_synthetic_abi(link, analysis, generic, module, name,
+        debug_enabled, sources, true);
 }
 
 static bool
@@ -2778,7 +2952,7 @@ abi_emit_source_unit(core_link_unit_t *link, n00bb_link_analysis_t *analysis,
 {
     n00bb_tu_state_t *state = tu_state(unit);
     const n00bb_abi_graph_source_t *graphs = n00bb_embed_graph_source(unit,
-        analysis, n00bb_static_eval_graph(unit));
+        analysis, n00bb_static_eval_graph(unit, analysis));
     for (size_t i = 0; state && i < state->embed_inputs.len; i++)
         if (state->embed_inputs.data[i].diagnosed) return false;
     return n00bb_abi_emit_unit(link, unit, n00bb_package_id(unit),
@@ -2800,7 +2974,9 @@ n00bb_emit_abi_artifacts(core_link_unit_t *link,
             N00BB_LINK_STAGE_IR_BINDINGS) != CORE_LINK_STAGE_COMPLETE)
         return false;
     n00bb_abi_source_context_t sources = {0};
-    bool valid = abi_sources_open(link, &sources);
+    core_list_t(n00bb_wrapper_abi_instance_t) wrapper_instances = {0};
+    bool valid = abi_sources_open(link, &sources)
+        && collect_wrapper_abi_instances(link, &wrapper_instances);
     size_t count = core_link_unit_translation_unit_count(link);
     for (size_t i = 0; valid && i < count; i++) {
         core_translation_unit_t *unit = core_link_unit_translation_unit(link,
@@ -2847,6 +3023,10 @@ n00bb_emit_abi_artifacts(core_link_unit_t *link,
         valid = emit_specialization_abi(link, analysis,
             &analysis->specializations.data[i], debug_enabled, &sources);
     }
+    for (size_t i = 0; valid && i < wrapper_instances.len; i++)
+        valid = emit_wrapper_abi(link, analysis, &wrapper_instances.data[i],
+            debug_enabled, &sources);
+    core_list_free(wrapper_instances);
     abi_sources_close(&sources);
     return valid;
 }
@@ -2946,7 +3126,8 @@ n00bb_link_abi_artifact(core_link_unit_t *link,
                         core_diagnostics_t *diagnostics)
 {
     size_t unit_count = core_link_unit_translation_unit_count(link);
-    size_t count = unit_count + analysis->specializations.len;
+    size_t specialization_end = unit_count + analysis->specializations.len;
+    size_t count = specialization_end + analysis->wrapper_abi_modules.len;
     n00bb_abi_object_input_t *inputs = core_alloc_array(
         n00bb_abi_object_input_t, count);
     bool valid = unit_count != 0;
@@ -2954,8 +3135,11 @@ n00bb_link_abi_artifact(core_link_unit_t *link,
         core_translation_unit_t *unit = i < unit_count
             ? core_link_unit_translation_unit(link, i) : nullptr;
         core_string_t module = unit ? unit->module.identifier
-            : ir_module_name(analysis->specializations
-                .data[i - unit_count].instance->owner);
+            : i < specialization_end
+                ? ir_module_name(analysis->specializations
+                    .data[i - unit_count].instance->owner)
+                : ir_module_name(analysis->wrapper_abi_modules
+                    .data[i - specialization_end]);
         core_link_artifact_view_t view = {0};
         if ((i < unit_count && !unit)
             || !core_link_unit_require_artifact(link, module,
@@ -2981,6 +3165,11 @@ n00bb_link_abi_artifact(core_link_unit_t *link,
                                                     count);
     if (valid && !modules) valid = false;
     for (size_t i = 0; valid && i < count; i++) {
+        if (i >= specialization_end) {
+            modules[i] = analysis->wrapper_abi_modules.data[
+                i - specialization_end];
+            continue;
+        }
         if (i >= unit_count) {
             modules[i] = analysis->specializations.data[i - unit_count]
                 .instance->owner;

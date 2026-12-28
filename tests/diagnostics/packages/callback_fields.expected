@@ -1,0 +1,12 @@
+tests/diagnostics/packages/callback_fields/auto_consumer.n:4:17: error N00B-N0027: field `count` of callback `Counter` is not exported by package `callback_fields_auto_owner`'s manifest
+  tests/diagnostics/packages/callback_fields_auto_owner/impl.n:2:5: note: field `count` is declared here
+  help: use an accessor, or export this public field individually or with `Type.*` from the package manifest
+tests/diagnostics/packages/callback_fields/manual_consumer.n:4:17: error N00B-N0027: field `count` of callback `Counter` is not exported by package `callback_fields_manual_owner`'s manifest
+  tests/diagnostics/packages/callback_fields_manual_owner/impl.n:2:5: note: field `count` is declared here
+  help: use an accessor, or export this public field individually or with `Type.*` from the package manifest
+tests/diagnostics/packages/callback_fields/selective_consumer.n:5:17: error N00B-N0027: field `other` of callback `Counter` is not exported by package `callback_fields_selective_owner`'s manifest
+  tests/diagnostics/packages/callback_fields_selective_owner/impl.n:3:5: note: field `other` is declared here
+  help: use an accessor, or export this public field individually or with `Type.*` from the package manifest
+tests/diagnostics/packages/callback_fields/wildcard_consumer.n:6:17: error N00B-N0006: field `secret` of `Counter` is private to module `callback_fields_wildcard_owner.impl`
+  tests/diagnostics/packages/callback_fields_wildcard_owner/impl.n:4:13: note: field `secret` is declared here
+  help: use a function of module `callback_fields_wildcard_owner.impl` to read or change it, or remove `private` from the field

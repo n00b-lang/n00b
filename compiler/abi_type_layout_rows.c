@@ -136,6 +136,9 @@ trace_member_type(const n00b_abi_field_v1 *field)
         ? field->inline_element_type_index : field->child_type_index;
 }
 
+static bool declared_elsewhere(const trace_source_t *source,
+                               uint32_t type_index);
+
 static trace_need_t
 trace_need(trace_source_t *source, uint32_t type_index)
 {
@@ -149,7 +152,8 @@ trace_need(trace_source_t *source, uint32_t type_index)
     }
     trace_need_t result = TRACE_NONE;
     if (n00bb_abi_traced_leaf(type)) {
-        source->need[type_index] = type->size_bits && type->alignment_bytes
+        source->need[type_index] = (type->size_bits && type->alignment_bytes)
+                || declared_elsewhere(source, type_index)
             ? TRACE_PRESENT : TRACE_UNKNOWN;
         return source->need[type_index];
     }

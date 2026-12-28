@@ -1,0 +1,2 @@
+import impl
+package callback_wrapped_dep { export impl }

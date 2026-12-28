@@ -13,9 +13,9 @@ func larger(a: int, b: int) -> int {
 }
 
 func good() -> int {
-    return sorter.pick(callback[sorter.Pick](ref larger), 1, 2)
+    return sorter.pick(callback[sorter.Pick](larger), 1, 2)
 }
 
 func bad() -> int {
-    return sorter.pick(callback[sorter.Pick](ref noisy), 1, 2)
+    return sorter.pick(callback[sorter.Pick](noisy), 1, 2)
 }

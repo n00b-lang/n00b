@@ -1,0 +1,8 @@
+tests/diagnostics/lower/callback_custom_effects.n:35:5: error N00B-S0073: this check is false: `bad` may have effect `output`
+  tests/diagnostics/lower/callback_custom_effects.n:36:9: note: `bad` calls `callback_custom_effects.loud`
+  tests/diagnostics/lower/callback_custom_effects.n:13:9: note: `loud` calls `builtin.io.raw.print`, which may have effect `output`
+  help: change the code so the check holds, or change the check
+tests/diagnostics/lower/callback_custom_effects.n:39:1: error N00B-S0073: this check is false: `run` may have effect `output`
+  tests/diagnostics/lower/callback_custom_effects.n:26:12: note: `run` calls `callback_custom_effects.__call`
+  tests/diagnostics/lower/callback_custom_effects.n:21:12: note: `__call` calls its callback parameter `self`, which has no check
+  help: change the code so the check holds, or change the check

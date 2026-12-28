@@ -1,0 +1,26 @@
+callback Empty(value: int) -> int {
+}
+
+callback Stateful(modify self: Stateful, value: int) -> int fail: string {
+    private count: int
+}
+
+func __init(modify self: Stateful, initial : int = 0) {
+    self.count = initial
+}
+
+func accumulate(modify self: Stateful, value: int) -> int fail: string {
+    self.count += value
+    return self.count
+}
+
+func __call(modify self: Stateful, value: int) -> int fail: string {
+    self.count += 1
+    return self.dispatch(value)!
+}
+
+let inferred: Stateful = callback(accumulate, initial = 1)
+
+package fmt_callbacks {
+    export fmt_callbacks.Stateful.*
+}

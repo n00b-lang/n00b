@@ -1146,6 +1146,10 @@ static const th_param *named_param(ty_solver_t *s, pending_t *p,
             return th_func_param(signature, i);
         }
     }
+    if (s->param_names && th_func_rest(signature)
+        && core_string_eq(s->param_names(s->param_names_context, p->why.at,
+            receiver, p->pred.name, th_func_nparams(signature)), name))
+        return th_func_rest(signature);
 
     return nullptr;
 }
@@ -1161,6 +1165,8 @@ static bool flow_keywords(ty_solver_t *s, pending_t *p, th_type *shape,
         const th_param   *param = k ? nullptr
                                     : named_param(s, p, signature, given->name);
         th_type          *want  = k ? k->type : param ? param->type : nullptr;
+        if (!k && param && param == th_func_rest(signature))
+            want = th_array(s->types, param->type);
 
         if (want && !flow(s, want, given->type, p->why)) {
             return false;
@@ -1543,15 +1549,11 @@ static verdict_t judge(ty_solver_t *s, pending_t *p)
 
 static void settle(ty_solver_t *s, uint32_t index)
 {
+    if (s->pending.data[index].settled) return;
+    pending_t snapshot = s->pending.data[index];
+    verdict_t verdict = judge(s, &snapshot);
+
     pending_t *p = &s->pending.data[index];
-
-    if (p->settled) {
-        return;
-    }
-
-    verdict_t verdict = judge(s, p);
-
-    p = &s->pending.data[index];
     if (verdict == OPEN) {
         return;
     }

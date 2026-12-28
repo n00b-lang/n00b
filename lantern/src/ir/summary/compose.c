@@ -467,7 +467,9 @@ copied_value(const ir_value_t *value)
     for (int depth = 0; value && value->kind == IR_VAL_INSTR && value->def
          && depth < 8; depth++) {
         const ir_instr_t *def = value->def;
-        if ((def->op != IR_OP_COPY && def->op != IR_OP_RETAIN_REF)
+        if ((def->op != IR_OP_COPY && def->op != IR_OP_RETAIN_REF
+             && def->op != IR_OP_LOAD && def->op != IR_OP_NOMINAL_CAST
+             && def->op != IR_OP_ADDRESS_OF && def->op != IR_OP_BITCAST)
             || def->n_operands != 1 || def->operands[0].kind != IR_OPD_VALUE)
             break;
         value = def->operands[0].value;

@@ -1,0 +1,2 @@
+tests/diagnostics/lower/callback_explicit_ref.n:9:32: warning N00B-S0096: explicit `ref` is redundant for a direct callback handler
+  help: remove `ref`; `callback` implicitly references a function named directly

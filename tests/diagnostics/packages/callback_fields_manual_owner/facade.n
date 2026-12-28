@@ -1,0 +1,5 @@
+import impl
+
+package callback_fields_manual_owner {
+    export callback_fields_manual_owner.impl
+}

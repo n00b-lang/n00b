@@ -837,7 +837,7 @@ check_callbacks(const core_object_section_t *metadata,
     const core_string_t names[] = {
         S("Event_Call"), S("State_Call"), S("Transform_Call"),
     };
-    const uint32_t role_counts[] = {2, 3, 2};
+    const uint32_t role_counts[] = {2, 2, 2};
     const uint32_t arg_counts[][3] = {
         {1, 1, 0}, {1, 2, 2}, {1, 1, 0},
     };

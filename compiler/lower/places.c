@@ -527,8 +527,48 @@ storage_of(ir_lower_context_t *context, ir_value_t *value, ir_span_t span,
 
 ir_value_t *
 n00bb_field_storage(ir_lower_context_t *context, ir_value_t *base,
-                    core_string_t name, th_type *type, ir_span_t span)
+                    parse_sym_entry_t *member, core_string_t name,
+                    th_type *type, ir_span_t span)
 {
+    n00bb_lower_context_t *lower = context ? context->user : nullptr;
+    n00bb_tu_state_t *state = lower ? tu_state(lower->unit) : nullptr;
+    th_type *base_type = base ? th_resolve(base->type) : nullptr;
+    bool indirect = base_type && th_kind_of(base_type) == TH_INDIRECTION;
+    th_type *receiver = indirect
+        ? th_resolve(th_ind_referent(base_type)) : base_type;
+    n00bb_callback_contract_t *callback = member && member->owner_type
+        ? parse_sym_binding(member->owner_type,
+            CORE_STRING_STATIC("n00bb.callback-contract")) : nullptr;
+    if (!callback && receiver)
+        callback = n00bb_callback_contract_for_type(state, receiver);
+    if (callback && callback->capture_type) {
+        ir_value_t *handle = indirect
+            ? n00bb_emit_indirect_read(context, base, receiver, span) : base;
+        th_ctx *types = ir_module_types(context->module);
+        th_type *definition = receiver
+            ? th_type_definition(types, receiver) : nullptr;
+        ir_instr_t *opened = handle && definition
+            ? ir_lower_emit_instruction(context, IR_OP_NOMINAL_CAST, span)
+            : nullptr;
+        if (opened && (!ir_lower_set_temp_dest(context, opened,
+                CORE_STRING_STATIC("__n00bb_callback_open_"), definition)
+            || !ir_instr_operand_value(opened, handle))) return nullptr;
+        if (!opened) return nullptr;
+        handle = opened->dest;
+        th_type *environment_type = th_ind(types, 0, callback->capture_type);
+        ir_value_t *environment = handle
+            ? n00bb_extract_step(context, handle,
+                (n00bb_projection_step_t){.positional = true, .index = 2},
+                environment_type, span) : nullptr;
+        ir_value_t *field = environment
+            ? emit_address(context, IR_OP_FIELD, type, environment,
+                           nullptr, name, span) : nullptr;
+        if (field && !ir_annot_set(ir_module_ctx(context->module),
+                &field->def->annots, (ir_annot_t){
+                    .key = CORE_STRING_STATIC("n00bb.callback-owner"),
+                    .kind = IR_ANNOT_TYPE, .t = receiver})) return nullptr;
+        return field;
+    }
     ir_value_t *storage = base
         ? storage_of(context, base, span, nullptr, false) : nullptr;
     th_type *held = storage ? th_resolve(storage->type) : nullptr;

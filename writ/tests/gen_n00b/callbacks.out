@@ -189,9 +189,7 @@ record Event layout(c) {
     code: i32
 }
 
-callback Event_Handler {
-    call(event: uint) -> nil
-    handler(event: uint) -> nil
+callback Event_Handler(event: uint) -> nil {
 }
 
 private record Event_Handler_Arguments layout(c) {
@@ -256,9 +254,9 @@ func bus_unsubscribe(id: u64) fail: Ffi_Error {
 }
 2	tests/gen_n00b/../callbacks/callbacks.writ:7:1	Event
 6	tests/gen_n00b/../callbacks/callbacks.writ:9:1	Handler
-47	tests/gen_n00b/../callbacks/callbacks.writ:14:1	bus_subscribe
-55	tests/gen_n00b/../callbacks/callbacks.writ:16:1	bus_publish
-63	tests/gen_n00b/../callbacks/callbacks.writ:18:1	bus_unsubscribe
+45	tests/gen_n00b/../callbacks/callbacks.writ:14:1	bus_subscribe
+53	tests/gen_n00b/../callbacks/callbacks.writ:16:1	bus_publish
+61	tests/gen_n00b/../callbacks/callbacks.writ:18:1	bus_unsubscribe
 load static
 extern __event_handler_arguments_copy callbacks_Handler_arguments_copy (uint, ref[Event_Handler_Arguments]) -> nil fail: nil
 extern __bus_subscribe callbacks_n00b_bus_subscribe (uint) -> uint fail: nil

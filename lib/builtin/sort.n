@@ -2,9 +2,7 @@ import compare
 import panic
 import string.core
 
-callback Comparator {
-    call (left: 'T, right: 'T) -> Comparison
-    handler (left: 'T, right: 'T) -> Comparison
+callback Comparator(left: 'T, right: 'T) -> Comparison {
 }
 
 record Sort_Range {
@@ -141,7 +139,7 @@ func sort_by(modify items: Array['T], by: Comparator['T]) {
 }
 
 func sort(modify items: Array['T]) where 'T : Comparable {
-    let by: Comparator['T] = callback[Comparator](ref natural_compare)
+    let by: Comparator['T] = callback[Comparator](natural_compare)
     sort_by(items, by)
 }
 

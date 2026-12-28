@@ -1,0 +1,50 @@
+callback Imported_Callback(modify self: Imported_Callback, value: int) -> int {
+    count: int
+}
+
+func handle(modify self: Imported_Callback, value: int) -> int {
+    self.count += value
+    return self.count
+}
+
+func __init(modify self: Imported_Callback, initial: int = 0) {
+    self.count = initial
+}
+
+callback Metered(value: int) -> int {
+    calls: int
+}
+
+func double(value: int) -> int {
+    return value * 2
+}
+
+func __init(modify self: Metered) {
+    self.calls = 0
+}
+
+func __call(modify self: Metered, value: int) -> int {
+    self.calls += 1
+    if value < 0 {
+        return -1
+    }
+    return self.dispatch(value)
+}
+
+callback Imported_Variadic(modify self: Imported_Variadic, first: int,
+                           *rest: int, bias: int = 1) -> int {
+    base: int
+}
+
+func variadic_handle(modify self: Imported_Variadic, first: int, *rest: int,
+                     bias: int = 1) -> int {
+    var total = self.base + first + bias
+    for item in rest {
+        total += item
+    }
+    return total
+}
+
+func __init(modify self: Imported_Variadic, base: int = 0) {
+    self.base = base
+}

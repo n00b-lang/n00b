@@ -791,7 +791,6 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
     n00bb_wrap_archive_module_t module = {
         .declarations = declarations, .declaration_count = count};
     bool ok = true;
-    size_t usable_templates = 0;
     for (size_t d = 0; ok && d < count; d++) {
         const n00bb_wrap_declaration_t *wrapper =
             state->wrap_declarations.data[d];
@@ -859,15 +858,13 @@ n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out)
                     .mode_bits = source->mode_bits,
                     .layer = source->layer,
                     .record_inner = source->record_inner,
-                    .exact = source->exact,
+                    .exact = source->exact, .deferred = source->deferred,
                 };
             }
             clause->templates = items;
             clause->template_count = templates;
-            usable_templates += templates;
         }
     }
-    if (!usable_templates) ok = false;
     if (ok) ok = n00bb_wrap_archive_module_write(state->types, out,
                                                   declarations, count);
     n00bb_wrap_archive_module_free(&module);
@@ -946,7 +943,7 @@ wrap_restore_fields(n00bb_tu_state_t *state, parse_sym_entry_t *symbol,
 
 bool
 n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
-                             core_translation_unit_t *unit)
+    core_translation_unit_t *unit, const uint8_t *linked, size_t linked_size)
 {
     n00bb_tu_state_t *state = tu_state(unit);
     const uint8_t *data = nullptr;
@@ -954,8 +951,11 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
     const th_type_reader_t *types = nullptr;
     if (!state || !state->interface_module || !cache) return true;
     if (!n00bb_cache_module_section(cache, unit->module.identifier,
-            CORE_STRING_STATIC("wrap"), &data, &size, &types))
-        return true;
+            CORE_STRING_STATIC("wrap"), &data, &size, &types)) {
+        data = linked;
+        size = linked_size;
+    }
+    if (!data) return true;
     n00bb_wrap_archive_module_t *archive =
         core_alloc(n00bb_wrap_archive_module_t);
     if (!archive) return false;
@@ -1023,6 +1023,7 @@ n00bb_wrap_restore_interface(const n00bb_cache_t *cache,
                     .ordinal = source->ordinal,
                     .record_inner = item->record_inner, .usable = true,
                     .layer = item->layer, .exact = item->exact,
+                    .deferred = item->deferred,
                 };
             }
             clause->templates = templates;

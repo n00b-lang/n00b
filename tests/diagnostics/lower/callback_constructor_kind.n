@@ -1,0 +1,21 @@
+callback Step(value: int) -> int {
+}
+
+object Item {
+}
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+wrapper Observed {
+    wrap func __init(self: Observed, ...) { proceed }
+}
+
+var direct_new = new[Step]()
+var wrapped_new = new[Observed[Step]]()
+var nested_new = new[Observed[Observed[Step]]]()
+var direct_callback = callback[int](twice)
+var object_callback = callback[Item]()
+var wrapped_object_callback = callback[Observed[Item]]()
+var inferred: int = callback(twice)

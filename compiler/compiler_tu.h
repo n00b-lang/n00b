@@ -322,12 +322,22 @@ parse_sym_entry_t *n00bb_atomic_load_symbol(parse_grammar_t *grammar,
                                             core_translation_unit_t *unit,
                                             parse_tree_t *node);
 typedef struct {
-    parse_sym_entry_t *call;
-    parse_sym_entry_t *handler;
-    parse_sym_entry_t *setup;
+    parse_sym_entry_t *symbol;
+    parse_tree_t *declaration;
+    th_type *handler_type;
+    th_type *call_type;
     th_type *state_type;
-    bool stateful;
+    th_type *capture_type;
+    th_type *dispatch_type;
+    parse_sym_entry_t *call_hook;
+    bool custom_call;
 } n00bb_callback_contract_t;
+typedef struct {
+    parse_tree_t *node;
+    ir_value_t *handler;
+    ir_value_t **arguments;
+    size_t argument_count;
+} n00bb_deferred_callback_t;
 typedef struct {
     th_type **types;
     size_t count;
@@ -439,7 +449,7 @@ typedef struct {
     bool unresolved;
     bool init_call;
     bool callback_call;
-    bool callback_setup;
+    bool callback_dispatch;
     bool in_module_initializer;
 } n00bb_link_use_site_t;
 core_list_decl(n00bb_link_use_site_t);
@@ -464,6 +474,7 @@ typedef struct {
     bool module_export;
     bool litmod_alias;
     bool renamed;
+    bool field_wildcard;
 } n00bb_package_export_t;
 core_list_decl(n00bb_package_export_t);
 
@@ -554,6 +565,7 @@ typedef struct {
     bool record_inner;
     bool usable;
     bool exact;
+    bool deferred;
 } n00bb_wrap_template_record_t;
 core_list_decl(n00bb_wrap_template_record_t);
 
@@ -588,6 +600,8 @@ typedef struct {
     core_dict_t constructor_types;
     core_dict_t integer_tracked_symbols;
     core_dict_t dispatch_calls;
+    core_dict_t callback_call_sites;
+    core_dict_t deferred_callbacks;
     core_dict_t overload_sites;
     core_list_t(parse_tree_ptr_t) integer_shift_sites;
     core_dict_t integer_shift_seen;
@@ -756,6 +770,7 @@ static constexpr char n00bb_string_to_buffer_text[] =
 static constexpr char n00bb_buffer_type_name[] =
     "builtin.containers.buffer.Buffer";
 bool n00bb_value_coerces(th_ctx *types, th_type *from, th_type *to);
+bool n00bb_view_type(th_type *type);
 bool n00bb_reference_views(th_type *from, th_type *to);
 bool n00bb_value_views(th_type *from, th_type *to);
 bool n00bb_string_where_buffer_expected(th_ctx *types, th_type *expected,
@@ -859,8 +874,10 @@ parse_sym_entry_t *type_symbol_in_loaded_imports(
 void n00bb_index_type_symbols(n00bb_tu_state_t *state);
 n00bb_callback_contract_t *n00bb_callback_contract_for_type(
     n00bb_tu_state_t *state, th_type *type);
+th_type *n00bb_callback_construction_type(core_translation_unit_t *unit,
+                                          th_type *type);
 bool n00bb_callback_rejected(n00bb_tu_state_t *state, th_type *type);
-th_type *n00bb_specialize_callback_role(th_ctx *types,
+th_type *n00bb_specialize_callback_signature(th_ctx *types,
     n00bb_callback_contract_t *contract, th_type *receiver, th_type *role);
 th_type *n00bb_callback_method_signature(
     th_ctx *types, th_type *receiver, core_string_t name, void *context);
@@ -1025,17 +1042,17 @@ n00bb_link_use_site_t *link_use_site_for_node(
     n00bb_tu_state_t *state, parse_tree_t *node);
 void link_use_site_bind(n00bb_link_use_site_t *site,
     parse_sym_entry_t *symbol);
-void record_callback_role_signature(parse_grammar_t *grammar,
-    core_translation_unit_t *unit, parse_tree_t *role,
-    n00bb_tu_state_t *state);
 void finalize_callback_contract(parse_grammar_t *grammar,
     core_translation_unit_t *unit, parse_tree_t *declaration,
     n00bb_tu_state_t *state);
 bool n00bb_define_callback_type(th_ctx *types, th_type *callback);
+bool n00bb_define_callback_capture_type(th_ctx *types, th_type *callback,
+                                        th_type *capture);
+th_type *n00bb_callback_without_receiver(th_ctx *types, th_type *handler);
+th_type *n00bb_callback_default_call_signature(th_ctx *types,
+    th_type *handler, th_type *nominal, th_type **state_type);
 th_type *n00bb_symbol_signature(parse_sym_entry_t *symbol);
 th_type *n00bb_symbol_contract(th_ctx *types, parse_sym_entry_t *symbol);
-th_type *callback_setup_dispatch_contract(th_ctx *types,
-    th_type *setup_type);
 void initial_symbol_node(parse_visit_t *visit, bool entering, void *context);
 void declared_symbol_node(parse_visit_t *visit, bool entering, void *context);
 bool prepare_initial_symbols(core_translation_unit_t *unit, th_ctx *types);

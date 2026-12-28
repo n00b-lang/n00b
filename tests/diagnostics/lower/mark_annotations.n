@@ -21,7 +21,5 @@ record Note {
     text: string rejects Secret
 }
 
-callback Step {
-    call (text: string rejects Secret) -> int
-    handler (text: string) -> int
+callback Step(text: string rejects Secret) -> int {
 }

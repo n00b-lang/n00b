@@ -53,9 +53,7 @@ forbids_effect(batched, Audited)
 has_effect(always, Audited) and may_effect(handle, Audited)
 has_effect(batched, Unknown)
 
-callback Step {
-    call (n: int) -> int
-    handler (n: int) -> int
+callback Step(n: int) -> int {
 }
 
 func run_step(step: Step, n: int) -> int {
@@ -80,8 +78,8 @@ forbids_effect(run_step, Audited)
 may_effect(run_any, Audited)
 
 func steps() -> int {
-    let quiet: Step = callback[Step](ref plain)
-    let loud: Step = callback[Step](ref noted)
+    let quiet: Step = callback[Step](plain)
+    let loud: Step = callback[Step](noted)
     return run_step(quiet, 1) + run_step(loud, 2)
 }
 

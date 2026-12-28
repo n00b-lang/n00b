@@ -1,0 +1,6 @@
+import callback_fields_wildcard_owner
+
+let counter: callback_fields_wildcard_owner.impl.Counter = callback[callback_fields_wildcard_owner.impl.Counter](callback_fields_wildcard_owner.impl.bump)
+require counter.count == 0
+require counter.other == 0
+require counter.secret == 0

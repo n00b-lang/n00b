@@ -1,0 +1,10 @@
+callback Step(value: int) -> int {
+}
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+let step = callback[Step](twice)
+let output = step.dispatch(2)
+require output == 4

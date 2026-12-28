@@ -1,0 +1,15 @@
+callback Step(value: int) -> int {
+}
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+let direct = callback[Step](twice)
+let redundant = callback[Step](ref twice)
+let selected: Ref[(int) -> int] = ref twice
+let indirect = callback[Step](selected)
+
+require direct.call(3) == 6
+require redundant.call(3) == 6
+require indirect.call(3) == 6

@@ -511,7 +511,9 @@ n00bb_abi_select_objects(core_link_unit_t *link,
         const core_indexed_entry_t *entry = candidate->module.data
             ? core_indexed_table_find(modules, &candidate->module) : nullptr;
         if (!entry) {
-            if (n00bb_specialization_module(candidate->module))
+            if (n00bb_specialization_module(candidate->module)
+                || core_string_starts_with(candidate->module,
+                    CORE_STRING_STATIC("$wrap$")))
                 extra_candidates[extra_count++] = candidate;
             continue;
         }

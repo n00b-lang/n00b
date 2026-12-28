@@ -625,7 +625,7 @@ semantic_annotation_node(void *context, core_translation_unit_t *unit,
                      || NT_IS(grammar, node, "postfix-expr")))
         note_function_may_fail(grammar, node);
     if (entering && (NT_IS(grammar, node, "func-def")
-                     || NT_IS(grammar, node, "callback-role")
+                     || NT_IS(grammar, node, "callback-decl")
                      || NT_IS(grammar, node, "trait-spec"))) {
         parse_sym_entry_t *symbol = parse_tree_sym(node);
         if (symbol) {
@@ -697,8 +697,6 @@ semantic_annotation_node(void *context, core_translation_unit_t *unit,
         }
     }
 
-    if (!entering && NT_IS(grammar, node, "callback-role"))
-        record_callback_role_signature(grammar, unit, node, state);
     if (!entering && NT_IS(grammar, node, "callback-decl"))
         finalize_callback_contract(grammar, unit, node, state);
 

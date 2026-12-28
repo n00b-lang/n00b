@@ -328,7 +328,7 @@ note_handler(void *context, ir_instr_t *creation)
 {
     handler_scan_t *scan = context;
     n00bb_link_analysis_t *analysis = scan->analysis;
-    ir_func_t *handler = analysis->closed_world
+    ir_func_t *handler = !analysis->may_link_further
         ? callback_handler(creation) : nullptr;
     if (!handler) return;
     th_type *type = creation->dest ? creation->dest->type : nullptr;
@@ -385,8 +385,7 @@ static bool
 callback_targets(n00bb_link_analysis_t *analysis, const ir_instr_t *call,
                  ir_summary_target_fn add, void *sink)
 {
-    if (!analysis->closed_world || analysis->may_link_further
-        || !call->n_operands) return false;
+    if (analysis->may_link_further || !call->n_operands) return false;
     const ir_value_t *callback = ir_operand_value(&call->operands[0]);
     ir_module_t *module = call->block->owner->owner;
     core_list_t(n00bb_ir_func_ptr_t) matched =
@@ -510,16 +509,40 @@ add_body_target(void *context, ir_func_t *target)
     targets->add(targets->sink, n00bb_cached_body(target));
 }
 
+static int32_t
+callback_parameter_index(const ir_value_t *value)
+{
+    for (size_t depth = 0; value && depth < 8; depth++) {
+        if (value->kind == IR_VAL_PARAM) return (int32_t)value->index;
+        const ir_instr_t *def = value->def;
+        if (!def || (def->op != IR_OP_COPY && def->op != IR_OP_RETAIN_REF
+                     && def->op != IR_OP_LOAD
+                     && def->op != IR_OP_NOMINAL_CAST)
+            || !def->n_operands) break;
+        value = ir_operand_value(&def->operands[0]);
+    }
+    return -1;
+}
+
 bool
 n00bb_summary_call_targets(void *context, const ir_instr_t *call,
                            ir_summary_target_fn add, void *sink)
 {
     body_targets_t bodies = {.add = add, .sink = sink};
     bool closed = !n00bb_summary_open(context, call->block->owner->owner);
-    if (call->op == IR_OP_CALLBACK_INVOKE)
+    if (call->op == IR_OP_CALLBACK_INVOKE) {
+        bool dispatch = ir_annot_get((ir_annots_t *)&call->annots,
+            CORE_STRING_STATIC("n00bb.callback-dispatch")) != nullptr;
+        if (dispatch && call->n_operands
+            && callback_parameter_index(ir_operand_value(&call->operands[0]))
+                >= 0) return false;
+        n00bb_link_analysis_t *analysis = context;
+        bool global_targets = dispatch
+            || (closed && analysis->closed_world);
         return bounded_call_target(context, call, add_body_target, &bodies)
-            || (closed && callback_targets(context, call, add_body_target,
-                                           &bodies));
+            || (global_targets
+                && callback_targets(context, call, add_body_target, &bodies));
+    }
     ir_func_t *target = n00bb_direct_call_target(call);
     core_string_t trait = {0}, method = {0};
     if (target && n00bb_open_hook(call, &trait, &method))

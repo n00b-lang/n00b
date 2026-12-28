@@ -1,0 +1,12 @@
+callback Counter(modify self: Counter, value: int) -> int {
+    count: int
+}
+
+func bump(modify self: Counter, value: int) -> int {
+    self.count += value
+    return self.count
+}
+
+func __init(modify self: Counter) {
+    self.count = 0
+}

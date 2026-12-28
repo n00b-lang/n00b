@@ -1,6 +1,4 @@
-callback Scale {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Scale(value: int) -> int {
 }
 
 func triple(value: int) -> int {
@@ -8,5 +6,5 @@ func triple(value: int) -> int {
 }
 
 func make_scale() -> Scale {
-    return callback[Scale](ref triple)
+    return callback[Scale](triple)
 }

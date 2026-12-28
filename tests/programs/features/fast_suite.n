@@ -200,8 +200,8 @@ func worker() {
 }
 
 sys.locks.lock_init(table)
-require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
-require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
 while __atomic_load(ref locks_finished) < 2 {
     sys.threads.thread_yield()
 }
@@ -214,7 +214,7 @@ require sys.locks.mutex_try_lock(guard)
 sys.locks.unlock(guard)
 sys.locks.condition_lock(signal)
 require sys.threads.thread_start(
-    callback[sys.threads.Thread_Entry](ref signaller))
+    callback[sys.threads.Thread_Entry](signaller))
 while __atomic_load(ref ready) == 0 {
     require sys.locks.condition_wait(signal, timeout_ns = 5_000_000_000,
                                      unlock = false)
@@ -264,9 +264,9 @@ func thread_storage_main() {
     require grid[0][1] == 2
     require names[1] == "a fairly long string value two"
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref writer))
+        callback[sys.threads.Thread_Entry](writer))
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref reader))
+        callback[sys.threads.Thread_Entry](reader))
     while __atomic_load(ref storage_finished) < 2 {
         sys.threads.thread_yield()
     }

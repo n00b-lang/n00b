@@ -10,7 +10,7 @@ func worker() {
     private_count += 1
 }
 
-require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
 shared += 1
 __atomic_fetch_add(ref counter, 1)
 raw_debug("ok")

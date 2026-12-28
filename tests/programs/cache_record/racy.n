@@ -34,7 +34,7 @@ func spell(into: List[letters.Word], name: string, depth: int) {
 
 func main() {
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref worker))
+        callback[sys.threads.Thread_Entry](worker))
     shared += 1
     seen["count"] = state.count
     var words: List[letters.Word] = []

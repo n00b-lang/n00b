@@ -1109,6 +1109,12 @@ n00bb_cache_name_listed(core_string_t list, core_string_t name)
     return name_listed(list, name);
 }
 
+bool
+n00bb_cache_bypasses(const n00bb_cache_t *cache, core_string_t name)
+{
+    return cache && name_listed(core_buffer_string(&cache->bypass), name);
+}
+
 static bool
 entry_excluded(const n00bb_cache_t *cache, const cache_entry_t *entry,
                const cache_section_t *changed)

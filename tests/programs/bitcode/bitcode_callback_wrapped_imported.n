@@ -1,0 +1,106 @@
+import callback_wrapped_dep
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+var plain = callback[callback_wrapped_dep.Observed[
+    callback_wrapped_dep.Imported]](twice)
+require plain.call(2) == 14
+
+var custom = callback[callback_wrapped_dep.Observed[
+    callback_wrapped_dep.Custom]](twice)
+require custom.call(2) == 15
+
+callback Consumer(value: int) -> int {}
+var consumer = callback[callback_wrapped_dep.Observed[Consumer]](twice)
+require consumer.call(2) == 14
+
+callback Consumer_Custom(value: int) -> int {}
+func __call(self: Consumer_Custom, value: int) -> int {
+    return self.dispatch(value) + 2
+}
+var consumer_custom = callback[callback_wrapped_dep.Observed[
+    Consumer_Custom]](twice)
+require consumer_custom.call(2) == 16
+
+callback Consumer_Init(value: int) -> int { base: int }
+func __init(modify self: Consumer_Init, initial: int) {
+    self.base = initial
+}
+func __call(self: Consumer_Init, value: int) -> int {
+    return self.dispatch(value) + self.base
+}
+var consumer_init = callback[callback_wrapped_dep.Observed[
+    Consumer_Init]](twice, 3)
+require consumer_init.call(2) == 17
+
+callback Consumer_Optional(value: int, bias: int = 2) -> int {}
+func optional_handler(value: int, bias: int = 2) -> int {
+    return value * 2 + bias
+}
+var consumer_optional = callback[callback_wrapped_dep.Observed[
+    Consumer_Optional]](optional_handler)
+require consumer_optional.call(3) == 18
+require consumer_optional.call(3, bias = 4) == 20
+
+callback Consumer_Variadic(first: int, *rest: int, bias: int = 1) -> int {}
+func variadic_consumer_handler(first: int, *rest: int, bias: int = 1) -> int {
+    var total = first + bias
+    for item in rest {
+        total += item
+    }
+    return total
+}
+var consumer_variadic = callback[callback_wrapped_dep.Observed[
+    Consumer_Variadic]](variadic_consumer_handler)
+require consumer_variadic.call(1, 2, 3) == 17
+require consumer_variadic.call(1) == 12
+require consumer_variadic.call(1, 2, 3, bias = 4) == 20
+require consumer_variadic.call(1, rest = [2, 3], bias = 2) == 18
+
+callback Consumer_Custom_Variadic(first: int, *rest: int, bias: int = 1) -> int {}
+func __call(modify self: Consumer_Custom_Variadic, first: int, *rest: int,
+            bias: int = 3) -> int {
+    return self.dispatch(first, rest = rest.__copy(), bias = bias)
+}
+var consumer_custom_variadic = callback[callback_wrapped_dep.Observed[
+    Consumer_Custom_Variadic]](variadic_consumer_handler)
+require consumer_custom_variadic.call(1, 2, 3) == 19
+require consumer_custom_variadic.call(1, bias = 4) == 15
+require consumer_custom_variadic.call(1, rest = [2], bias = 2) == 15
+
+var nested = callback[callback_wrapped_dep.Observed[
+    callback_wrapped_dep.Observed[callback_wrapped_dep.Imported]]](twice)
+require nested.call(2) == 24
+
+callback Consumer_Logger(value: string) {}
+func consumer_log_handler(value: string) {}
+var consumer_logger = callback[callback_wrapped_dep.Relay[
+    Consumer_Logger]](consumer_log_handler)
+consumer_logger.call("one")
+
+callback Consumer_Custom_Logger(value: string) {}
+func __call(modify self: Consumer_Custom_Logger, value: string) {
+    self.dispatch(value)
+}
+var consumer_custom_logger = callback[callback_wrapped_dep.Relay[
+    Consumer_Custom_Logger]](consumer_log_handler)
+consumer_custom_logger.call("two")
+
+callback Consumer_Checked(value: int) -> int fail: string {}
+func consumer_checked_handler(value: int) -> int fail: string {
+    if value < 0 { fail "negative" }
+    return value
+}
+var consumer_checked = callback[callback_wrapped_dep.Relay[
+    Consumer_Checked]](consumer_checked_handler)
+try {
+    require consumer_checked.call(2)! == 2
+    require consumer_checked.call(-1)! == 0
+    require false
+} fail(err) {
+    require err == "negative"
+}
+
+raw_debug("ok")

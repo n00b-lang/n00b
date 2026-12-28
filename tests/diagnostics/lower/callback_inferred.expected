@@ -1,0 +1,2 @@
+tests/diagnostics/lower/callback_inferred.n:9:15: error N00B-T1045: cannot infer the callback type; specify `callback[Type](...)` or use the construction where the callback type is known
+tests/diagnostics/lower/callback_inferred.n:10:18: error N00B-T1049: `int` is not a callback type; use `new[int](...)` instead of `callback[int](...)`

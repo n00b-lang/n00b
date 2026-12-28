@@ -1,0 +1,8 @@
+import impl
+
+func __call(self: impl.Step, value: int) -> int {
+    return value
+}
+
+let step = callback[impl.Step](impl.twice)
+require step.call(2) == 4

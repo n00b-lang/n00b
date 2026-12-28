@@ -1,5 +1,7 @@
 #include "abi_type_rows.h"
 
+#include "compiler_tu.h"
+
 #include <limits.h>
 #include <string.h>
 
@@ -29,6 +31,23 @@ next_scope_ordinal(const n00bb_abi_type_identity_rows_t *rows,
     }
     *out = ordinal;
     return true;
+}
+
+bool
+n00bb_abi_wrapper_instance_type(th_type *type)
+{
+    core_string_t name = {0};
+    return type && th_named_info(th_resolve(type), &name, nullptr, nullptr)
+        && (core_string_eq(name, CORE_STRING_STATIC("__wrap_Layer"))
+            || core_string_eq(name,
+                CORE_STRING_STATIC("__wrap_Layer.__fields")));
+}
+
+bool
+n00bb_abi_wrapper_instance_module(const ir_module_t *module)
+{
+    return module && core_string_starts_with(ir_module_name(module),
+        CORE_STRING_STATIC("$wrap$"));
 }
 
 static bool
@@ -339,8 +358,11 @@ n00bb_abi_type_identity_rows_build(
             || (definition && !th_is_closed(types, definition)))
             row->flags |= N00B_ABI_TYPE_FLAG_NON_CONCRETE;
         bool object = row->kind == N00B_ABI_TYPE_OBJECT;
-        elsewhere[i] = !owner && declaration_owner && !object
-            && row->kind != N00B_ABI_TYPE_ATOMIC;
+        bool wrapper_instance = n00bb_abi_wrapper_instance_type(type);
+        bool wrapper_module = n00bb_abi_wrapper_instance_module(runtime);
+        elsewhere[i] = wrapper_instance ? !wrapper_module
+            : (!owner && declaration_owner && !object
+                && row->kind != N00B_ABI_TYPE_ATOMIC);
         const ir_final_layout_t *final = elsewhere[i] ? nullptr
             : ir_layout_final(runtime, object && definition ? definition
                                                             : type,
@@ -826,20 +848,15 @@ append_type_components(n00bb_abi_type_index_t *index, ir_module_t *module,
     th_kind source_kind = th_kind_of(type);
     if (kind == N00B_ABI_TYPE_CALLBACK) {
         if (!owner) return true;
-        if (!owner->member_scope) return false;
-        static const core_string_t roles[] = {
-            CORE_STRING_STATIC("call"), CORE_STRING_STATIC("handler"),
-            CORE_STRING_STATIC("setup"),
-        };
-        for (size_t i = 0; i < 3; i++) {
-            parse_sym_entry_t *role = parse_symtab_lookup_in(
-                owner->member_scope, roles[i]);
-            if (!role) {
-                if (i == 2) break;
-                return false;
-            }
-            th_type *signature = n00bb_abi_type_index_symbol_type(index, role);
-            if (!signature || th_kind_of(th_resolve(signature)) != TH_FUNCTION
+        n00bb_callback_contract_t *contract = parse_sym_binding(owner,
+            CORE_STRING_STATIC("n00bb.callback-contract"));
+        if (!contract || !contract->call_type || !contract->handler_type)
+            return false;
+        th_type *signatures[] = {contract->call_type,
+                                 contract->handler_type};
+        for (size_t i = 0; i < 2; i++) {
+            th_type *signature = signatures[i];
+            if (th_kind_of(th_resolve(signature)) != TH_FUNCTION
                 || !th_func_error(th_resolve(signature))
                 || !append_component(index, signature, indexes)) return false;
         }

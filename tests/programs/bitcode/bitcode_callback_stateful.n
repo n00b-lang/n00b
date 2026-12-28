@@ -1,0 +1,179 @@
+callback Counter(modify self: Counter, value: int) -> int {
+    count: int
+}
+
+func accumulate(modify self: Counter, value: int) -> int {
+    self.count += value
+    return self.count
+}
+
+func __init(modify self: Counter, initial: int = 0) {
+    self.count = initial
+}
+
+callback Metered(value: int) -> int {
+    calls: int
+}
+
+func double(value: int) -> int {
+    return value * 2
+}
+
+func __init(modify self: Metered) {
+    self.calls = 0
+}
+
+func __call(modify self: Metered, value: int) -> int {
+    self.calls += 1
+    if value < 0 {
+        return -1
+    }
+    return self.dispatch(value)
+}
+
+callback Adapted(value: float) -> float {
+    calls: int
+}
+
+func halve(value: float) -> float {
+    return value * 0.5
+}
+
+func __call(modify self: Adapted, value: int) -> bool {
+    self.calls += 1
+    return self.dispatch(cast[float] value) > 0.0
+}
+
+callback Failable(value: int) -> int fail: string {
+    calls: int
+}
+
+func checked(value: int) -> int fail: string {
+    if value < 0 {
+        fail "negative"
+    }
+    return value
+}
+
+func __call(modify self: Failable, value: int) -> int fail: string {
+    self.calls += 1
+    return self.dispatch(value)!
+}
+
+callback Retained(value: int) -> int {
+    calls: int
+}
+
+callback Fanout(value: int) -> int {
+    total: int
+}
+
+func __call(modify self: Fanout, value: int) -> int {
+    let first = self.dispatch(value)
+    let second = self.dispatch(value)
+    self.total = first + second
+    return self.total
+}
+
+callback Void_Logger(value: string) {
+    calls: int
+}
+
+func __init(modify self: Void_Logger) {
+    self.calls = 0
+}
+
+func void_handler(value: string) {
+}
+
+func __call(modify self: Void_Logger, value: string) {
+    self.calls += 1
+    self.dispatch(value)
+}
+
+callback Void_Return(value: string) {
+}
+
+func __call(modify self: Void_Return, value: string) {
+    return self.dispatch(value)
+}
+
+func void_check() {
+    let logger = callback[Void_Logger](void_handler)
+    logger.call("one")
+    logger.call("two")
+    require logger.calls == 2
+    let returned = callback[Void_Return](void_handler)
+    returned.call("three")
+}
+
+func failable_check() {
+    let failable = callback[Failable](checked)
+    try {
+        let unused = failable.call(-1)!
+        require false
+    } fail(err) {
+        require err == "negative"
+    }
+    try {
+        require failable.call(2)! == 2
+    } fail(err) {
+        require false
+    }
+    require failable.calls == 2
+}
+
+func make_inferred_counter() -> Counter {
+    return callback(accumulate, 1)
+}
+
+func apply_inferred(counter: Counter) -> int {
+    return counter.call(2)
+}
+
+let global_inferred: Counter = callback(accumulate, 2)
+
+func main() {
+    let inferred: Counter = callback(accumulate, 4)
+    require inferred.call(2) == 6
+    require apply_inferred(callback(accumulate, 3)) == 5
+    let factory = make_inferred_counter()
+    require factory.call(2) == 3
+    require global_inferred.call(2) == 4
+
+    var counter = callback[Counter](accumulate, 4)
+    let shared = counter
+    let defaulted = callback[Counter](accumulate)
+
+    require defaulted.call(2) == 2
+    require counter.call(2) == 6
+    require shared.call(3) == 9
+    require counter.count == 9
+    counter.count = 10
+    require shared.count == 10
+    require counter.call(1) == 11
+
+    let metered = callback[Metered](double)
+    require metered.call(3) == 6
+    require metered.calls == 1
+    require metered.call(-2) == -1
+    require metered.calls == 2
+
+    let adapted = callback[Adapted](halve)
+    require adapted.call(4)
+    require !adapted.call(0)
+    require adapted.calls == 2
+    failable_check()
+
+    let retained = callback[Retained](double)
+    require retained.call(3) == 6
+    require retained.calls == 0
+
+    let fanout = callback[Fanout](double)
+    require fanout.call(3) == 12
+    require fanout.total == 12
+    void_check()
+}
+
+main()
+raw_debug("ok")

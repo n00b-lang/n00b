@@ -1,0 +1,4 @@
+import callback_fields_auto_owner.impl
+
+let counter: callback_fields_auto_owner.impl.Counter = callback[callback_fields_auto_owner.impl.Counter](callback_fields_auto_owner.impl.bump)
+require counter.count == 0

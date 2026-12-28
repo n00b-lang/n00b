@@ -187,6 +187,8 @@ record_scope_of(parse_grammar_t *grammar, core_translation_unit_t *unit,
         == th_hash(state->types, wanted);
     bool record_like = symbol->decl_node
         ? field_record_declaration(grammar, symbol->decl_node)
+            || nt_is(grammar, symbol->decl_node,
+                     CORE_STRING_STATIC("callback-decl"))
         : n00bb_field_scope_tag(symbol->member_scope->scope_tag);
     bool generic_instance = record_like
         && variables && variables->len == wanted_args;
@@ -1013,9 +1015,32 @@ overload_typevar_ordinal(parse_sym_entry_t *symbol, th_type *subject)
         ? parse_sym_binding(canonical_symbol(symbol),
                             N00BB_SIGNATURE_TYPEVARS_KEY) : nullptr;
     subject = subject ? th_resolve(subject) : nullptr;
-    for (size_t i = 0; variables && i < variables->len; i++)
-        if (th_resolve(variables->data[i].type) == subject) return i;
-    return SIZE_MAX;
+    for (size_t i = 0; variables && i < variables->len; i++) {
+        th_type *variable = th_resolve(variables->data[i].type);
+        if (!variable || !subject) continue;
+        if (variable == subject || th_same_type(variable, subject)) return i;
+    }
+    parse_sym_entry_t *origin = symbol ? canonical_symbol(symbol) : nullptr;
+    n00bb_tu_state_t *state = origin && origin->owner_unit
+        ? tu_state(origin->owner_unit) : nullptr;
+    th_type **free_variables = nullptr;
+    size_t free_count = state && state->types && subject
+        ? th_free_vars(state->types, subject, &free_variables) : 0;
+    size_t found = SIZE_MAX;
+    for (size_t f = 0; f < free_count; f++) {
+        th_type *actual = th_resolve(free_variables[f]);
+        if (!actual) continue;
+        for (size_t i = 0; variables && i < variables->len; i++) {
+            th_type *variable = th_resolve(variables->data[i].type);
+            if (!variable) continue;
+            if (actual != variable && !th_same_type(actual, variable)
+                && !core_string_eq(th_var_name(actual), variables->data[i].name))
+                continue;
+            if (found != SIZE_MAX && found != i) return SIZE_MAX;
+            found = i;
+        }
+    }
+    return found;
 }
 
 static bool
@@ -2496,6 +2521,7 @@ resolve_imported_module_symbols(parse_grammar_t *grammar,
                     parse_tree_set_type(site->node, resolved);
                     propagate_resolved_type_reference(grammar, unit,
                         site->node, resolved);
+                    refresh_cached_type_path(grammar, unit, site->node);
                 }
             }
             parse_node_resolution_t resolution =
@@ -3881,8 +3907,7 @@ register_link_use_sites(core_link_unit_t *link,
             if (symbol && symbol != site->symbol
                 && !parse_sym_add_use(symbol, node)) return false;
             if (site->constructor_call) continue;
-            if (site->callback_call) continue;
-            if (site->callback_setup) continue;
+            if (site->callback_call || site->callback_dispatch) continue;
             if (symbol && symbol->kind == PARSE_SYM_FUNCTION
                 && parse_sym_binding(symbol,
                     CORE_STRING_STATIC("n00bb.init"))) continue;
@@ -4135,12 +4160,14 @@ n00bb_link_analysis_free(n00bb_link_analysis_t *analysis)
     th_env_free(analysis->export_environment);
     th_env_free(analysis->interface_environment);
     core_list_free(analysis->reachable_functions);
+    core_list_free(analysis->wrapper_abi_modules);
     core_list_free(analysis->emitted_functions);
     core_list_free(analysis->cached_functions);
     core_list_free(analysis->native_retry_modules);
     core_list_free(analysis->callback_handlers);
     core_list_free(analysis->callback_handler_types);
     core_list_free(analysis->referenced_functions);
+    core_list_free(analysis->boxed_functions);
     n00bb_trait_targets_free(analysis);
     if (analysis->unit_of_module_ready)
         core_dict_free(&analysis->unit_of_module);
@@ -4835,8 +4862,8 @@ classified_names_direct(parse_tree_t *node)
     return false;
 }
 
-static void
-mark_names_called(parse_tree_t *node)
+void
+n00bb_mark_names_called(parse_tree_t *node)
 {
     for (size_t depth = 0; node && !core_tree_is_leaf(node) && depth < 64;
          depth++) {
@@ -4847,9 +4874,9 @@ mark_names_called(parse_tree_t *node)
     }
 }
 
-static parse_sym_entry_t *
-named_function(parse_grammar_t *grammar, core_translation_unit_t *unit,
-               parse_tree_t *operand)
+parse_sym_entry_t *
+n00bb_named_function(parse_grammar_t *grammar,
+                     core_translation_unit_t *unit, parse_tree_t *operand)
 {
     parse_sym_entry_t *target = operand
         ? attached_symbol(grammar, unit, operand) : nullptr;
@@ -4889,12 +4916,13 @@ classify_operator(parse_grammar_t *grammar, core_translation_unit_t *unit,
         for (size_t i = 0; !operand && i < core_tree_num_children(node); i++)
             if (!core_tree_is_leaf(core_tree_child(node, i)))
                 operand = core_tree_child(node, i);
-        parse_sym_entry_t *function = named_function(grammar, unit, operand);
+        parse_sym_entry_t *function = n00bb_named_function(grammar, unit,
+                                                            operand);
         if (!function || !(facts = parse_tree_facts_for_update(node))) return;
         facts->call_classified = true;
         facts->call_function = function;
         facts->call_callee = operand;
-        mark_names_called(operand);
+        n00bb_mark_names_called(operand);
     }
     else if (core_string_eq(operator->tag,
                             CORE_STRING_STATIC("unwrap_result"))) {
@@ -4948,7 +4976,7 @@ classify_call(parse_grammar_t *grammar, core_translation_unit_t *unit,
     facts->call_unqualified = callee
         && simple_identifier_expression(grammar, callee, &spelled);
     facts->call_spelled = spelled;
-    mark_names_called(callee);
+    n00bb_mark_names_called(callee);
 }
 
 bool

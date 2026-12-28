@@ -1822,10 +1822,11 @@ emit_flagset(const n00b_t *g, writ_emit_t *emit, const writ_enum_view_t *view)
 }
 
 static void
-emit_callback_role(const n00b_t *g, writ_emit_t *emit, const writ_fn_view_t *callback, const char *role,
-                   uint32_t receiver)
+emit_callback_declaration(const n00b_t *g, writ_emit_t *emit,
+                          const writ_fn_view_t *callback, writ_str_t name,
+                          uint32_t receiver)
 {
-    writ_emit_text(emit, "%s(", role);
+    writ_emit_text(emit, "callback %.*s(", S(name));
     bool first = true;
     for (size_t i = 0; i < callback->slots_count; i++) {
         if (i != receiver) {
@@ -1835,7 +1836,8 @@ emit_callback_role(const n00b_t *g, writ_emit_t *emit, const writ_fn_view_t *cal
             first = false;
         }
     }
-    writ_emit_line(emit, ") -> %.*s", S(scalar_type(g, callback->result ? callback->result->type : nullptr)));
+    writ_emit_text(emit, ") -> %.*s", S(scalar_type(g, callback->result ? callback->result->type : nullptr)));
+    writ_emit_open(emit, "");
 }
 
 static writ_str_t
@@ -1941,9 +1943,7 @@ emit_callback_type(const n00b_t *g, writ_emit_t *emit, const writ_fn_view_t *cal
     writ_str_t name = writ_binding_type(g->b, callback->contract_name);
     writ_emit_line(emit, "");
     mark(g, emit, callback->declared_at, callback->contract_name);
-    writ_emit_open(emit, "callback %.*s", S(name));
-    emit_callback_role(g, emit, callback, "call", receiver);
-    emit_callback_role(g, emit, callback, "handler", receiver);
+    emit_callback_declaration(g, emit, callback, name, receiver);
     writ_emit_close(emit, nullptr);
     bool packed = callback->slots_count > 1;
     if (packed) {

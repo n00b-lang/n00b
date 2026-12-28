@@ -1,0 +1,7 @@
+tests/diagnostics/lower/callback_constructor_kind.n:15:18: error N00B-T1048: `Step` is a callback type; use `callback[Step](...)`, not `new[Step](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:16:19: error N00B-T1048: `Observed[Step]` is a callback type; use `callback[Observed[Step]](...)`, not `new[Observed[Step]](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:17:18: error N00B-T1048: `Observed[Observed[Step]]` is a callback type; use `callback[Observed[Observed[Step]]](...)`, not `new[Observed[Observed[Step]]](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:18:23: error N00B-T1049: `int` is not a callback type; use `new[int](...)` instead of `callback[int](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:19:23: error N00B-T1049: `Item` is not a callback type; use `new[Item](...)` instead of `callback[Item](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:20:31: error N00B-T1049: `Observed[Item]` is not a callback type; use `new[Observed[Item]](...)` instead of `callback[Observed[Item]](...)`
+tests/diagnostics/lower/callback_constructor_kind.n:21:21: error N00B-T1049: `int` is not a callback type; use `new[int](...)` instead of `callback[int](...)`

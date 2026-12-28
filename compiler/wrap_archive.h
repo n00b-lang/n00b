@@ -34,6 +34,7 @@ typedef struct {
     uint32_t layer_index;
     bool record_inner;
     bool exact;
+    bool deferred;
 } n00bb_wrap_archive_template_t;
 
 typedef struct {

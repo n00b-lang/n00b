@@ -168,6 +168,7 @@ core_list_t(parse_scope_ptr_t) link_declaration_scopes(
 bool bind_link_references_to_nodes(parse_grammar_t *grammar,
                                    core_link_unit_t *link);
 bool register_package_module_metadata(n00bb_link_analysis_t *analysis);
+bool n00bb_register_wrapper_module_metadata(n00bb_link_analysis_t *analysis);
 bool register_library_ir(n00bb_link_analysis_t *analysis, core_string_t owner);
 bool interface_has_library_ir(const th_env *environment);
 bool library_unit(core_translation_unit_t *unit);
@@ -349,12 +350,16 @@ typedef struct {
 } n00bb_lowered_field_use_t;
 core_list_decl(n00bb_lowered_field_use_t);
 
+typedef ir_module_t *n00bb_ir_module_ptr_t;
+core_list_decl(n00bb_ir_module_ptr_t);
+
 typedef struct n00bb_link_analysis_t {
     parse_grammar_t *grammar;
     ir_ctx_t *ir_context;
     void *wrapper_lowerer;
     core_target_desc_t target;
     core_list_t(core_translation_unit_ptr_t) units;
+    core_list_t(n00bb_ir_module_ptr_t) wrapper_abi_modules;
     core_dict_t unit_of_module;
     bool unit_of_module_ready;
     core_dict_t known_types;
@@ -373,6 +378,7 @@ typedef struct n00bb_link_analysis_t {
     core_list_t(n00bb_ir_func_ptr_t) callback_handlers;
     core_list_t(th_type_ptr_t) callback_handler_types;
     core_list_t(n00bb_ir_func_ptr_t) referenced_functions;
+    core_list_t(n00bb_ir_func_ptr_t) boxed_functions;
     core_dict_t trait_targets;
     bool trait_targets_ready;
     ir_summaries_t *entry_owner;
@@ -487,6 +493,9 @@ bool register_dispatch_adapters(const th_env *environment,
 parse_sym_entry_t *n00bb_nominal_symbol(n00bb_link_analysis_t *analysis,
                                         th_type *type,
                                         core_translation_unit_t **unit_out);
+void n00bb_mark_names_called(parse_tree_t *node);
+parse_sym_entry_t *n00bb_named_function(parse_grammar_t *grammar,
+    core_translation_unit_t *unit, parse_tree_t *operand);
 parse_scope_t *record_scope_for_type(n00bb_link_analysis_t *analysis,
                                      th_type *type,
                                      core_translation_unit_t **owner_out);

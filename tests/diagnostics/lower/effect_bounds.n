@@ -1,7 +1,5 @@
 import sys.io
-callback Pick {
-    call (a: 'X, b: 'X) -> 'X
-    handler (a: 'X, b: 'X) -> 'X
+callback Pick(a: 'X, b: 'X) -> 'X {
 }
 
 func pick_both(by: Pick[int], a: int, b: int) -> int {
@@ -42,12 +40,12 @@ forbids_effect(pick_both, impure)
 forbids_effect(forward, impure)
 
 func good() -> int {
-    let by: Pick[int] = callback[Pick](ref larger)
+    let by: Pick[int] = callback[Pick](larger)
     return forward(by, 3)
 }
 
 func bad() -> int {
-    let by: Pick[int] = callback[Pick](ref noisy)
+    let by: Pick[int] = callback[Pick](noisy)
     return pick_both(by, 1, 2)
 }
 

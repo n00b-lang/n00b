@@ -88,8 +88,8 @@ func main() {
     }
     require shared.get() == 5
 
-    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
-    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
+    require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
     while __atomic_load(ref workers_done) < 2 {
         sys.threads.thread_yield()
     }

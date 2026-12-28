@@ -1,0 +1,1 @@
+tests/diagnostics/tu/callback_call_module.n:3:1: error N00B-T0622: `__call` for callback `Step` must be defined in the module that declares the callback

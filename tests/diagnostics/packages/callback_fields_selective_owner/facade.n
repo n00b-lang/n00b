@@ -1,0 +1,7 @@
+import impl
+
+package callback_fields_selective_owner {
+    export callback_fields_selective_owner.impl.Counter
+    export callback_fields_selective_owner.impl.Counter.count
+    export callback_fields_selective_owner.impl.bump
+}

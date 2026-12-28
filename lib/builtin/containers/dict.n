@@ -256,20 +256,20 @@ func compare_value(left: Entry['K, 'V], right: Entry['K, 'V]) -> Comparison {
     }
 }
 
-func entries_in_key_order(self: Dict['K, 'V]) -> Array[Entry['K, 'V]] {
-    var entries: Array[Entry['K, 'V]]                   = snapshot_entries(self)
-    let by:      sort.Comparator[Entry['K, 'V]] =
-        callback[sort.Comparator](ref compare_key)
+private func entries_sorted(self: Dict['K, 'V],
+                            by: sort.Comparator[Entry['K, 'V]])
+    -> Array[Entry['K, 'V]] {
+    var entries: Array[Entry['K, 'V]] = snapshot_entries(self)
     sort.sort_by(entries, by)
     return entries
 }
 
+func entries_in_key_order(self: Dict['K, 'V]) -> Array[Entry['K, 'V]] {
+    return entries_sorted(self, callback[sort.Comparator](compare_key))
+}
+
 func entries_in_value_order(self: Dict['K, 'V]) -> Array[Entry['K, 'V]] {
-    var entries: Array[Entry['K, 'V]]                   = snapshot_entries(self)
-    let by:      sort.Comparator[Entry['K, 'V]] =
-        callback[sort.Comparator](ref compare_value)
-    sort.sort_by(entries, by)
-    return entries
+    return entries_sorted(self, callback[sort.Comparator](compare_value))
 }
 
 func ordered_entries(self: Dict['K, 'V], order: Sort_Order) -> Array[Entry['K, 'V]] {

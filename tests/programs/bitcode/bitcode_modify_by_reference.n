@@ -28,9 +28,9 @@ func hammer() {
 
 func race_check() {
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref hammer))
+        callback[sys.threads.Thread_Entry](hammer))
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref hammer))
+        callback[sys.threads.Thread_Entry](hammer))
     while __atomic_load(ref finished) < 2 {
     }
     sys.locks.lock(lock)

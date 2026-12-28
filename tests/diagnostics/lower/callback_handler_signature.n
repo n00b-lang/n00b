@@ -1,0 +1,20 @@
+callback Transform(value: int) -> int {
+}
+
+func plus_one(value: int) -> int {
+    return value + 1
+}
+
+func echo(value: string) -> string {
+    return value
+}
+
+let explicit: Transform = callback[Transform](echo)
+let inferred: Transform = callback(echo)
+let extra: Transform = callback(plus_one, 1)
+let reference: Ref[(string) -> string] = ref echo
+let forwarded: Transform = callback(reference)
+_ = explicit
+_ = inferred
+_ = extra
+_ = forwarded

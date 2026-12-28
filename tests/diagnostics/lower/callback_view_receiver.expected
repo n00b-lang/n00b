@@ -1,0 +1,1 @@
+tests/diagnostics/lower/callback_view_receiver.n:11:12: error N00B-S0019: cannot invoke `Step` through a read-only view because its callback receiver requires write access

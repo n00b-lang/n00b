@@ -1,0 +1,2 @@
+tests/diagnostics/packages/callback_private_field_export/facade.n:4:5: error N00B-M0017: `impl.Counter.secret` is private to its module and cannot be exported
+  tests/diagnostics/packages/callback_private_field_export/impl.n:2:5: note: `secret` is declared here

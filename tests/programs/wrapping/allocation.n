@@ -73,9 +73,9 @@ wrapper Paged {
         require count == 1
         if !paged_registered {
             let seen_callback = callback[sys.gc.alloc.Gc_Seen](
-                ref paged_seen_callback)
+                paged_seen_callback)
             let finished_callback = callback[sys.gc.alloc.Gc_Finished](
-                ref paged_finished_callback)
+                paged_finished_callback)
             require sys.gc.alloc.allocator_callbacks_register(0x778899aa,
                 seen_callback, finished_callback)
             paged_registered = true

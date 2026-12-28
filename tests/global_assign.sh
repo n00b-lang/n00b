@@ -101,6 +101,6 @@ reported reference_errors "reference_errors.n:18:10:.*works on an array of size 
 reported reference_errors "reference_errors.n:19:11:.*\`table\` is declared with size 4, but the parameter it is passed to by reference has size 3"
 
 rejected reference_fields
-reported reference_fields "reference_fields.n:25:5:.*\`values\` is declared with size 3, so it can only be passed by reference"
-reported reference_fields "reference_fields.n:26:5:.*\`values\` is declared with size 3, but the parameter it is passed to by reference has size 4"
-reported reference_fields "reference_fields.n:27:43:.*\`fixed\` takes a fixed-size array by reference, so it can only be called directly"
+reported reference_fields "reference_fields.n:23:5:.*\`values\` is declared with size 3, so it can only be passed by reference"
+reported reference_fields "reference_fields.n:24:5:.*\`values\` is declared with size 3, but the parameter it is passed to by reference has size 4"
+reported reference_fields "reference_fields.n:25:43:.*\`fixed\` takes a fixed-size array by reference, so it can only be called directly"

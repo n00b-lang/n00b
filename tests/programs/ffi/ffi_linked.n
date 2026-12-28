@@ -223,9 +223,7 @@ binding {
 }
 -]'ffi
 
-callback Doubler {
-    call(value: i32) -> i32
-    handler(value: i32) -> i32
+callback Doubler(value: i32) -> i32 {
 }
 
 func twice(value: i32) -> i32 {
@@ -360,7 +358,7 @@ while k < 100 {
     k = k + 1
 }
 
-let id = hook_subscribe(callback[Hook](ref triple))
+let id = hook_subscribe(callback[Hook](triple))
 let first = hook_context()
 churn(200000)
 try {
@@ -368,7 +366,7 @@ try {
     require hook_fire(-2) == -6
     hook_unsubscribe(id)!
     require hook_fire(1) == -1
-    let again = hook_subscribe(callback[Hook](ref triple))
+    let again = hook_subscribe(callback[Hook](triple))
     require hook_context() == first
     require hook_fire(2) == 6
     hook_unsubscribe(again)!
@@ -425,11 +423,11 @@ try {
     require false
 }
 
-let handle = __ffi_table_insert(doublers, callback[Doubler](ref twice))
+let handle = __ffi_table_insert(doublers, callback[Doubler](twice))
 require fire_raw(handle, 21) == 42
 __ffi_table_free(doublers, handle)
 require fire_raw(handle, 21) == -200
-let reinserted = __ffi_table_insert(doublers, callback[Doubler](ref twice))
+let reinserted = __ffi_table_insert(doublers, callback[Doubler](twice))
 require reinserted == handle
 require fire_raw(reinserted, 5) == 10
 raw_debug("ok")

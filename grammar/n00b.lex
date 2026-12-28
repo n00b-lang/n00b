@@ -32,8 +32,8 @@
 	    float("FLOAT_LIT"))
 @lex-number(prefix("0x"), digits("0123456789abcdefABCDEF"), sep("_"),
 	    int("HEX_LIT"))
-@lex-soft-keywords("i", "u", "bits", "call", "handler", "setup",
-                   "layout", "align", "step", "out", "inline", "typeof",
+@lex-soft-keywords("i", "u", "bits", "call", "layout", "align",
+                   "step", "out", "inline", "typeof",
                    "typespec",
                    "as", "thread",
                    "litmod", "modify", "consume", "where",

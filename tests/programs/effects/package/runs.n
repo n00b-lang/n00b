@@ -12,7 +12,7 @@ func larger(a: int, b: int) -> int {
 func main() {
     alpha.note("x")
     alpha.flush()
-    sys.env.exit(sorter.pick(callback[sorter.Pick](ref larger), 3, 9))
+    sys.env.exit(sorter.pick(callback[sorter.Pick](larger), 3, 9))
 }
 
 if !__imported() {

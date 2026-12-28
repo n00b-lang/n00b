@@ -13,5 +13,5 @@ func counted(value: int) -> int {
 }
 
 assert decode() == "héllo there long"
-let counted_value: int = xform.apply(callback[xform.Transform](ref counted), 3)
+let counted_value: int = xform.apply(callback[xform.Transform](counted), 3)
 assert counted_value == 3

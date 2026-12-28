@@ -58,6 +58,10 @@ n00bb_ensure_node_facts(n00bb_tu_state_t *state, parse_tree_t *node);
 static bool
 n00bb_range_simple_integer_literal(parse_grammar_t *grammar,
                                    parse_tree_t *node, int64_t *value);
+th_type *
+n00bb_callback_default_call_signature(th_ctx *types, th_type *handler,
+                                      th_type *nominal,
+                                      th_type **state_type);
 static bool
 resolve_function_parameter_facts(parse_grammar_t *grammar,
                                  n00bb_tu_state_t *state,
@@ -1427,7 +1431,11 @@ remember_link_use_site(parse_grammar_t *grammar,
         ? first_token_text(core_tree_child(node, 2))
         : type_reference ? bare_type_reference_name(grammar, node)
         : variant_case_candidate ? variant_case_name : simple_name;
-    bool callback_call = dotted_path
+    bool callback_dispatch = dotted_path
+        && core_string_eq(member_name, CORE_STRING_STATIC("dispatch"))
+        && n00bb_callback_function_type(grammar, unit, node) != nullptr;
+    bool callback_call = dotted_path && !callback_dispatch
+        && core_string_eq(member_name, CORE_STRING_STATIC("call"))
         && n00bb_callback_function_type(grammar, unit, node) != nullptr;
     if (member_name.data)
         parse_tree_set_unresolved_name(node, member_name);
@@ -1478,6 +1486,7 @@ remember_link_use_site(parse_grammar_t *grammar,
                                  .constructor_call = constructor_call,
                                  .init_call = init_call,
                                  .callback_call = callback_call,
+                                 .callback_dispatch = callback_dispatch,
                                  .in_module_initializer =
                                      is_module_initializer_use(grammar, node,
                                                                initializer_owner)};
@@ -3675,6 +3684,82 @@ operator_view_operands(core_string_t name)
         || core_string_eq(name, CORE_STRING_STATIC("__not"));
 }
 
+static void
+note_callback_call(parse_grammar_t *grammar, core_translation_unit_t *unit,
+                   parse_tree_t *func, n00bb_tu_state_t *state)
+{
+    parse_sym_entry_t *symbol = parse_tree_sym(func);
+    if (!symbol || !core_string_eq(symbol->name,
+                                   CORE_STRING_STATIC("__call"))) return;
+    parse_tree_t *function_signature = CHILD_NT(grammar, func,
+                                                "func-type-signature");
+    parse_tree_t *result = CHILD_NT(grammar, function_signature,
+                                    "function-result");
+    th_type *declared = n00bb_symbol_signature(symbol);
+    th_type *resolved = declared ? th_resolve(declared) : nullptr;
+    while (resolved && th_kind_of(resolved) == TH_BINDER)
+        resolved = th_resolve(th_binder_body(resolved));
+    if (resolved && th_kind_of(resolved) == TH_FUNCTION) {
+        th_type *nil = th_name(state->types, CORE_STRING_STATIC("nil"));
+        th_type *success = th_func_ret(resolved);
+        th_type *failure = th_func_error(resolved);
+        if (!CHILD_NT(grammar, result, "return-type") && success
+            && th_kind_of(th_resolve(success)) == TH_VAR)
+            (void)th_fill(success, nil);
+        if (!CHILD_NT(grammar, result, "error-type") && failure
+            && th_kind_of(th_resolve(failure)) == TH_VAR)
+            (void)th_fill(failure, nil);
+    }
+    th_type *instance = constructor_signature_instance(state->types, symbol);
+    th_type *signature = instance ? th_resolve(instance) : nullptr;
+    const th_param *self = signature && th_kind_of(signature) == TH_FUNCTION
+        && th_func_nparams(signature) ? th_func_param(signature, 0) : nullptr;
+    th_type *receiver = self ? th_resolve(self->type) : nullptr;
+    parse_sym_entry_t *callback = receiver
+        ? canonical_symbol(type_symbol_in_loaded_imports(unit, state->types,
+                                                         receiver, nullptr))
+        : nullptr;
+    if (!callback || !core_string_eq(callback->adt_kind,
+                                     CORE_STRING_STATIC("callback"))) return;
+    core_diag_location_t at = link_source_location(func);
+    if (callback->owner_unit && callback->owner_unit != unit) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_CALLBACK_CALL_MODULE, at,
+            N00B_TEXT_CALLBACK_CALL_MODULE,
+            N00BB_ARGS(ARG_TEXT(callback->name)));
+        return;
+    }
+    n00bb_callback_contract_t *contract = parse_sym_binding(callback,
+        CORE_STRING_STATIC("n00bb.callback-contract"));
+    if (!contract) return;
+    if (self->mode == TH_OUT || self->mode == TH_CONSUME) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_CALLBACK_RECEIVER_MODE, at,
+            self->mode == TH_OUT ? N00B_TEXT_CALLBACK_RECEIVER_OUT
+                                 : N00B_TEXT_CALLBACK_RECEIVER_CONSUME,
+            N00BB_ARGS(ARG_TEXT(callback->name)));
+        return;
+    }
+    if (contract->call_hook && contract->call_hook != symbol) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_CALLBACK_CALL_AMBIGUOUS, at,
+            N00B_TEXT_CALLBACK_CALL_AMBIGUOUS,
+            N00BB_ARGS(ARG_TEXT(callback->name)));
+        return;
+    }
+    th_type *ignored = nullptr;
+    th_type *public = n00bb_callback_default_call_signature(state->types,
+        instance, callback->type, &ignored);
+    if (!public) {
+        n00bb_tu_internal_error(unit, func, "checking declarations",
+            "could not form the callback __call signature");
+        return;
+    }
+    contract->call_hook = symbol;
+    contract->custom_call = true;
+    contract->call_type = public;
+}
+
 void
 record_function_signature(parse_grammar_t *grammar,
                           core_translation_unit_t *unit, parse_tree_t *func,
@@ -3921,6 +4006,7 @@ record_function_signature(parse_grammar_t *grammar,
             symbol->callable_contract = function_with_view_operands(
                 state->types, symbol->callable_contract, repaired);
     }
+    note_callback_call(grammar, unit, func, state);
 }
 
 static th_type *
@@ -4239,7 +4325,7 @@ bind_declared_parameter(parse_grammar_t *grammar,
     if (!state || !state->types || !node || core_tree_is_leaf(node)) return;
     parse_tree_t *callable = parse_tree_parent(node);
     while (callable && !NT_IS(grammar, callable, "func-def")
-           && !NT_IS(grammar, callable, "callback-role")
+           && !NT_IS(grammar, callable, "callback-decl")
            && !NT_IS(grammar, callable, "trait-spec"))
         callable = parse_tree_parent(callable);
     if (!callable) return;
@@ -4306,7 +4392,7 @@ bind_declared_parameter(parse_grammar_t *grammar,
     parse_tree_t *params = NT_IS(grammar, callable, "func-def")
         ? CHILD_NT(grammar, CHILD_NT(grammar, callable, "func-type-signature"),
                    "param-decl")
-        : NT_IS(grammar, callable, "callback-role")
+        : NT_IS(grammar, callable, "callback-decl")
             ? CHILD_NT(grammar, CHILD_NT(grammar, callable,
                                          "func-type-signature"),
                        "param-decl")
@@ -4346,44 +4432,6 @@ callback_type_equal(th_ctx *types, th_type *left, th_type *right)
                                                        th_resolve(right));
 }
 
-static bool
-callback_signature_tail_matches(th_ctx *types, th_type *handler,
-                                size_t skipped, th_type *call)
-{
-    handler = handler ? th_resolve(handler) : nullptr;
-    call = call ? th_resolve(call) : nullptr;
-    if (!handler || !call || th_kind_of(handler) != TH_FUNCTION
-        || th_kind_of(call) != TH_FUNCTION
-        || th_func_nparams(handler) != th_func_nparams(call) + skipped
-        || th_func_nkw(handler) != th_func_nkw(call)
-        || !callback_type_equal(types, th_func_ret(handler),
-                                th_func_ret(call))
-        || !callback_type_equal(types, th_func_error(handler),
-                                th_func_error(call))) return false;
-    for (size_t i = 0; i < th_func_nparams(call); i++) {
-        const th_param *actual = th_func_param(handler, i + skipped);
-        const th_param *visible = th_func_param(call, i);
-        if (!actual || !visible || actual->mode != visible->mode
-            || !callback_type_equal(types, actual->type, visible->type))
-            return false;
-    }
-    const th_param *actual_rest = th_func_rest(handler);
-    const th_param *visible_rest = th_func_rest(call);
-    if ((actual_rest != nullptr) != (visible_rest != nullptr)
-        || (actual_rest && (actual_rest->mode != visible_rest->mode
-            || !callback_type_equal(types, actual_rest->type,
-                                    visible_rest->type)))) return false;
-    for (size_t i = 0; i < th_func_nkw(call); i++) {
-        const th_kwparam *actual = th_func_kw(handler, i);
-        const th_kwparam *visible = th_func_kw(call, i);
-        if (!actual || !visible || actual->mode != visible->mode
-            || !core_string_eq(actual->name, visible->name)
-            || !callback_type_equal(types, actual->type, visible->type))
-            return false;
-    }
-    return true;
-}
-
 static th_type *
 function_result_types(parse_grammar_t *grammar, n00bb_tu_state_t *state,
                       parse_tree_t *result, th_type **failure)
@@ -4402,18 +4450,17 @@ function_result_types(parse_grammar_t *grammar, n00bb_tu_state_t *state,
     return success;
 }
 
-void
-record_callback_role_signature(parse_grammar_t *grammar,
-                               core_translation_unit_t *unit,
-                               parse_tree_t *role,
-                               n00bb_tu_state_t *state)
+static th_type *
+callback_handler_signature(parse_grammar_t *grammar,
+                           core_translation_unit_t *unit,
+                           parse_tree_t *declaration,
+                           n00bb_tu_state_t *state)
 {
-    parse_sym_entry_t *symbol = parse_tree_sym(role);
-    parse_tree_t *signature = CHILD_NT(grammar, role,
+    parse_sym_entry_t *symbol = parse_tree_sym(declaration);
+    parse_tree_t *signature = CHILD_NT(grammar, declaration,
                                         "func-type-signature");
     n00bb_function_parameter_facts_t *facts = symbol
-        ? parse_sym_binding(symbol,
-            N00BB_PARAMETER_FACTS_KEY) : nullptr;
+        ? parse_sym_binding(symbol, N00BB_PARAMETER_FACTS_KEY) : nullptr;
     core_list_t(th_param) parameters = core_list_new(th_param);
     th_param rest = {0};
     bool has_rest = false;
@@ -4429,52 +4476,13 @@ record_callback_role_signature(parse_grammar_t *grammar,
             nullptr, 0) : nullptr;
     core_list_free(parameters);
     if (!contract) {
-        n00bb_tu_internal_error_unless_reported(unit, role,
+        n00bb_tu_internal_error_unless_reported(unit, declaration,
             "checking declarations",
-            "could not form the callback role signature");
-        return;
+            "could not form the callback handler signature");
+        return nullptr;
     }
-    symbol->type = contract;
-    symbol->error_type = failure;
-    symbol->callable_contract = th_env_signature_contract(
-        state->types, contract, failure);
-    parse_tree_set_type(role, contract);
-}
-
-static parse_sym_entry_t *
-callback_role_symbol(parse_sym_entry_t *callback, core_string_t name)
-{
-    for (parse_sym_entry_t *role = callback && callback->member_scope
-            ? callback->member_scope->first_in_scope : nullptr;
-         role; role = role->next_in_scope)
-        if (role->kind == PARSE_SYM_FUNCTION
-            && core_string_eq(role->name, name))
-            return role;
-    return nullptr;
-}
-
-th_type *
-callback_setup_dispatch_contract(th_ctx *types, th_type *setup_type)
-{
-    th_type *setup = setup_type ? th_resolve(setup_type) : nullptr;
-    size_t parameter_count = setup && th_kind_of(setup) == TH_FUNCTION
-        ? th_func_nparams(setup) : 0;
-    if (!types || !parameter_count) return nullptr;
-    th_param *parameters = core_alloc_array(th_param, parameter_count);
-    core_list_t(th_kwparam) keywords = core_list_new(th_kwparam);
-    if (!parameters) return nullptr;
-    for (size_t i = 0; i < parameter_count; i++)
-        parameters[i] = *th_func_param(setup, i);
-    parameters[0].type = th_var(types);
-    for (size_t i = 0; i < th_func_nkw(setup); i++)
-        core_list_push(keywords, *th_func_kw(setup, i));
-    th_type *signature = th_func_with_error(types, th_func_ret(setup),
-        th_func_error(setup), parameters, parameter_count,
-        th_func_rest(setup), keywords.data, keywords.len);
-    core_free(parameters);
-    core_list_free(keywords);
-    return signature ? th_env_signature_contract(types, signature,
-        th_func_error(signature)) : nullptr;
+    parse_tree_set_type(signature, contract);
+    return contract;
 }
 
 th_type *
@@ -4496,18 +4504,78 @@ n00bb_symbol_contract(th_ctx *types, parse_sym_entry_t *symbol)
         : nullptr;
 }
 
-bool
-n00bb_define_callback_type(th_ctx *types, th_type *callback)
+static bool
+define_callback_representation(th_ctx *types, th_type *callback,
+                               th_type *capture)
 {
     if (th_type_definition(types, callback)) return true;
+    th_type *environment = capture ? capture
+        : th_name(types, CORE_STRING_STATIC("byte"));
     th_type *fields[] = {
         th_name(types, CORE_STRING_STATIC("u32")),
         th_name(types, CORE_STRING_STATIC("u32")),
-        th_ind(types, 0, th_name(types, CORE_STRING_STATIC("byte"))),
+        th_ind(types, 0, environment),
     };
     th_type *representation = fields[2] ? th_tuple(types, fields, 3)
                                         : nullptr;
     return representation && th_type_define(types, callback, representation);
+}
+
+bool
+n00bb_define_callback_type(th_ctx *types, th_type *callback)
+{
+    return define_callback_representation(types, callback, nullptr);
+}
+
+bool
+n00bb_define_callback_capture_type(th_ctx *types, th_type *callback,
+                                   th_type *capture)
+{
+    return define_callback_representation(types, callback, capture);
+}
+
+th_type *
+n00bb_callback_without_receiver(th_ctx *types, th_type *handler)
+{
+    th_type *resolved = handler ? th_resolve(handler) : nullptr;
+    if (!resolved || th_kind_of(resolved) != TH_FUNCTION
+        || !th_func_nparams(resolved)) return nullptr;
+    size_t count = th_func_nparams(resolved) - 1;
+    size_t keyword_count = th_func_nkw(resolved);
+    th_param *parameters = core_alloc_array(th_param, count ? count : 1);
+    th_kwparam *keywords = keyword_count
+        ? core_alloc_array(th_kwparam, keyword_count) : nullptr;
+    if (!parameters || (keyword_count && !keywords)) {
+        core_free(parameters);
+        core_free(keywords);
+        return nullptr;
+    }
+    for (size_t i = 0; i < count; i++)
+        parameters[i] = *th_func_param(resolved, i + 1);
+    for (size_t i = 0; i < keyword_count; i++)
+        keywords[i] = *th_func_kw(resolved, i);
+    th_type *signature = th_func_with_error(types, th_func_ret(resolved),
+        th_func_error(resolved), parameters, count, th_func_rest(resolved),
+        keywords, keyword_count);
+    core_free(parameters);
+    core_free(keywords);
+    return signature;
+}
+
+th_type *
+n00bb_callback_default_call_signature(th_ctx *types, th_type *handler,
+                                      th_type *nominal,
+                                      th_type **state_type)
+{
+    th_type *resolved = handler ? th_resolve(handler) : nullptr;
+    if (!resolved || th_kind_of(resolved) != TH_FUNCTION) return nullptr;
+    const th_param *receiver = th_func_nparams(resolved)
+        ? th_func_param(resolved, 0) : nullptr;
+    bool has_receiver = receiver
+        && callback_type_equal(types, receiver->type, nominal);
+    if (state_type) *state_type = has_receiver ? receiver->type : nullptr;
+    return has_receiver ? n00bb_callback_without_receiver(types, resolved)
+                        : handler;
 }
 
 void
@@ -4516,7 +4584,6 @@ finalize_callback_contract(parse_grammar_t *grammar,
                            parse_tree_t *declaration,
                            n00bb_tu_state_t *state)
 {
-    (void)grammar;
     parse_sym_entry_t *symbol = parse_tree_sym(declaration);
     if (!symbol || !state || !state->types) return;
     core_buffer_t qualified = {0};
@@ -4524,71 +4591,61 @@ finalize_callback_contract(parse_grammar_t *grammar,
     th_type *nominal = qualified.data
         ? th_name(state->types, core_buffer_string(&qualified)) : nullptr;
     core_buffer_release(&qualified);
-    if (!nominal || !n00bb_define_callback_type(state->types, nominal))
+    if (!nominal) return;
+    core_list_t(parse_sym_entry_ptr_t) fields =
+        core_list_new(parse_sym_entry_ptr_t);
+    core_list_t(th_member) members = core_list_new(th_member);
+    record_fields_in_source_order(symbol->member_scope, &fields);
+    bool fields_valid = true;
+    for (size_t i = 0; i < fields.len; i++) {
+        parse_sym_entry_t *field = fields.data[i];
+        th_type *type = declared_type_from_node(grammar, unit,
+                                                field->decl_node);
+        if (!type) {
+            fields_valid = false;
+            break;
+        }
+        field->type = type;
+        core_list_push(members, ((th_member){.name = field->name,
+                                             .type = type}));
+    }
+    th_type *capture_record = fields_valid && fields.len
+        ? th_record(state->types, members.data, members.len) : nullptr;
+    core_buffer_t capture_name = {0};
+    append_module_type_name(unit, symbol->name, &capture_name);
+    core_buffer_puts(&capture_name, ".__capture__");
+    th_type *capture = fields.len && capture_name.data
+        ? record_template_type(state->types,
+            core_buffer_string(&capture_name), symbol) : nullptr;
+    core_buffer_release(&capture_name);
+    if (fields.len && fields_valid)
+        fields_valid = capture && th_type_define(state->types, capture,
+                                                 capture_record);
+    core_list_free(members);
+    core_list_free(fields);
+    if (!fields_valid || !define_callback_representation(state->types,
+                                                         nominal, capture))
         return;
     symbol->type = nominal;
     symbol->adt_kind = CORE_STRING_STATIC("callback");
     parse_tree_set_type(declaration, nominal);
 
-    parse_sym_entry_t *call = callback_role_symbol(symbol,
-        CORE_STRING_STATIC("call"));
-    parse_sym_entry_t *handler = callback_role_symbol(symbol,
-        CORE_STRING_STATIC("handler"));
-    parse_sym_entry_t *setup = callback_role_symbol(symbol,
-        CORE_STRING_STATIC("setup"));
-    th_type *call_type = call ? call->type : nullptr;
-    th_type *handler_type = handler ? handler->type : nullptr;
-    bool stateful = setup != nullptr;
+    th_type *handler_type = callback_handler_signature(grammar, unit,
+        declaration, state);
     th_type *state_type = nullptr;
-    bool valid = call_type && handler_type;
-    n00bb_text_t reason = !call ? N00B_TEXT_ROLE_NO_CALL
-        : !handler ? N00B_TEXT_ROLE_NO_HANDLER : N00B_TEXT_COUNT;
-    if (valid && !stateful) {
-        valid = callback_signature_tail_matches(state->types, handler_type,
-                                                0, call_type);
-        if (!valid) reason = N00B_TEXT_ROLE_HANDLER_DIFFERS;
-    }
-    if (valid && stateful) {
-        const th_param *state_parameter = th_func_param(
-            th_resolve(handler_type), 0);
-        state_type = state_parameter ? state_parameter->type : nullptr;
-        valid = state_parameter && state_parameter->mode == TH_INOUT;
-        if (!valid) reason = N00B_TEXT_ROLE_STATE_FIRST;
-        valid = valid && callback_signature_tail_matches(state->types,
-                                                         handler_type, 1,
-                                                         call_type);
-        if (!valid && reason == N00B_TEXT_COUNT)
-            reason = N00B_TEXT_ROLE_HANDLER_DIFFERS_AFTER_STATE;
-        th_type *setup_type = setup->type ? th_resolve(setup->type) : nullptr;
-        const th_param *handler_ref = setup_type
-            && th_kind_of(setup_type) == TH_FUNCTION
-            ? th_func_param(setup_type, 0) : nullptr;
-        const th_param *state_ref = setup_type
-            && th_kind_of(setup_type) == TH_FUNCTION
-            ? th_func_param(setup_type, 1) : nullptr;
-        th_type *handler_referent = handler_ref
-            ? th_ind_referent(th_resolve(handler_ref->type)) : nullptr;
-        th_type *state_referent = state_ref
-            ? th_ind_referent(th_resolve(state_ref->type)) : nullptr;
-        bool setup_valid = handler_ref && state_ref
-            && callback_type_equal(state->types, handler_referent,
-                                   handler_type)
-            && callback_type_equal(state->types, state_referent, state_type)
-            && th_is_nil(th_func_ret(setup_type));
-        if (valid && !setup_valid) reason = N00B_TEXT_ROLE_SETUP_SHAPE;
-        valid = valid && setup_valid;
-    }
-    if (!valid) {
-        core_diagnostics_t *diagnostics =
-            core_translation_unit_diagnostics(unit);
-        if (n00bb_report(diagnostics, unit, N00B_DIAG_CALLBACK_ROLES_MISMATCH,
-                link_source_location(declaration), N00B_TEXT_ROLES_DO_NOT_FIT,
-                N00BB_ARGS(ARG_TEXT(symbol->name), ARG_PHRASE_ID(
-                    reason == N00B_TEXT_COUNT ? N00B_TEXT_ROLE_NO_SIGNATURE
-                                              : reason))))
-            n00bb_report_note(diagnostics,
-                N00B_TEXT_HANDLER_TAKES_THE_CALL_PARAMETERS,
-                N00BB_NO_ARGS);
+    th_type *call_type = n00bb_callback_default_call_signature(state->types,
+        handler_type, nominal, &state_type);
+    const th_param *callback_receiver = state_type
+        ? th_func_param(th_resolve(handler_type), 0) : nullptr;
+    if (callback_receiver
+        && (callback_receiver->mode == TH_OUT
+            || callback_receiver->mode == TH_CONSUME)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_CALLBACK_RECEIVER_MODE, link_source_location(declaration),
+            callback_receiver->mode == TH_OUT
+                ? N00B_TEXT_CALLBACK_RECEIVER_OUT
+                : N00B_TEXT_CALLBACK_RECEIVER_CONSUME,
+            N00BB_ARGS(ARG_TEXT(symbol->name)));
         (void)parse_sym_set_binding(symbol, N00BB_POISONED_KEY, symbol);
         return;
     }
@@ -4596,11 +4653,13 @@ finalize_callback_contract(parse_grammar_t *grammar,
         &state->semantic_values, sizeof(*contract));
     if (!contract) return;
     *contract = (n00bb_callback_contract_t){
-        .call = call,
-        .handler = handler,
-        .setup = setup,
+        .symbol = symbol,
+        .declaration = declaration,
+        .handler_type = handler_type,
+        .call_type = call_type,
         .state_type = state_type,
-        .stateful = stateful,
+        .capture_type = capture,
+        .dispatch_type = call_type,
     };
     if (!parse_sym_set_binding(symbol,
             CORE_STRING_STATIC("n00bb.callback-contract"), contract))
@@ -5438,6 +5497,15 @@ view_element(th_type *to)
                CORE_STRING_STATIC("builtin.containers.view.View"))
         ? th_named_arg(to, 0) : nullptr;
     return item && item->kind == TH_ARG_TYPE ? item : nullptr;
+}
+
+bool
+n00bb_view_type(th_type *type)
+{
+    type = type ? th_resolve(type) : nullptr;
+    if (type && th_kind_of(type) == TH_INDIRECTION)
+        type = th_resolve(th_ind_referent(type));
+    return type && view_element(type);
 }
 
 bool
@@ -6414,8 +6482,57 @@ n00bb_callback_contract_t *
 n00bb_callback_contract_for_type(n00bb_tu_state_t *state, th_type *type)
 {
     parse_sym_entry_t *symbol = callback_type_symbol(state, type);
-    return symbol ? parse_sym_binding(symbol,
-        CORE_STRING_STATIC("n00bb.callback-contract")) : nullptr;
+    n00bb_callback_contract_t *contract = symbol
+        ? parse_sym_binding(symbol,
+            CORE_STRING_STATIC("n00bb.callback-contract")) : nullptr;
+    if (!contract || !contract->custom_call || contract->call_hook)
+        return contract;
+    core_translation_unit_t *owner = symbol->owner_unit
+        ? symbol->owner_unit : state->unit;
+    n00bb_tu_state_t *owner_state = owner ? tu_state(owner) : nullptr;
+    if (!owner || !owner_state) return contract;
+    parse_sym_entry_t *found = nullptr;
+    core_list_t(parse_scope_ptr_t) scopes = module_scopes(owner_state);
+    for (size_t s = 0; s < scopes.len; s++)
+        for (parse_sym_entry_t *candidate = scopes.data[s]->first_in_scope;
+             candidate; candidate = candidate->next_in_scope) {
+            if (candidate->kind != PARSE_SYM_FUNCTION
+                || !core_string_eq(candidate->name,
+                                   CORE_STRING_STATIC("__call"))) continue;
+            th_type *instance = constructor_signature_instance(state->types,
+                                                                candidate);
+            th_type *signature = instance ? th_resolve(instance) : nullptr;
+            const th_param *self = signature
+                && th_kind_of(signature) == TH_FUNCTION
+                && th_func_nparams(signature)
+                ? th_func_param(signature, 0) : nullptr;
+            if (!self || !th_env_type_pattern_subsumes(self->type, type))
+                continue;
+            if (found) {
+                core_list_free(scopes);
+                return contract;
+            }
+            found = candidate;
+        }
+    core_list_free(scopes);
+    contract->call_hook = found;
+    return contract;
+}
+
+th_type *
+n00bb_callback_construction_type(core_translation_unit_t *unit, th_type *type)
+{
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    if (!state || !state->types || !type) return nullptr;
+    th_type *current = th_resolve(type);
+    for (size_t depth = 0; current && depth < 64; depth++) {
+        if (n00bb_callback_contract_for_type(state, current)) return current;
+        const n00bb_wrap_declaration_t *wrapper =
+            n00bb_wrap_layer_declaration(unit, current);
+        if (!wrapper) return nullptr;
+        current = th_resolve(n00bb_wrap_layer_inner(state->types, current));
+    }
+    return nullptr;
 }
 
 bool
@@ -6428,41 +6545,42 @@ n00bb_callback_rejected(n00bb_tu_state_t *state, th_type *type)
 }
 
 th_type *
-n00bb_specialize_callback_role(th_ctx *types,
-    n00bb_callback_contract_t *contract, th_type *receiver, th_type *role)
+n00bb_specialize_callback_signature(th_ctx *types,
+    n00bb_callback_contract_t *contract, th_type *receiver, th_type *signature)
 {
-    if (!types || !contract || !receiver || !role) return nullptr;
+    if (!types || !contract || !receiver || !signature) return nullptr;
     size_t argument_count = 0;
     if (!th_named_info(th_resolve(receiver), nullptr, nullptr,
                        &argument_count)) return nullptr;
     th_type **handler_variables = nullptr;
-    size_t variable_count = th_free_vars(types, contract->handler->type,
+    size_t variable_count = th_free_vars(types, contract->handler_type,
                                          &handler_variables);
     if (argument_count != variable_count) return nullptr;
-    th_type **role_variables = nullptr;
-    size_t role_count = th_free_vars(types, role, &role_variables);
-    if (!role_count) return th_type_clone(types, role);
-    th_type **replacements = core_alloc_array(th_type *, role_count);
+    th_type **signature_variables = nullptr;
+    size_t signature_count = th_free_vars(types, signature,
+                                          &signature_variables);
+    if (!signature_count) return th_type_clone(types, signature);
+    th_type **replacements = core_alloc_array(th_type *, signature_count);
     if (!replacements) return nullptr;
     bool matched = true;
-    for (size_t i = 0; matched && i < role_count; i++) {
-        core_string_t role_name = th_var_name(role_variables[i]);
+    for (size_t i = 0; matched && i < signature_count; i++) {
+        core_string_t signature_name = th_var_name(signature_variables[i]);
         matched = false;
         for (size_t j = 0; j < variable_count; j++) {
             core_string_t handler_name = th_var_name(handler_variables[j]);
             const th_arg *argument = th_named_arg(receiver, j);
-            if (!role_name.data || !handler_name.data || !argument
+            if (!signature_name.data || !handler_name.data || !argument
                 || argument->kind != TH_ARG_TYPE
-                || !core_string_eq(role_name, handler_name)) continue;
+                || !core_string_eq(signature_name, handler_name)) continue;
             replacements[i] = argument->type;
             matched = true;
             break;
         }
     }
     th_type *specialized = matched
-        ? th_type_clone_replacing(types, role,
-            (const th_type *const *)role_variables, replacements, role_count)
-        : nullptr;
+        ? th_type_clone_replacing(types, signature,
+            (const th_type *const *)signature_variables, replacements,
+            signature_count) : nullptr;
     core_free(replacements);
     return specialized;
 }
@@ -6471,24 +6589,42 @@ th_type *
 n00bb_callback_method_signature(th_ctx *types, th_type *receiver,
                                 core_string_t name, void *context)
 {
-    if (!types || !receiver
-        || !core_string_eq(name, CORE_STRING_STATIC("call"))) return nullptr;
+    bool dispatch = core_string_eq(name, CORE_STRING_STATIC("dispatch"));
+    bool call = core_string_eq(name, CORE_STRING_STATIC("call"))
+        || core_string_eq(name, CORE_STRING_STATIC("__call"));
+    if (!types || !receiver || (!dispatch && !call)) return nullptr;
     th_type *resolved = th_resolve(receiver);
+    th_mode receiver_mode = TH_IN;
     th_type *function = resolved && th_kind_of(resolved) == TH_INDIRECTION
         ? th_resolve(th_ind_referent(resolved)) : nullptr;
     n00bb_tu_state_t *state = context;
     if (!function || th_kind_of(function) != TH_FUNCTION) {
         n00bb_callback_contract_t *contract =
             n00bb_callback_contract_for_type(state, resolved);
-        function = contract && contract->call
-            ? n00bb_specialize_callback_role(types, contract, resolved,
-                                             contract->call->type) : nullptr;
+        if (!dispatch && contract) {
+            parse_sym_entry_t *receiver_symbol = contract->call_hook;
+            th_type *receiver_signature = receiver_symbol
+                ? constructor_signature_instance(types, receiver_symbol)
+                : contract->state_type ? contract->handler_type : nullptr;
+            const th_param *self = receiver_signature
+                && th_kind_of(th_resolve(receiver_signature)) == TH_FUNCTION
+                && th_func_nparams(th_resolve(receiver_signature))
+                ? th_func_param(th_resolve(receiver_signature), 0) : nullptr;
+            if (self) receiver_mode = self->mode;
+        }
+        th_type *role = dispatch ? contract ? contract->dispatch_type : nullptr
+            : contract ? contract->call_type : nullptr;
+        function = role
+            ? n00bb_specialize_callback_signature(types, contract, resolved,
+                                                  role)
+            : nullptr;
     }
     if (function && th_kind_of(function) == TH_BINDER)
         function = th_instantiate(types, function);
     if (!function || th_kind_of(function) != TH_FUNCTION) return nullptr;
     return function_reshaped(types, function,
-                             &(th_param){.mode = TH_IN, .type = receiver},
+                             &(th_param){.mode = receiver_mode,
+                                         .type = receiver},
                              0, 0, th_func_error(function));
 }
 
@@ -6502,17 +6638,35 @@ n00bb_bind_callback_call(n00bb_tu_state_t *state, n00bb_link_use_site_t *site)
     if (!symtab || !builtins || !builtins->root) return false;
     th_type *receiver_type = site->receiver_node
         ? parse_tree_type(site->receiver_node) : nullptr;
+    bool dispatch = site->callback_dispatch;
+    core_string_t method = dispatch ? CORE_STRING_STATIC("dispatch")
+                                    : CORE_STRING_STATIC("call");
     th_type *signature = n00bb_callback_method_signature(
-        state->types, receiver_type, CORE_STRING_STATIC("call"), state);
+        state->types, receiver_type, method, state);
     if (!signature && receiver_type) {
         receiver_type = n00bb_dereferenced_type(state->types, receiver_type);
         signature = n00bb_callback_method_signature(state->types,
-            receiver_type, CORE_STRING_STATIC("call"), state);
+            receiver_type, method, state);
     }
-    n00bb_callback_contract_t *callback_contract =
-        n00bb_callback_contract_for_type(state, receiver_type);
+    th_type *callback_type = dispatch ? receiver_type
+        : n00bb_callback_construction_type(state->unit, receiver_type);
+    n00bb_callback_contract_t *callback_contract = callback_type
+        ? n00bb_callback_contract_for_type(state, callback_type) : nullptr;
+    if (!signature && !dispatch && callback_type && receiver_type) {
+        th_type *inner = n00bb_callback_method_signature(state->types,
+            callback_type, method, state);
+        th_type *resolved = inner ? th_resolve(inner) : nullptr;
+        const th_param *self = resolved && th_kind_of(resolved) == TH_FUNCTION
+            && th_func_nparams(resolved) ? th_func_param(resolved, 0) : nullptr;
+        signature = inner
+            ? function_reshaped(state->types, inner,
+                &(th_param){.mode = self ? self->mode : TH_IN,
+                            .type = receiver_type},
+                0, 0, th_func_error(resolved)) : nullptr;
+    }
     core_buffer_t name = {0};
-    core_buffer_printf(&name, "__callback_call_%zu",
+    core_buffer_printf(&name, dispatch ? "__callback_dispatch_%zu"
+                                       : "__callback_call_%zu",
                        (size_t)(site - state->link_use_sites.data));
     parse_scope_t *saved = parse_symtab_current_scope(
         symtab, CORE_STRING_STATIC("builtin"));
@@ -6530,13 +6684,16 @@ n00bb_bind_callback_call(n00bb_tu_state_t *state, n00bb_link_use_site_t *site)
     symbol->type = signature;
     symbol->callable_contract = signature;
     symbol->is_synthetic = true;
-    if (callback_contract && callback_contract->call) {
-        symbol->decl_node = callback_contract->call->decl_node;
+    if (callback_contract) {
+        symbol->decl_node = callback_contract->declaration;
+        th_type *public = dispatch ? callback_contract->dispatch_type
+                                   : callback_contract->call_type;
         if (!parse_sym_set_binding(symbol,
                 CORE_STRING_STATIC("n00bb.callback-public-signature"),
-                callback_contract->call->type)) return false;
+                public)) return false;
     }
-    site->callback_call = true;
+    site->callback_call = !dispatch;
+    site->callback_dispatch = dispatch;
     site->symbol = symbol;
     return parse_tree_set_resolution_symbol(site->node, symbol)
         && parse_sym_add_use(symbol, site->node);
@@ -6549,7 +6706,8 @@ prepare_callback_call_symbols(core_translation_unit_t *unit)
     if (!state) return false;
     for (size_t i = 0; i < state->link_use_sites.len; i++) {
         n00bb_link_use_site_t *site = &state->link_use_sites.data[i];
-        if (site->callback_call && !n00bb_bind_callback_call(state, site))
+        if ((site->callback_call || site->callback_dispatch)
+            && !n00bb_bind_callback_call(state, site))
             return false;
     }
     return true;
@@ -7097,7 +7255,8 @@ n00bb_field_scope_tag(core_string_t tag)
 {
     return core_string_eq(tag, CORE_STRING_STATIC("type"))
         || core_string_eq(tag, CORE_STRING_STATIC("record"))
-        || core_string_eq(tag, CORE_STRING_STATIC("object"));
+        || core_string_eq(tag, CORE_STRING_STATIC("object"))
+        || core_string_eq(tag, CORE_STRING_STATIC("callback"));
 }
 
 static bool
@@ -7177,6 +7336,15 @@ free_tu_state(void *data)
     core_dict_foreach(&state->dispatch_calls, item)
         n00bb_written_call_free(item->value);
     core_dict_free(&state->dispatch_calls);
+    core_dict_foreach(&state->callback_call_sites, item)
+        n00bb_written_call_free(item->value);
+    core_dict_free(&state->callback_call_sites);
+    core_dict_foreach(&state->deferred_callbacks, item) {
+        n00bb_deferred_callback_t *deferred = item->value;
+        core_free(deferred->arguments);
+        core_free(deferred);
+    }
+    core_dict_free(&state->deferred_callbacks);
     core_dict_foreach(&state->overload_sites, item) {
         n00bb_overload_site_t *site = item->value;
         core_list_free(site->candidates);
@@ -7247,6 +7415,8 @@ n00bb_tu_state_new(core_translation_unit_t *unit, n00bb_lex_result_t *lex,
     core_dict_init(&state->integer_shift_seen, nullptr, nullptr);
     core_dict_init(&state->integer_tracked_symbols, nullptr, nullptr);
     core_dict_init(&state->dispatch_calls, nullptr, nullptr);
+    core_dict_init(&state->callback_call_sites, nullptr, nullptr);
+    core_dict_init(&state->deferred_callbacks, nullptr, nullptr);
     core_dict_init(&state->overload_sites, nullptr, nullptr);
     core_dict_init(&state->declarations_typed_ahead, nullptr, nullptr);
     state->lex = lex;
@@ -7521,7 +7691,14 @@ cache_package_export_syntax(parse_grammar_t *grammar,
     }
     core_string_t source_name = core_string_borrow(source.data,
                                                     source.byte_len);
+    parse_tree_t *wildcard = CHILD_NT(grammar, node, "export-wildcard");
     parse_tree_t *alias = CHILD_NT(grammar, node, "export-alias");
+    if (wildcard && alias) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_EXPORT_WILDCARD_ALIAS, link_source_location(node),
+            N00B_TEXT_EXPORT_WILDCARD_ALIAS_NAMED, N00BB_NO_ARGS);
+        return false;
+    }
     core_string_t export_name = {0};
     if (alias && core_tree_num_children(alias) >= 2)
         export_name = first_token_text(core_tree_child(alias, 1));
@@ -7556,6 +7733,7 @@ cache_package_export_syntax(parse_grammar_t *grammar,
         .grantee = stored_grantee,
         .node = node,
         .renamed = alias != nullptr,
+        .field_wildcard = wildcard != nullptr,
     }));
     return true;
 }
@@ -7942,7 +8120,7 @@ function_parameter_facts(parse_grammar_t *grammar, parse_tree_t *node)
     parse_tree_t *function = parse_tree_parent(node);
     while (function && !NT_IS(grammar, function, "func-def")
            && !NT_IS(grammar, function, "trait-spec")
-           && !NT_IS(grammar, function, "callback-role"))
+           && !NT_IS(grammar, function, "callback-decl"))
         function = parse_tree_parent(function);
     parse_sym_entry_t *symbol = function
         ? parse_tree_sym(function) : nullptr;
@@ -8089,20 +8267,27 @@ n00bb_callback_function_type(parse_grammar_t *grammar,
                              parse_tree_t *member)
 {
     if (!member_access_node(grammar, member)
-        || core_tree_num_children(member) < 3
-        || !core_string_eq(first_token_text(core_tree_child(member, 2)),
-                           CORE_STRING_STATIC("call"))) return nullptr;
+        || core_tree_num_children(member) < 3) return nullptr;
+    core_string_t method = first_token_text(core_tree_child(member, 2));
+    bool dispatch = core_string_eq(method, CORE_STRING_STATIC("dispatch"));
+    if (!dispatch && !core_string_eq(method, CORE_STRING_STATIC("call")))
+        return nullptr;
     parse_tree_t *receiver = core_tree_child(member, 0);
     th_type *type = receiver && !core_tree_is_leaf(receiver)
         ? parse_tree_type(receiver) : nullptr;
     n00bb_tu_state_t *state = tu_state(unit);
     type = type && state ? n00bb_dereferenced_type(state->types, type) : nullptr;
     if (type && th_kind_of(type) == TH_FUNCTION) return type;
-    n00bb_callback_contract_t *contract =
-        n00bb_callback_contract_for_type(state, type);
-    return contract && contract->call
-        ? n00bb_specialize_callback_role(state->types, contract, type,
-                                         contract->call->type) : nullptr;
+    th_type *callback_type = dispatch ? type
+        : n00bb_callback_construction_type(unit, type);
+    n00bb_callback_contract_t *contract = callback_type
+        ? n00bb_callback_contract_for_type(state, callback_type) : nullptr;
+    th_type *role = dispatch ? contract ? contract->dispatch_type : nullptr
+        : contract ? contract->call_type : nullptr;
+    return role
+        ? n00bb_specialize_callback_signature(state->types, contract,
+                                              callback_type, role)
+        : nullptr;
 }
 bool
 module_initializer_declaration(parse_grammar_t *grammar, parse_tree_t *node)

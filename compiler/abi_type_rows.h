@@ -31,6 +31,9 @@ typedef struct {
 typedef parse_sym_entry_t *(*n00bb_abi_type_owner_lookup_fn)(
     void *context, th_type *type);
 
+bool n00bb_abi_wrapper_instance_type(th_type *type);
+bool n00bb_abi_wrapper_instance_module(const ir_module_t *module);
+
 bool n00bb_abi_type_identity_rows_build(
     n00bb_abi_type_index_t *index, ir_module_t *runtime,
     const parse_symtab_t *symbols,

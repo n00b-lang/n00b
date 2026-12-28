@@ -1,0 +1,7 @@
+import callback_fields_friend_owner as owner
+import consumer
+
+package callback_fields_friend {
+    export consumer
+    export owner.count
+}

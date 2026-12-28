@@ -1,0 +1,25 @@
+callback Imported(value: int) -> int {
+}
+
+callback Custom(value: int) -> int {
+}
+
+func __call(self: Custom, value: int) -> int {
+    return self.dispatch(value) + 1
+}
+
+wrapper Observed {
+    wrap func __init(self: Observed, ...) { proceed }
+    wrap func __call(self: Observed, ...) {
+        proceed
+        return result + 10
+    }
+}
+
+wrapper Relay {
+    wrap func __init(self: Relay, ...) { proceed }
+    wrap func __call(self: Relay, ...) {
+        proceed
+        return result
+    }
+}

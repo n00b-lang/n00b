@@ -320,10 +320,11 @@
 <package-body> ::= <block-start> <package-items>? <block-end>
 <package-items> ::= <package-item> (<eos>+ <package-item>)*
 <package-item> ::= <export-stmt> | <when-stmt> | <pass-stmt>
-<export-stmt> ::= %"export" <dotted-name> (<export-alias>)? (<export-grantee>)?
+<export-stmt> @nospace($2) ::= %"export" <dotted-name> <export-wildcard>? (<export-alias>)? (<export-grantee>)?
+<export-wildcard> @nospace($0) @nospace($1) ::= %"." %"*"
 <export-alias> ::= %"as" %IDENTIFIER
 <export-grantee> ::= %"to" <dotted-name>
-<dotted-name> ::= <dotted-name> %"." %IDENTIFIER | %IDENTIFIER
+<dotted-name> @nospace ::= <dotted-name> %"." %IDENTIFIER | %IDENTIFIER
 
 <variable-decl> ::= <member-visibility>? <declaration-prefix> <sym-decl-list>
 <variable-decl> ::= <member-visibility>? <declaration-prefix> <binding-pattern> <assign-op> <expression>
@@ -689,7 +690,7 @@
 
 <new-expr> @nospace ::= %"new" (%"[" <type-spec> %"]")? %"(" <call-args>? %")"
 
-<callback-expr> @nospace ::= %"callback" %"[" <type-spec> %"]" %"(" <call-args>? %")"
+<callback-expr> @nospace ::= %"callback" (%"[" <type-spec> %"]")? %"(" <call-args>? %")"
 
 <block-value-expr> @scope("block") ::= <block-start> <value-body-stmts> <block-end>
 
@@ -961,15 +962,5 @@
 <trait-obj-tref> @declares($1, "param") @direction($1, "consume") @pass_by("consume") @nospace($2) ::= %"consume" %IDENTIFIER %":" <type-spec>
 <trait-obj-tref> @declares($0, "param") @direction($0, "in") @pass_by("in") @nospace($1) ::= %IDENTIFIER %":" <type-spec>
 
-<callback-decl> @namespace("type") @scope("callback", $2) @type($2) @exposes ::=
-       <member-visibility>? %"callback" %IDENTIFIER <callback-body>
-
-<callback-body> ::= <block-start> <callback-role-list> <block-end>
-<callback-role-list> ::= <callback-role> (<eos>+ <callback-role>)*
-
-<callback-role> @declares($0, "function") @scope("callback-role") ::=
-       %"call" <func-type-signature>
-<callback-role> @declares($0, "function") @scope("callback-role") ::=
-       %"handler" <func-type-signature>
-<callback-role> @declares($0, "function") @scope("callback-role") ::=
-       %"setup" <func-type-signature>
+<callback-decl> @namespace("type") @scope("callback", $2) @type($2) @exposes @nospace($3) ::=
+       <member-visibility>? %"callback" %IDENTIFIER <func-type-signature> <type-body>

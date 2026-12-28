@@ -1,6 +1,4 @@
-callback Pick {
-    call (a: int, b: int) -> int
-    handler (a: int, b: int) -> int
+callback Pick(a: int, b: int) -> int {
 }
 
 func pick(by: Pick, a: int, b: int) -> int {
