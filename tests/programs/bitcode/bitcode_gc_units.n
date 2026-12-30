@@ -2750,7 +2750,7 @@ func gc_option_tag() {
     let deadline: u64 = sys.clock.now_ns() + 30_000_000_000
     while __atomic_load(ref watched_dead) < 1024 {
         require sys.clock.now_ns() < deadline
-        for i: int from 0 until 64 {
+        for i: int from 0 .. 64 {
             watched(false)
         }
         __gc_enter_blocking()

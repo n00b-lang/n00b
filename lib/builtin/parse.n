@@ -54,7 +54,7 @@ private func big_mul_small(modify a: List[u64], k: u64) {
         return
     }
     var carry: u128 = 0
-    for i: uint from 0 until a.len() {
+    for i: uint from 0 .. a.len() {
         let product: u128 = cast[u128](a[i]) * cast[u128](k) + carry
         a[i] = cast[u64](product & 0xffffffffffffffff)
         carry = product >> 64
@@ -146,7 +146,7 @@ private func big_cmp(a: List[u64], b: List[u64]) -> int {
 
 private func big_sub(modify a: List[u64], b: List[u64]) {
     var borrow: u128 = 0
-    for i: uint from 0 until a.len() {
+    for i: uint from 0 .. a.len() {
         var bv: u128 = borrow
         if i < b.len() {
             bv += cast[u128](b[i])
@@ -165,7 +165,7 @@ private func big_sub(modify a: List[u64], b: List[u64]) {
 
 private func big_shl1(modify a: List[u64], bit: u64) {
     var carry: u64 = bit & 1
-    for i: uint from 0 until a.len() {
+    for i: uint from 0 .. a.len() {
         let next: u64 = a[i] >> 63
         a[i] = ((a[i] & 0x7fffffffffffffff) << 1) | carry
         carry = next
@@ -189,7 +189,7 @@ private func big_shl(modify a: List[u64], k: uint) {
     if bits > 0 {
         var carry: u64 = 0
         let keep_mask: u64 = (cast[u64](1) << (64 - bits)) - 1
-        for i: uint from 0 until a.len() {
+        for i: uint from 0 .. a.len() {
             let next: u64 = a[i] >> (64 - bits)
             a[i] = ((a[i] & keep_mask) << bits) | carry
             carry = next
@@ -199,7 +199,7 @@ private func big_shl(modify a: List[u64], k: uint) {
         }
     }
     if words > 0 {
-        for j: uint from 0 until words {
+        for j: uint from 0 .. words {
             a.append(0)
         }
         var i: uint = a.len() - words
@@ -207,7 +207,7 @@ private func big_shl(modify a: List[u64], k: uint) {
             i -= 1
             a[i + words] = a[i]
         }
-        for j: uint from 0 until words {
+        for j: uint from 0 .. words {
             a[j] = 0
         }
     }
@@ -263,7 +263,7 @@ private func scan_digits(text: string, at: uint, base: u128,
                          limit: u128) -> u128 fail: string {
     var value: u128 = 0
     var seen = false
-    for i: uint from at until string.core.byte_len(text) {
+    for i: uint from at .. string.core.byte_len(text) {
         let b: u8 = string.core.byte_at(text, i)
         if b == 0x5f {
             continue
@@ -468,7 +468,7 @@ private func exact_float(digits: List[u8], point_index: uint, exponent: i64,
     var sticky = false
     var keep: uint = end - start
     if keep > 40 {
-        for i: uint from start + 40 until end {
+        for i: uint from start + 40 .. end {
             if digits[i] != 0 {
                 sticky = true
             }
@@ -486,7 +486,7 @@ private func exact_float(digits: List[u8], point_index: uint, exponent: i64,
     }
 
     var s: List[u64] = big_from_u64(0)
-    for i: uint from start until end {
+    for i: uint from start .. end {
         big_mul_small(s, 10)
         big_add_small(s, cast[u64]digits[i])
     }

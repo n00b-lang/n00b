@@ -8,7 +8,7 @@ private func quoted(spelling: string) -> string {
     pieces.append("\"")
     var run: uint = 0
     let n: uint = byte_len(spelling)
-    for i: uint from 0 until n {
+    for i: uint from 0 .. n {
         let b: u8 = byte_at(spelling, i)
         var escape: string? = nil
         if b == 0x5c {
@@ -106,7 +106,7 @@ private func declared_in_id_order(g: internal.grammar.model.Grammar) -> List[int
         index += 1
     }
     var ordered: List[internal.grammar.model.Token_Class] = []
-    for i: uint from 0 until g.classes.len() - 1 {
+    for i: uint from 0 .. g.classes.len() - 1 {
         ordered.append(g.classes[slots[i]])
     }
     return ordered
@@ -147,7 +147,7 @@ func format(g: internal.grammar.model.Grammar, show_ids: bool = false) -> string
             at += 1
         }
         sort.sort(spellings)
-        for i: uint from 0 until g.literals.len() {
+        for i: uint from 0 .. g.literals.len() {
             let found: internal.grammar.model.Literal? = internal.grammar.model.find_literal(g, spellings[i])
             if found == nil {
                 continue

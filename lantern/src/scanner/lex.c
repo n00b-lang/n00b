@@ -2596,6 +2596,7 @@ static bool try_number(parse_scanner_t *s) {
   bool leading_point =
       first == '.' &&
       plain && (plain->flags & SCAN_LEX_NUM_LEADING_POINT) &&
+      scan_peek(s, lead - 1) != '.' &&
       number_digit(lex, scan_peek(s, lead + 1),
                    plain->digits);
 

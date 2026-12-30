@@ -52,7 +52,7 @@ private func is_key_text(text: string) -> bool {
     if !internal.scan.is_word_start(cast[char] byte_at(text, 0)) {
         return false
     }
-    for i: uint from 1 until n - 1 {
+    for i: uint from 1 .. n - 1 {
         if !internal.scan.is_name_char(cast[char] byte_at(text, i)) {
             return false
         }
@@ -169,7 +169,7 @@ private func setting_at(items: List[Item], at: uint, line_start: bool)
 
 private func fill(s: internal.lex.spec.Setting, items: List[Item], from: uint,
                   end: uint) {
-    for i: uint from from until end {
+    for i: uint from from .. end {
         let it: Item = items[i]
         if it.comma {
             s.groups.append([])
@@ -354,7 +354,7 @@ private func parse(l: Loader) -> Raw {
         if (first.key or is_word(first, "extends") or is_word(first, "remove"))
             and (first.text == "extends" or first.text == "remove") and
             line.items.len() > 1 {
-            for k: uint from 1 until line.items.len() {
+            for k: uint from 1 .. line.items.len() {
                 if first.text == "extends" {
                     raw.base = line.items[k].text
                 }
@@ -535,7 +535,7 @@ private func apply(modify target: internal.lex.spec.Block,
 private func last_setting(settings: List[internal.lex.spec.Setting],
                           key: string) -> uint? {
     var at: uint? = nil
-    for i: uint from 0 until settings.len() {
+    for i: uint from 0 .. settings.len() {
         if settings[i].key == key {
             at = i
         }
@@ -571,7 +571,7 @@ private func merge(modify target: internal.lex.spec.Block,
     merge_settings(target, written.settings, written.own)
     for v in written.variants {
         var found: bool = false
-        for i: uint from 0 until target.variants.len() {
+        for i: uint from 0 .. target.variants.len() {
             if target.variants[i].name == v.name {
                 var existing: internal.lex.spec.Block = target.variants[i]
                 merge(existing, v)
@@ -594,7 +594,7 @@ object Resolver {
 
 private func put_block(spec: internal.lex.spec.Spec,
                        b: internal.lex.spec.Block) {
-    for i: uint from 0 until spec.blocks.len() {
+    for i: uint from 0 .. spec.blocks.len() {
         if spec.blocks[i].name == b.name {
             spec.blocks[i] = b
             return

@@ -566,7 +566,7 @@ private func resolve_classes(p: Parser) {
         }
         report(p, d)
     }
-    for i: uint from 0 until p.decl_order.len() {
+    for i: uint from 0 .. p.decl_order.len() {
         let slot: uint = p.decl_order[i]
         p.g.classes[slot].id = internal.grammar.model.class_token_id(i)
     }
@@ -574,7 +574,7 @@ private func resolve_classes(p: Parser) {
     var unknown: List[bool] = []
     var trivia: List[bool] = []
     var known: List[string] = []
-    for i: uint from 0 until p.g.classes.len() {
+    for i: uint from 0 .. p.g.classes.len() {
         let class: internal.grammar.model.Token_Class = p.g.classes[i]
         let declared: bool = p.declared[i] or i == identifier
         unknown.append(!declared)

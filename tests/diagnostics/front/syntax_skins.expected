@@ -10,3 +10,13 @@ tests/diagnostics/front/syntax_skins.n:8:10: warning N00B-S0059: this condition 
 tests/diagnostics/front/syntax_skins.n:9:5: warning N00B-P0011: inconsistent spelling for default cases: `default` here, but `else` elsewhere in this file
   tests/diagnostics/front/syntax_skins.n:5:5: note: `else` is used here
   help: use one spelling for default cases throughout the file
+tests/diagnostics/front/syntax_skins.n:12:5: warning N00B-N0024: `slice_open` is never used
+  help: remove it
+tests/diagnostics/front/syntax_skins.n:13:14: warning N00B-P0011: inconsistent spelling for half-open ranges: `..` here, but `:` elsewhere in this file
+  tests/diagnostics/front/syntax_skins.n:12:22: note: `:` is used here
+  help: use one spelling for half-open ranges throughout the file
+tests/diagnostics/front/syntax_skins.n:16:1: warning N00B-S0059: this condition is always true, so the other branch never runs
+tests/diagnostics/front/syntax_skins.n:19:1: warning N00B-S0059: this condition is always true, so the other branch never runs
+tests/diagnostics/front/syntax_skins.n:19:14: warning N00B-P0011: inconsistent spelling for closed ranges: `to` here, but `..=` elsewhere in this file
+  tests/diagnostics/front/syntax_skins.n:16:14: note: `..=` is used here
+  help: use one spelling for closed ranges throughout the file

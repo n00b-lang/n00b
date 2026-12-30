@@ -448,8 +448,9 @@ n00bb_lower_slice_arguments(ir_lower_context_t *context,
         if (nt_is(grammar, part, CORE_STRING_STATIC("range-sep"))
             || parse_tree_leaf_is(part, CORE_STRING_STATIC(":"))) {
             position = 1;
-            inclusive = core_string_eq(first_token_text(part),
-                                       CORE_STRING_STATIC("to"));
+            core_string_t sep = first_token_text(part);
+            inclusive = core_string_eq(sep, CORE_STRING_STATIC("to"))
+                || core_string_eq(sep, CORE_STRING_STATIC("..="));
         }
         else if (nt_is(grammar, part, CORE_STRING_STATIC("expression")))
             bounds[position] = part;

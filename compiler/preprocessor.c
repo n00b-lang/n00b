@@ -51,6 +51,8 @@ typedef enum {
     PP_STYLE_BOOL,
     PP_STYLE_CASE_DEFAULT,
     PP_STYLE_KEYWORD_SEPARATOR,
+    PP_STYLE_RANGE_OPEN,
+    PP_STYLE_RANGE_CLOSED,
     PP_STYLE_SET_COUNT,
 } pp_style_set_t;
 
@@ -91,6 +93,11 @@ static const pp_spelling_info_t pp_spellings[PP_SPELL_COUNT] = {
     [PP_SPELL_CASE_DEFAULT] = {PP_STYLE_CASE_DEFAULT, S("case-default"), S("default"), S("default cases"), false},
     [PP_SPELL_KW_SEPARATOR] = {PP_STYLE_KEYWORD_SEPARATOR, S("keyword-parameters"), S("**"), S("keyword parameter separators"), true},
     [PP_SPELL_KW_OMITTED]   = {PP_STYLE_KEYWORD_SEPARATOR, S("keyword-parameters"), S("none"), S("keyword parameter separators"), false},
+    [PP_SPELL_RANGE_DOTS]   = {PP_STYLE_RANGE_OPEN, S("range"), S(".."), S("half-open ranges"), true},
+    [PP_SPELL_RANGE_UNTIL_DOTS] = {PP_STYLE_RANGE_OPEN, S("range"), S("..<"), S("half-open ranges"), false},
+    [PP_SPELL_RANGE_COLON]  = {PP_STYLE_RANGE_OPEN, S("range"), S(":"), S("half-open ranges"), false},
+    [PP_SPELL_RANGE_DOT_EQ] = {PP_STYLE_RANGE_CLOSED, S("range"), S("..="), S("closed ranges"), true},
+    [PP_SPELL_RANGE_TO]     = {PP_STYLE_RANGE_CLOSED, S("range"), S("to"), S("closed ranges"), false},
 };
 #undef S
 
@@ -3719,6 +3726,19 @@ style_spelling(pp_context_t *ctx, parse_tree_t *node)
                         core_string_from_cstr(groups[g].nonterminal))) continue;
         for (pp_spelling_t i = groups[g].first; i <= groups[g].last; i++)
             if (core_string_eq(text, pp_spellings[i].spelling)) return i;
+        return PP_SPELL_COUNT;
+    }
+    if (is_name(ctx->grammar, node, "range-sep")) {
+        if (core_string_eq(text, CORE_STRING_STATIC("..")))
+            return PP_SPELL_RANGE_DOTS;
+        if (core_string_eq(text, CORE_STRING_STATIC("..<")))
+            return PP_SPELL_RANGE_UNTIL_DOTS;
+        if (core_string_eq(text, CORE_STRING_STATIC("..=")))
+            return PP_SPELL_RANGE_DOT_EQ;
+        if (core_string_eq(text, CORE_STRING_STATIC("to")))
+            return PP_SPELL_RANGE_TO;
+        if (core_string_eq(text, CORE_STRING_STATIC(":")))
+            return PP_SPELL_RANGE_COLON;
         return PP_SPELL_COUNT;
     }
     if (is_name(ctx->grammar, node, "elif-keyword")) {

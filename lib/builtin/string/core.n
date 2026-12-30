@@ -283,7 +283,7 @@ func utf8_char_count(s: string, len: u64) -> u64 {
     while i < len {
         if i + 8 <= len {
             var w: u64 = 0
-            for k: u64 from 0 until 8 {
+            for k: u64 from 0 .. 8 {
                 w = w | (cast[u64](byte_at(s, i + k)) << (k * 8))
             }
             if utf8_word_is_ascii(w) {

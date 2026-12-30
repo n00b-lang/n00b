@@ -8,3 +8,14 @@ switch 2 {
     case 1 { pass }
     default { pass }
 }
+let xs = [1, 2, 3, 4, 5]
+let slice_open = xs[1:3]
+for i from 1 .. 4 {
+    pass
+}
+for j from 1 ..= 4 {
+    pass
+}
+for k from 1 to 4 {
+    pass
+}

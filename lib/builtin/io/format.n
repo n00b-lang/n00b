@@ -164,7 +164,7 @@ func format_string(w: io.core.Writer, s: string, literal: bool = false,
         return string.core.byte_len(s)
     }
     var out: uint = format_byte(w, 0x22)!
-    for i from 0 until string.core.byte_len(s) {
+    for i from 0 .. string.core.byte_len(s) {
         let c: u8 = string.core.byte_at(s, i)
         switch c {
             case 0x5c, 0x22 {

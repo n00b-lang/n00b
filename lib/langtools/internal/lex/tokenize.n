@@ -262,7 +262,7 @@ private func escape(r: Run, e: internal.lex.compile.Escapes) -> bool {
             continue
         }
         internal.scan.advance(sc, byte_len(p.prefix))
-        for i: uint from 0 until p.width {
+        for i: uint from 0 .. p.width {
             if internal.scan.at_end(sc) or
                 !internal.lex.chars.has(p.digits, current(r)) {
                 return false

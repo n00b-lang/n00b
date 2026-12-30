@@ -10,3 +10,5 @@ tests/diagnostics/runtime/failures.n:55:11: note N00B-S0064: parameter `a` could
 tests/diagnostics/runtime/failures.n:97:6: warning N00B-N0019: function `read_value` is never called
   help: call it or delete it
 tests/diagnostics/runtime/failures.n:134:17: warning N00B-S0059: this condition is always false, so the other branch never runs
+tests/diagnostics/runtime/failures.n:173:23: warning N00B-P0012: `:` is not the preferred spelling for half-open ranges
+  help: write `..` instead

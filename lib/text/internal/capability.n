@@ -22,7 +22,7 @@ private func env_value(name: string) -> string? {
             continue
         }
         var same: bool = true
-        for j from 0 until nlen {
+        for j from 0 .. nlen {
             if byte_at(e, j) != byte_at(name, j) {
                 same = false
                 break
@@ -113,7 +113,7 @@ private func env_columns() -> u16? {
     if n == 0 {
         return nil
     }
-    for i from 0 until n {
+    for i from 0 .. n {
         let p: u8 = byte_at(s, i)
         if p < 0x30 or p > 0x39 {
             return nil

@@ -2632,9 +2632,11 @@ n00bb_lower_loop_annotation(ir_lower_context_t *context, parse_visit_t *visit,
                 if (!range_start) range_start = child;
                 else range_end = child;
             }
-            if (nt_is(visit->grammar, child, CORE_STRING_STATIC("range-sep")))
-                inclusive = core_string_eq(first_token_text(child),
-                                             CORE_STRING_STATIC("to"));
+            if (nt_is(visit->grammar, child, CORE_STRING_STATIC("range-sep"))) {
+                core_string_t sep = first_token_text(child);
+                inclusive = core_string_eq(sep, CORE_STRING_STATIC("to"))
+                    || core_string_eq(sep, CORE_STRING_STATIC("..="));
+            }
         }
         range_step = step_node
             ? child_nt(visit->grammar, step_node, CORE_STRING_STATIC("expression")) : nullptr;
@@ -3207,8 +3209,10 @@ n00bb_switch_collect(parse_grammar_t *grammar, parse_tree_t *node,
             }
             else if (separator) {
                 pattern.is_range = true;
-                pattern.inclusive = core_string_eq(first_token_text(separator),
-                                                   CORE_STRING_STATIC("to"));
+                core_string_t sep = first_token_text(separator);
+                pattern.inclusive = core_string_eq(sep,
+                                                   CORE_STRING_STATIC("to"))
+                    || core_string_eq(sep, CORE_STRING_STATIC("..="));
                 for (size_t i = 0; i < core_tree_num_children(current); i++) {
                     parse_tree_t *child = core_tree_child(current, i);
                     if (!nt_is(grammar, child, CORE_STRING_STATIC("expression")))

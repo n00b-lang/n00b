@@ -11,7 +11,7 @@ private func name_is(got: string, want: string) -> bool {
         return false
     }
 
-    for i from 0 until byte_len(got) {
+    for i from 0 .. byte_len(got) {
         if byte_at(got, i) != byte_at(want, i) {
             return false
         }
@@ -32,7 +32,7 @@ private func run_break_suite(blob: Array[u8], kind: unicode.Break_Type)
     var off: u32 = 4
     var failed: u32 = 0
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         let n: u32 = blob_u32(blob, off)
 
         off += 4
@@ -42,7 +42,7 @@ private func run_break_suite(blob: Array[u8], kind: unicode.Break_Type)
         var byte_of: Array[u32][256] = new[Array[u32][256]]()
         var total: u32 = 0
 
-        for i from 0 until n {
+        for i from 0 .. n {
             let cp: char = cast[char] blob_u32(blob, off + i * 4)
 
             cps.append(cp)
@@ -137,14 +137,14 @@ private func run_line_suite(blob: Array[u8]) -> u32 {
     var off: u32 = 4
     var failed: u32 = 0
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         let n: u32 = blob_u32(blob, off)
 
         off += 4
 
         var cps: List[char] = []
 
-        for i from 0 until n {
+        for i from 0 .. n {
             cps.append(cast[char] blob_u32(blob, off + i * 4))
         }
 
@@ -171,7 +171,7 @@ private func run_line_suite(blob: Array[u8]) -> u32 {
 
         var ok: bool = true
 
-        for i from 1 until n {
+        for i from 1 .. n {
             let a: u8 = acts[cast[int] i]
             let got_break: bool = a != cast[u8] unicode.Lb_Action.none
 
@@ -200,7 +200,7 @@ private func same_cps(got: string, want: List[char]) -> bool {
         return false
     }
 
-    for i from 0 until g.len() {
+    for i from 0 .. g.len() {
         if g[cast[int] i] != want[cast[int] i] {
             return false
         }
@@ -214,19 +214,19 @@ private func run_norm_suite(blob: Array[u8]) -> u32 {
     var off: u32 = 4
     var failed: u32 = 0
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         var cols: Array[List[char]][5] = [[], [], [], [], []]
         var strs: Array[string][5] = new[Array[string][5]]()
         var ok: bool = true
 
-        for k from 0 until 5 {
+        for k from 0 .. 5 {
             let n: u32 = blob_u32(blob, off)
 
             off += 4
 
             var col: List[char] = []
 
-            for i from 0 until n {
+            for i from 0 .. n {
                 col.append(cast[char] blob_u32(blob, off + i * 4))
             }
 
@@ -247,7 +247,7 @@ private func run_norm_suite(blob: Array[u8]) -> u32 {
             continue
         }
 
-        for k from 0 until 3 {
+        for k from 0 .. 3 {
             let for_nfc: string = strs[k]
             let for_nfd: string = strs[k]
 
@@ -260,7 +260,7 @@ private func run_norm_suite(blob: Array[u8]) -> u32 {
             }
         }
 
-        for k from 0 until 5 {
+        for k from 0 .. 5 {
             let for_nfkc: string = strs[k]
             let for_nfkd: string = strs[k]
 
@@ -286,14 +286,14 @@ private func run_bidi_suite(blob: Array[u8]) -> u32 {
     var off: u32 = 4
     var failed: u32 = 0
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         let n: u32 = blob_u32(blob, off)
 
         off += 4
 
         var cps: List[char] = []
 
-        for i from 0 until n {
+        for i from 0 .. n {
             cps.append(cast[char] blob_u32(blob, off + i * 4))
         }
 
@@ -332,7 +332,7 @@ private func run_bidi_suite(blob: Array[u8]) -> u32 {
             ok = false
         }
         else {
-            for i from 0 until n {
+            for i from 0 .. n {
                 if blob[lv_off + i] == 255 {
                     continue
                 }
@@ -359,14 +359,14 @@ private func run_collation_suite(blob: Array[u8]) -> u32 {
 
     var prev_key: List[u8] = []
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         let n: u32 = blob_u32(blob, off)
 
         off += 4
 
         var cps: List[char] = []
 
-        for i from 0 until n {
+        for i from 0 .. n {
             cps.append(cast[char] blob_u32(blob, off + i * 4))
         }
 
@@ -399,7 +399,7 @@ private func run_idna_suite(blob: Array[u8]) -> u32 {
     var off: u32 = 4
     var failed: u32 = 0
 
-    for c from 0 until cases {
+    for c from 0 .. cases {
         let hdr: u32 = blob_u32(blob, off)
         let want_fail: bool = (hdr & 0x80000000) != 0
         let ns: u32 = hdr & 0x7fffffff
@@ -408,7 +408,7 @@ private func run_idna_suite(blob: Array[u8]) -> u32 {
 
         var src: List[char] = []
 
-        for i from 0 until ns {
+        for i from 0 .. ns {
             src.append(cast[char] blob_u32(blob, off + i * 4))
         }
 
@@ -420,7 +420,7 @@ private func run_idna_suite(blob: Array[u8]) -> u32 {
 
         var dst: List[char] = []
 
-        for i from 0 until nd {
+        for i from 0 .. nd {
             dst.append(cast[char] blob_u32(blob, off + i * 4))
         }
 
@@ -470,7 +470,7 @@ private func run_idna_suite(blob: Array[u8]) -> u32 {
 private func suite_is(arg: string, name: string) -> bool {
     let n: uint = byte_len(name)
 
-    for i from 0 until n {
+    for i from 0 .. n {
         if i >= byte_len(arg) or byte_at(arg, i) != byte_at(name, i) {
             return false
         }
@@ -547,7 +547,7 @@ func run(args: List[string]) -> i32 {
 
     var status: i32 = 0
 
-    for i from 1 until args.len() {
+    for i from 1 .. args.len() {
         let code: i32 = run_suite(args[i])
 
         if code != 0 {

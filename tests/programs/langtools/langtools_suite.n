@@ -253,7 +253,7 @@ func bad_input_checks() {
           "unexpected-token")
 
     var many: List[string] = []
-    for i: uint from 0 until 120 {
+    for i: uint from 0 .. 120 {
         many.append("@x\n")
     }
     many.append("<a> ::= %\"x\"\n")
@@ -356,7 +356,7 @@ func base_name(path: string) -> string {
 
 func convert(path: string, original: string) -> langtools.grammar.Grammar? {
     var text: string = original
-    for round: uint from 0 until 20 {
+    for round: uint from 0 .. 20 {
         try {
             return langtools.grammar.load(text, source_name = path)!
         } fail(diags) {
@@ -413,7 +413,7 @@ func render_tokens(g: langtools.grammar.Grammar, source: string,
     var line: uint = 1
     var col: uint = 1
     var at: uint = 0
-    for i: uint from 0 until tokens.len() {
+    for i: uint from 0 .. tokens.len() {
         let t: langtools.lex.Token = tokens[i]
         while at < t.start {
             let b: u8 = byte_at(source, at)
@@ -732,7 +732,7 @@ lex_load_checks()
 tokenize_checks()
 let args: List[string] = sys.env.args()
 check(args.len() > 1, "corpus grammars given")
-for i: uint from 1 until args.len() {
+for i: uint from 1 .. args.len() {
     let path: string = args[i]
     if byte_len(path) > 4
         and byte_slice(path, byte_len(path) - 4, byte_len(path)) == ".lex" {
