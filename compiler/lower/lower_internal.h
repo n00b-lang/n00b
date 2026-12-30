@@ -846,6 +846,10 @@ ir_value_t *
 n00bb_extract_step(ir_lower_context_t *context, ir_value_t *value,
                    n00bb_projection_step_t step, th_type *type, ir_span_t span);
 
+ir_value_t *
+n00bb_narrowed_conversion(ir_lower_context_t *context, ir_value_t *value,
+                          th_type *target, ir_span_t span);
+
 bool
 n00bb_lower_pattern(ir_lower_context_t *context, parse_visit_t *visit,
                     bool entering, void *state);

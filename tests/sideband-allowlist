@@ -593,6 +593,8 @@ key	n00bb.parameter-facts	existing
 key	n00bb.pattern-arity	existing
 key	n00bb.poisoned	existing
 key	n00bb.post-inference-call-sites	existing
+key	n00bb.proven-arm	switch-narrowed subject carries its proven arm name
+key	n00bb.proven-arm-payload	switch-narrowed subject carries the arm payload type
 key	n00bb.record-layout-request	existing
 key	n00bb.record-literal	existing
 key	n00bb.record-types	existing
@@ -702,6 +704,8 @@ macro	N00BB_OPEN_CAST_KEY	existing
 macro	N00BB_PARAMETER_FACTS_KEY	existing
 macro	N00BB_PATTERN_ARITY_KEY	existing
 macro	N00BB_POISONED_KEY	existing
+macro	N00BB_PROVEN_ARM_KEY	names the switch-narrowing arm annotation
+macro	N00BB_PROVEN_ARM_PAYLOAD_KEY	names the switch-narrowing payload-type annotation
 macro	N00BB_RECORD_LITERAL_KEY	existing
 macro	N00BB_REFERENCE_ESCAPES_KEY	existing
 macro	N00BB_REFINED_UNION_KEY	existing

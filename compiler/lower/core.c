@@ -117,6 +117,31 @@ n00bb_open_record_literal(ir_lower_context_t *context,
     return ok ? aggregate->dest : nullptr;
 }
 
+ir_value_t *
+n00bb_narrowed_conversion(ir_lower_context_t *context, ir_value_t *value,
+                          th_type *target, ir_span_t span)
+{
+    if (!value || !target
+        || ir_type_eq(context->module, value->type, target)) return nullptr;
+    ir_instr_t *mark = value->kind == IR_VAL_INSTR ? value->def : nullptr;
+    ir_annot_t *arm = mark && mark->op == IR_OP_COPY
+        ? ir_annot_get(&mark->annots, N00BB_PROVEN_ARM_KEY) : nullptr;
+    ir_annot_t *payload = arm
+        ? ir_annot_get(&mark->annots, N00BB_PROVEN_ARM_PAYLOAD_KEY) : nullptr;
+    if (!arm || arm->kind != IR_ANNOT_STR || !payload
+        || payload->kind != IR_ANNOT_TYPE
+        || !ir_type_eq(context->module, payload->t, target)
+        || mark->n_operands != 1
+        || mark->operands[0].kind != IR_OPD_VALUE) return nullptr;
+    ir_instr_t *extract = ir_lower_emit_instruction(context,
+        IR_OP_VARIANT_PAYLOAD, span);
+    if (!extract || !ir_lower_set_temp_dest(context, extract,
+            CORE_STRING_STATIC("__n00bb_payload_"), target)
+        || !ir_instr_operand_value(extract, mark->operands[0].value)
+        || !ir_instr_operand_name(extract, arm->s)) return nullptr;
+    return extract->dest;
+}
+
 void
 n00bb_rewrite_later(ir_lower_context_t *context, ir_instr_t *in)
 {
@@ -1102,6 +1127,11 @@ n00bb_emit_success_return(ir_lower_context_t *context, ir_value_t *result,
         : nullptr;
     ir_local_t *result_local = result_symbol
         ? ir_lower_bound_local(context, result_symbol) : nullptr;
+    if (result_local && result) {
+        ir_value_t *narrowed = n00bb_narrowed_conversion(context, result,
+            result_local->type, span);
+        if (narrowed) result = narrowed;
+    }
     if (result_local) {
         if (result
             && !n00bb_emit_local_write(context, result_local, result, span))

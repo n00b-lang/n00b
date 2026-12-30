@@ -3514,6 +3514,88 @@ n00bb_lower_switch_annotation(ir_lower_context_t *context,
     return true;
 }
 
+static bool
+n00bb_lower_narrowed_member(ir_lower_context_t *context, parse_visit_t *visit)
+{
+    n00bb_lower_context_t *lower = context->user;
+    parse_tree_t *receiver_node = core_tree_child(visit->node, 0);
+    parse_sym_entry_t *receiver = attached_symbol(visit->grammar, lower->unit,
+                                                  receiver_node);
+    if (!receiver || (receiver->kind != PARSE_SYM_VARIABLE
+                      && receiver->kind != PARSE_SYM_PARAM)) return true;
+    core_string_t arm_name = {0};
+    th_type *payload = n00bb_narrowed_arm_payload(visit->grammar,
+        lower->unit, visit->node, receiver, &arm_name);
+    if (!payload) return true;
+    th_ctx *types = ir_module_types(context->module);
+    th_type *resolved = th_resolve(payload);
+    th_type *definition = resolved && th_kind_of(resolved) == TH_RECORD
+        ? resolved : th_type_definition(types, payload);
+    core_string_t field = parse_tree_leaf_text(core_tree_child(visit->node, 2));
+    th_type *variant = th_resolve(receiver->type);
+    while (variant && th_kind_of(variant) == TH_INDIRECTION)
+        variant = th_resolve(th_ind_referent(variant));
+    if (variant && th_record_lookup_in(types, variant, field))
+        return true;
+    th_type *field_type = definition
+        ? record_lookup_text(types, definition, field) : nullptr;
+    if (!field_type) return true;
+    ir_value_t *value = ir_lower_node_value(context, receiver_node);
+    if (!value) value = ir_lower_bound_value(context, receiver);
+    if (!value) return true;
+    ir_span_t span = lower_span_for_tree(context, visit->node);
+    ir_instr_t *extract = ir_lower_emit_instruction(context, IR_OP_EXTRACT,
+                                                    span);
+    if (!extract || !ir_lower_set_temp_dest(context, extract,
+            CORE_STRING_STATIC("__n00bb_payload_"), payload)
+        || !ir_instr_operand_value(extract, value)
+        || !ir_instr_operand_name(extract, arm_name)
+        || !ir_annot_set(lower->ir_context, &extract->annots,
+               (ir_annot_t){.key = N00BB_VARIANT_ARM_KEY,
+                            .kind = IR_ANNOT_BOOL, .b = true})) {
+        lower_internal(context, span,
+                       "could not lower a narrowed variant member");
+        return false;
+    }
+    n00bb_rewrite_later(context, extract);
+    ir_value_t *read = n00bb_extract_step(context, extract->dest,
+        (n00bb_projection_step_t){.name = field}, field_type, span);
+    return read && ir_lower_set_node_value(context, visit->node, read);
+}
+
+static bool
+arm_name_whole_target(parse_grammar_t *grammar, parse_tree_t *node)
+{
+    parse_tree_t *at = node;
+    parse_tree_t *up = parse_tree_parent(node);
+    while (up && core_tree_num_children(up) == 1) {
+        at = up;
+        up = parse_tree_parent(up);
+    }
+    return up && core_tree_child(up, 0) == at
+        && (nt_is(grammar, up, CORE_STRING_STATIC("assign-stmt"))
+            || nt_is(grammar, up, CORE_STRING_STATIC("binop-assign-stmt")));
+}
+
+static bool
+arm_name_needed_for_member(parse_grammar_t *grammar, th_ctx *types,
+                           th_type *variant, parse_tree_t *node)
+{
+    parse_tree_t *at = node;
+    parse_tree_t *up = parse_tree_parent(node);
+    while (up && core_tree_num_children(up) == 1) {
+        at = up;
+        up = parse_tree_parent(up);
+    }
+    if (!up || core_tree_num_children(up) < 3
+        || core_tree_child(up, 0) != at
+        || !parse_tree_leaf_is(core_tree_child(up, 1),
+                               CORE_STRING_STATIC("."))) return false;
+    core_string_t outer = parse_tree_leaf_text(core_tree_child(up, 2));
+    return outer.data && variant
+        && th_record_lookup_in(types, variant, outer);
+}
+
 bool
 n00bb_lower_variant_payload(ir_lower_context_t *context, parse_visit_t *visit,
                             bool entering, void *state)
@@ -3525,10 +3607,50 @@ n00bb_lower_variant_payload(ir_lower_context_t *context, parse_visit_t *visit,
                                CORE_STRING_STATIC("."))) return true;
     n00bb_lower_context_t *lower = context ? context->user : nullptr;
     if (!lower) return false;
+    parse_sym_entry_t *receiver_symbol = attached_symbol(visit->grammar,
+        lower->unit, core_tree_child(visit->node, 0));
+    if (receiver_symbol
+        && (receiver_symbol->kind == PARSE_SYM_VARIABLE
+            || receiver_symbol->kind == PARSE_SYM_PARAM)) {
+        core_string_t region_arm = {0};
+        th_type *region_payload = n00bb_narrowed_arm_payload(visit->grammar,
+            lower->unit, visit->node, receiver_symbol, &region_arm);
+        core_string_t spelled = parse_tree_leaf_text(
+            core_tree_child(visit->node, 2));
+        th_ctx *types = ir_module_types(context->module);
+        th_type *payload_resolved = region_payload
+            ? th_resolve(region_payload) : nullptr;
+        th_type *payload_definition = payload_resolved
+            && th_kind_of(payload_resolved) == TH_RECORD
+            ? payload_resolved
+            : th_type_definition(types, region_payload);
+        bool payload_has_fields = payload_definition
+            && th_kind_of(th_resolve(payload_definition)) == TH_RECORD
+            && th_record_len(th_resolve(payload_definition)) > 0;
+        if (region_payload && payload_has_fields
+            && core_string_eq(spelled, region_arm)
+            && !arm_name_whole_target(visit->grammar, visit->node)
+            && !arm_name_needed_for_member(visit->grammar, types,
+                   th_resolve(receiver_symbol->type), visit->node)) {
+            core_string_t payload_text = n00bb_print_type(
+                ir_module_types(context->module), region_payload);
+            lower_report(context, N00B_DIAG_NARROWED_ARM_NAME,
+                lower_span_for_tree(context, visit->node),
+                N00B_TEXT_IS_NARROWED_SO_THE_ARM,
+                N00BB_ARGS(ARG_TEXT(receiver_symbol->name),
+                           ARG_TEXT(payload_text), ARG_TEXT(region_arm)));
+            lower_help(context, N00B_TEXT_READ_OR_WRITE_THE_FIELD,
+                N00BB_ARGS(ARG_TEXT(receiver_symbol->name),
+                           ARG_TEXT(CORE_STRING_STATIC("field_name")),
+                           ARG_TEXT(region_arm)));
+        }
+    }
     parse_sym_entry_t *arm = attached_symbol(visit->grammar, lower->unit,
                                              visit->node);
-    if (!n00bb_variant_arm_symbol(arm)
-        || ir_lower_node_value(context, visit->node)) return true;
+    if (!n00bb_variant_arm_symbol(arm))
+        return ir_lower_node_value(context, visit->node)
+            || n00bb_lower_narrowed_member(context, visit);
+    if (ir_lower_node_value(context, visit->node)) return true;
     parse_tree_t *receiver_node = core_tree_child(visit->node, 0);
     ir_value_t *value = ir_lower_node_value(context, receiver_node);
     parse_sym_entry_t *receiver = value ? nullptr

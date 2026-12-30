@@ -312,6 +312,11 @@ bool n00bb_digits_value(core_string_t text, size_t i, unsigned base,
                         ir_uint_t limit, ir_uint_t *value);
 bool n00bb_parse_switch_integer(core_string_t text, ir_lit_t *literal);
 parse_tree_t *n00bb_simple_lvalue(parse_tree_t *node);
+th_type *n00bb_narrowed_arm_payload(parse_grammar_t *grammar,
+                                    core_translation_unit_t *unit,
+                                    parse_tree_t *node,
+                                    parse_sym_entry_t *subject,
+                                    core_string_t *arm_name);
 parse_sym_entry_t *n00bb_narrowed_subject(parse_grammar_t *grammar,
                                           core_translation_unit_t *unit,
                                           parse_tree_t *node);

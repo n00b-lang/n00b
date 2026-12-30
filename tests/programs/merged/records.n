@@ -993,3 +993,108 @@ require place_atomics() == 7 + 6
 require place_more() == 7 + 7 + 8 + 9 + 9
 require place_cases([1, 2]) == 3 + 2 + 10 + 8 + 5 + 2 + 4 + 5 + 2
 raw_debug("ok")
+
+variant Narrow_Shape {
+    point: Narrow_Point
+    radius: int
+}
+
+record Narrow_Point {
+    x: int
+    y: int
+}
+
+record Narrow_Collide {
+    x: int
+    cell: int
+}
+
+variant Narrow_Crash {
+    cell: Narrow_Collide
+    other: int
+}
+
+func narrow_members(s: Narrow_Shape) -> int {
+    switch (s) {
+        case point { return s.x * 10 + s.y }
+        case radius { return s }
+    }
+}
+
+func narrow_whole(s: Narrow_Shape) -> int {
+    switch (s) {
+        case point {
+            let p: Narrow_Point = s
+            return p.x + p.y
+        }
+        case radius { return 0 }
+    }
+}
+
+func narrow_arg(s: Narrow_Shape, take: Narrow_Point) -> int {
+    switch (s) {
+        case point { return take.x }
+        case radius { return 0 }
+    }
+}
+
+func narrow_return(s: Narrow_Shape) -> Narrow_Point {
+    switch (s) {
+        case point { return s }
+        case radius { }
+    }
+    return {.x = -1, .y = -1}
+}
+
+func narrow_write(modify s: Narrow_Shape) -> int {
+    switch (s) {
+        case point {
+            s.x = 99
+            return s.x + s.y
+        }
+        case radius { return 0 }
+    }
+}
+
+func narrow_value_switch(s: Narrow_Shape) -> int {
+    return switch (s) {
+        case point {
+            let p: Narrow_Point = s
+            -> p.x + p.y
+        }
+        case radius {
+            let r: int = s
+            -> r
+        }
+        else { -> -1 }
+    }
+}
+
+func narrow_arm_collision(s: Narrow_Crash) -> int {
+    switch (s) {
+        case cell {
+            let c: Narrow_Collide = s
+            return s.cell.cell + c.x + s.x
+        }
+        case other { return 0 }
+    }
+}
+
+func narrow_guard(s: Narrow_Shape) -> int {
+    switch (s) {
+        case radius { return 0 }
+        else { }
+    }
+    return s.point.x
+}
+
+require narrow_members({.point = {.x = 4, .y = 2}}) == 42
+require narrow_members({.radius = 7}) == 7
+require narrow_whole({.point = {.x = 3, .y = 5}}) == 8
+require narrow_arg({.point = {.x = 6, .y = 1}}, {.x = 6, .y = 1}) == 6
+require narrow_return({.point = {.x = 8, .y = 9}}).y == 9
+var narrow_holder: Narrow_Shape = {.point = {.x = 1, .y = 2}}
+require narrow_write(narrow_holder) == 101
+require narrow_value_switch({.point = {.x = 11, .y = 0}}) == 11
+require narrow_arm_collision({.cell = {.x = 2, .cell = 20}}) == 24
+require narrow_guard({.point = {.x = 13, .y = 0}}) == 13

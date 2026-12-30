@@ -20,6 +20,9 @@
 #define N00BB_ZEROED_NEW_KEY CORE_STRING_STATIC("n00bb.zeroed-new")
 #define N00BB_SLICE_TARGET_KEY CORE_STRING_STATIC("n00bb.slice-target")
 #define N00BB_VARIANT_ARM_KEY CORE_STRING_STATIC("n00bb.variant-arm")
+#define N00BB_PROVEN_ARM_KEY CORE_STRING_STATIC("n00bb.proven-arm")
+#define N00BB_PROVEN_ARM_PAYLOAD_KEY \
+    CORE_STRING_STATIC("n00bb.proven-arm-payload")
 #define N00BB_IMMUTABLE_STORAGE_KEY CORE_STRING_STATIC("n00bb.immutable-storage")
 
 typedef struct n00bb_lower_context n00bb_lower_context_t;

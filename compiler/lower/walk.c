@@ -754,6 +754,33 @@ lower_builtin_action(ir_lower_context_t *context, const n00bb_emit_t *emit,
         if (!value)
             return lower_failure(context, IR_DIAG_INTERNAL, span,
                                  "could not emit a local read");
+        n00bb_lower_context_t *lower = context->user;
+        core_string_t proven_arm = {0};
+        th_type *proven_payload = visit && lower
+            && (symbol->kind == PARSE_SYM_VARIABLE
+                || symbol->kind == PARSE_SYM_PARAM)
+            ? n00bb_narrowed_arm_payload(visit->grammar, lower->unit,
+                                         visit->node, symbol, &proven_arm)
+            : nullptr;
+        if (proven_payload) {
+            ir_instr_t *marked = ir_lower_emit_instruction(context,
+                IR_OP_COPY, span);
+            if (!marked || !ir_lower_set_temp_dest(context, marked,
+                    CORE_STRING_STATIC("__n00bb_narrowed_"), value->type)
+                || !ir_instr_operand_value(marked, value)
+                || !ir_annot_set(lower->ir_context, &marked->annots,
+                    (ir_annot_t){.key = N00BB_PROVEN_ARM_KEY,
+                                 .kind = IR_ANNOT_STR,
+                                 .s = ir_strdup(lower->ir_context,
+                                                proven_arm)})
+                || !ir_annot_set(lower->ir_context, &marked->annots,
+                    (ir_annot_t){.key = N00BB_PROVEN_ARM_PAYLOAD_KEY,
+                                 .kind = IR_ANNOT_TYPE,
+                                 .t = proven_payload}))
+                return lower_failure(context, IR_DIAG_INTERNAL, span,
+                    "could not mark a switch-narrowed variant subject");
+            value = marked->dest;
+        }
         th_type *option_item = result_type && value->type
             ? th_option_item(th_resolve(value->type)) : nullptr;
         if (option_item && ir_type_eq(context->module, option_item,
@@ -1158,6 +1185,13 @@ lower_write_binding_value(ir_lower_context_t *context,
                           ir_lower_symbol_binding_t *binding,
                           ir_value_t *value, bool initializes, ir_span_t span)
 {
+    th_type *write_type = binding->local ? binding->local->type
+        : binding->address ? th_ind_referent(th_resolve(binding->address->type))
+        : nullptr;
+    ir_value_t *narrowed = write_type
+        ? n00bb_narrowed_conversion(context, value, write_type, span)
+        : nullptr;
+    if (narrowed) value = narrowed;
     if (!initializes) {
         ir_value_t *target = binding->address
             ? binding->address : lower_binding_value(context, binding);

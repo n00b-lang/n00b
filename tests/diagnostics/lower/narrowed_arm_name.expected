@@ -1,0 +1,28 @@
+tests/diagnostics/lower/narrowed_arm_name.n:1:9: warning N00B-N0023: type `Shape` is never used
+  help: remove it
+tests/diagnostics/lower/narrowed_arm_name.n:6:8: warning N00B-N0023: type `Point` is never used
+  help: remove it
+tests/diagnostics/lower/narrowed_arm_name.n:11:8: warning N00B-N0023: type `Collide` is never used
+  help: remove it
+tests/diagnostics/lower/narrowed_arm_name.n:15:9: warning N00B-N0023: type `Crash` is never used
+  help: remove it
+tests/diagnostics/lower/narrowed_arm_name.n:20:6: warning N00B-N0019: function `warn_read` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:23:28: warning N00B-S0107: `s` is narrowed to `Point` in this case, so the `dot` in `s.dot` is redundant
+  help: read or write the field as `s.field_name` instead; assign a whole new payload with `s.dot = ...`
+tests/diagnostics/lower/narrowed_arm_name.n:32:6: warning N00B-N0019: function `warn_field_write` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:35:13: warning N00B-S0107: `s` is narrowed to `Point` in this case, so the `dot` in `s.dot` is redundant
+  help: read or write the field as `s.field_name` instead; assign a whole new payload with `s.dot = ...`
+tests/diagnostics/lower/narrowed_arm_name.n:36:20: warning N00B-S0107: `s` is narrowed to `Point` in this case, so the `dot` in `s.dot` is redundant
+  help: read or write the field as `s.field_name` instead; assign a whole new payload with `s.dot = ...`
+tests/diagnostics/lower/narrowed_arm_name.n:44:6: warning N00B-N0019: function `quiet_scalar_read` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:53:6: warning N00B-N0019: function `quiet_scalar_write` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:65:6: warning N00B-N0019: function `quiet_payload_assign` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:77:6: warning N00B-N0019: function `quiet_variant_assign` is never called
+  help: call it or delete it
+tests/diagnostics/lower/narrowed_arm_name.n:89:6: warning N00B-N0019: function `quiet_collision` is never called
+  help: call it or delete it
