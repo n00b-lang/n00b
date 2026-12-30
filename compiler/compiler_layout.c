@@ -608,6 +608,125 @@ analysis_module_at(const n00bb_link_analysis_t *analysis, size_t index)
         .instance->owner;
 }
 
+
+static bool
+n00bb_layout_publish_type(n00bb_link_analysis_t *analysis,
+                          ir_module_t *module, th_type *type)
+{
+    if (!analysis || !module || !type) return false;
+    if (ir_layout_final(module, type, analysis->target.triple))
+        return true;
+    bool valid = true;
+    th_type *definition = ir_type_definition(module, type);
+    if (n00bb_object_type(ir_module_types(module), type)
+        && th_is_closed(ir_module_types(module), type)) {
+        bool handled = false;
+        valid = n00bb_abi_publish_direct_layout(module, type,
+            &analysis->target, &handled);
+        return valid;
+    }
+    if (!definition || th_kind_of(th_resolve(definition)) != TH_RECORD) {
+        if (th_is_closed(ir_module_types(module), type)) {
+            bool handled = false;
+            if (!n00bb_abi_publish_direct_layout(module, type,
+                    &analysis->target, &handled))
+                return false;
+        }
+        return true;
+    }
+    core_translation_unit_t *owner = nullptr;
+    if (requested_record_symbol_for_type(analysis, type,
+            N00BB_RECORD_C, &owner)) {
+        ir_module_t *source = owner
+            ? tu_state(owner)->ir_module : nullptr;
+        const ir_final_layout_t *layout = source
+            ? ir_layout_final(source, type, analysis->target.triple)
+            : nullptr;
+        for (size_t j = 0; layout && j < th_record_len(definition); j++)
+            ir_type_intern(module, th_record_member(definition, j)->type);
+        if (layout)
+            valid = ir_layout_publish_final(module, type,
+                analysis->target.triple, layout);
+        return valid;
+    }
+    size_t count = th_record_len(definition);
+    if (count > UINT32_MAX) return false;
+    bool variant = false;
+    th_named_info(type, nullptr, &variant, nullptr);
+    n00bb_abi_record_member_t *members = count
+        ? core_alloc_array(n00bb_abi_record_member_t, count) : nullptr;
+    n00bb_abi_variant_arm_t *arms = variant && count
+        ? core_alloc_array(n00bb_abi_variant_arm_t, count) : nullptr;
+    bool ready = (!count || members != nullptr)
+        && (!variant || !count || arms != nullptr);
+    parse_scope_t *member_scope = record_scope_for_type(analysis, type,
+        nullptr);
+    if (!member_scope)
+        member_scope = record_scope_for_type(analysis,
+            n00bb_shape_object(ir_module_types(module), type), nullptr);
+    for (size_t j = 0; ready && j < count; j++) {
+        const th_member *member = th_record_member(definition, j);
+        th_type *child_type = member && member->type
+            ? th_apply_subst(ir_module_types(module), member->type)
+            : nullptr;
+        parse_sym_entry_t *field = member && member_scope
+            ? parse_symtab_lookup_in(member_scope, member->name) : nullptr;
+        th_type *inline_element = nullptr;
+        uint64_t inline_count = 0;
+        if (child_type && field && !variant)
+            (void)inline_array_member_storage(field, child_type,
+                &inline_element, &inline_count);
+        th_type *physical = inline_element ? inline_element : child_type;
+        bool handled = false;
+        if (physical && !n00bb_abi_publish_direct_layout(module, physical,
+                &analysis->target, &handled)) {
+            valid = false;
+            break;
+        }
+        const ir_final_layout_t *child = physical
+            ? ir_layout_final(module, physical, analysis->target.triple)
+            : nullptr;
+        if (!member || !member->name.data || !child) {
+            if (physical) ir_type_intern(module, physical);
+            ready = false;
+            break;
+        }
+        bool packable = !inline_element
+            && child->n_occupied == 1
+            && child->occupied[0].offset == 0
+            && child->occupied[0].width < child->intrinsic_bits
+            && !child->n_reserved
+            && th_builtin_kind_of(child_type) != TH_BUILTIN_ATOMIC;
+        members[j] = (n00bb_abi_record_member_t){
+            .name = member->name,
+            .type = child_type,
+            .ordinal = (uint32_t)j,
+            .packed = packable,
+            .inline_element_type = inline_element,
+            .inline_element_count = inline_count,
+        };
+        if (variant) arms[j] = (n00bb_abi_variant_arm_t){
+            .name = member->name,
+            .type = child_type,
+            .ordinal = (uint32_t)j,
+        };
+    }
+    if (ready) {
+        n00bb_record_policy_t policy =
+            requested_record_symbol_for_type(analysis, type,
+                N00BB_RECORD_ORDERED, nullptr)
+            ? N00BB_RECORD_ORDERED : N00BB_RECORD_DEFAULT;
+        valid = variant
+            ? n00bb_abi_publish_variant_layout(module, type,
+                &analysis->target, arms, count)
+            : n00bb_abi_publish_record_layout(module, type,
+                &analysis->target, policy, false, members, count);
+    }
+    core_free(arms);
+    core_free(members);
+    return valid;
+}
+
 bool
 publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
 {
@@ -659,123 +778,13 @@ publish_declared_aggregate_layouts(n00bb_link_analysis_t *analysis)
                 if (!type) { valid = false; break; }
                 if (ir_layout_final(module, type, analysis->target.triple))
                     continue;
+                if (n00bb_layout_publish_type(analysis, module, type)
+                    && ir_layout_final(module, type,
+                        analysis->target.triple)) {
+                    progress = true;
+                    continue;
+                }
                 pending.data[kept++] = i;
-                th_type *definition = ir_type_definition(module, type);
-                if (n00bb_object_type(ir_module_types(module), type)
-                    && th_is_closed(ir_module_types(module), type)) {
-                    bool handled = false;
-                    valid = n00bb_abi_publish_direct_layout(module, type,
-                        &analysis->target, &handled);
-                    progress = progress || handled;
-                    continue;
-                }
-                if (!definition || th_kind_of(definition) != TH_RECORD)
-                    continue;
-                core_translation_unit_t *owner = nullptr;
-                if (requested_record_symbol_for_type(analysis, type,
-                        N00BB_RECORD_C, &owner)) {
-                    ir_module_t *source = owner
-                        ? tu_state(owner)->ir_module : nullptr;
-                    const ir_final_layout_t *layout = source
-                        ? ir_layout_final(source, type,
-                                          analysis->target.triple)
-                        : nullptr;
-                    for (size_t j = 0; layout && j < th_record_len(definition);
-                         j++)
-                        ir_type_intern(module,
-                                       th_record_member(definition, j)->type);
-                    if (layout) {
-                        valid = ir_layout_publish_final(module, type,
-                            analysis->target.triple, layout);
-                        progress = progress || valid;
-                    }
-                    continue;
-                }
-                size_t count = th_record_len(definition);
-                if (count > UINT32_MAX) { valid = false; break; }
-                bool variant = false;
-                th_named_info(type, nullptr, &variant, nullptr);
-                n00bb_abi_record_member_t *members = count
-                    ? core_alloc_array(n00bb_abi_record_member_t, count)
-                    : nullptr;
-                n00bb_abi_variant_arm_t *arms = variant && count
-                    ? core_alloc_array(n00bb_abi_variant_arm_t, count)
-                    : nullptr;
-                bool ready = (!count || members != nullptr)
-                    && (!variant || !count || arms != nullptr);
-                parse_scope_t *member_scope = record_scope_for_type(
-                    analysis, type, nullptr);
-                if (!member_scope)
-                    member_scope = record_scope_for_type(analysis,
-                        n00bb_shape_object(ir_module_types(module), type),
-                        nullptr);
-                for (size_t j = 0; ready && j < count; j++) {
-                    const th_member *member = th_record_member(definition,
-                                                                j);
-                    th_type *child_type = member && member->type
-                        ? th_apply_subst(ir_module_types(module),
-                                         member->type) : nullptr;
-                    parse_sym_entry_t *field = member && member_scope
-                        ? parse_symtab_lookup_in(member_scope, member->name)
-                        : nullptr;
-                    th_type *inline_element = nullptr;
-                    uint64_t inline_count = 0;
-                    if (child_type && field && !variant)
-                        (void)inline_array_member_storage(field,
-                            child_type, &inline_element, &inline_count);
-                    th_type *physical = inline_element
-                        ? inline_element : child_type;
-                    bool handled = false;
-                    if (physical && !n00bb_abi_publish_direct_layout(
-                            module, physical, &analysis->target,
-                            &handled)) {
-                        valid = false;
-                        break;
-                    }
-                    const ir_final_layout_t *child = physical
-                        ? ir_layout_final(module, physical,
-                                          analysis->target.triple) : nullptr;
-                    if (!member || !member->name.data || !child) {
-                        if (physical) ir_type_intern(module, physical);
-                        ready = false;
-                        break;
-                    }
-                    bool packable = !inline_element
-                        && child->n_occupied == 1
-                        && child->occupied[0].offset == 0
-                        && child->occupied[0].width < child->intrinsic_bits
-                        && !child->n_reserved
-                        && th_builtin_kind_of(child_type)
-                            != TH_BUILTIN_ATOMIC;
-                    members[j] = (n00bb_abi_record_member_t){
-                        .name = member->name,
-                        .type = child_type,
-                        .ordinal = (uint32_t)j,
-                        .packed = packable,
-                        .inline_element_type = inline_element,
-                        .inline_element_count = inline_count,
-                    };
-                    if (variant) arms[j] = (n00bb_abi_variant_arm_t){
-                        .name = member->name,
-                        .type = child_type,
-                        .ordinal = (uint32_t)j,
-                    };
-                }
-                if (ready) {
-                    n00bb_record_policy_t policy =
-                        requested_record_symbol_for_type(analysis, type,
-                            N00BB_RECORD_ORDERED, nullptr)
-                        ? N00BB_RECORD_ORDERED : N00BB_RECORD_DEFAULT;
-                    valid = variant
-                        ? n00bb_abi_publish_variant_layout(module, type,
-                            &analysis->target, arms, count)
-                        : n00bb_abi_publish_record_layout(module,
-                            type, &analysis->target, policy,
-                            false, members, count);
-                    progress = valid;
-                }
-                core_free(arms);
-                core_free(members);
             }
             pending.len = kept;
             progress = progress || seen < ir_type_count(module);

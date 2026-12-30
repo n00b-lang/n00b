@@ -2,6 +2,7 @@
 
 #include "static_support.h"
 #include "cached_body.h"
+#include "compiler_layout.h"
 #include "compiler_lower.h"
 #include "ir/layout.h"
 #include "lib/arena.h"
@@ -121,10 +122,48 @@ static th_type *graph_definition(eval_graph_t *graph, th_type *type)
     return definition ? th_resolve(definition) : type;
 }
 
+static bool graph_publish_tree(eval_graph_t *graph, th_type *type,
+                               uint32_t depth)
+{
+    core_string_t target = ir_module_target(graph->module);
+    type = th_resolve(type);
+    if (!type || depth > 32) return false;
+    if (ir_layout_final_visible(graph->module, type, target)) return true;
+    ir_type_intern(graph->module, type);
+    th_type *resolved = type;
+    if (th_kind_of(resolved) == TH_INDIRECTION)
+        (void)graph_publish_tree(graph, th_ind_referent(resolved),
+                                 depth + 1);
+    if (th_kind_of(resolved) == TH_SEQUENCE)
+        (void)graph_publish_tree(graph, th_seq_elem(resolved), depth + 1);
+    th_type *subst = th_apply_subst(ir_module_types(graph->module),
+                                    resolved);
+    th_type *definition = subst
+        ? ir_type_definition(graph->module, subst) : nullptr;
+    if (definition && th_kind_of(th_resolve(definition)) == TH_RECORD) {
+        th_type *record = th_resolve(definition);
+        for (size_t m = 0; m < th_record_len(record); m++) {
+            const th_member *member = th_record_member(record, m);
+            if (member && member->type)
+                (void)graph_publish_tree(graph, member->type, depth + 1);
+        }
+    }
+    if (!graph->analysis
+        || !publish_declared_aggregate_layouts(graph->analysis)
+        || !publish_interned_variant_layouts(graph->analysis))
+        return false;
+    return ir_layout_final_visible(graph->module, type, target) != nullptr;
+}
+
 static const ir_final_layout_t *graph_layout(eval_graph_t *graph, th_type *type)
 {
-    return type ? ir_layout_final_visible(graph->module, type,
-        ir_module_target(graph->module)) : nullptr;
+    if (!type) return nullptr;
+    core_string_t target = ir_module_target(graph->module);
+    const ir_final_layout_t *final = ir_layout_final_visible(
+        graph->module, type, target);
+    if (final) return final;
+    if (!graph_publish_tree(graph, type, 0)) return nullptr;
+    return ir_layout_final_visible(graph->module, type, target);
 }
 
 static size_t graph_bytes(const ir_final_layout_t *layout)
