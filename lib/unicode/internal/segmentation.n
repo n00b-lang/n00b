@@ -89,13 +89,13 @@ private func grapheme_is_break(it: internal.types.Break_Iter,
 }
 
 func grapheme_iter(s: string) -> internal.types.Break_Iter {
-    let it: internal.types.Break_Iter = (text = s,
-        kind = internal.types.Break_Type.grapheme, byte_pos = 0, ri_count = 0,
-        after_zwj = false, ep_before_zwj = false, incb_consonant_base = false,
-        incb_linker_seen = false, prev_wb = internal.types.Wb.other,
-        prev_prev_wb = internal.types.Wb.other,
-        prev_prev_sb = internal.types.Sb.other, sb_term_phase = 0,
-        sb_is_aterm = false)
+    let it: internal.types.Break_Iter = {.text = s,
+        .kind = internal.types.Break_Type.grapheme, .byte_pos = 0, .ri_count = 0,
+        .after_zwj = false, .ep_before_zwj = false, .incb_consonant_base = false,
+        .incb_linker_seen = false, .prev_wb = internal.types.Wb.other,
+        .prev_prev_wb = internal.types.Wb.other,
+        .prev_prev_sb = internal.types.Sb.other, .sb_term_phase = 0,
+        .sb_is_aterm = false}
     return it
 }
 
@@ -118,13 +118,13 @@ func word_break(cp: char) -> internal.types.Wb {
 }
 
 func word_iter(s: string) -> internal.types.Break_Iter {
-    let it: internal.types.Break_Iter = (text = s,
-        kind = internal.types.Break_Type.word, byte_pos = 0, ri_count = 0,
-        after_zwj = false, ep_before_zwj = false, incb_consonant_base = false,
-        incb_linker_seen = false, prev_wb = internal.types.Wb.other,
-        prev_prev_wb = internal.types.Wb.other,
-        prev_prev_sb = internal.types.Sb.other, sb_term_phase = 0,
-        sb_is_aterm = false)
+    let it: internal.types.Break_Iter = {.text = s,
+        .kind = internal.types.Break_Type.word, .byte_pos = 0, .ri_count = 0,
+        .after_zwj = false, .ep_before_zwj = false, .incb_consonant_base = false,
+        .incb_linker_seen = false, .prev_wb = internal.types.Wb.other,
+        .prev_prev_wb = internal.types.Wb.other,
+        .prev_prev_sb = internal.types.Sb.other, .sb_term_phase = 0,
+        .sb_is_aterm = false}
     return it
 }
 
@@ -367,13 +367,13 @@ func sentence_break(cp: char) -> internal.types.Sb {
 }
 
 func sentence_iter(s: string) -> internal.types.Break_Iter {
-    let it: internal.types.Break_Iter = (text = s,
-        kind = internal.types.Break_Type.sentence, byte_pos = 0, ri_count = 0,
-        after_zwj = false, ep_before_zwj = false, incb_consonant_base = false,
-        incb_linker_seen = false, prev_wb = internal.types.Wb.other,
-        prev_prev_wb = internal.types.Wb.other,
-        prev_prev_sb = internal.types.Sb.other, sb_term_phase = 0,
-        sb_is_aterm = false)
+    let it: internal.types.Break_Iter = {.text = s,
+        .kind = internal.types.Break_Type.sentence, .byte_pos = 0, .ri_count = 0,
+        .after_zwj = false, .ep_before_zwj = false, .incb_consonant_base = false,
+        .incb_linker_seen = false, .prev_wb = internal.types.Wb.other,
+        .prev_prev_wb = internal.types.Wb.other,
+        .prev_prev_sb = internal.types.Sb.other, .sb_term_phase = 0,
+        .sb_is_aterm = false}
     return it
 }
 

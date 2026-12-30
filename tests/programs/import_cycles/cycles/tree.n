@@ -13,7 +13,7 @@ record Pair {
 var shared: Tree_Node = make_tree(forest.make_forest(2))
 
 func make_tree(kids: forest.Forest) -> Tree_Node {
-    return (label = 1, kids = kids)
+    return {.label = 1, .kids = kids}
 }
 
 func depth(item: Tree_Node) -> int {
@@ -25,7 +25,7 @@ func measured(item: forest.Forest) -> int {
 }
 
 func wrapped(item: 'T) -> Pair['T] {
-    return (left = item, right = item)
+    return {.left = item, .right = item}
 }
 
 func paired(item: forest.Forest) -> int {

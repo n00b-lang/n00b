@@ -53,11 +53,11 @@ func report(sc: Scanner, d: internal.diag.Diagnostic) {
 
 func fix(message: string, span: internal.diag.Span, replacement: string)
     -> internal.diag.Fix {
-    return (message = message, span = span, replacement = replacement)
+    return {.message = message, .span = span, .replacement = replacement}
 }
 
 func mark(sc: Scanner) -> Mark {
-    return (byte = sc.pos, line = sc.line, col = sc.col)
+    return {.byte = sc.pos, .line = sc.line, .col = sc.col}
 }
 
 func reset(sc: Scanner, back: Mark) {

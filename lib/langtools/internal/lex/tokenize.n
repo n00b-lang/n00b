@@ -115,8 +115,8 @@ private func recovery_for(r: Run, class: internal.grammar.model.Token_Id?)
         return nil
     }
     if found == nil {
-        return (sync = [], consume = false, stop = false,
-                class = class)
+        return {.sync = [], .consume = false, .stop = false,
+                .class = class}
     }
     return found
 }
@@ -971,7 +971,7 @@ private func heredoc(r: Run) -> bool {
         if h.queue {
             internal.scan.advance(sc, at - sc.pos)
             emit(r, from.byte, h.class)
-            r.queue.append((h = h, tag = tag, token = r.tokens.len() - 1))
+            r.queue.append({.h = h, .tag = tag, .token = r.tokens.len() - 1})
             return true
         }
         var line_end: uint = at
@@ -1000,8 +1000,8 @@ private func heredoc(r: Run) -> bool {
 
 private func set_content(r: Run, start: uint, end: uint, label_start: uint,
                          label_end: uint) {
-    r.tokens[r.tokens.len() - 1].content = (start = start, end = end,
-        label_start = label_start, label_end = label_end)
+    r.tokens[r.tokens.len() - 1].content = {.start = start, .end = end,
+        .label_start = label_start, .label_end = label_end}
 }
 
 private func queued_bodies(r: Run) {
@@ -1015,8 +1015,8 @@ private func queued_bodies(r: Run) {
             return
         }
         var token: internal.lex.tokens.Token = r.tokens[q.token]
-        token.content = (start = sc.pos, end = found[0],
-                         label_start = 0, label_end = 0)
+        token.content = {.start = sc.pos, .end = found[0],
+                         .label_start = 0, .label_end = 0}
         r.tokens[cast[int](q.token)] = token
         internal.scan.advance(sc, found[1] - sc.pos)
     }
@@ -1518,8 +1518,8 @@ func scan(lx: internal.lex.compile.Lexer, source: string) -> Scan {
         finish(r)
     }
     check_source(r)
-    return (tokens = r.tokens,
-            diagnostics = internal.diag.sorted_by_position(r.sc.diags))
+    return {.tokens = r.tokens,
+            .diagnostics = internal.diag.sorted_by_position(r.sc.diags)}
 }
 
 func tokenize(lx: internal.lex.compile.Lexer, source: string)

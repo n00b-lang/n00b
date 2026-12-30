@@ -25,7 +25,7 @@ func __init(self: Tokenizer, text: string) {
 private func token(t: Tokenizer, kind: Kind, text: string,
                    span: internal.diag.Span) -> Token {
     t.last = kind
-    return (kind = kind, text = text, span = span)
+    return {.kind = kind, .text = text, .span = span}
 }
 
 private func literal(t: Tokenizer, start: internal.scan.Mark) -> string {

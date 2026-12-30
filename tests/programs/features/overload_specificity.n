@@ -96,7 +96,7 @@ func exact_over_optional(item: Holder) -> int {
     return 2
 }
 
-let box: Holder = (value = 4)
+let box: Holder = {.value = 4}
 require optional_box(box) == 1
 require exact_over_optional(box) == 2
 var cell: Array[u8] = new[Array[u8]](1)
@@ -200,11 +200,11 @@ func scaled(self: Meter, by: string) -> int {
     return 0
 }
 
-let meter: Meter = (level = 1)
+let meter: Meter = {.level = 1}
 require meter.scaled(2) == 32 and meter.scaled(1.5) == 64
 require meter.scaled(narrow) == 32 and meter.scaled("x") == 0
 
-let gauge: overload_imported.Gauge = (level = 1)
+let gauge: overload_imported.Gauge = {.level = 1}
 let small_scale: i32 = 2
 require gauge.reading(small_scale) == 1
 raw_debug("ok")

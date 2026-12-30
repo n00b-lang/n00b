@@ -20,14 +20,14 @@ func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
 }
 
 func main() {
-    var early_items: Array[Item] = [(key = 99, value = 7)]
-    var items: Array[Item] = [(key = 1, value = 10), (key = 2, value = 20)]
+    var early_items: Array[Item] = [{.key = 99, .value = 7}]
+    var items: Array[Item] = [{.key = 1, .value = 10}, {.key = 2, .value = 20}]
     var codes: Array[i32] = [3, 5, 7, 0]
-    var root: Root = (
-        early = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref early_items[0]),
-        items = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref items[0]),
-        total = 2,
-        codes = unsafe_cast[Foreign[i32]?] __abi_ref_address(ref codes[0]))
+    var root: Root = {
+        .early = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref early_items[0]),
+        .items = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref items[0]),
+        .total = 2,
+        .codes = unsafe_cast[Foreign[i32]?] __abi_ref_address(ref codes[0])}
     var storage: Array[byte] = new[Array[byte]](8192)
     let base: Ref[byte] = buffer_base(storage)
     var writer: sys.marshal.Stream_Writer =

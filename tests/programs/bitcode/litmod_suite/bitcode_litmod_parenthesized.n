@@ -31,11 +31,11 @@ func dynamic_tuple(x: int) -> Array[int] {
 }
 
 func static_record() -> Array[Tuple[string, int]] {
-    return (left: int = 1, right: int = 2)'record_items
+    return {.left: int = 1, .right: int = 2}'record_items
 }
 
 func dynamic_record(x: int) -> Array[Tuple[string, int]] {
-    return (left: int = x, right: int = 2)'record_items
+    return {.left: int = x, .right: int = 2}'record_items
 }
 
 func dynamic_mixed_tuple(value: string) -> int {
@@ -43,7 +43,19 @@ func dynamic_mixed_tuple(value: string) -> int {
 }
 
 func dynamic_mixed_record(value: string) -> int {
-    return (first: int = 1, second: string = value)'mixed_record_count
+    return {.first: int = 1, .second: string = value}'mixed_record_count
+}
+
+func skin_record() -> Array[Tuple[string, int]] {
+    return {.left = 1, .right = 2}'record_items
+}
+
+func single_field_record() -> Array[Tuple[string, int]] {
+    return {.only = 5}'record_items
+}
+
+func single_field_skin() -> Array[Tuple[string, int]] {
+    return {.only = 5}'record_items
 }
 
 func run_test() {
@@ -56,4 +68,13 @@ func run_test() {
     dynamic_tuple(3)
     static_record()
     dynamic_record(4)
+    let braced = static_record()
+    let skinned = skin_record()
+    require braced.len() == 2 and skinned.len() == 2
+    require braced[0][0] == skinned[0][0] and braced[0][1] == skinned[0][1]
+    require braced[1][0] == skinned[1][0] and braced[1][1] == skinned[1][1]
+    let single = single_field_record()
+    let single_skin = single_field_skin()
+    require single.len() == 1 and single[0][0] == "only" and single[0][1] == 5
+    require single_skin.len() == 1 and single_skin[0][0] == "only"
 }

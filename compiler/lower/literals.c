@@ -172,7 +172,8 @@ n00bb_lower_named_field_parts(ir_lower_context_t *context,
                 return false;
             core_list_push(parts->expressions, expression);
             core_list_push(parts->values, value);
-            core_list_push(parts->names, first_token_text(child));
+            core_list_push(parts->names,
+                           named_field_identifier(visit->grammar, child));
         }
     }
     return parts->values.len != 0;
@@ -292,6 +293,139 @@ literal_aggregate(ir_lower_context_t *context, ir_aggregate_form_t form,
     return ok ? instruction : nullptr;
 }
 
+static bool
+n00bb_lower_named_fields_literal(ir_lower_context_t *context,
+                                 parse_visit_t *visit,
+                                 parse_tree_t *named_fields)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_tu_state_t *tu = lower ? tu_state(lower->unit) : nullptr;
+    n00bb_tuple_parts_t *parts = n00bb_tuple_parts(lower, named_fields,
+                                                   false);
+    th_type *type = n00bb_node_type(context, visit->node);
+    if (parts && parts->values.len
+        && (!type || th_kind_of(th_resolve(type)) == TH_VAR)) {
+        ir_value_t *built = n00bb_open_record_literal(context, parts,
+            lower_span_for_tree(context, visit->node));
+        return built
+            ? ir_lower_set_node_value(context, visit->node, built)
+            : lower_internal(context,
+                  lower_span_for_tree(context, visit->node),
+                  "could not lower an open record literal")
+                  .status != IR_LOWER_FAILED;
+    }
+    if (!parts || !parts->values.len || !type)
+        return lower_internal(context,
+            lower_span_for_tree(context, visit->node),
+            "named-field literal is missing its inferred type or values")
+            .status != IR_LOWER_FAILED;
+    ir_span_t span = lower_span_for_tree(context, visit->node);
+    th_type *object_type = n00bb_object_type(
+        ir_module_types(context->module), type) ? type : nullptr;
+    th_type *built_type = object_type ? object_type : type;
+    if (object_type)
+        type = th_auto_deref(ir_module_types(context->module), type);
+    bool variant = false;
+    (void)th_named_info(th_resolve(type), nullptr, &variant, nullptr);
+    core_translation_unit_t *defining = nullptr;
+    if (!variant && th_kind_of(th_resolve(built_type)) == TH_NAMED)
+        (void)record_scope_for_type(tu_state(lower->unit)->link_analysis,
+                                    th_resolve(built_type), &defining);
+    if (!variant && th_kind_of(th_resolve(built_type)) == TH_NAMED
+        && !n00bb_same_package(defining, lower->unit)
+        && n00bb_type_has_constructor(lower->unit, built_type)) {
+        core_string_t type_text = lower_type_text(context, built_type);
+        lower_report(context, N00B_DIAG_RECORD_HAS_CONSTRUCTOR, span,
+            N00B_TEXT_HAS_AN_INIT_SO_A,
+            N00BB_ARGS(ARG_TEXT(type_text)));
+        lower_help(context, N00B_TEXT_TUPLE_CONSTRUCTOR_HELP,
+                   N00BB_ARGS(ARG_TEXT(type_text)));
+        core_free(type_text.data);
+        return false;
+    }
+    if (variant) {
+        n00bb_ordered_nodes_t *ordered = tu
+            ? n00bb_node_ordered_nodes(named_fields) : nullptr;
+        bool valid = parts->values.len == 1 && ordered
+            && ordered->count == 1;
+        core_string_t arm = valid
+            ? named_field_identifier(visit->grammar, ordered->nodes[0])
+            : (core_string_t){0};
+        if (!arm.data)
+            return lower_internal(context, span,
+                "variant literal does not name a single arm")
+                .status != IR_LOWER_FAILED;
+        ir_instr_t *make = ir_lower_emit_instruction(context,
+                                                      IR_OP_VARIANT_MAKE,
+                                                      span);
+        ir_value_t *payload = parts->values.data[0];
+        {
+            th_type *arms = ir_type_definition(context->module, type);
+            th_type *arm_type = nullptr;
+            if (arms && th_kind_of(arms) == TH_RECORD)
+                for (size_t a = 0; a < th_record_len(arms); a++) {
+                    const th_member *member = th_record_member(arms, a);
+                    if (member && core_string_eq(member->name, arm)) {
+                        arm_type = member->type;
+                        break;
+                    }
+                }
+            if (arm_type && payload)
+                payload = n00bb_materialize(context, visit->node,
+                                            payload, arm_type, span);
+            if (arm_type && payload
+                && !ir_type_eq(context->module, payload->type, arm_type))
+                return lower_internal(context, span,
+                    "variant literal payload does not match its arm")
+                    .status != IR_LOWER_FAILED;
+        }
+        bool ok = make && payload
+            && ir_lower_set_temp_dest(context, make,
+                CORE_STRING_STATIC("__n00bb_variant_"), type)
+            && ir_instr_operand_name(make, arm)
+            && ir_instr_operand_value(make, payload);
+        if (!ok)
+            return lower_internal(context, span,
+                "could not lower the selected variant arm")
+                .status != IR_LOWER_FAILED;
+        return ir_lower_set_node_value(context, visit->node, make->dest);
+    }
+    th_type *definition = th_kind_of(th_resolve(type)) == TH_RECORD
+        ? th_resolve(type)
+        : th_type_definition(ir_module_types(context->module), type);
+    ir_instr_t *aggregate = ir_lower_emit_instruction(context,
+        IR_OP_AGGREGATE, span);
+    bool ok = aggregate && ir_lower_set_temp_dest(context, aggregate,
+        CORE_STRING_STATIC("__n00bb_"), type);
+    bool by_name = definition
+        && th_record_len(definition) == parts->values.len;
+    for (size_t j = 0; ok && j < parts->values.len; j++) {
+        size_t i = j;
+        if (by_name) {
+            core_string_t member = th_record_member(definition, j)->name;
+            for (i = 0; i < parts->values.len; i++)
+                if (core_string_eq(parts->names.data[i], member)) break;
+        }
+        ok = i < parts->values.len
+            && ir_instr_operand_value(aggregate, parts->values.data[i]);
+    }
+    if (!ok)
+        return lower_internal(context,
+            lower_span_for_tree(context, visit->node),
+            "could not emit named-field aggregate")
+            .status != IR_LOWER_FAILED;
+    ir_value_t *built = aggregate->dest;
+    if (object_type) {
+        built = n00bb_object_from_fields(context, built, object_type,
+                                         span);
+        if (!built)
+            return lower_internal(context, span,
+                "could not allocate the object")
+                .status != IR_LOWER_FAILED;
+    }
+    return built && ir_lower_set_node_value(context, visit->node, built);
+}
+
 bool
 n00bb_lower_tuple_literal(ir_lower_context_t *context, parse_visit_t *visit,
                           bool entering, void *state)
@@ -317,131 +451,8 @@ n00bb_lower_tuple_literal(ir_lower_context_t *context, parse_visit_t *visit,
     size_t child_count = core_tree_num_children(visit->node);
     parse_tree_t *named_fields = child_nt(visit->grammar, visit->node,
                                           CORE_STRING_STATIC("named-field-list"));
-    if (named_fields) {
-        n00bb_tuple_parts_t *parts = n00bb_tuple_parts(lower, named_fields,
-                                                       false);
-        th_type *type = n00bb_node_type(context, visit->node);
-        if (parts && parts->values.len
-            && (!type || th_kind_of(th_resolve(type)) == TH_VAR)) {
-            ir_value_t *built = n00bb_open_record_literal(context, parts,
-                lower_span_for_tree(context, visit->node));
-            return built
-                ? ir_lower_set_node_value(context, visit->node, built)
-                : lower_internal(context,
-                      lower_span_for_tree(context, visit->node),
-                      "could not lower an open record literal")
-                      .status != IR_LOWER_FAILED;
-        }
-        if (!parts || !parts->values.len || !type)
-            return lower_internal(context,
-                lower_span_for_tree(context, visit->node),
-                "named-field literal is missing its inferred type or values")
-                .status != IR_LOWER_FAILED;
-        ir_span_t span = lower_span_for_tree(context, visit->node);
-        th_type *object_type = n00bb_object_type(
-            ir_module_types(context->module), type) ? type : nullptr;
-        th_type *built_type = object_type ? object_type : type;
-        if (object_type)
-            type = th_auto_deref(ir_module_types(context->module), type);
-        bool variant = false;
-        (void)th_named_info(th_resolve(type), nullptr, &variant, nullptr);
-        core_translation_unit_t *defining = nullptr;
-        if (!variant && th_kind_of(th_resolve(built_type)) == TH_NAMED)
-            (void)record_scope_for_type(tu_state(lower->unit)->link_analysis,
-                                        th_resolve(built_type), &defining);
-        if (!variant && th_kind_of(th_resolve(built_type)) == TH_NAMED
-            && !n00bb_same_package(defining, lower->unit)
-            && n00bb_type_has_constructor(lower->unit, built_type)) {
-            core_string_t type_text = lower_type_text(context, built_type);
-            lower_report(context, N00B_DIAG_RECORD_HAS_CONSTRUCTOR, span,
-                N00B_TEXT_HAS_AN_INIT_SO_A,
-                N00BB_ARGS(ARG_TEXT(type_text)));
-            lower_help(context, N00B_TEXT_TUPLE_CONSTRUCTOR_HELP,
-                       N00BB_ARGS(ARG_TEXT(type_text)));
-            core_free(type_text.data);
-            return false;
-        }
-        if (variant) {
-            n00bb_ordered_nodes_t *ordered = tu
-                ? n00bb_node_ordered_nodes(named_fields) : nullptr;
-            bool valid = parts->values.len == 1 && ordered
-                && ordered->count == 1;
-            core_string_t arm = valid
-                ? first_token_text(ordered->nodes[0]) : (core_string_t){0};
-            if (!arm.data)
-                return lower_internal(context, span,
-                    "variant literal does not name a single arm")
-                    .status != IR_LOWER_FAILED;
-            ir_instr_t *make = ir_lower_emit_instruction(context,
-                                                          IR_OP_VARIANT_MAKE,
-                                                          span);
-            ir_value_t *payload = parts->values.data[0];
-            {
-                th_type *arms = ir_type_definition(context->module, type);
-                th_type *arm_type = nullptr;
-                if (arms && th_kind_of(arms) == TH_RECORD)
-                    for (size_t a = 0; a < th_record_len(arms); a++) {
-                        const th_member *member = th_record_member(arms, a);
-                        if (member && core_string_eq(member->name, arm)) {
-                            arm_type = member->type;
-                            break;
-                        }
-                    }
-                if (arm_type && payload)
-                    payload = n00bb_materialize(context, visit->node,
-                                                payload, arm_type, span);
-                if (arm_type && payload
-                    && !ir_type_eq(context->module, payload->type, arm_type))
-                    return lower_internal(context, span,
-                        "variant literal payload does not match its arm")
-                        .status != IR_LOWER_FAILED;
-            }
-            bool ok = make && payload
-                && ir_lower_set_temp_dest(context, make,
-                    CORE_STRING_STATIC("__n00bb_variant_"), type)
-                && ir_instr_operand_name(make, arm)
-                && ir_instr_operand_value(make, payload);
-            if (!ok)
-                return lower_internal(context, span,
-                    "could not lower the selected variant arm")
-                    .status != IR_LOWER_FAILED;
-            return ir_lower_set_node_value(context, visit->node, make->dest);
-        }
-        th_type *definition = th_kind_of(th_resolve(type)) == TH_RECORD
-            ? th_resolve(type)
-            : th_type_definition(ir_module_types(context->module), type);
-        ir_instr_t *aggregate = ir_lower_emit_instruction(context,
-            IR_OP_AGGREGATE, span);
-        bool ok = aggregate && ir_lower_set_temp_dest(context, aggregate,
-            CORE_STRING_STATIC("__n00bb_"), type);
-        bool by_name = definition
-            && th_record_len(definition) == parts->values.len;
-        for (size_t j = 0; ok && j < parts->values.len; j++) {
-            size_t i = j;
-            if (by_name) {
-                core_string_t member = th_record_member(definition, j)->name;
-                for (i = 0; i < parts->values.len; i++)
-                    if (core_string_eq(parts->names.data[i], member)) break;
-            }
-            ok = i < parts->values.len
-                && ir_instr_operand_value(aggregate, parts->values.data[i]);
-        }
-        if (!ok)
-            return lower_internal(context,
-                lower_span_for_tree(context, visit->node),
-                "could not emit named-field aggregate")
-                .status != IR_LOWER_FAILED;
-        ir_value_t *built = aggregate->dest;
-        if (object_type) {
-            built = n00bb_object_from_fields(context, built, object_type,
-                                             span);
-            if (!built)
-                return lower_internal(context, span,
-                    "could not allocate the object")
-                    .status != IR_LOWER_FAILED;
-        }
-        return built && ir_lower_set_node_value(context, visit->node, built);
-    }
+    if (named_fields)
+        return n00bb_lower_named_fields_literal(context, visit, named_fields);
     if (child_count == 3
         && nt_is(visit->grammar, core_tree_child(visit->node, 1),
                  CORE_STRING_STATIC("expression"))) {
@@ -906,6 +917,13 @@ n00bb_lower_brace_literal(ir_lower_context_t *context,
                                         result_type, span);
     if (n00bb_literal_modifier_rejected(visit->node))
         return (ir_lower_result_t){.status = IR_LOWER_FAILED};
+    parse_tree_t *named_fields = child_nt(visit->grammar, visit->node,
+                                          CORE_STRING_STATIC("named-field-list"));
+    if (named_fields)
+        return n00bb_lower_named_fields_literal(context, visit, named_fields)
+            ? (ir_lower_result_t){IR_LOWER_VALUE,
+                                  ir_lower_node_value(context, visit->node)}
+            : (ir_lower_result_t){.status = IR_LOWER_FAILED};
     return n00bb_lower_open_brace_literal(context, visit, result_type, span);
 }
 

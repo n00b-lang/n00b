@@ -254,10 +254,10 @@ func scale(modify p: Point, k: f64) fail: Scale_Failure {
 }
 
 func origin() -> Point fail: Ffi_Error {
-    var returned: Point = (x = 0, y = 0)
+    var returned: Point = {.x = 0, .y = 0}
     let outcome = __pt_origin(ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "pt_origin")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "pt_origin"}
         fail failure
     }
     return returned
@@ -278,7 +278,7 @@ func sum(view args: List[f64]) -> f64 fail: Ffi_Error {
     var returned: f64 = 0
     let outcome = __pt_sum(ref args_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "pt_sum")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "pt_sum"}
         fail failure
     }
     return returned

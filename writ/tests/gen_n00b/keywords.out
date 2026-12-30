@@ -245,7 +245,7 @@ private object Db_Cell {
 alias type Db = Db_Cell
 
 func __db_cell(raw: uint) -> Db {
-    let cell: Db_Cell = (raw = raw)
+    let cell: Db_Cell = {.raw = raw}
     return cell
 }
 
@@ -278,7 +278,7 @@ record Plain layout(c) {
 }
 
 func db_open(path: string, timeout_ms: u32? = nil, readonly: bool? = nil, cache_kb: u32? = nil) -> Db fail: Ffi_Error {
-    var opts_record: Open_Opts = (present = 0, timeout_ms = 0, readonly = false, cache_kb = 0)
+    var opts_record: Open_Opts = {.present = 0, .timeout_ms = 0, .readonly = false, .cache_kb = 0}
     if timeout_ms != nil {
         opts_record.timeout_ms = timeout_ms
         opts_record.present = opts_record.present | 1
@@ -299,7 +299,7 @@ func db_open(path: string, timeout_ms: u32? = nil, readonly: bool? = nil, cache_
     var returned: uint = 0
     let outcome = __db_open(ref path_value, ref opts_record, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "db_open")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "db_open"}
         fail failure
     }
     return __db_cell(returned)
@@ -311,7 +311,7 @@ record Db_Limit_Options {
 }
 
 func db_limit(db: Db, limits: Db_Limit_Options) -> i64 {
-    var limits_record: Limits = (max_rows = 0, min_rows = 0)
+    var limits_record: Limits = {.max_rows = 0, .min_rows = 0}
     let limits_max_rows = limits.max_rows
     if limits_max_rows != nil {
         limits_record.max_rows = limits_max_rows
@@ -332,7 +332,7 @@ func db_limit(db: Db, limits: Db_Limit_Options) -> i64 {
 }
 
 func db_flags(db: Db, flags: u32 = 4) -> u32 {
-    var sized_record: Sized = (size = 0, flags = 0)
+    var sized_record: Sized = {.size = 0, .flags = 0}
     sized_record.flags = flags
     sized_record.size = 8
     if db.raw == 0 {
@@ -343,7 +343,7 @@ func db_flags(db: Db, flags: u32 = 4) -> u32 {
 }
 
 func db_depth(db: Db, depth: i32 = 3) -> i32 {
-    var plain_record: Plain = (depth = 0)
+    var plain_record: Plain = {.depth = 0}
     plain_record.depth = depth
     if db.raw == 0 {
         panic("db_depth: handle is closed")
@@ -355,7 +355,7 @@ func db_depth(db: Db, depth: i32 = 3) -> i32 {
 func close(modify self: Db) fail: Ffi_Error {
     let outcome = __db_close(self.raw)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "db_close")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "db_close"}
         fail failure
     }
     self.raw = 0

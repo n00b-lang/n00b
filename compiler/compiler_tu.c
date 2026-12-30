@@ -705,14 +705,17 @@ collect_ordered_children(parse_tree_t *node,
 core_string_t
 named_field_identifier(parse_grammar_t *grammar, parse_tree_t *field)
 {
-    if (!NT_IS(grammar, field, "named-field")
-        || !core_tree_num_children(field)) return (core_string_t){0};
-    parse_tree_t *name = core_tree_child(field, 0);
-    parse_token_info_t *token = parse_node_token(name);
-    if (!token || !core_string_eq(parse_terminal_name(grammar, parse_token_tid(token)),
-                                  CORE_STRING_STATIC("IDENTIFIER")))
-        return (core_string_t){0};
-    return parse_tree_leaf_text(name);
+    if (!NT_IS(grammar, field, "named-field")) return (core_string_t){0};
+    size_t count = core_tree_num_children(field);
+    for (size_t i = 0; i < count; i++) {
+        parse_tree_t *name = core_tree_child(field, i);
+        parse_token_info_t *token = parse_node_token(name);
+        if (token
+            && core_string_eq(parse_terminal_name(grammar, parse_token_tid(token)),
+                              CORE_STRING_STATIC("IDENTIFIER")))
+            return parse_tree_leaf_text(name);
+    }
+    return (core_string_t){0};
 }
 
 static core_string_t
@@ -733,6 +736,8 @@ user_literal_kind(parse_grammar_t *grammar, n00bb_tu_state_t *state,
         ? node : nullptr;
     parse_tree_t *record_fields = CHILD_NT(grammar, parenthesized,
                                             "named-field-list");
+    parse_tree_t *brace_fields = CHILD_NT(grammar, braces,
+                                          "named-field-list");
     bool tuple = parenthesized && !record_fields
         && core_tree_num_children(parenthesized) == 5;
     parse_tree_t *dict_entries = CHILD_NT(grammar, braces, "dict-entries");
@@ -754,7 +759,7 @@ user_literal_kind(parse_grammar_t *grammar, n00bb_tu_state_t *state,
         : dict_entries || dict_only_empty_literal(grammar, braces)
             ? CORE_STRING_STATIC("dict")
         : set_entries ? CORE_STRING_STATIC("set")
-        : record_fields ? CORE_STRING_STATIC("record")
+        : record_fields || brace_fields ? CORE_STRING_STATIC("record")
         : tuple ? CORE_STRING_STATIC("tuple") : (core_string_t){0};
     if (braces && !kind.data && chosen) kind = chosen->kind;
     if (braces && !kind.data) {

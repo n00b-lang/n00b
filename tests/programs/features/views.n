@@ -11,11 +11,11 @@ record Holder {
     style: View[Style]?
 }
 
-const plain: Style = (weight = 1, owner = (n = 7))
-const bold: Style = (weight = 2, owner = (n = 8))
+const plain: Style = {.weight = 1, .owner = {.n = 7}}
+const bold: Style = {.weight = 2, .owner = {.n = 8}}
 
 var current: View[Style] = ref plain
-var held: Holder = (style = ref bold)
+var held: Holder = {.style = ref bold}
 var items: Array[int] = [10, 20, 30, 40]
 
 func style_weight(s: View[Style]) -> int {

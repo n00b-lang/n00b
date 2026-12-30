@@ -7,7 +7,7 @@ record Style {
     owner:  Counter
 }
 
-const plain: Style = (weight = 1, owner = (n = 7))
+const plain: Style = {.weight = 1, .owner = {.n = 7}}
 var current: View[Style] = ref plain
 var kept: Counter? = nil
 var raw: Ref[Style]? = nil

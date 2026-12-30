@@ -4,31 +4,31 @@ object Counter {
 func drop(consume c: Counter) {
 }
 func twice() {
-    var c: Counter = (count = 1)
+    var c: Counter = {.count = 1}
     drop(c)
     drop(c)
 }
 func reuse(flag: bool) -> int {
-    var c: Counter = (count = 1)
+    var c: Counter = {.count = 1}
     if flag {
         drop(c)
     }
     return c.count
 }
 func refill() -> int {
-    var c: Counter = (count = 1)
+    var c: Counter = {.count = 1}
     drop(c)
-    c = (count = 2)
+    c = {.count = 2}
     return c.count
 }
 func alias_use() -> int {
-    var c: Counter = (count = 1)
+    var c: Counter = {.count = 1}
     let other = c
     drop(c)
     return other.count
 }
 func in_loop(n: int) {
-    var c: Counter = (count = 1)
+    var c: Counter = {.count = 1}
     var i = 0
     while i < n {
         drop(c)

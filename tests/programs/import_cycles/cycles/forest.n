@@ -16,7 +16,7 @@ record Holder {
 var planted: Forest = make_forest(4)
 
 func make_forest(n: int) -> Forest {
-    return (size = n)
+    return {.size = n}
 }
 
 func count(item: Forest) -> int {
@@ -34,7 +34,7 @@ func first_label(item: tree.Tree_Node) -> int {
 func holder() -> Holder {
     var inner = tree.make_tree(make_forest(1))
     inner.label = 9
-    return (tree = inner, count = inner.label)
+    return {.tree = inner, .count = inner.label}
 }
 
 func total() -> int {

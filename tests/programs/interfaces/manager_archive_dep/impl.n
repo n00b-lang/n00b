@@ -3,7 +3,7 @@ record ArchiveManager {
 }
 
 func archive_manager(id: int, derived: int = id + 1) -> ArchiveManager {
-    return (id = derived)
+    return {.id = derived}
 }
 
 func __enter(self: ArchiveManager) -> int {

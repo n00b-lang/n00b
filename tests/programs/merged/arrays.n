@@ -39,10 +39,10 @@ record P {
 
 var points: Array[P] = new[Array[P]](2)
 var field_fixed: Array[P][2] = new[Array[P][2]]()
-points[1] = (x = 3)
-field_fixed[0] = (x = 1)
+points[1] = {.x = 3}
+field_fixed[0] = {.x = 1}
 points[1].x += 4
-points[0] = (x = 0)
+points[0] = {.x = 0}
 points[0].x = 5
 field_fixed[0].x *= 6
 require points[1].x == 7
@@ -300,8 +300,8 @@ func zero_objects() -> int {
     nodes[2].grid[1][2] = 5
     let made = new[Zero_Node]()
     made.tags = [7, 8]
-    let built: Zero_Node = (v = 1, tags = [1, 2],
-                            grid = [[1, 2, 3], [4, 5, 6]])
+    let built: Zero_Node = {.v = 1, .tags = [1, 2],
+                            .grid = [[1, 2, 3], [4, 5, 6]]}
     let tags = made.tags
     return nodes[0].v + nodes[1].v + nodes[2].grid[1][2] + tags[1] + cast[int](made.tags.len()) + built.grid[1][1] + cast[int](made.grid[1].len())
 }

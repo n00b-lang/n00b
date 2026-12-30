@@ -1,6 +1,6 @@
 import pk
 
-let it: pk.Item = (w = 3)
+let it: pk.Item = {.w = 3}
 let s: string = "héllo"
 let xs: List[int] = [1, 2, 3]
 let inferred = [4, 5]

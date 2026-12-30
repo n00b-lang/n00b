@@ -129,5 +129,5 @@ func terminal_size(fd: i32) -> Terminal_Size fail: internal.errno.Errno {
     } else {
         fail internal.errno.Errno.ENOSYS
     }
-    return (rows = size[0], columns = size[1])
+    return {.rows = size[0], .columns = size[1]}
 }

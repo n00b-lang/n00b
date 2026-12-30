@@ -7,7 +7,7 @@ func increment(ref counter: Counter) {
 }
 
 func rebind(ref counter: Counter) {
-    counter = (count = 2)
+    counter = {.count = 2}
 }
 
 func compound(ref value: int) {
@@ -15,7 +15,7 @@ func compound(ref value: int) {
 }
 
 func replace(modify counter: Counter) {
-    counter = (count = 3)
+    counter = {.count = 3}
 }
 
 func delegate(ref counter: Counter) {
@@ -23,7 +23,7 @@ func delegate(ref counter: Counter) {
 }
 
 func initialize(out counter: Counter) {
-    counter = (count = 3)
+    counter = {.count = 3}
 }
 
 func destroy(consume counter: Counter) {
@@ -45,7 +45,7 @@ func delegate_method(ref counter: Counter) {
 }
 
 func replace_method(modify self: Counter) {
-    self = (count = 3)
+    self = {.count = 3}
 }
 
 func delegate_modify_method(ref counter: Counter) {
@@ -67,19 +67,19 @@ func escape_local(ref counter: Counter) -> Ref[Counter] {
 
 func reborrow(ref counter: Counter) {
     let pointer = ref counter
-    pointer.__value = (count = 4)
+    pointer.__value = {.count = 4}
 }
 
-let immutable: Counter = (count = 0)
+let immutable: Counter = {.count = 0}
 increment(immutable)
-increment((count = 0))
+increment({.count = 0})
 
-var pointed: Counter = (count = 1)
+var pointed: Counter = {.count = 1}
 let pointer: Ref[Counter] = ref pointed
 increment(pointer)
 increment(ref pointed)
 
-const constant: Counter = (count = 2)
+const constant: Counter = {.count = 2}
 increment(constant)
 var uninitialized: Counter
 increment(uninitialized)

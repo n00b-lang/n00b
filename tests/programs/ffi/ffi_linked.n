@@ -230,10 +230,10 @@ func twice(value: i32) -> i32 {
     return value * 2
 }
 
-var doublers: Ffi_Table[Doubler] = (slots = new[Array[Doubler?]](0),
-                                    owners = new[Array[uint]](0),
-                                    next_free = new[Array[uint]](0), count = 0,
-                                    free_head = 0)
+var doublers: Ffi_Table[Doubler] = {.slots = new[Array[Doubler?]](0),
+                                    .owners = new[Array[uint]](0),
+                                    .next_free = new[Array[uint]](0), .count = 0,
+                                    .free_head = 0}
 
 func dispatch_doubler(handle: u64, arguments: uint, returned: uint) -> i32 {
     let doubler = __ffi_table_get(doublers, handle)
@@ -336,7 +336,7 @@ try {
     require db_flags(tuned, flags = 9) == 809
     require db_depth(tuned) == 3
     require db_depth(tuned, depth = 7) == 7
-    let limits: Db_Limit_Options = (max_rows = 50, min_rows = nil)
+    let limits: Db_Limit_Options = {.max_rows = 50, .min_rows = nil}
     require db_limit(tuned, limits) == 49999
     db_close(defaults)!
     db_close(tuned)!

@@ -78,8 +78,8 @@ func futex_wait(word: Ref[Atomic[u32]], expected: u32, timeout_ns: uint)
     let at: Ref[byte] = unsafe_cast[Ref[byte]] word
     when target_os() == "linux" {
         var stamp: Timespec = (
-            seconds = cast[i64](timeout_ns / 1000000000),
-            nanoseconds = cast[i64](timeout_ns % 1000000000))
+            .seconds = cast[i64](timeout_ns / 1000000000),
+            .nanoseconds = cast[i64](timeout_ns % 1000000000))
         var limit: Ref[byte]? = nil
         if timeout_ns != 0 {
             limit = unsafe_cast[Ref[byte]] (ref stamp)

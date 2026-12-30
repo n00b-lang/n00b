@@ -38,4 +38,4 @@ rejects clobbered_function N00B-N0012 \
 rejects shadowed_type N00B-N0011 \
     'record List {\n    x: int\n}\n'
 rejects ambiguous_dispatch N00B-T0012 \
-    'import pk\nlet it: pk.Item = (w = 3)\nrequire it.area() == 1\n'
+    'import pk\nlet it: pk.Item = {.w = 3}\nrequire it.area() == 1\n'

@@ -726,6 +726,7 @@
        %"{" <dict-entries> %"}"
 <dict-or-set-lit> @disambig(n00bb_prefer_dict_entries, 100) ::=
        %"{" <set-entries> %"}"
+<dict-or-set-lit> ::= %"{" <named-field-list> %"}"
 <dict-or-set-lit> ::= %"{" %"}"
 
 <dict-entries> ::= <dict-entry> %"," <dict-entries>
@@ -748,10 +749,10 @@
                      | <named-field>
                      | <named-field> %","
 
-<named-field> ::=
-       %IDENTIFIER %":" <type-spec> <assign-op> <expression>
-<named-field> ::=
-       %IDENTIFIER <assign-op> <expression>
+<named-field> @nospace($1) ::=
+       %"." %IDENTIFIER %":" <type-spec> <assign-op> <expression>
+<named-field> @nospace($1) ::=
+       %"." %IDENTIFIER <assign-op> <expression>
 
 <expr-comma-list> ::= <expression> %"," <expr-comma-list>
                     | <expression>

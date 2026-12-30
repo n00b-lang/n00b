@@ -26,8 +26,8 @@ object Parser {
 func __init(self: Parser, text: string, source_name: string) {
     self.t = new[internal.grammar.scan.Tokenizer](text)
     self.sc = self.t.sc
-    self.tok = (kind = internal.grammar.scan.Kind.eof, text = "",
-                span = new[internal.diag.Span]())
+    self.tok = {.kind = internal.grammar.scan.Kind.eof, .text = "",
+                .span = new[internal.diag.Span]()}
     self.g = new[internal.grammar.model.Grammar](source_name)
     self.rule_uses = []
     self.class_uses = []
@@ -149,19 +149,19 @@ private func item(p: Parser) -> internal.grammar.model.Item? {
     switch p.tok.kind {
         case internal.grammar.scan.Kind.rule_name {
             let slot: uint = rule_slot(p, p.tok.text)
-            p.rule_uses.append((index = slot, span = start))
-            atom = (rule = slot)
+            p.rule_uses.append({.index = slot, .span = start})
+            atom = {.rule = slot}
             advance(p)
         }
         case internal.grammar.scan.Kind.class_ref {
             let slot: uint = class_slot(p, p.tok.text, start)
-            p.class_uses.append((index = slot, span = start))
-            atom = (class = slot)
+            p.class_uses.append({.index = slot, .span = start})
+            atom = {.class = slot}
             advance(p)
         }
         case internal.grammar.scan.Kind.hard_lit, internal.grammar.scan.Kind.lit {
             let hard: bool = at(p, internal.grammar.scan.Kind.hard_lit)
-            atom = (literal = literal_slot(p, p.tok.text, hard, start))
+            atom = {.literal = literal_slot(p, p.tok.text, hard, start)}
             advance(p)
         }
         case internal.grammar.scan.Kind.lparen {
@@ -179,7 +179,7 @@ private func item(p: Parser) -> internal.grammar.model.Item? {
                 report(p, d)
             }
             if alts.len() > 0 {
-                atom = (group = alts)
+                atom = {.group = alts}
             }
         }
         else {
@@ -199,7 +199,7 @@ private func item(p: Parser) -> internal.grammar.model.Item? {
     if atom == nil {
         return nil
     }
-    return (atom = atom, quant = quant, span = span)
+    return {.atom = atom, .quant = quant, .span = span}
 }
 
 private func starts_item(kind: internal.grammar.scan.Kind) -> bool {
@@ -242,7 +242,7 @@ private func alternatives(p: Parser, after: string) -> List[internal.grammar.mod
     while !p.sc.halted {
         let items: List[internal.grammar.model.Item] = sequence(p)
         if items.len() > 0 {
-            let alt: internal.grammar.model.Alt = (items = items)
+            let alt: internal.grammar.model.Alt = {.items = items}
             alts.append(alt)
         }
         elif pipe != nil {
@@ -319,8 +319,8 @@ private func expect_class(p: Parser) -> Use? {
         unexpected(p, "a token class `%NAME`")
         return nil
     }
-    let use: Use = (index = class_slot(p, p.tok.text, p.tok.span),
-                    span = p.tok.span)
+    let use: Use = {.index = class_slot(p, p.tok.text, p.tok.span),
+                    .span = p.tok.span}
     advance(p)
     return use
 }
@@ -329,7 +329,7 @@ private func duplicate_directive(p: Parser, word: string,
                                  here: internal.diag.Span, first: internal.diag.Span) {
     var d: internal.diag.Diagnostic = new[internal.diag.Diagnostic]("ebnf/duplicate-directive",
         "`" + word + ":` may appear only once", here)
-    d.related.append((message = "first given here", span = first))
+    d.related.append({.message = "first given here", .span = first})
     report(p, d)
 }
 
@@ -344,7 +344,7 @@ private func declare(p: Parser, use: Use, policy: internal.grammar.model.Token_P
                 "`%" + class.name + "` is declared with two policies",
                 use.span)
         }
-        d.related.append((message = "first declared here", span = class.decl))
+        d.related.append({.message = "first declared here", .span = class.decl})
         report(p, d)
         return
     }
@@ -369,7 +369,7 @@ private func directive(p: Parser) {
             duplicate_directive(p, word, here, first.span)
         }
         else {
-            p.start_use = (index = 0, span = p.tok.span)
+            p.start_use = {.index = 0, .span = p.tok.span}
             p.start_name = p.tok.text
         }
         advance(p)
@@ -484,7 +484,7 @@ private func group_unknown(uses: List[Use], unknown: List[bool])
         var sites: List[internal.diag.Span] = []
         sites.append(use.span)
         group_of[use.index] = groups.len()
-        groups.append((index = use.index, sites = sites))
+        groups.append({.index = use.index, .sites = sites})
     }
     return groups
 }
@@ -561,8 +561,8 @@ private func resolve_classes(p: Parser) {
             "` is the identifier class, so it cannot also be declared",
             p.g.classes[ident].decl)
         if identifier_use != nil {
-            d.related.append((message = "made the identifier class here",
-                              span = identifier_use.span))
+            d.related.append({.message = "made the identifier class here",
+                              .span = identifier_use.span})
         }
         report(p, d)
     }
@@ -608,8 +608,8 @@ private func resolve_classes(p: Parser) {
         var d: internal.diag.Diagnostic = new[internal.diag.Diagnostic]("ebnf/trivia-in-rule",
             "`%" + trivia_class.name +
             "` is trivia, which never reaches the parser", group.sites[0])
-        let note: internal.diag.Related = (message = "declared as trivia here",
-                                  span = trivia_class.decl)
+        let note: internal.diag.Related = {.message = "declared as trivia here",
+                                  .span = trivia_class.decl}
         d.related.append(note)
         report(p, d)
     }

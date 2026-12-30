@@ -98,7 +98,7 @@ func pick(view from: Set['T], view filter: Set['T]?, held: bool)
         }
         at += 1
     }
-    return (items = items, hashes = hashes, count = count)
+    return {.items = items, .hashes = hashes, .count = count}
 }
 
 func add_picked(self: Set['T], picked: Picked['T]) {

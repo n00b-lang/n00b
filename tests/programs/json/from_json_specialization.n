@@ -18,7 +18,7 @@ func decode(doc: json.Json) -> 'T fail: json.Json_Error {
             return json.as_list(doc)!
         }
         else {
-            fail (message = "unsupported", offset = 0, line = 1, col = 1)
+            fail {.message = "unsupported", .offset = 0, .line = 1, .col = 1}
         }
     }
 }
@@ -28,11 +28,11 @@ func main() {
     var f: float = 0.0
     var b: bool = false
     var l: List[json.Json] = {}
-    let document: json.Json = (l = [(i = 1)])
+    let document: json.Json = {.l = [{.i = 1}]}
     try {
-        i = decode((i = 42))!
-        f = decode((f = 2.5))!
-        b = decode((b = true))!
+        i = decode({.i = 42})!
+        f = decode({.f = 2.5})!
+        b = decode({.b = true})!
         l = decode(document)!
     } fail(e) {
         require false

@@ -14,8 +14,8 @@ var ffi_hold_count: uint = 0
 var ffi_hold_groups: u64 = 0
 var ffi_fixed: List[uint] = new[List[uint]]()
 thread var ffi_unwind_top: uint = 0
-var ffi_lock: internal.locks.Mutex = (state = 0, should_wake = 0, owner = 0,
-                                      nesting = 0, collector = false)
+var ffi_lock: internal.locks.Mutex = {.state = 0, .should_wake = 0, .owner = 0,
+                                      .nesting = 0, .collector = false}
 
 func ffi_is_fixed(address: uint) -> bool {
     var position = 0
@@ -60,8 +60,8 @@ func ffi_next_hold_group() -> u64 {
 
 func ffi_hold(group: u64, token: u64, release: Ref[(u64) -> nil], event: string,
               consume keys: Array[u64], thread_id: uint) {
-    let hold: Ffi_Hold = (group = group, token = token, release = release, event = event,
-                          keys = keys, thread_id = thread_id)
+    let hold: Ffi_Hold = {.group = group, .token = token, .release = release, .event = event,
+                          .keys = keys, .thread_id = thread_id}
     internal.locks.lock(ffi_lock)
     if ffi_hold_count == __array_length(ffi_holds) {
         var grown: Array[Ffi_Hold] = new[Array[Ffi_Hold]](cast[int](ffi_hold_count * 2 + 8))

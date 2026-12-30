@@ -520,9 +520,9 @@ N00B_DIAG(UNION_VARIABLE, "N00B-T1033", ERROR,
     "Give the variable a concrete type, or declare a variant for the\n"
     "alternatives.")
 N00B_DIAG(RECORD_HAS_CONSTRUCTOR, "N00B-T1034", ERROR,
-    "a field tuple builds a record or object that has an `__init`",
+    "a record literal builds a record or object that has an `__init`",
     "Outside the package that defines it, a type with an `__init` is built\n"
-    "through its constructor, so neither a field tuple nor `cast[T]` fills\n"
+    "through its constructor, so neither a record literal nor `cast[T]` fills\n"
     "it in field by field. Within its package, either may build it unless a\n"
     "field is private to another module. Call the constructor, or write\n"
     "`unsafe_cast[T](...)` when skipping it is intended.")
@@ -604,7 +604,7 @@ N00B_DIAG(ARRAY_ELEMENT_NO_ZERO, "N00B-S0098", ERROR,
     "An array created without a value that sets its elements starts zeroed.\n"
     "Numbers, strings, flagsets, open enums, closed enums with a member\n"
     "whose value is 0, and option types are all fine zeroed. So is a record\n"
-    "or object that a field tuple of zeros could build here: it has no\n"
+    "or object that a record literal of zeros could build here: it has no\n"
     "`__init`, or one this package may bypass, no field private to another\n"
     "module, and no field of an `object` or reference type. Anything else,\n"
     "a variant among them, has no zero value: make the element an option\n"

@@ -6,7 +6,7 @@ record Node {
 }
 
 func push(head: Ref[Node]?, value: int) -> Ref[Node] {
-    var node: Node = (value = value, next = head)
+    var node: Node = {.value = value, .next = head}
     return ref node
 }
 

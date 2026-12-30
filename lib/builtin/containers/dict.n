@@ -121,15 +121,15 @@ inline func insert_entry(self: Dict['K, 'V], key: 'K, value: 'V, hash: u128)
     if existing != nil {
         return existing
     }
-    let entry: Entry['K, 'V] = (key = key, value = value, live = true)
+    let entry: Entry['K, 'V] = {.key = key, .value = value, .live = true}
     self.entries[cast[int](self.index.used - 1)] = entry
     return nil
 }
 
 inline func replace_at(self: Dict['K, 'V], entry: uint, value: 'V) -> 'V {
     let prior: Entry['K, 'V] = self.entries[cast[int]entry]
-    let replaced: Entry['K, 'V] = (key = prior.key, value = value,
-                                   live = true)
+    let replaced: Entry['K, 'V] = {.key = prior.key, .value = value,
+                                   .live = true}
     self.entries[cast[int]entry] = replaced
     return prior.value
 }

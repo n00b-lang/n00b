@@ -63,7 +63,7 @@ func direct_roundtrip() {
         sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
     var capture: sys.marshal.Graph_Capture =
         sys.marshal.capture_open(writer)
-    var source: State = (value = 11, transient = 99, derived = 123)
+    var source: State = {.value = 11, .transient = 99, .derived = 123}
     save_calls = 0
     require sys.marshal.capture_add(capture, source) ==
         sys.marshal.Status.ok
@@ -93,8 +93,8 @@ func nested_roundtrip() {
         sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
     var capture: sys.marshal.Graph_Capture =
         sys.marshal.capture_open(writer)
-    var source: Nested = (state = (value = 5, transient = 88, derived = 2),
-        token = 17)
+    var source: Nested = {.state = {.value = 5, .transient = 88, .derived = 2},
+        .token = 17}
     save_calls = 0
     require sys.marshal.capture_add(capture, source) ==
         sys.marshal.Status.ok
@@ -119,8 +119,8 @@ func nested_roundtrip() {
 
 func array_roundtrip() {
     var items: Array[State] = new[Array[State]](2)
-    items[0] = (value = 2, transient = 10, derived = 1)
-    items[1] = (value = 4, transient = 20, derived = 2)
+    items[0] = {.value = 2, .transient = 10, .derived = 1}
+    items[1] = {.value = 4, .transient = 20, .derived = 2}
     var storage: Array[byte] = new[Array[byte]](8192)
     let base: Ref[byte] = buffer_base(storage)
     var writer: sys.marshal.Stream_Writer =
@@ -157,7 +157,7 @@ func array_roundtrip() {
 }
 
 func graph_roundtrip() {
-    var probe: State = (value = 0, transient = 0, derived = 0)
+    var probe: State = {.value = 0, .transient = 0, .derived = 0}
     let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
     require found != nil
     let row: Ref[sys.abi.Type_Record] = found
@@ -168,7 +168,7 @@ func graph_roundtrip() {
     require memory != nil
     let child: Ref[byte] = memory
     let child_state: Ref[State] = unsafe_cast[Ref[State]] child
-    child_state.__value = (value = 21, transient = 99, derived = 1)
+    child_state.__value = {.value = 21, .transient = 99, .derived = 1}
 
     var storage: Array[byte] = new[Array[byte]](8192)
     let base: Ref[byte] = buffer_base(storage)
@@ -176,7 +176,7 @@ func graph_roundtrip() {
         sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
     var capture: sys.marshal.Graph_Capture =
         sys.marshal.capture_open(writer)
-    var source: Envelope = (child = child, observed = 0)
+    var source: Envelope = {.child = child, .observed = 0}
     save_calls = 0
     require sys.marshal.capture_add(capture, source) ==
         sys.marshal.Status.ok
@@ -204,8 +204,8 @@ func graph_roundtrip() {
 }
 
 func lock_roundtrip() {
-    var dict_root: Locked_Dict_Root = (locked =
-        new[sys.locks.Lock[Dict[int, int]]]())
+    var dict_root: Locked_Dict_Root = {.locked =
+        new[sys.locks.Lock[Dict[int, int]]]()}
     dict_root.locked.put(1, 11)
     dict_root.locked.put(2, 22)
     var first_storage: Array[byte] = new[Array[byte]](16384)
@@ -267,8 +267,8 @@ func incremental_roundtrip() {
         sys.marshal.writer_open(base, 8192, 0x4d1cbab0, 1)
     var capture: sys.marshal.Graph_Capture =
         sys.marshal.capture_open(writer)
-    var first: State = (value = 1, transient = 10, derived = 0)
-    var second: State = (value = 2, transient = 20, derived = 0)
+    var first: State = {.value = 1, .transient = 10, .derived = 0}
+    var second: State = {.value = 2, .transient = 20, .derived = 0}
     require sys.marshal.capture_add(capture, first) ==
         sys.marshal.Status.ok
     require sys.marshal.capture_add(capture, second) ==

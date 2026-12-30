@@ -46,14 +46,14 @@ func mismatched(c: bool) -> uint {
 func unzeroable(c: bool) -> uint {
     let arms: Array[Shape]
     if c {
-        arms = [(circle = 1)]
+        arms = [{.circle = 1}]
     }
     return arms.len()
 }
 
 func assigned() -> int {
     let nodes: Array[Holder]
-    nodes = [(node = (v = 4))]
+    nodes = [{.node = {.v = 4}}]
     return nodes[0].node.v
 }
 

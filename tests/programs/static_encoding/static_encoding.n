@@ -10,7 +10,7 @@ record Tagged {
 }
 
 const chosen: Kind = Kind.last
-const tagged: Tagged = (kind = Kind.other, count = 3)
+const tagged: Tagged = {.kind = Kind.other, .count = 3}
 const tags: Array[Kind] = [Kind.none, Kind.last]
 
 require chosen == Kind.last
@@ -22,8 +22,8 @@ record Outer {
     flag: bool
 }
 
-const literal: Outer = (inner = (x = 5, y = false), flag = true)
-const referenced: Outer = (inner = static_records.base_inner, flag = false)
+const literal: Outer = {.inner = {.x = 5, .y = false}, .flag = true}
+const referenced: Outer = {.inner = static_records.base_inner, .flag = false}
 
 require literal.inner.x == 5 and !literal.inner.y and literal.flag
 require referenced.inner.x == -1 and referenced.inner.y
@@ -34,8 +34,8 @@ record Flags {
     name: string?
 }
 
-const set_flags: Flags = (bold = true, width = -4, name = "tag")
-const empty_flags: Flags = (bold = nil, width = nil, name = nil)
+const set_flags: Flags = {.bold = true, .width = -4, .name = "tag"}
+const empty_flags: Flags = {.bold = nil, .width = nil, .name = nil}
 const limit: u32? = 9
 
 require set_flags.bold.get_or_else(false)

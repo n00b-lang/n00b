@@ -28,8 +28,8 @@ func type_row(type_index: u32) -> Ref[internal.abi.Type_Record] {
 func new_graph() -> Copy_Graph {
     let mutator: Ref[internal.gc.core.Mutator]? = internal.gc.alloc.mutator_for_native()
     require mutator != nil
-    return (heap = mutator.__value.heap, nodes = new[List[Copy_Node]](),
-            pending = new[List[u32]](), order = new[List[u32]]())
+    return {.heap = mutator.__value.heap, .nodes = new[List[Copy_Node]](),
+            .pending = new[List[u32]](), .order = new[List[u32]]()}
 }
 
 func order_position(ref graph: Copy_Graph, address: uint) -> int {
@@ -75,8 +75,8 @@ func add_node(ref graph: Copy_Graph, base: Ref[byte], size: uint,
         require copy != nil
         __gc_memcpy(copy, base, size)
     }
-    graph.nodes.append((base = base, size = size, type_index = type_index,
-                        flags = flags, copy = copy))
+    graph.nodes.append({.base = base, .size = size, .type_index = type_index,
+                        .flags = flags, .copy = copy})
     graph.order.insert(order_position(graph, __abi_ref_address(base)), index)
     if trace and copy != nil {
         graph.pending.append(index)

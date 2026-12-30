@@ -22,10 +22,10 @@ func else_arm(s: Shape) -> string {
 }
 
 func reassigned() -> int {
-    var s: Shape = (circle = 1)
+    var s: Shape = {.circle = 1}
     switch s {
         case circle {
-            s = (square = "x")
+            s = {.square = "x"}
             return s.circle
         }
         else { return 0 }
@@ -33,7 +33,7 @@ func reassigned() -> int {
 }
 
 func reassigned_on_one_path(other: Shape, flip: bool) -> int {
-    var s: Shape = (circle = 1)
+    var s: Shape = {.circle = 1}
     switch s {
         case circle {
             if flip {

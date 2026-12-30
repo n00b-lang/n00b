@@ -196,9 +196,9 @@ private func build_layout_items(specs: List[internal.table.Table_Col_Spec],
                                 n_cols: i64) {
     for i from 0 until n_cols {
         let spec: internal.table.Table_Col_Spec = specs[i]
-        items[i] = (min = spec.min, max = spec.max, pref = spec.pref,
-                    priority = spec.priority,
-                    flex_multiple = spec.flex_multiple, child_gap = 0)
+        items[i] = {.min = spec.min, .max = spec.max, .pref = spec.pref,
+                    .priority = spec.priority,
+                    .flex_multiple = spec.flex_multiple, .child_gap = 0}
     }
 }
 

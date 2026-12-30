@@ -19,5 +19,5 @@ func fetch(view x: 'T) -> string where 'T: Getter[string] {
 func keyed(view x: 'T) -> int where 'T: Keyed {
     return 1
 }
-let box: Holder = (v = 2)
+let box: Holder = {.v = 2}
 require fetch(box) == "2" and keyed(box) == 1

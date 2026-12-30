@@ -33,6 +33,6 @@ require len(kept) == 1
 var buffer = new[Array[u8]](1)
 fill(buffer)
 require buffer[0] == 1
-var box: Holder = (bytes = new[Array[u8]](1))
+var box: Holder = {.bytes = new[Array[u8]](1)}
 box.stamp()
 require box.bytes[0] == 2

@@ -136,7 +136,7 @@ record Raw {
 }
 
 func raw() -> Raw {
-    let value: Raw = (storage = new[Array[u8]](8))
+    let value: Raw = {.storage = new[Array[u8]](8)}
     return value
 }
 
@@ -212,7 +212,7 @@ record Cell {
 }
 
 func cell() -> Cell {
-    let value: Cell = (storage = new[Array[u8]](16))
+    let value: Cell = {.storage = new[Array[u8]](16)}
     return value
 }
 

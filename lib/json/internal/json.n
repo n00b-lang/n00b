@@ -22,15 +22,15 @@ private const invalid = "Invalid type for Json literal"
 func to_json(item: Any) -> Json fail: string {
         typecase item {
             case bool:
-                return (b = item)
+                return {.b = item}
             case int:
-                return (i = item)
+                return {.i = item}
             case float:
-                return (f = item)
+                return {.f = item}
             case string:
-                return (s = item)
+                return {.s = item}
             case nil:
-                return (n = nil)
+                return {.n = nil}
             case Array[Any]:
                 return array_to_json(item)!
             case Array[Tuple[string, Any]]:
@@ -47,7 +47,7 @@ private func array_to_json(a: Array[Any]) -> Json fail: string {
       l.append(to_json(item)!)
     }
 
-    return (l = l)
+    return {.l = l}
 }
 
 private func tup_to_json(a: Array[Tuple[string, Any]]) -> Json fail: string {
@@ -57,38 +57,38 @@ private func tup_to_json(a: Array[Tuple[string, Any]]) -> Json fail: string {
        o.append((k, to_json(v)!))
     }
 
-    return (o = o)
+    return {.o = o}
 }
 
 bool litmod json(val: bool) -> Json fail: string {
-    return (b = val)
+    return {.b = val}
 }
 
 int litmod json(val: string) -> Json fail: string {
-    return (i = parse_int_literal(val)!)
+    return {.i = parse_int_literal(val)!}
 }
 
 hex litmod json(val: string) -> Json fail: string {
-    return (i = parse_int_literal(val)!)
+    return {.i = parse_int_literal(val)!}
 }
 
 float litmod json(val: string) -> Json fail: string {
-    return (f = parse_float_literal(val)!)
+    return {.f = parse_float_literal(val)!}
 }
 
 quotes litmod json(val: string) -> Json fail: string {
-    return (s = val)
+    return {.s = val}
 }
 
 nil litmod json() -> Json fail: string {
-    return (n = nil)
+    return {.n = nil}
 }
 
 sequence litmod json(val: Array[Any]) -> Json fail: string {
     return array_to_json(val)!
 }
 
-record litmod json(val: Array[Tuple[string, Any]]) -> Json fail: string {
+dict litmod json(val: Array[Tuple[string, Any]]) -> Json fail: string {
     return tup_to_json(val)!
 }
 
@@ -256,8 +256,8 @@ func raw_repr(self: Json, w: Writer, mode: Repr_Mode,
 }
 
 private func decode_error(want: string) -> Json_Error {
-    return (message = "expected " + want + " in JSON value", offset = 0,
-        line = 1, col = 1)
+    return {.message = "expected " + want + " in JSON value", .offset = 0,
+        .line = 1, .col = 1}
 }
 
 func as_string(doc: Json) -> string fail: Json_Error {

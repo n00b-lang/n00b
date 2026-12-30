@@ -85,12 +85,12 @@ private func run_break_suite(blob: Array[u8], kind: unicode.Break_Type)
             continue
         }
 
-        var it: unicode.Break_Iter = (text = s, kind = kind, byte_pos = 0,
-            ri_count = 0, after_zwj = false, ep_before_zwj = false,
-            incb_consonant_base = false, incb_linker_seen = false,
-            prev_wb = unicode.Wb.other, prev_prev_wb = unicode.Wb.other,
-            prev_prev_sb = unicode.Sb.other, sb_term_phase = 0,
-            sb_is_aterm = false)
+        var it: unicode.Break_Iter = {.text = s, .kind = kind, .byte_pos = 0,
+            .ri_count = 0, .after_zwj = false, .ep_before_zwj = false,
+            .incb_consonant_base = false, .incb_linker_seen = false,
+            .prev_wb = unicode.Wb.other, .prev_prev_wb = unicode.Wb.other,
+            .prev_prev_sb = unicode.Sb.other, .sb_term_phase = 0,
+            .sb_is_aterm = false}
         var ok: bool = true
         var bi: u32 = 1
 

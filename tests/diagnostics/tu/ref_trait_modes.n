@@ -13,5 +13,5 @@ func use(ref value: Ref_Bump) {
     value.bump()
 }
 
-var counter: Counter = (count = 0)
+var counter: Counter = {.count = 0}
 use(counter)

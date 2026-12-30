@@ -31,7 +31,7 @@ func span(self: string, scale: uint = 1) -> string {
 }
 
 func second() -> Second {
-    return (raw = 0)
+    return {.raw = 0}
 }
 
 func poke(modify self: Second) {
@@ -39,7 +39,7 @@ func poke(modify self: Second) {
 }
 
 func first() -> First {
-    return (raw = 0)
+    return {.raw = 0}
 }
 
 record Opts {
@@ -48,6 +48,6 @@ record Opts {
 }
 
 func find_first(raw: uint) -> Ref[First]? {
-    var found: First = (raw = raw)
+    var found: First = {.raw = raw}
     return ref found
 }

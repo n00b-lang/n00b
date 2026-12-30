@@ -9,7 +9,7 @@ func render(self: Ref[Lamp], **style: string = "plain") -> string fail: string {
 }
 
 func main() {
-    var l: Lamp = (on = true)
+    var l: Lamp = {.on = true}
     require l.on
 }
 

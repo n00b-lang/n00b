@@ -19,42 +19,42 @@ private const gc_names: Array[string] = [
 ]
 
 func filter_gc(gc: internal.types.Gc) -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.gc, lo = cast[u32] gc,
-            hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.gc, .lo = cast[u32] gc,
+            .hi = 0, .set = nil}
 }
 
 func filter_script(script: internal.types.Script)
     -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.script,
-            lo = cast[u32] script, hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.script,
+            .lo = cast[u32] script, .hi = 0, .set = nil}
 }
 
 func filter_bidi(bidi: internal.types.Bidi_Class)
     -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.bidi, lo = cast[u32] bidi,
-            hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.bidi, .lo = cast[u32] bidi,
+            .hi = 0, .set = nil}
 }
 
 func filter_property(prop: internal.types.Property)
     -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.property,
-            lo = cast[u32] prop, hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.property,
+            .lo = cast[u32] prop, .hi = 0, .set = nil}
 }
 
 func filter_block(block: internal.types.Block)
     -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.block,
-            lo = cast[u32] block, hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.block,
+            .lo = cast[u32] block, .hi = 0, .set = nil}
 }
 
 func filter_eaw(eaw: internal.types.Eaw) -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.eaw, lo = cast[u32] eaw,
-            hi = 0, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.eaw, .lo = cast[u32] eaw,
+            .hi = 0, .set = nil}
 }
 
 func filter_range(lo: char, hi: char) -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.range, lo = cast[u32] lo,
-            hi = cast[u32] hi, set = nil)
+    return {.kind = internal.types.Char_Filter_Kind.range, .lo = cast[u32] lo,
+            .hi = cast[u32] hi, .set = nil}
 }
 
 private func count_wide_chars(chars: string) -> uint {
@@ -79,10 +79,10 @@ private func count_wide_chars(chars: string) -> uint {
 }
 
 func char_set(chars: string) -> internal.types.Char_Set {
-    var out: internal.types.Char_Set = (ascii_lo = 0, ascii_hi = 0,
-        ranges = sys.abi.list_with_length(
+    var out: internal.types.Char_Set = {.ascii_lo = 0, .ascii_hi = 0,
+        .ranges = sys.abi.list_with_length(
             new[Array[internal.types.Char_Pair]](
-                cast[int] count_wide_chars(chars)), 0))
+                cast[int] count_wide_chars(chars)), 0)}
 
     var pos: u32 = 0
 
@@ -105,7 +105,7 @@ func char_set(chars: string) -> internal.types.Char_Set {
                 out.ascii_hi |= cast[u64](1) << cast[u64] (cast[u32](cp) - 64)
             }
             else {
-                let pair: internal.types.Char_Pair = (lo = cp, hi = cp)
+                let pair: internal.types.Char_Pair = {.lo = cp, .hi = cp}
                 out.ranges.append(pair)
             }
         }
@@ -138,8 +138,8 @@ func holds(self: internal.types.Char_Set, cp: char) -> bool {
 }
 
 func filter_char_set(s: internal.types.Char_Set) -> internal.types.Char_Filter {
-    return (kind = internal.types.Char_Filter_Kind.set, lo = 0, hi = 0,
-            set = s)
+    return {.kind = internal.types.Char_Filter_Kind.set, .lo = 0, .hi = 0,
+            .set = s}
 }
 
 func filter_chars(chars: string) -> internal.types.Char_Filter {
@@ -283,8 +283,8 @@ func ranges(self: internal.types.Char_Filter)
 
     var i: uint = 0
     while i < runs {
-        pv[i] = (lo = acc.data[cast[u32](i) * 2],
-                 hi = acc.data[cast[u32](i) * 2 + 1])
+        pv[i] = {.lo = acc.data[cast[u32](i) * 2],
+                 .hi = acc.data[cast[u32](i) * 2 + 1]}
         i += 1
     }
 

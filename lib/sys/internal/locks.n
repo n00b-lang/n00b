@@ -448,8 +448,8 @@ func unlock(ref reference: Ref[Rw_Lock], **all: bool = false) {
 record __R_Lock_Ctx { lock: Ref[Rw_Lock] }
 record __W_Lock_Ctx { lock: Ref[Rw_Lock] }
 
-func reading(ref lock: Rw_Lock)     -> __R_Lock_Ctx { return (lock = ref lock) }
-func writing(ref lock: Rw_Lock)     -> __W_Lock_Ctx { return (lock = ref lock) }
+func reading(ref lock: Rw_Lock)     -> __R_Lock_Ctx { return {.lock = ref lock} }
+func writing(ref lock: Rw_Lock)     -> __W_Lock_Ctx { return {.lock = ref lock} }
 func locking(ref lock: Simple_Lock) -> Ref[Simple_Lock] { return ref lock }
 
 func __enter(self: __R_Lock_Ctx) { self.lock.__value.read_lock() }

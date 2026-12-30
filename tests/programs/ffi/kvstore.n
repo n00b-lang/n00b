@@ -45,11 +45,11 @@ func same(left: Array[u8], right: Array[u8]) -> bool {
 
 func open(path: string) -> Store fail: Kv_Error {
     if path == "" {
-        let failure: Kv_Error = (code = 2)
+        let failure: Kv_Error = {.code = 2}
         fail failure
     }
     stores += 1
-    let store: Store = (id = stores)
+    let store: Store = {.id = stores}
     return store
 }
 
@@ -72,14 +72,14 @@ func collect() {
 
 func put(store: Store, key: Array[u8], val: Array[u8]) fail: Kv_Error {
     if key.len() == 0 {
-        let failure: Kv_Error = (code = 2)
+        let failure: Kv_Error = {.code = 2}
         fail failure
     }
     if val.len() == 0 {
         panic("empty value")
     }
     collect()
-    let item: Pair = (store = store.id, key = key, val = val)
+    let item: Pair = {.store = store.id, .key = key, .val = val}
     records.append(item)
 }
 
@@ -97,7 +97,7 @@ func get(store: Store, key: Array[u8]) -> Array[u8]? fail: Kv_Error {
 
 func iter_new(store: Store, prefix: Array[u8]) -> Kv_Cursor fail: Kv_Error {
     positions.append(0)
-    let cursor: Kv_Cursor = (store = store.id, id = cast[int](positions.len()) - 1)
+    let cursor: Kv_Cursor = {.store = store.id, .id = cast[int](positions.len()) - 1}
     return cursor
 }
 
@@ -108,7 +108,7 @@ func iter_next(cursor: Kv_Cursor) -> Entry? {
         at += 1
         if item.store == cursor.store {
             positions[cursor.id] = at
-            let entry: Entry = (key = item.key, val = item.val)
+            let entry: Entry = {.key = item.key, .val = item.val}
             return entry
         }
     }

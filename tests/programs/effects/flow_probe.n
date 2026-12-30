@@ -22,7 +22,7 @@ func via_scalar(x: int) -> int {
 }
 
 func via_local(x: int, y: int) -> int {
-    var q: Pair = (a = 0, b = 0)
+    var q: Pair = {.a = 0, .b = 0}
     q.a = x
     q.b = y
     return q.a
@@ -115,7 +115,7 @@ func caught(p: Pair, k: int) -> bool {
 }
 
 func main() -> nil {
-    var p: Pair = (a = 1, b = 2)
+    var p: Pair = {.a = 1, .b = 2}
     var pairs: Array[Pair] = new[Array[Pair]](1)
     _ = by_value(p)
     _ = handled(p, 5)

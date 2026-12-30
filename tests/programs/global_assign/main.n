@@ -17,6 +17,6 @@ holder.slots.values = [4000000000, 5, 6]
 require holder.slots.values[0] == 4000000000
 require holder.slots.values[2] == 6
 require holder.slots.tag == 7 and holder.slots.after == 99
-var local: holder.Slots = (tag = 1, values = [1, 2, 3], after = 2)
+var local: holder.Slots = {.tag = 1, .values = [1, 2, 3], .after = 2}
 local.values = [7, 8, 9]
 require local.values[1] == 8 and local.tag == 1 and local.after == 2

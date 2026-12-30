@@ -230,7 +230,7 @@ func finish(ref parser: Parser) -> Status {
 }
 
 func materialized_result(status: Status) -> Materialized {
-    return (status = status, root = nil, root_type = 0, root_index = 0)
+    return {.status = status, .root = nil, .root_type = 0, .root_index = 0}
 }
 
 func materialize_open(base: Ref[byte], length: uint,
@@ -247,11 +247,11 @@ func materialize_open(base: Ref[byte], length: uint,
             parser.status = Status.bad_state
         }
     }
-    return (parser = parser, batch_active = false, batch_offset = 0,
-            root_offset = 0, root_type = 0,
-            logical_bindings = new[Dict[u32, u32]](),
-            hash_bindings = new[Dict[u64, u32]](),
-            capture = nil, restoring = false, image = image, status = parser.status)
+    return {.parser = parser, .batch_active = false, .batch_offset = 0,
+            .root_offset = 0, .root_type = 0,
+            .logical_bindings = new[Dict[u32, u32]](),
+            .hash_bindings = new[Dict[u64, u32]](),
+            .capture = nil, .restoring = false, .image = image, .status = parser.status}
 }
 
 func relocate_batch(ref materializer: Materializer,
@@ -349,10 +349,10 @@ func materialize_next(ref materializer: Materializer) -> Materialized {
                 }
             }
             materializer.batch_active = false
-            return (status = Status.ok,
-                root = item_at(materializer.parser.base, materializer.root_offset),
-                root_type = materializer.root_type,
-                root_index = materializer.parser.roots - 1)
+            return {.status = Status.ok,
+                .root = item_at(materializer.parser.base, materializer.root_offset),
+                .root_type = materializer.root_type,
+                .root_index = materializer.parser.roots - 1}
         }
         if item.kind == Item_Kind.stop {
             return materialized_result(Status.end)

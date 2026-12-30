@@ -40,7 +40,7 @@ require overloads.span(first, first) == 2
 require overloads.span("wide") == "w"
 require overloads.span("wide", scale = 2) == "wi"
 
-let opts: overloads.Opts = (a = 50, b = nil)
+let opts: overloads.Opts = {.a = 50, .b = nil}
 require opts.a != nil
 require opts.b == nil
 

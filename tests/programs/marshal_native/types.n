@@ -27,7 +27,7 @@ func main() {
         sys.marshal.capture_open(writer)
     var word: u64 = 0x123456789abcdef0
     var other: i32 = 0
-    var root: Typed = (spec = typeof(other), place = bitptr(ref word))
+    var root: Typed = {.spec = typeof(other), .place = bitptr(ref word)}
 
     let typed_found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(root))
     require typed_found != nil

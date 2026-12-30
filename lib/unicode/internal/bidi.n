@@ -962,10 +962,10 @@ func bidi_open(s: string, para_level: u8? = nil) -> Bidi {
         cap = byte_len
     }
 
-    var p: Bidi = (cps = new[Array[char]](cast[int] cap),
-                   types = new[Array[u8]](cast[int] cap),
-                   levels = new[Array[u8]](cast[int] cap), len = 0,
-                   para_level = 0)
+    var p: Bidi = {.cps = new[Array[char]](cast[int] cap),
+                   .types = new[Array[u8]](cast[int] cap),
+                   .levels = new[Array[u8]](cast[int] cap), .len = 0,
+                   .para_level = 0}
 
     if byte_len != 0 and is_text(s) {
         var pos: u32 = 0

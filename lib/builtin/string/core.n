@@ -469,9 +469,9 @@ func __string_storage(s: string) -> Array[u8]? {
         return nil
     }
     let length: u64 = view.__value.selector & length_mask
-    var shape: Byte_Array_Shape = (total_count = length, rank = 1,
-        flat_rank = 1, flags = 0, reserved_zero = 0, extent = length)
-    var value: Byte_Array_Value = (data = view.__value.data, descriptor = ref shape)
+    var shape: Byte_Array_Shape = {.total_count = length, .rank = 1,
+        .flat_rank = 1, .flags = 0, .reserved_zero = 0, .extent = length}
+    var value: Byte_Array_Value = {.data = view.__value.data, .descriptor = ref shape}
     let storage: Ref[Array[u8]] = unsafe_cast[Ref[Array[u8]]] ref value
     return storage.__value
 }
@@ -930,7 +930,7 @@ private flagset Utf8_Check {
     cont = too_long | overlong_2 | two_conts,
 }
 
-private const utf8_tab1: vector.V16u8 = (bits = vector.lanes_bits([
+private const utf8_tab1: vector.V16u8 = {.bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_long),
     cast[u8](Utf8_Check.too_long),
     cast[u8](Utf8_Check.too_long),
@@ -947,9 +947,9 @@ private const utf8_tab1: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.lead_3),
     cast[u8](Utf8_Check.lead_4),
-]))
+])}
 
-private const utf8_tab2: vector.V16u8 = (bits = vector.lanes_bits([
+private const utf8_tab2: vector.V16u8 = {.bits = vector.lanes_bits([
     cast[u8](Utf8_Check.carry | Utf8_Check.overlong_3 | Utf8_Check.overlong_2 | Utf8_Check.too_large_1000_or_overlong_4),
     cast[u8](Utf8_Check.carry | Utf8_Check.overlong_2),
     cast[u8](Utf8_Check.carry),
@@ -966,9 +966,9 @@ private const utf8_tab2: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.big | Utf8_Check.surrogate),
     cast[u8](Utf8_Check.big),
     cast[u8](Utf8_Check.big),
-]))
+])}
 
-private const utf8_tab3: vector.V16u8 = (bits = vector.lanes_bits([
+private const utf8_tab3: vector.V16u8 = {.bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
@@ -985,17 +985,17 @@ private const utf8_tab3: vector.V16u8 = (bits = vector.lanes_bits([
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
     cast[u8](Utf8_Check.too_short),
-]))
+])}
 
-private const v_e0_thr: vector.V16u8 = (bits = vector.lanes_bits([
+private const v_e0_thr: vector.V16u8 = {.bits = vector.lanes_bits([
     0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60,
     0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60,
-]))
+])}
 
-private const v_f0_thr: vector.V16u8 = (bits = vector.lanes_bits([
+private const v_f0_thr: vector.V16u8 = {.bits = vector.lanes_bits([
     0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70,
     0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70, 0x70,
-]))
+])}
 
 private func continuation(s: string, i: uint) -> bool {
     let b: u8 = __string_byte(s, i)
@@ -1051,7 +1051,7 @@ record Utf8_Step {
 }
 
 func utf8_decode_step(s: string, pos: u32) -> Utf8_Step {
-    var step: Utf8_Step = (cp = cast[char] 0, adv = 0)
+    var step: Utf8_Step = {.cp = cast[char] 0, .adv = 0}
     let len: uint = byte_len(s)
     let p: uint = cast[uint] pos
     let b0: u8 = byte_at(s, p)

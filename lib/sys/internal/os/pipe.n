@@ -109,5 +109,5 @@ func pipe() -> Pipe fail: internal.errno.Errno {
     } else {
         fail internal.errno.Errno.ENOSYS
     }
-    return (read = fds[0], write = fds[1])
+    return {.read = fds[0], .write = fds[1]}
 }

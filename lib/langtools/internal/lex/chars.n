@@ -30,7 +30,7 @@ func char_set(text: string) -> Char_Set {
     }
     var other: Array[u32] = containers.list.to_array(others)
     sort.sort(other)
-    return (low = low, high = high, other = other)
+    return {.low = low, .high = high, .other = other}
 }
 
 func has(set: Char_Set, c: char) -> bool {
@@ -132,13 +132,13 @@ func fixed(text: string) -> Char_Pred {
 }
 
 func ascii_members(p: Char_Pred) -> Char_Set {
-    return (low = p.low, high = p.high, other = new[Array[u32]](0))
+    return {.low = p.low, .high = p.high, .other = new[Array[u32]](0)}
 }
 
 private func term(kind: Term_Kind) -> Step {
-    return (add = true, kind = kind, lo = 0, hi = 0, cats = 0,
-            prop = unicode.Property.white_space, id = 0,
-            chars = char_set(""), set = nil)
+    return {.add = true, .kind = kind, .lo = 0, .hi = 0, .cats = 0,
+            .prop = unicode.Property.white_space, .id = 0,
+            .chars = char_set(""), .set = nil}
 }
 
 func chars_term(text: string) -> Step {

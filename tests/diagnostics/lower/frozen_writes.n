@@ -7,8 +7,8 @@ record Pt {
     c: Counter
 }
 
-const points: Array[Pt] = [(x = 1, c = (n = 1)), (x = 2, c = (n = 2))]
-const FIXED: Counter = (n = 1)
+const points: Array[Pt] = [{.x = 1, .c = {.n = 1}}, {.x = 2, .c = {.n = 2}}]
+const FIXED: Counter = {.n = 1}
 
 func record_copy() -> int {
     var p = points[0]
@@ -18,7 +18,7 @@ func record_copy() -> int {
 
 func rebound(view c: Counter) -> int {
     var other = c
-    other = (n = 5)
+    other = {.n = 5}
     other.n = 6
     return other.n
 }
@@ -34,7 +34,7 @@ func deep_record() {
 }
 
 func deep_view(view c: Counter, flag: bool) {
-    var target: Counter = (n = 0)
+    var target: Counter = {.n = 0}
     if flag {
         target = c
     }

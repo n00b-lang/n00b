@@ -70,7 +70,7 @@ func __add(view self: Money, view other: Money) -> Money {
         print(sys.io.stderr, "adding")!
     } fail(e) {
     }
-    return (cents = self.cents + other.cents)
+    return {.cents = self.cents + other.cents}
 }
 
 func lookup(table: Dict[Key, int], k: Key) -> int? {

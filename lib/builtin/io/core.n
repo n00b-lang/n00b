@@ -20,7 +20,7 @@ func write(self: sys.io.Fd, at: Ref[byte], count: uint) -> uint
 }
 
 func writer_capabilities(self: sys.io.Fd) -> Writer_Capabilities {
-    return (styled = true, terminal_fd = self.handle)
+    return {.styled = true, .terminal_fd = self.handle}
 }
 
 func write_all(w: Writer, at: Ref[byte], count: uint) -> nil

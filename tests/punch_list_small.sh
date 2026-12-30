@@ -41,7 +41,7 @@ grep -q '^panic: reached code marked `unreachable()`$' "$tmp/stderr"
 
 cat >"$tmp/normalize.n" <<'EOF'
 let t = (1, 2)
-let r = (a = 1, b = 2)
+let r = {.a = 1, .b = 2}
 var l: List[int] = []
 var d: Dict[int, int] = {}
 var a: Array[int][3][]

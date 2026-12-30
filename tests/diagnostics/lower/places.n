@@ -7,11 +7,11 @@ object Holder {
 }
 
 func __init(self: Holder) {
-    self.p = (n = 0)
+    self.p = {.n = 0}
 }
 
 func make() -> Point {
-    return (n = 1)
+    return {.n = 1}
 }
 
 func temporary() {
@@ -23,7 +23,7 @@ func temporary_ref() {
 }
 
 func let_record() {
-    let p: Point = (n = 1)
+    let p: Point = {.n = 1}
     (p).n = 3
 }
 
@@ -40,5 +40,5 @@ func atomic_part() {
 }
 
 func literal_place() {
-    (n = 1).n = 3
+    {.n = 1}.n = 3
 }

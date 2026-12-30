@@ -4,7 +4,7 @@ record Holder {
     b: Buffer?
     n: int
 }
-var h: Holder = (b = "x", n = 1)
+var h: Holder = {.b = "x", .n = 1}
 func wrong() -> Buffer {
     return "text"
 }

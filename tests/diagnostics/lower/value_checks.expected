@@ -66,7 +66,7 @@ tests/diagnostics/lower/value_checks.n:202:8: warning N00B-N0023: type `Tuple_Bu
 tests/diagnostics/lower/value_checks.n:206:6: warning N00B-N0019: function `__init` is never called
   help: call it or delete it
 tests/diagnostics/lower/value_checks.n:211:21: error N00B-T0585: cannot cast `Tuple[u8, u8]` to `Tuple_Target`: a positional tuple never converts to a record or object
-  help: use a field tuple, which names each field: `(name = value, ...)`
+  help: use a record literal, which names each field: `{.name = value, ...}`
 tests/diagnostics/lower/value_checks.n:216:21: error N00B-T0585: cannot cast `Tuple[y: u8]` to `Tuple_Target`: field `y` does not match
 tests/diagnostics/lower/value_checks.n:220:6: warning N00B-N0019: function `constructed_cast` is never called
   help: call it or delete it

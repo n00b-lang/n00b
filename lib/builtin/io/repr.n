@@ -11,7 +11,7 @@ enum Repr_Mode {
 }
 
 private const default_string_format: io.format.String_Repr = (
-    common = io.format.default_repr_options, hex = false)
+    .common = io.format.default_repr_options, .hex = false)
 
 private func format_style_tag(w: io.core.Writer, tag: string, closing: bool)
     -> uint fail: sys.io.Errno {
@@ -45,10 +45,10 @@ private func format_substitution(w: io.core.Writer, r: string.style.Style_Record
         }
         case position {
             let ix_fmt: io.format.Int_Format = (
-                common = io.format.default_repr_options,
-                sep_policy = io.format.Format_Num_Sep.none,
-                plus_policy = io.format.Format_Plus.never,
-                is_signed = false, hex = false, add_prefix = false)
+                .common = io.format.default_repr_options,
+                .sep_policy = io.format.Format_Num_Sep.none,
+                .plus_policy = io.format.Format_Plus.never,
+                .is_signed = false, .hex = false, .add_prefix = false)
             out += io.format.format_uint(cast[u128] sub.position, ix_fmt,
                                          w)!
         }

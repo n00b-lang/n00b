@@ -71,7 +71,7 @@ func increment_reborrow(ref counter: Counter) {
     pointer.__value.count += 1
 }
 
-var counter: Counter = (count = 0)
+var counter: Counter = {.count = 0}
 increment(counter)
 increment_twice(counter)
 require counter.count == 3
@@ -83,13 +83,13 @@ handler.function = ref increment
 handler.function.call(counter)
 require counter.count == 5
 
-var trait_counter: Counter = (count = 7)
+var trait_counter: Counter = {.count = 7}
 trait_counter.bump_ref()
 bump_bounded(trait_counter)
 bump_dynamic(trait_counter)
 require trait_counter.count == 10
 
-var holder: Holder = (counter = (count = 4))
+var holder: Holder = {.counter = {.count = 4}}
 increment(holder.counter)
 require holder.counter.count == 5
 
@@ -98,23 +98,23 @@ func increment_object(ref counter: Object_Counter) -> int {
     return counter.count
 }
 
-var object_counter: Object_Counter = (count = 6)
+var object_counter: Object_Counter = {.count = 6}
 require increment_object(object_counter) == 7
 require object_counter.count == 7
 bump_bounded(object_counter)
 require object_counter.count == 8
 bump_dynamic(object_counter)
 require object_counter.count == 9
-let held_object: Object_Counter = (count = 8)
+let held_object: Object_Counter = {.count = 8}
 require increment_object(held_object) == 9
 require held_object.count == 9
-require increment_object((count = 9)) == 10
+require increment_object({.count = 9}) == 10
 require choose(counter) == 5
 require choose(object_counter) == 9
 var object_handler: Object_Callback
 object_handler.function = ref increment_object
 require object_handler.function.call(held_object) == 10
-require object_handler.function.call((count = 20)) == 21
+require object_handler.function.call({.count = 20}) == 21
 let boxed_object: Object_Ref_Callback =
     callback[Object_Ref_Callback](increment_object)
 require boxed_object.call(held_object) == 11
@@ -131,8 +131,8 @@ func borrow_generic(ref _value: 'T) -> int {
     return 1
 }
 
-var generic_int: Generic_Counter[int] = (count = 10, payload = 20)
-var generic_bool: Generic_Counter[bool] = (count = 30, payload = true)
+var generic_int: Generic_Counter[int] = {.count = 10, .payload = 20}
+var generic_bool: Generic_Counter[bool] = {.count = 30, .payload = true}
 forward_generic(generic_int)
 forward_generic(generic_bool)
 require borrow_generic(generic_int) == 1

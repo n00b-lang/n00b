@@ -200,7 +200,7 @@ var allocator_callbacks: Ref[byte]? = nil
 var allocator_callback_count: uint = 0
 var allocator_callback_capacity: uint = 0
 var allocator_callback_index: internal.gc.hash.Hash_Tab =
-    (slots = nil, bits = 0, n = 0)
+    {.slots = nil, .bits = 0, .n = 0}
 
 func allocator_callback_record() -> Ref[internal.abi.Type_Record] {
     return internal.abi.record_of(Allocator_Callbacks)
@@ -237,7 +237,7 @@ var allocator_domains: Ref[byte]? = nil
 var allocator_domain_count: uint = 0
 var allocator_domain_capacity: uint = 0
 var allocator_domain_index: internal.gc.hash.Hash_Tab =
-    (slots = nil, bits = 0, n = 0)
+    {.slots = nil, .bits = 0, .n = 0}
 
 func allocator_domain_record() -> Ref[internal.abi.Type_Record] {
     return internal.abi.record_of(Allocator_Domain)

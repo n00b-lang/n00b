@@ -653,8 +653,8 @@ func read_at(location: Ref[Location], slot: Ref[Any]) {
 }
 
 func field_get(owner: 'R, ordinal: u32) -> 'F {
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     field_locate(__box_of(owner), nil, 0, ordinal, ref location)
     read_at(ref location, __result_box())
     return __box_as(__result_box())
@@ -706,8 +706,8 @@ func slot_reference(slot: Ref[Any]) -> Ref['R] {
 }
 
 func field_ref(owner: Ref['R], ordinal: u32) -> Ref['F] {
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     field_locate(__box_of(owner), nil, 0, ordinal, ref location)
     reference_at(ref location, __result_box())
     return __box_as(__result_box())
@@ -723,8 +723,8 @@ func ref_differ(left: Ref['T], right: Ref['T]) -> bool {
 
 func dispatch_address(source: Ref[Any], writable: bool, slot: Ref[Any]) {
     let type_index: u32 = box_view(source).__value.type_field & 0x7fffffff
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     if type_row(type_index).__value.kind
         == cast[u32](internal.abi.Type_Kind.reference_type) {
         reference_locate(source, ref location)
@@ -757,16 +757,16 @@ func ref_address_mut_open(source: 'R) -> Ref['T] {
 }
 
 func ref_get(target: Ref['T]) -> 'T {
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     reference_locate(__box_of(target), ref location)
     read_at(ref location, __result_box())
     return __box_as(__result_box())
 }
 
 func option_storage(reference: Ref[Any]) -> Location {
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     reference_locate(reference, ref location)
     require location.address != nil and location.bit_offset == 0
     return location
@@ -801,8 +801,8 @@ func option_payload(target: Ref['T?]) -> Ref['T] {
 }
 
 func element_storage(items: Ref[Any], index: i64) -> Location {
-    var location: Location = (address = nil, type_index = 0, reserved = 0,
-                              bit_offset = 0, width = 0)
+    var location: Location = {.address = nil, .type_index = 0, .reserved = 0,
+                              .bit_offset = 0, .width = 0}
     require array_locate(items, index, ref location)
     require location.address != nil and location.bit_offset == 0
     return location

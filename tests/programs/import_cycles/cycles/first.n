@@ -7,7 +7,7 @@ record Token {
 }
 
 func token(weight: int) -> Token {
-    return (weight = weight)
+    return {.weight = weight}
 }
 
 func weight_of(item: Token) -> int {

@@ -56,7 +56,7 @@ func loop_slice() -> uint {
 }
 
 func held_field() -> uint {
-    let h: Holder = (b = buffer_from_string("held"))
+    let h: Holder = {.b = buffer_from_string("held")}
     return measure(h.b)
 }
 
@@ -199,7 +199,7 @@ try {
 require kept_by_callee()
 require written_after_return()
 require written_after_end()
-var tagged: Tagged = (b = buffer_from_string("tag"), n = 0)
+var tagged: Tagged = {.b = buffer_from_string("tag"), .n = 0}
 require field_writes(ref tagged) == 3
 require tagged.n == 5
 require byte_len(tagged.b) == 8

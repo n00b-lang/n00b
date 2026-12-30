@@ -13,11 +13,11 @@ trait Index_Read {
 }
 
 func __read(self: Array[Choice], index: int) -> Other {
-    result = (value = 9)
+    result = {.value = 9}
     return result
 }
 
-let values: Array[Choice] = [(number = 7)]
+let values: Array[Choice] = [{.number = 7}]
 let item = values[0]
 switch item {
     case value { require item.value == 9 }

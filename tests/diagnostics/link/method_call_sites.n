@@ -22,7 +22,7 @@ func twice(item: 'T) -> int {
     return item.scale(by = "two")
 }
 
-var b: Holder = (n = 2)
+var b: Holder = {.n = 2}
 require b.scale(1, 2) == 2
 require b.scale() == 2
 require b.scale(by = "two") == 4

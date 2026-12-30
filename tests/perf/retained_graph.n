@@ -11,7 +11,7 @@ func build(length: int) -> Ref[Node]? {
     var head: Ref[Node]? = nil
     var i = 0
     while i < length {
-        var node: Node = (value = i, next = head)
+        var node: Node = {.value = i, .next = head}
         head = ref node
         i += 1
     }
@@ -33,7 +33,7 @@ func run(live: int, churn: int) -> int {
     let kept: Ref[Node]? = build(live)
     var i = 0
     while i < churn {
-        var made: Node = (value = i, next = nil)
+        var made: Node = {.value = i, .next = nil}
         sink = ref made
         i += 1
     }

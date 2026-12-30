@@ -33,7 +33,7 @@ func open(heap: Ref[internal.gc.core.Heap], capacity: uint) -> Image_Owner? {
     segment.__value.next = heap.__value.images
     heap.__value.images = segment
     internal.gc.registry.write_unlock(heap)
-    return (heap = heap, segment = segment)
+    return {.heap = heap, .segment = segment}
 }
 
 func base(ref owner: Image_Owner) -> Ref[byte] {

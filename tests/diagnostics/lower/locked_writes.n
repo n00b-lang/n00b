@@ -1,8 +1,8 @@
 import sys.locks
 import sys.threads
 
-var guard: sys.locks.Mutex = (state = 0, should_wake = 0, owner = 0,
-                              nesting = 0, collector = false)
+var guard: sys.locks.Mutex = {.state = 0, .should_wake = 0, .owner = 0,
+                              .nesting = 0, .collector = false}
 var direct_total: int = 0
 var wrapped_total: int = 0
 var managed_total: int = 0
@@ -15,7 +15,7 @@ record Locked {
     mutex: Ref[sys.locks.Mutex]
 }
 func locked(view mutex: Ref[sys.locks.Mutex]) -> Locked {
-    return (mutex = mutex)
+    return {.mutex = mutex}
 }
 func __enter(self: Locked) { sys.locks.lock(self.mutex.__value) }
 func __exit(self: Locked, value: nil, failure: 'E? = nil) {

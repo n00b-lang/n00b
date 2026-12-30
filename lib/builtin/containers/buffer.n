@@ -94,11 +94,11 @@ private record Buffer_Write {
 }
 
 private func reading(buffer: Buffer) -> Buffer_Read {
-    return (buffer = buffer)
+    return {.buffer = buffer}
 }
 
 private func writing(buffer: Buffer) -> Buffer_Write {
-    return (buffer = buffer)
+    return {.buffer = buffer}
 }
 
 private func __enter(self: Buffer_Read) {
@@ -567,7 +567,7 @@ func raw_repr(self: Buffer, w: io.core.Writer, mode: io.repr.Repr_Mode,
 }
 
 func writer_capabilities(self: Buffer) -> io.core.Writer_Capabilities {
-    return (styled = self.styled, terminal_fd = -1)
+    return {.styled = self.styled, .terminal_fd = -1}
 }
 
 func write(self: Buffer, at: Ref[byte], count: uint) -> uint

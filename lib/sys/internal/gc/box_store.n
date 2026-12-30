@@ -453,8 +453,8 @@ func array_replace_row(destination: Ref[Any], index: i64,
 }
 
 func empty_location() -> internal.box.Location {
-    return (address = nil, type_index = 0, reserved = 0, bit_offset = 0,
-            width = 0)
+    return {.address = nil, .type_index = 0, .reserved = 0, .bit_offset = 0,
+            .width = 0}
 }
 
 func ref_set(target: Ref['T], value: 'T) {
@@ -550,8 +550,8 @@ record Single_Shape layout(c) {
 func array_with_length(count: uint) -> Array['T] {
     let slot: Ref[Any] = __result_box()
     var extent: u64 = count
-    var shape: Single_Shape = (total_count = 0, rank = 0, flat_rank = 0,
-                               flags = 0, reserved_zero = 0, extent = 0)
+    var shape: Single_Shape = {.total_count = 0, .rank = 0, .flat_rank = 0,
+                               .flags = 0, .reserved_zero = 0, .extent = 0}
     new_array(internal.box.box_view(slot).__value.type_field & 0x7fffffff, count, 1,
               1, unsafe_cast[Ref[byte]] ref extent,
               unsafe_cast[Ref[byte]] ref shape, slot)

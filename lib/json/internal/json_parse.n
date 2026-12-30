@@ -50,9 +50,9 @@ private func close_frame(modify stack: Frame?) -> Json {
     let f: Frame = stack
     stack = f.parent
     if f.is_object {
-        return (o = f.pairs)
+        return {.o = f.pairs}
     }
-    return (l = f.items)
+    return {.l = f.items}
 }
 
 private func close_and_attach(modify stack: Frame?,
@@ -77,17 +77,17 @@ func build_from(cursor: internal.json_cursor.Json_Cursor['S]) -> Json fail: Json
                 let top: Frame = stack
                 top.key = e.key
             case s:
-                attach_value(stack, (s = e.s), doc)
+                attach_value(stack, {.s = e.s}, doc)
             case i:
-                attach_value(stack, (i = e.i), doc)
+                attach_value(stack, {.i = e.i}, doc)
             case f:
-                attach_value(stack, (f = e.f), doc)
+                attach_value(stack, {.f = e.f}, doc)
             case true_value:
-                attach_value(stack, (b = true), doc)
+                attach_value(stack, {.b = true}, doc)
             case false_value:
-                attach_value(stack, (b = false), doc)
+                attach_value(stack, {.b = false}, doc)
             case n:
-                attach_value(stack, (n = nil), doc)
+                attach_value(stack, {.n = nil}, doc)
             case exit:
                 close_and_attach(stack, doc)
             case done:
@@ -108,8 +108,8 @@ func parse_json(input: string) -> Json fail: Json_Error {
         try {
             base = as_text(base)!
         } fail(e) {
-            fail (message = "invalid UTF-8 in input", offset = 0, line = 1,
-                col = 1)
+            fail {.message = "invalid UTF-8 in input", .offset = 0, .line = 1,
+                .col = 1}
         }
     }
     let src: internal.json_source.String_Source =

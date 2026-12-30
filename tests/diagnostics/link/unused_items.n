@@ -30,12 +30,12 @@ func dead() -> int {
     return helper_of_dead() + dead_only
 }
 func helper_of_dead() -> int {
-    let d: Only_Dead = (q = 1)
+    let d: Only_Dead = {.q = 1}
     return d.q
 }
 func make() -> Used {
     never_read = 5
-    return (a = 1, b = counter, c = 3)
+    return {.a = 1, .b = counter, .c = 3}
 }
 func main() {
     let u = make()

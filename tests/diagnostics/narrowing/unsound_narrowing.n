@@ -50,7 +50,7 @@ func promoted_wrong_branch(entry: Entry) -> int {
     return twice(entry.value)
 }
 
-var entry: Entry = (value = 4)
+var entry: Entry = {.value = 4}
 require modified(entry) > 0
 require referenced(entry) > 0
 require through_ref(ref entry) > 0

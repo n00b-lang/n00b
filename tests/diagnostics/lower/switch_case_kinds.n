@@ -84,7 +84,7 @@ func by_point(p: Point, q: Point) -> uint {
     }
 }
 
-let origin: Point = (x = 0)
+let origin: Point = {.x = 0}
 require by_number(97) == 1
 require by_char('q') == 2
 require by_flag(true) == 1

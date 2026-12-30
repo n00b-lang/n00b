@@ -1314,7 +1314,7 @@ emit_n00b_record_taker(const n00b_t *g, writ_emit_t *emit, const writ_record_vie
     writ_emit_line(emit, "");
     writ_emit_open(emit, "private func __ffi_take_%.*s(bytes: Ref[Ffi_Bytes]) -> %.*s", S(record->name), S(type));
     writ_emit_line(emit, "let value: Ffi_Bytes = bytes.__value");
-    writ_emit_text(emit, "var lifted: %.*s = (", S(type));
+    writ_emit_text(emit, "var lifted: %.*s = {", S(type));
     for (size_t f = 0; f < count; f++) {
         writ_str_t length = writ_str_format(g->session, "__ffi_%.*s_%.*s_length", S(record->name),
                                             S(fields[f]->name));
@@ -1324,10 +1324,10 @@ emit_n00b_record_taker(const n00b_t *g, writ_emit_t *emit, const writ_record_vie
         const writ_n00b_type_t *array_tree = array_of(g, named(g, scalar_type(g, fields[f]->type->target)));
         writ_str_t array = type_text(g, array_tree);
         take_params[f + 1] = ref_of(g, array_tree);
-        writ_emit_text(emit, "%s%.*s = new[%.*s](cast[int]%.*s(value.data))", f ? ", " : "",
+        writ_emit_text(emit, "%s.%.*s = new[%.*s](cast[int]%.*s(value.data))", f ? ", " : "",
                        S(writ_profile_name(g->profile, WRIT_NAMING_FIELD, fields[f]->name)), S(array), S(length));
     }
-    writ_emit_line(emit, ")");
+    writ_emit_line(emit, "}");
     add_copy_helper(g, writ_str_format(g->session, "__ffi_%.*s_take", S(record->name)),
                     field_symbol(g, record, writ_cstr("take"), ""), take_params, count + 1, named(g, writ_cstr("nil")));
     writ_emit_text(emit, "__ffi_%.*s_take(bytes", S(record->name));
@@ -1735,7 +1735,7 @@ emit_opaque_record(const n00b_t *g, writ_emit_t *emit, const writ_record_view_t 
     writ_emit_line(emit, "");
     writ_emit_open(emit, "func %.*s() -> %.*s", S(writ_profile_name(g->profile, WRIT_NAMING_FN, record->name)),
                    S(type));
-    writ_emit_line(emit, "let value: %.*s = (storage = new[%.*s](%u))", S(type), S(buffer_type(g)),
+    writ_emit_line(emit, "let value: %.*s = {.storage = new[%.*s](%u)}", S(type), S(buffer_type(g)),
                    record->type ? record->type->size : 0);
     writ_emit_line(emit, "return value");
     writ_emit_close(emit, nullptr);
@@ -1857,8 +1857,8 @@ static void
 emit_table(writ_emit_t *emit, writ_str_t table, writ_str_t element)
 {
     writ_emit_line(emit,
-                   "private var %.*s: Ffi_Table[%.*s] = (slots = new[Array[%.*s?]](0), owners = new[Array[uint]](0), "
-                   "next_free = new[Array[uint]](0), count = 0, free_head = 0)",
+                   "private var %.*s: Ffi_Table[%.*s] = {.slots = new[Array[%.*s?]](0), .owners = new[Array[uint]](0), "
+                   ".next_free = new[Array[uint]](0), .count = 0, .free_head = 0}",
                    S(table), S(element), S(element));
 }
 
@@ -1896,7 +1896,7 @@ emit_callback_invoker(const n00b_t *g, writ_emit_t *emit, const writ_fn_view_t *
     emit_table(emit, table, entry);
     writ_emit_line(emit, "");
     writ_emit_open(emit, "private func %.*s(value: %.*s, once: bool) -> u64", S(callback_table(g, name, "register")), S(name));
-    writ_emit_line(emit, "let entry: %.*s = (value = value, once = once)", S(entry));
+    writ_emit_line(emit, "let entry: %.*s = {.value = value, .once = once}", S(entry));
     writ_emit_line(emit, "return __ffi_table_insert(%.*s, entry)", S(table));
     writ_emit_close(emit, nullptr);
     writ_emit_line(emit, "");
@@ -2038,11 +2038,11 @@ emit_cell_constructor(writ_emit_t *emit, writ_str_t type, writ_str_t name, writ_
                       const writ_str_t *fields, size_t count, size_t kept, writ_str_t raw)
 {
     writ_emit_open(emit, "func %.*s(raw: uint%.*s) -> %.*s", S(name), S(keep_param), S(type));
-    writ_emit_text(emit, "let cell: %.*s_Cell = (raw = %.*s", S(type), S(raw));
+    writ_emit_text(emit, "let cell: %.*s_Cell = {.raw = %.*s", S(type), S(raw));
     for (size_t f = 0; f < count; f++) {
-        writ_emit_text(emit, ", %.*s = %s", S(fields[f]), f == kept ? "keep" : "nil");
+        writ_emit_text(emit, ", .%.*s = %s", S(fields[f]), f == kept ? "keep" : "nil");
     }
-    writ_emit_line(emit, ")");
+    writ_emit_line(emit, "}");
     writ_emit_line(emit, "return cell");
     writ_emit_close(emit, nullptr);
 }
@@ -2455,7 +2455,7 @@ emit_fail(const wrapper_t *w, writ_emit_t *emit, writ_str_t code, writ_str_t tex
 {
     writ_str_t type = error_type(w);
     if (writ_str_eq(type, writ_cstr("Ffi_Error"))) {
-        writ_emit_line(emit, "let failure: Ffi_Error = (code = %.*s, text = %.*s, fn = \"%.*s\")", S(code),
+        writ_emit_line(emit, "let failure: Ffi_Error = {.code = %.*s, .text = %.*s, .fn = \"%.*s\"}", S(code),
                        S(text), S(w->plan->fn->contract_name));
         writ_emit_line(emit, "fail failure");
         return;
@@ -2538,17 +2538,17 @@ static void
 emit_values(const wrapper_t *w, writ_emit_t *emit, const core_list_t(shim_param_t) *params, const uint32_t *outs,
             size_t count, bool with_outcome)
 {
-    writ_emit_text(emit, "let values: %.*s = (%s", S(result_type_name(w)), with_outcome ? "outcome = which" : "");
+    writ_emit_text(emit, "let values: %.*s = {%s", S(result_type_name(w)), with_outcome ? ".outcome = which" : "");
     for (size_t r = 0; r < count; r++) {
         for (size_t i = 0; i < params->len; i++) {
             const shim_param_t *p = &params->data[i];
             if (p->kind == PARAM_OUT && p->item == outs[r] && writ_str_eq(p->name, w->plan->items[outs[r]].name)) {
-                writ_emit_text(emit, "%s%.*s = %.*s", r || with_outcome ? ", " : "", S(local_name(w, outs[r])),
+                writ_emit_text(emit, "%s.%.*s = %.*s", r || with_outcome ? ", " : "", S(local_name(w, outs[r])),
                                S(lifted(w, p)));
             }
         }
     }
-    writ_emit_line(emit, ")");
+    writ_emit_line(emit, "}");
     writ_emit_line(emit, "return values");
 }
 
@@ -2644,14 +2644,14 @@ static void
 emit_zero_record(const n00b_t *g, writ_emit_t *emit, writ_str_t local, const writ_type_view_t *type)
 {
     const writ_record_view_t *record = writ_model_record_named(g->model, type->name);
-    writ_emit_text(emit, "var %.*s: %.*s = (", S(local), S(scalar_type(g, type)));
+    writ_emit_text(emit, "var %.*s: %.*s = {", S(local), S(scalar_type(g, type)));
     for (size_t f = 0; record && f < record->fields_count; f++) {
         const writ_type_view_t *field = record->fields[f].type;
         writ_str_t zero = field && field->kind == WRIT_TYPE_BOOL ? writ_cstr("false") : writ_cstr("0");
-        writ_emit_text(emit, "%s%.*s = %.*s", f ? ", " : "",
+        writ_emit_text(emit, "%s.%.*s = %.*s", f ? ", " : "",
                        S(writ_profile_name(g->profile, WRIT_NAMING_FIELD, record->fields[f].name)), S(zero));
     }
-    writ_emit_line(emit, ")");
+    writ_emit_line(emit, "}");
 }
 
 static const writ_record_view_t *
@@ -3254,7 +3254,7 @@ emit_wrapper(const n00b_t *g, writ_emit_t *emit, size_t fn, const writ_plan_view
                                  : local_name(&w, p->item);
             writ_str_t type = type_text(g, p->n00b_type->item);
             const writ_type_view_t *item_type_view = plan->items[p->item].type;
-            writ_str_t zero = writ_str_eq(type, writ_cstr("Ffi_Bytes")) ? writ_cstr("(data = 0, length = 0)")
+            writ_str_t zero = writ_str_eq(type, writ_cstr("Ffi_Bytes")) ? writ_cstr("{.data = 0, .length = 0}")
                               : writ_str_eq(type, writ_cstr("bool"))    ? writ_cstr("false")
                               : item_type_view && item_type_view->kind == WRIT_TYPE_ENUM
                                   ? writ_str_format(g->session, "cast[%.*s]0", S(type))
@@ -4104,7 +4104,7 @@ emit_export_holds(const n00b_t *g, writ_emit_t *emit)
     writ_emit_line(emit, "");
     writ_emit_open(emit, "private func __export_hold(handle: uint, items: List[Array[u8]])");
     writ_emit_line(emit, "__export_drop(handle)");
-    writ_emit_line(emit, "let hold: Export_Hold = (handle = handle, items = items)");
+    writ_emit_line(emit, "let hold: Export_Hold = {.handle = handle, .items = items}");
     writ_emit_line(emit, "__export_holds.append(hold)");
     writ_emit_close(emit, nullptr);
     writ_emit_line(emit, "");

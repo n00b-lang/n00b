@@ -23,13 +23,13 @@ func write_graph(path: string, value: 'T, duplicate: bool = false,
     let complete: uint = sys.marshal.writer_bytes(writer)
     let fd: i32 = sys.os.open(path, sys.os.Access.write_only,
         create = true, truncate = true)!
-    let output: sys.io.Fd = (handle = fd)
+    let output: sys.io.Fd = {.handle = fd}
     write_all(output, base, complete)!
     sys.os.close(fd)!
 }
 
 func make_child() -> Ref[byte] {
-    var probe: embed_types.Embedded_Node = (value = 0, next = nil)
+    var probe: embed_types.Embedded_Node = {.value = 0, .next = nil}
     let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
     require found != nil
     let row: Ref[sys.abi.Type_Record] = found
@@ -53,20 +53,20 @@ func main() {
     let child: Ref[byte] = make_child()
     var nodes: Array[embed_types.Embedded_Node] =
         new[Array[embed_types.Embedded_Node]](2)
-    nodes[0] = (value = 1, next = child)
-    nodes[1] = (value = 2, next = child)
+    nodes[0] = {.value = 1, .next = child}
+    nodes[1] = {.value = 2, .next = child}
     var enums: Array[embed_types.Embedded_Enum] = [
         embed_types.Embedded_Enum.first,
         embed_types.Embedded_Enum.second,
         embed_types.Embedded_Enum.second
     ]
     var variants: Array[embed_types.Embedded_Variant] = [
-        (empty = nil),
-        (number = 42),
-        (text = "a variant string that is definitely not inline"),
-        (node = child)
+        {.empty = nil},
+        {.number = 42},
+        {.text = "a variant string that is definitely not inline"},
+        {.node = child}
     ]
-    var object: embed_types.Embedded_Object = (value = 77)
+    var object: embed_types.Embedded_Object = {.value = 77}
     try {
         write_graph("words.marshal", words)!
         write_graph("strings.marshal", strings)!
