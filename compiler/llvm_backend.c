@@ -7275,11 +7275,11 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
                       th_type *source_type, th_type *target_type,
                       bool in_frame)
 {
-    if (!value || !source_type || !target_type) return nullptr;
+    if (!value || !source_type || !target_type) { if (getenv("N00BB_ADAPT_DEBUG")) fprintf(stderr, "adaptval: null input\n"); return nullptr; }
     LLVMContextRef context = LLVMGetModuleContext(state->module);
     LLVMTypeRef target = value_type(state->function->owner, target_type,
                                    context);
-    if (!target) return nullptr;
+    if (!target) { if (getenv("N00BB_ADAPT_DEBUG")) fprintf(stderr, "adaptval: no target llvm type\n"); return nullptr; }
     th_ctx *types = ir_module_types(state->function->owner);
     bool source_any = th_builtin_kind_of(th_resolve(source_type))
         == TH_BUILTIN_ANY;
@@ -7320,7 +7320,7 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
         th_type *source_payload = source_repr.payload_type;
         th_type *target_payload = target_repr.payload_type;
         LLVMValueRef presence = option_presence(state, &source_repr, value);
-        if (!presence) return nullptr;
+        if (!presence) { if (getenv("N00BB_ADAPT_DEBUG")) fprintf(stderr, "adaptval: no presence\n"); return nullptr; }
         LLVMValueRef present = LLVMBuildICmp(state->builder, LLVMIntNE,
             presence, LLVMConstNull(LLVMTypeOf(presence)),
             "option.call.present");
@@ -7338,10 +7338,10 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
                                               source_type, value);
         LLVMValueRef converted = payload ? adapt_call_value_with(state,
             payload, source_payload, target_payload, in_frame) : nullptr;
-        if (!converted) return nullptr;
+        if (!converted) { if (getenv("N00BB_ADAPT_DEBUG")) fprintf(stderr, "adaptval: payload convert failed\n"); return nullptr; }
         LLVMValueRef some = option_some(state, &target_repr, target_type,
                                         converted);
-        if (!some) return nullptr;
+        if (!some) { if (getenv("N00BB_ADAPT_DEBUG")) fprintf(stderr, "adaptval: option_some failed\n"); return nullptr; }
         LLVMBasicBlockRef some_end = LLVMGetInsertBlock(state->builder);
         LLVMBuildBr(state->builder, done);
         LLVMPositionBuilderAtEnd(state->builder, done);
@@ -7362,6 +7362,13 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
                                                      target_type);
     if (target == box) return box_value_with(state, value, source_type,
                                              in_frame);
+    {
+        core_string_t ps = source_type ? n00bb_print_type(types, th_resolve(source_type)) : CORE_STRING_STATIC("?");
+        core_string_t pt = target_type ? n00bb_print_type(types, th_resolve(target_type)) : CORE_STRING_STATIC("?");
+        fprintf(stderr, "adaptfail-final: source=%.*s target=%.*s\n",
+                (int)ps.u8_bytes, ps.data ? (const char *)ps.data : "?",
+                (int)pt.u8_bytes, pt.data ? (const char *)pt.data : "?");
+    }
     return nullptr;
 }
 
@@ -7505,7 +7512,15 @@ static LLVMValueRef
 adapt_call_result(lower_state_t *state, LLVMValueRef value,
                   th_type *source_signature, th_type *target_signature)
 {
-    if (!value || !source_signature || !target_signature) return nullptr;
+    if (!value || !source_signature || !target_signature) { fprintf(stderr, "adaptfail: null input v=%d ss=%d ts=%d\n", !!value, !!source_signature, !!target_signature); return nullptr; }
+    if (getenv("N00BB_ADAPT_DEBUG")) {
+        th_ctx *dbg_types = ir_module_types(state->function->owner);
+        core_string_t ds = n00bb_print_type(dbg_types, source_signature);
+        core_string_t dt = n00bb_print_type(dbg_types, target_signature);
+        fprintf(stderr, "adaptenter: source=%.*s target=%.*s\n",
+                (int)ds.u8_bytes, ds.data ? (const char *)ds.data : "?",
+                (int)dt.u8_bytes, dt.data ? (const char *)dt.data : "?");
+    }
     ir_module_t *owner = state->function->owner;
     th_type *source_success = th_func_ret(source_signature);
     th_type *source_failure = th_func_error(source_signature);
@@ -7516,12 +7531,12 @@ adapt_call_result(lower_state_t *state, LLVMValueRef value,
     if (!target_failure) target_failure = th_name(ir_module_types(owner),
                                                   CORE_STRING_STATIC("nil"));
     if (!source_success || !source_failure || !target_success
-        || !target_failure) return nullptr;
+        || !target_failure) { fprintf(stderr, "adaptfail: missing parts\n"); return nullptr; }
     bool source_fails = ir_machine_of(owner, source_failure).class
         != IR_CLASS_VOID;
     bool target_fails = ir_machine_of(owner, target_failure).class
         != IR_CLASS_VOID;
-    if (source_fails != target_fails) return nullptr;
+    if (source_fails != target_fails) { fprintf(stderr, "adaptfail: fails mismatch source=%d target=%d\n", source_fails, target_fails); return nullptr; }
     bool in_frame = box_in_frame(state, state->current_instruction);
     if (!source_fails) return adapt_call_value_with(state, value,
         source_success, target_success, in_frame);
@@ -7537,12 +7552,11 @@ adapt_call_result(lower_state_t *state, LLVMValueRef value,
     LLVMTypeRef target_error = value_type(owner, target_failure, context);
     if (!source_result || !target_result || !source_ok || !source_error
         || !target_ok || !target_error
-        || LLVMTypeOf(value) != source_result) return nullptr;
+        || LLVMTypeOf(value) != source_result) { fprintf(stderr, "adaptfail: result types src_result=%d tgt_result=%d ok_eq=%d err_eq=%d typeof_eq=%d\n", !!source_result, !!target_result, source_ok == target_ok, source_error == target_error, source_result ? LLVMTypeOf(value) == source_result : -1); return nullptr; }
     bool void_success = ir_machine_of(owner, source_success).class
         == IR_CLASS_VOID;
     if (void_success != (ir_machine_of(owner, target_success).class
-                         == IR_CLASS_VOID))
-        return nullptr;
+                         == IR_CLASS_VOID)) { fprintf(stderr, "adaptfail: void_success mismatch\n"); return nullptr; }
     if (source_ok == target_ok && source_error == target_error)
         return value;
 

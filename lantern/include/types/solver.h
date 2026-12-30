@@ -1,6 +1,7 @@
 #ifndef TYPES_SOLVER_H
 #define TYPES_SOLVER_H
 
+#include "ir/interval.h"
 #include "ir/ir.h"
 #include "lib/buffer.h"
 #include "logic/datalog.h"
@@ -87,6 +88,11 @@ typedef bool (*ty_constant_index_fn)(void *context, const ir_instr_t *at,
 typedef bool (*ty_omittable_fn)(void *context, th_type *record,
                                 core_string_t member);
 
+typedef th_type *(*ty_literal_type_fn)(void *context,
+                                       const ir_instr_t *at,
+                                       uint32_t operand,
+                                       ir_interval_t *range_out);
+
 ty_solver_t *ty_solver_new(th_ctx *types, core_datalog_engine_t *logic);
 void         ty_solver_set_methods(ty_solver_t *s, ty_call_method_fn methods,
                                    void *context);
@@ -106,8 +112,18 @@ void         ty_solver_set_constant_index(ty_solver_t *s,
                                           void *context);
 void         ty_solver_set_omittable(ty_solver_t *s, ty_omittable_fn omittable,
                                      void *context);
+void         ty_solver_set_literal_type(ty_solver_t *s,
+                                       ty_literal_type_fn literal_type,
+                                       void *context);
+void         ty_protect_var(ty_solver_t *s, th_type *var);
+bool         ty_var_protected(ty_solver_t *s, th_type *var);
+void         ty_record_channel_default(ty_solver_t *s, th_type *var);
+size_t       ty_finalize_channels(ty_solver_t *s);
 void         ty_solver_free(ty_solver_t *s);
 th_ctx      *ty_solver_types(ty_solver_t *s);
+th_type     *ty_solver_literal_type(ty_solver_t *s, const ir_instr_t *at,
+                                    uint32_t operand,
+                                    ir_interval_t *range_out);
 
 bool ty_declare_trait(ty_solver_t *s, core_string_t trait,
                       const core_string_t *methods, size_t n);
@@ -125,6 +141,9 @@ bool     ty_require(ty_solver_t *s, ty_pred_t pred, ty_why_t why);
 
 bool     ty_solve(ty_solver_t *s);
 th_type *ty_generalize(ty_solver_t *s, th_type *t);
+th_type *ty_freshen(ty_solver_t *s, th_type *t);
+th_type *ty_generalize_keep_channel(ty_solver_t *s, th_type *t,
+                                    bool keep_channel);
 th_type *ty_instantiate(ty_solver_t *s, th_type *scheme, ty_why_t why);
 th_type *ty_instantiate_declared(ty_solver_t *s, th_type *t, ty_why_t why);
 th_type *ty_dispatch_instance(ty_solver_t *s, const ir_instr_t *at);

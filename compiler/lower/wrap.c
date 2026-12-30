@@ -874,6 +874,25 @@ wrap_finish_archived(n00bb_tu_state_t *state, th_type *layer,
     return copy;
 }
 
+static void
+wrap_alias_open_vars(th_ctx *types, th_type *type,
+                     core_list_t(th_type_ptr_t) *out)
+{
+    th_type **vars = nullptr;
+    size_t    count = th_free_vars(types, type, &vars);
+    for (size_t i = 0; i < count; i++) {
+        th_type *v = th_resolve(vars[i]);
+        if (!v || th_kind_of(v) != TH_VAR || th_var_ref(v)
+            || th_var_name(v).u8_bytes)
+            continue;
+        bool seen = false;
+        for (size_t j = 0; j < out->len && !seen; j++)
+            seen = th_resolve(out->data[j]) == v;
+        if (!seen) core_list_push(*out, vars[i]);
+    }
+    core_free(vars);
+}
+
 static ir_func_t *
 wrap_archived_alias(n00bb_tu_state_t *state, ir_module_t *owner,
                     ir_func_t *generic,
@@ -887,9 +906,34 @@ wrap_archived_alias(n00bb_tu_state_t *state, ir_module_t *owner,
         (int)tag.u8_bytes, tag.data);
     ir_func_t *alias = ir_func_find(owner, core_buffer_string(&name));
     core_string_t failure = {0};
-    if (!alias)
+    if (!alias) {
+        th_ctx *types = state->types;
+        core_list_t(th_type_ptr_t) open = core_list_new(th_type_ptr_t);
+        wrap_alias_open_vars(types, generic->type, &open);
+        for (uint32_t p = 0; p < generic->n_params; p++)
+            wrap_alias_open_vars(types, generic->params[p]->type, &open);
+        for (uint32_t l = 0; l < generic->n_locals; l++)
+            wrap_alias_open_vars(types, generic->locals[l]->type, &open);
+        for (uint32_t b = 0; b < generic->n_blocks; b++)
+            for (uint32_t i = 0; i < generic->blocks[b]->n_instrs; i++) {
+                ir_instr_t *in = generic->blocks[b]->instrs[i];
+                if (in->dest && in->dest->type)
+                    wrap_alias_open_vars(types, in->dest->type, &open);
+                for (uint32_t o = 0; o < in->n_operands; o++) {
+                    ir_value_t *v = ir_operand_value(&in->operands[o]);
+                    if (v && v->type)
+                        wrap_alias_open_vars(types, v->type, &open);
+                }
+            }
+        th_type **fresh = core_alloc_array(th_type *,
+                                           open.len ? open.len : 1);
+        for (size_t i = 0; i < open.len; i++)
+            fresh[i] = th_var(types);
         alias = ir_func_clone_into(generic, owner, core_buffer_string(&name),
-                                  nullptr, nullptr, 0, &failure);
+            (const th_type *const *)open.data, fresh, open.len, &failure);
+        core_free(fresh);
+        core_list_free(open);
+    }
     core_buffer_release(&name);
     if (!alias || !ir_annot_set(ir_module_ctx(owner), &alias->annots,
             (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.wrap.target"),

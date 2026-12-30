@@ -69,6 +69,11 @@ static th_type *callee_type(gen_t *g, ir_func_t *target, ir_instr_t *call)
         return ty_instantiate_declared(g->s, target->type, why_of(call, 2));
     }
 
+    if (call
+        && ir_annot_get(&call->annots,
+            CORE_STRING_STATIC("n00bb.wrap.proceed-call")))
+        return ty_freshen(g->s, target->type);
+
     bool     found  = false;
     th_type *scheme = core_dict_get(&g->schemes, target, &found);
 
@@ -708,6 +713,15 @@ static bool settle_failure(ty_solver_t *s, ir_func_t *f)
         || th_var_name(failure).u8_bytes) {
         return false;
     }
+    if (ir_annot_get(&f->annots,
+            CORE_STRING_STATIC("n00bb.wrap.target"))) {
+        return false;
+    }
+
+    if (ty_var_protected(s, failure)) {
+        ty_record_channel_default(s, failure);
+        return false;
+    }
     for (size_t p = 0; p < th_func_nparams(signature); p++) {
         th_type **open  = nullptr;
         size_t    count = th_free_vars(types, th_func_param(signature, p)->type,
@@ -743,7 +757,8 @@ bool ty_constrain_group(ty_solver_t *s, const ir_group_pdg_t *g,
         ty_solve(s);
         bool settled = false;
         for (uint32_t i = 0; i < ir_group_pdg_component_size(g, c); i++) {
-            settled |= settle_failure(s, ir_group_pdg_component_at(g, c, i));
+            settled |= settle_failure(s,
+                                      ir_group_pdg_component_at(g, c, i));
         }
         if (settled) {
             ty_solve(s);
@@ -751,7 +766,10 @@ bool ty_constrain_group(ty_solver_t *s, const ir_group_pdg_t *g,
         for (uint32_t i = 0; i < ir_group_pdg_component_size(g, c); i++) {
             ir_func_t *f = ir_group_pdg_component_at(g, c, i);
 
-            core_dict_put(&gen.schemes, f, ty_generalize(s, f->type));
+            bool keep_channel = ir_annot_get(&f->annots,
+                CORE_STRING_STATIC("n00bb.wrap.target")) != nullptr;
+            core_dict_put(&gen.schemes, f,
+                ty_generalize_keep_channel(s, f->type, keep_channel));
         }
     }
     core_dict_free(&gen.schemes);
