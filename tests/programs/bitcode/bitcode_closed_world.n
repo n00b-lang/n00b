@@ -45,9 +45,7 @@ require w.tag == 1
 require stored.level == 2
 require pair(1) == pair(1)
 
-callback Add_One {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Add_One(value: int) -> int {
 }
 
 func add_one(value: int) -> int {
@@ -55,7 +53,7 @@ func add_one(value: int) -> int {
 }
 
 func make_callback() -> Add_One {
-    return callback[Add_One](ref add_one)
+    return callback[Add_One](add_one)
 }
 
 let callback_value = make_callback()

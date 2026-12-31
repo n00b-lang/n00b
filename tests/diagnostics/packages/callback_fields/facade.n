@@ -1,0 +1,8 @@
+import auto_consumer
+import manual_consumer
+import selective_consumer
+import wildcard_consumer
+
+package callback_fields {
+    export auto_consumer
+}

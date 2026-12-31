@@ -2352,8 +2352,14 @@ bool n00bb_dispatch_target_for(const n00bb_dispatch_index_t *index,
         return true;
     }
     for (size_t u = 0; !target->signature && u < analysis->units.len; u++) {
+        n00bb_tu_state_t *state = tu_state(analysis->units.data[u]);
         target->signature = n00bb_callback_method_signature(
-            types, receiver, method, tu_state(analysis->units.data[u]));
+            types, receiver, method, state);
+        if (target->signature) {
+            n00bb_callback_contract_t *contract =
+                n00bb_callback_contract_for_type(state, receiver);
+            target->function = contract ? contract->symbol : nullptr;
+        }
     }
     if (target->signature) {
         target->kind = N00BB_TARGET_CALLBACK;
@@ -2398,6 +2404,9 @@ static bool coerces(void *context, th_type *to, th_type *from);
 static core_string_t function_parameter_name(
     const n00bb_dispatch_index_t *dispatch, parse_sym_entry_t *function,
     size_t index);
+static core_string_t function_rest_parameter_name(
+    const n00bb_dispatch_index_t *dispatch, parse_sym_entry_t *function,
+    th_type *signature);
 
 typedef enum : uint8_t {
     FIT_EXACT,
@@ -2665,6 +2674,10 @@ static bool overload_takes(const n00bb_dispatch_index_t *index,
     for (size_t k = 0; ok && k < keywords; k++) {
         core_string_t name = th_func_kw(call, k)->name;
         bool          found = th_func_kw_lookup(signature, name) != nullptr;
+        if (!found && rest)
+            found = core_string_eq(function_rest_parameter_name(index, symbol,
+                                                                signature),
+                                   name);
 
         for (size_t p = count; !found && p < params; p++) {
             found    = core_string_eq(function_parameter_name(index, symbol,
@@ -2771,6 +2784,11 @@ static overload_outcome_t choose_overload(
                                                         given->name);
             th_type          *want  = taken ? taken->type : nullptr;
 
+            const th_param *rest = th_func_rest(option->signature);
+            if (!want && rest && core_string_eq(function_rest_parameter_name(
+                index, option->symbol, option->signature), given->name))
+                want = th_array(ir_ctx_types(index->analysis->ir_context),
+                                rest->type);
             for (size_t p = count;
                  !want && p < th_func_nparams(option->signature); p++) {
                 if (core_string_eq(function_parameter_name(index,
@@ -5422,6 +5440,39 @@ static bool check_write_sites(core_translation_unit_t *const *units,
     return ok;
 }
 
+static bool
+callback_field_withheld(n00bb_link_analysis_t *analysis,
+                        core_translation_unit_t *unit,
+                        core_translation_unit_t *owner,
+                        parse_sym_entry_t *field)
+{
+    if (!field || !field->owner_type || !core_string_eq(
+            field->owner_type->adt_kind, CORE_STRING_STATIC("callback")))
+        return false;
+    core_string_t owner_package = n00bb_package_id(owner);
+    core_string_t caller_package = n00bb_package_id(unit);
+    if (core_string_eq(owner_package, caller_package)) return false;
+    field = canonical_symbol(field);
+    core_string_t caller_namespace = n00bb_package_namespace(unit);
+    if (parse_sym_binding(field,
+            CORE_STRING_STATIC("n00bb.external-export"))) return false;
+    for (size_t i = 0; i < analysis->units.len; i++) {
+        n00bb_tu_state_t *state = tu_state(analysis->units.data[i]);
+        for (size_t p = 0; state && p < state->package_declarations.len; p++)
+            for (size_t e = 0;
+                 e < state->package_declarations.data[p].exports.len; e++) {
+                n00bb_package_export_t *export =
+                    &state->package_declarations.data[p].exports.data[e];
+                if (!export->symbol
+                    || canonical_symbol(export->symbol) != field) continue;
+                if (!export->grantee.data
+                    || core_string_eq(export->grantee, caller_namespace))
+                    return false;
+            }
+    }
+    return true;
+}
+
 static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
                                core_translation_unit_t *unit,
                                const ir_instr_t        *in)
@@ -5439,7 +5490,11 @@ static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
         base = ir_operand_value(&base->def->operands[0]);
     }
 
-    th_type          *receiver = base ? th_resolve(base->type) : nullptr;
+    ir_annot_t *callback_owner = ir_annot_get((ir_annots_t *)&in->annots,
+        CORE_STRING_STATIC("n00bb.callback-owner"));
+    th_type *receiver = callback_owner && callback_owner->kind == IR_ANNOT_TYPE
+        ? th_resolve(callback_owner->t)
+        : base ? th_resolve(base->type) : nullptr;
 
     if (receiver && in->op == IR_OP_FIELD
         && th_kind_of(receiver) == TH_INDIRECTION) {
@@ -5456,12 +5511,26 @@ static bool check_field_access(th_ctx *types, n00bb_link_analysis_t *analysis,
         ? parse_symtab_lookup_in(scope, in->operands[1].name)
         : nullptr;
 
-    if (!field || !owner || owner == unit || !field->is_field
-        || !member_is_private(field, field->owner_type)) {
+    if (!field || !owner || owner == unit || !field->is_field)
         return true;
-    }
-
     core_diagnostics_t *diagnostics = core_translation_unit_diagnostics(unit);
+    bool private = member_is_private(field, field->owner_type);
+    if (!private && callback_field_withheld(analysis, unit, owner, field)) {
+        n00bb_report(core_translation_unit_diagnostics(unit), unit,
+            N00B_DIAG_CALLBACK_FIELD_NOT_EXPORTED,
+            n00bb_name_location(unit, in->span, field->name),
+            N00B_TEXT_CALLBACK_FIELD_NOT_EXPORTED,
+            N00BB_ARGS(ARG_TEXT(field->name),
+                       ARG_TEXT(n00bb_print_type(types, receiver)),
+                       ARG_TEXT(n00bb_package_namespace(owner))));
+        n00bb_diag_declared_here(diagnostics, field,
+                                 N00B_TEXT_FIELD_IS_DECLARED_HERE);
+        n00bb_report_help(diagnostics, N00B_TEXT_EXPORT_CALLBACK_FIELDS,
+                          N00BB_NO_ARGS);
+        return false;
+    }
+    if (!private) return true;
+
     core_string_t       module      = owner->module.identifier;
 
     n00bb_report(diagnostics, unit, N00B_DIAG_FIELD_NOT_VISIBLE,
@@ -5503,6 +5572,20 @@ static bool check_untyped(th_ctx *types, core_translation_unit_t *const *units,
 
     for (size_t u = 0; u < count; u++) {
         n00bb_tu_state_t *state  = tu_state(units[u]);
+        bool unresolved_callback = false;
+        core_dict_foreach(&state->deferred_callbacks, item) {
+            const ir_instr_t *in = item->key;
+            th_type *type = in && in->dest
+                ? th_resolve(in->dest->type) : nullptr;
+            if (!type || th_kind_of(type) != TH_VAR) continue;
+            n00bb_report(core_translation_unit_diagnostics(units[u]), units[u],
+                N00B_DIAG_CALLBACK_TYPE_UNINFERRED,
+                n00bb_span_location(in->span),
+                N00B_TEXT_CALLBACK_TYPE_UNINFERRED, N00BB_NO_ARGS);
+            unresolved_callback = true;
+            ok = false;
+        }
+        if (unresolved_callback) continue;
         ir_module_t      *module = state->interface_module
                                        || core_diagnostics_failed(
                                            core_translation_unit_diagnostics(
@@ -5713,10 +5796,17 @@ static core_string_t function_parameter_name(
     n00bb_function_parameter_facts_t *facts  = function
         ? parse_sym_binding(function, N00BB_PARAMETER_FACTS_KEY)
         : nullptr;
-    parse_sym_entry_t                 *formal =
-        facts && index < facts->param_count && facts->params[index].node
-            ? parse_tree_sym(facts->params[index].node)
-            : nullptr;
+    n00bb_function_parameter_ref_t *fact = nullptr;
+    size_t cursor = 0;
+    for (size_t i = 0; facts && i < facts->param_count; i++) {
+        if (facts->params[i].variadic) continue;
+        if (cursor++ == index) {
+            fact = &facts->params[i];
+            break;
+        }
+    }
+    parse_sym_entry_t *formal = fact && fact->node
+        ? parse_tree_sym(fact->node) : nullptr;
 
     if (formal) {
         return formal->name;
@@ -5735,6 +5825,23 @@ static core_string_t function_parameter_name(
     return name;
 }
 
+static core_string_t function_rest_parameter_name(
+    const n00bb_dispatch_index_t *dispatch, parse_sym_entry_t *function,
+    th_type *signature)
+{
+    parse_grammar_t *grammar = dispatch && dispatch->analysis
+        ? dispatch->analysis->grammar : nullptr;
+    parse_sym_entry_t *rest = function
+        ? formal_rest_symbol(grammar,
+            callable_formal_parameters(grammar, function)) : nullptr;
+    if (rest) return rest->name;
+    core_string_t name = {0};
+    uint8_t flags = 0;
+    (void)function_interface_parameter(function, th_func_nparams(signature),
+                                       &name, &flags, nullptr);
+    return name;
+}
+
 static core_string_t parameter_name(void *context, const ir_instr_t *at,
                                     th_type *receiver, core_string_t method,
                                     size_t index)
@@ -5746,6 +5853,10 @@ static core_string_t parameter_name(void *context, const ir_instr_t *at,
         return (core_string_t){0};
     }
 
+    if (target.signature && th_func_rest(target.signature)
+        && index == th_func_nparams(target.signature))
+        return function_rest_parameter_name(context, target.function,
+                                            target.signature);
     return function_parameter_name(context, target.function, index);
 }
 
@@ -7981,6 +8092,29 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
                 core_list_push(functions, f);
             }
         }
+    }
+    for (size_t i = 0; i < analysis->emitted_functions.len; i++) {
+        ir_func_t *function = analysis->emitted_functions.data[i];
+        if (!function || !function->n_blocks
+            || (!ir_annot_get(&function->annots,
+                CORE_STRING_STATIC("n00bb.wrap.deferred-instance"))
+            && !ir_annot_get(&function->annots,
+                CORE_STRING_STATIC("n00bb.wrap.callback-instance"))))
+            continue;
+        ir_instr_t *result_default = nullptr;
+        for (uint32_t b = 0; !result_default && b < function->n_blocks; b++)
+            for (uint32_t j = 0; j < function->blocks[b]->n_instrs; j++) {
+                ir_instr_t *in = function->blocks[b]->instrs[j];
+                ir_value_t *source = in->op == IR_OP_COPY && in->n_operands == 1
+                    ? ir_operand_value(&in->operands[0]) : nullptr;
+                if (source && core_string_starts_with(source->name,
+                        CORE_STRING_STATIC("__n00bb_result_nil_"))) {
+                    result_default = in;
+                    break;
+                }
+            }
+        prepare_function(tu_state(units[0]), function, result_default);
+        core_list_push(functions, function);
     }
     core_dict_free(&defaults);
 

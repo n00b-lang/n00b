@@ -1,0 +1,1 @@
+tests/diagnostics/packages/callback_wildcard_noncallback/facade.n:4:5: error N00B-M0026: `impl.Point` is not a callback type, so `.*` cannot export its fields

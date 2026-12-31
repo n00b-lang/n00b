@@ -1,8 +1,6 @@
 import baked_slots_dep
 
-callback Add_One {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Add_One(value: int) -> int {
 }
 
 func add_one(value: int) -> int {
@@ -10,7 +8,11 @@ func add_one(value: int) -> int {
 }
 
 func make_callback() -> Add_One {
-    return callback[Add_One](ref add_one)
+    return callback[Add_One](add_one)
+}
+
+func make_callback_from_ref(handler: Ref[(int) -> int]) -> Add_One {
+    return callback[Add_One](handler)
 }
 
 func box_integer(value: int) -> Any {
@@ -51,6 +53,7 @@ func shared(flag: bool) -> int {
 }
 
 const handler = make_callback()
+const indirect_handler = make_callback_from_ref(ref add_one)
 const scale = baked_slots_dep.make_scale()
 const boxed_integer = box_integer(6 * 7)
 const boxed_string = box_string("a string long enough to live on the heap")
@@ -59,6 +62,7 @@ func main() -> nil {
     var total: int = 2 + 3
     require total == 5
     require handler.call(41) == 42
+    require indirect_handler.call(41) == 42
     require scale.call(14) == 42
     require inspect_integer(boxed_integer) == 42
     let text = inspect_string(boxed_string)

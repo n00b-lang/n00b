@@ -15,7 +15,7 @@ func worker() {
 }
 
 require abs(-2) == 2
-require sys.threads.thread_start(callback[sys.threads.Thread_Entry](ref worker))
+require sys.threads.thread_start(callback[sys.threads.Thread_Entry](worker))
 while __atomic_load(ref done) == 0 {
     sys.threads.thread_yield()
 }

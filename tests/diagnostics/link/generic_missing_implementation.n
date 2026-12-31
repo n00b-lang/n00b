@@ -1,6 +1,4 @@
-callback Step {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Step(value: int) -> int {
 }
 
 func bump(value: int) -> int {
@@ -11,5 +9,5 @@ func same(a: 'T, b: 'T) -> bool {
     return a == b
 }
 
-let step: Step = callback[Step](ref bump)
+let step: Step = callback[Step](bump)
 require same(step, step)

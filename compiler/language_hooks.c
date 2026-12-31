@@ -29,6 +29,7 @@ static core_list_t(core_string_t)
 language_hooks(const th_env *environment)
 {
     core_list_t(core_string_t) hooks = core_list_new(core_string_t);
+    core_list_push(hooks, CORE_STRING_STATIC("__call"));
     size_t count = environment ? th_env_declaration_count(environment) : 0;
     for (size_t d = 0; d < count; d++) {
         th_env_declaration_view_t view = {0};

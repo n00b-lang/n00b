@@ -182,14 +182,11 @@ func allocator_page_register(owner: uint,
     return true
 }
 
-callback Gc_Seen {
-    call(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
-    handler(storage: Ref[byte], size: uint, kind: typespec, count: uint) -> nil
+callback Gc_Seen(storage: Ref[byte], size: uint, kind: typespec,
+                 count: uint) -> nil {
 }
 
-callback Gc_Finished {
-    call() -> nil
-    handler() -> nil
+callback Gc_Finished() -> nil {
 }
 
 record Allocator_Callbacks layout(c) {

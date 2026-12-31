@@ -1,5 +1,7 @@
 #include "compiler_rewrite.h"
 
+#include <string.h>
+
 #include "cached_body.h"
 #include "compiler_lower_emit.h"
 #include "compiler_tu.h"
@@ -51,6 +53,9 @@ core_list_decl(n00bb_rewrite_ptr_t);
 typedef bool (*n00bb_sink_fn)(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                               uint32_t o, th_type *target);
 typedef bool (*n00bb_site_fn)(n00bb_rewrite_t *rewrite, ir_instr_t *in);
+
+static bool n00bb_rewrite_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                                   th_type *receiver_type);
 
 static bool
 n00bb_rewrite_open(n00bb_rewrite_t *rewrite, n00bb_link_analysis_t *analysis,
@@ -1331,11 +1336,13 @@ n00bb_bind_call_target(ir_func_t *caller, ir_instr_t *call,
                        ir_func_t *target, bool typed_against_target)
 {
     th_type *signature = th_resolve(target->type);
-    return n00bb_place_named_arguments(call, target)
-        && (typed_against_target || option_arguments_to(call, target))
-        && n00bb_settle_infallible_outcome(caller, call,
-               th_kind_of(signature) == TH_FUNCTION
-                   ? th_func_error(signature) : nullptr);
+    bool placed = n00bb_place_named_arguments(call, target);
+    bool options = placed && (typed_against_target
+        || option_arguments_to(call, target));
+    bool settled = options && n00bb_settle_infallible_outcome(caller, call,
+        th_kind_of(signature) == TH_FUNCTION ? th_func_error(signature)
+                                             : nullptr);
+    return settled;
 }
 
 void
@@ -1419,6 +1426,15 @@ n00bb_rewrite_pack_operands(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ir_value_t *value = ir_operand_value(&in->operands[o]);
         ok = value && ir_instr_operand_value(pack, value);
     }
+    n00bb_lower_context_t *lower = rewrite->context.user;
+    th_type *element = th_kind_of(th_resolve(collected)) == TH_SEQUENCE
+        ? th_seq_elem(th_resolve(collected)) : nullptr;
+    ir_shape_t *shape = ok && lower
+        ? ir_shape_new(lower->ir_context, element, 1) : nullptr;
+    ok = ok && shape && ir_shape_set_extent(shape, 0,
+        (ir_shape_extent_t){.kind = IR_SHAPE_EXTENT_STATIC,
+                            .static_value = end - fixed - 1})
+        && ir_value_set_shape(pack->dest, shape);
     ir_value_t *array = ok ? pack->dest : nullptr;
     uint32_t count = in->n_operands;
     ir_operand_t *named = array
@@ -1439,11 +1455,117 @@ n00bb_rewrite_pack_operands(n00bb_rewrite_t *rewrite, ir_instr_t *in,
 }
 
 static bool
-n00bb_rewrite_pack_rest(n00bb_rewrite_t *rewrite, ir_instr_t *in,
-                        parse_sym_entry_t *symbol, ir_func_t *function)
+n00bb_rewrite_written_call_operands(n00bb_rewrite_t *rewrite,
+                                    ir_instr_t *in,
+                                    const n00bb_written_call_t *site,
+                                    parse_sym_entry_t *callee,
+                                    th_type *declared, size_t plan_offset,
+                                    size_t operand_base, th_type *fallback,
+                                    bool *packed)
 {
-    th_type *declared = symbol ? th_resolve(n00bb_symbol_signature(symbol))
-                               : nullptr;
+    *packed = false;
+    n00bb_call_plan_t plan = {0};
+    bool ok = site && n00bb_call_plan_init(&plan, rewrite->grammar,
+                                          callee, declared, plan_offset);
+    if (ok) {
+        n00bb_call_plan_use(&plan, site);
+        ok = n00bb_call_plan_bind(&plan);
+    }
+    size_t written = site
+        ? site->positional.len + site->keywords.len : 0;
+    size_t raw_count = in->n_operands;
+    ok = ok && raw_count == written + operand_base;
+    ir_operand_t *raw = ok
+        ? core_alloc_array(ir_operand_t, raw_count) : nullptr;
+    if (ok && !raw) ok = false;
+    if (ok) memcpy(raw, in->operands, raw_count * sizeof(*raw));
+    if (ok) in->n_operands = 0;
+    for (size_t o = 0; ok && o < operand_base; o++)
+        ok = raw[o].kind == IR_OPD_FRESH
+            ? ir_instr_operand_fresh(in, ir_operand_value(&raw[o]))
+            : ir_instr_operand_value(in, ir_operand_value(&raw[o]));
+    for (size_t p = plan_offset; ok && p < plan.parameter_count; p++) {
+        size_t argument = SIZE_MAX;
+        for (size_t i = 0; i < written; i++)
+            if (plan.argument_slots[i] == p) {
+                argument = i;
+                break;
+            }
+        if (argument == SIZE_MAX) {
+            ok = plan.optional[p] && ir_instr_operand_missing(in);
+            continue;
+        }
+        ok = ir_instr_operand_value(in,
+            ir_operand_value(&raw[argument + operand_base]));
+        const th_param *formal = th_func_param(th_resolve(declared), p);
+        if (ok && formal && th_mode_is_in(formal->mode))
+            ok = n00bb_rewrite_operand(rewrite, in, in->n_operands - 1,
+                                       formal->type);
+    }
+    const th_param *rest = th_func_rest(th_resolve(declared));
+    for (size_t i = 0; ok && i < plan.positional.len; i++)
+        if (plan.argument_slots[i] == SIZE_MAX) {
+            ok = ir_instr_operand_value(in,
+                ir_operand_value(&raw[i + operand_base]));
+            if (ok && rest && th_mode_is_in(rest->mode))
+                ok = n00bb_rewrite_operand(rewrite, in, in->n_operands - 1,
+                                           rest->type);
+        }
+    if (ok && plan.rest_named) {
+        size_t argument = SIZE_MAX;
+        for (size_t i = 0; i < plan.keywords.len; i++)
+            if (plan.keywords.data[i].expression == plan.rest_named) {
+                argument = plan.positional.len + i;
+                break;
+            }
+        ok = argument != SIZE_MAX && ir_instr_operand_value(in,
+            ir_operand_value(&raw[argument + operand_base]));
+        if (ok && rest && th_mode_is_in(rest->mode)) {
+            th_type *array = th_array(ir_module_types(rewrite->context.module),
+                                      rest->type);
+            ok = array && n00bb_rewrite_operand(rewrite, in,
+                in->n_operands - 1, array);
+        }
+        *packed = ok;
+    }
+    if (ok) ir_instr_uses_changed(in);
+    if (ok && *packed) {
+        th_ctx *types = ir_module_types(rewrite->context.module);
+        th_type *current = ir_instr_call_signature(in);
+        th_type *collected = th_func_collect_rest(types,
+            current ? current : fallback);
+        ok = collected && ir_instr_set_call_signature(in, collected);
+    }
+    core_free(raw);
+    n00bb_call_plan_free(&plan);
+    return ok;
+}
+
+static bool
+n00bb_rewrite_callback_init_operands(n00bb_rewrite_t *rewrite,
+                                     ir_instr_t *in,
+                                     const n00bb_dispatch_target_t *target,
+                                     bool *packed)
+{
+    *packed = false;
+    const n00bb_written_call_t *site = core_dict_get(
+        &tu_state(rewrite->unit)->callback_call_sites, in, nullptr);
+    if (!site) return true;
+    th_type *declared = target->function
+        ? n00bb_symbol_signature(target->function) : nullptr;
+    th_type *resolved = declared ? th_resolve(declared) : nullptr;
+    if (!resolved || th_kind_of(resolved) != TH_FUNCTION
+        || !th_func_rest(resolved)) return true;
+    return n00bb_rewrite_written_call_operands(rewrite, in, site,
+        target->function, declared ? declared : target->signature, 1, 2,
+        target->signature, packed);
+}
+
+static bool
+n00bb_rewrite_pack_rest_signature(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                                  th_type *declared, ir_func_t *function)
+{
+    declared = th_resolve(declared);
     th_type *signature = th_resolve(function->type);
     if (!declared || th_kind_of(declared) != TH_FUNCTION
         || !th_func_rest(declared) || th_kind_of(signature) != TH_FUNCTION
@@ -1451,48 +1573,26 @@ n00bb_rewrite_pack_rest(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         || th_func_nparams(declared) >= th_func_nparams(signature))
         return true;
     uint32_t fixed = (uint32_t)th_func_nparams(declared);
-    th_type *collected = th_resolve(th_func_param(signature, fixed)->type);
-    return th_kind_of(collected) != TH_SEQUENCE
+    const th_param *parameter = th_func_param(signature, fixed);
+    th_type *collected = parameter ? th_resolve(parameter->type) : nullptr;
+    if (collected && th_kind_of(collected) == TH_SEQUENCE
+        && ir_annot_get(&in->annots,
+            CORE_STRING_STATIC("n00bb.wrap.proceed-call"))
+        && in->n_operands > fixed + 1) {
+        ir_value_t *value = ir_operand_value(&in->operands[in->n_operands - 1]);
+        if (value && th_kind_of(th_resolve(value->type)) == TH_SEQUENCE)
+            return true;
+    }
+    return !collected || th_kind_of(collected) != TH_SEQUENCE
         || n00bb_rewrite_pack_operands(rewrite, in, fixed, collected);
 }
 
 static bool
-n00bb_rewrite_callback_setup(n00bb_rewrite_t *rewrite, ir_instr_t *in)
+n00bb_rewrite_pack_rest(n00bb_rewrite_t *rewrite, ir_instr_t *in,
+                        parse_sym_entry_t *symbol, ir_func_t *function)
 {
-    ir_annot_t *pending = ir_annot_get(&in->annots, N00BB_CALLBACK_SETUP_KEY);
-    if (!pending || !pending->b) return true;
-    ir_value_t *handler = in->n_operands
-        ? ir_operand_value(&in->operands[0]) : nullptr;
-    n00bb_dispatch_target_t target = {0};
-    ir_func_t *function = nullptr;
-    ir_value_t *setup = handler
-        && n00bb_dispatch_target(rewrite->dispatch, handler->type,
-                                 CORE_STRING_STATIC("setup"), &target)
-        && target.kind == N00BB_TARGET_FUNCTION
-        ? n00bb_rewrite_function_address(rewrite, target.function, &function)
-        : nullptr;
-    if (!setup || !ir_instr_operand_value(in, setup)) return false;
-    ir_operand_t added = in->operands[in->n_operands - 1];
-    for (uint32_t o = in->n_operands - 1; o > 0; o--)
-        in->operands[o] = in->operands[o - 1];
-    in->operands[0] = added;
-    ir_instr_uses_changed(in);
-    pending->b = false;
-    th_type *signature = th_resolve(function->type);
-    ir_func_t *declared = function->n_params ? function
-                                             : n00bb_cached_body(function);
-    for (uint32_t o = 3; o < in->n_operands; o++) {
-        uint32_t p = o - 1;
-        if (in->operands[o].kind == IR_OPD_NAMED_ARG)
-            for (p = 0; declared && p < declared->n_params
-                 && !core_string_eq(declared->params[p]->name,
-                                    in->operands[o].named.name); p++) {}
-        const th_param *formal = p < th_func_nparams(signature)
-            ? th_func_param(signature, p) : nullptr;
-        if (formal && !n00bb_rewrite_operand(rewrite, in, o, formal->type))
-            return false;
-    }
-    return true;
+    return n00bb_rewrite_pack_rest_signature(rewrite, in,
+        symbol ? n00bb_symbol_signature(symbol) : nullptr, function);
 }
 
 static ir_value_t *
@@ -1671,10 +1771,44 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE,
                                          .value = handler_addr};
         ir_instr_use_added(in, 0);
-        bool routed = ir_instr_set_call_signature(in, handler->type)
+        bool packed = false;
+        bool adapted = true;
+        th_type *declared = th_resolve(target->signature);
+        if (declared && th_kind_of(declared) == TH_FUNCTION
+            && th_func_rest(declared)) {
+            th_type *inner = n00bb_wrap_layer_inner(
+                ir_module_types(rewrite->context.module), target->wrap_layer);
+            th_type *callback_type = n00bb_callback_construction_type(
+                rewrite->unit, inner);
+            n00bb_callback_contract_t *contract = callback_type
+                ? n00bb_callback_contract_for_type(tu_state(rewrite->unit),
+                                                   callback_type) : nullptr;
+            const n00bb_written_call_t *site = core_dict_get(
+                &tu_state(rewrite->unit)->callback_call_sites, in, nullptr);
+            parse_sym_entry_t *callee = contract
+                ? contract->call_hook ? contract->call_hook : contract->symbol
+                : nullptr;
+            th_type *plan_signature = target->signature;
+            size_t plan_offset = 1;
+            if (contract && !contract->call_hook && !contract->state_type) {
+                plan_signature = n00bb_specialize_callback_signature(
+                    ir_module_types(rewrite->context.module), contract,
+                    callback_type, contract->call_type);
+                plan_offset = 0;
+            }
+            if (site && callee)
+                adapted = n00bb_rewrite_written_call_operands(rewrite, in,
+                    site, callee, plan_signature, plan_offset, 2, handler->type,
+                    &packed);
+            if (adapted && !packed)
+                adapted = n00bb_rewrite_pack_rest_signature(rewrite, in,
+                    target->signature, handler);
+        }
+        bool routed = adapted && ir_instr_set_call_signature(in, handler->type)
             && n00bb_bind_call_target(rewrite->context.function, in, handler,
                                       true);
-        return routed;
+        return routed && (!th_func_rest(declared)
+            || n00bb_rewrite_splice(rewrite, in));
     }
     if (target->wrap_layer) {
         ir_lower_context_t *context = &rewrite->context;
@@ -1729,6 +1863,8 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         }
         if (!n00bb_delegate_call_signature(rewrite, in, inner))
             return false;
+        if (target->kind == N00BB_TARGET_CALLBACK)
+            return n00bb_rewrite_callback(rewrite, in, inner);
     }
     core_string_t option_builtin = n00bb_rewrite_option_builtin_name(target,
                                                                      symbol);
@@ -1772,7 +1908,12 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
     in->op = IR_OP_CALL;
     in->operands[0] = (ir_operand_t){.kind = IR_OPD_VALUE, .value = callee};
     ir_instr_use_added(in, 0);
-    if (!n00bb_rewrite_pack_rest(rewrite, in, symbol, function)) return false;
+    bool callback_init_packed = false;
+    if (!n00bb_rewrite_callback_init_operands(rewrite, in, target,
+                                              &callback_init_packed)
+        || (!callback_init_packed
+            && !n00bb_rewrite_pack_rest(rewrite, in, symbol, function)))
+        return false;
     th_ctx *types = ir_module_types(rewrite->context.module);
     th_type *current = ir_instr_call_signature(in);
     bool closed = th_is_closed(types, function->type);
@@ -1824,10 +1965,12 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
             return core_diagnostics_failed(
                 core_translation_unit_diagnostics(rewrite->unit));
         ir_operand_t *operand = &in->operands[p + 1];
+        core_string_t parameter_name = function->params
+            && p < function->n_params && function->params[p]
+            ? function->params[p]->name : (core_string_t){0};
         if (mode == TH_REF) {
             if (!n00bb_rewrite_ref_argument(rewrite, in, p + 1,
-                    th_func_param(signature, p), symbol,
-                    function->params[p]->name))
+                    th_func_param(signature, p), symbol, parameter_name))
                 return core_diagnostics_failed(
                     core_translation_unit_diagnostics(rewrite->unit));
             continue;
@@ -1843,7 +1986,7 @@ n00bb_rewrite_method_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
             target = n00bb_rewrite_temporary_place(rewrite, value, in->span);
         if (value && !target) {
             core_string_t name = describe_parameter_target(mode, symbol,
-                function->params[p]->name);
+                                                           parameter_name);
             n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
                 rewrite->unit, N00B_DIAG_OUTPUT_ARGUMENT_NOT_WRITABLE,
                 n00bb_span_location(value->def ? value->def->span : in->span),
@@ -2083,22 +2226,104 @@ n00bb_rewrite_trait_call(n00bb_rewrite_t *rewrite, ir_instr_t *in,
 }
 
 static bool
+n00bb_callback_read_only_receiver(n00bb_rewrite_t *rewrite,
+                                  ir_value_t *value)
+{
+    if (!value) return false;
+    if (n00bb_view_type(value->type)) return true;
+    parse_sym_entry_t *source = ir_lower_read_variable(&rewrite->context,
+                                                       value);
+    if (source && source->kind == PARSE_SYM_PARAM && source->has_mode
+        && source->mode == TH_VIEW) return true;
+    for (size_t depth = 0; value && depth < 8; depth++) {
+        if (value->kind == IR_VAL_PARAM && value->owner
+            && value->index < th_func_nparams(value->owner->type)) {
+            const th_param *parameter = th_func_param(value->owner->type,
+                                                      value->index);
+            return parameter && parameter->mode == TH_VIEW;
+        }
+        ir_instr_t *def = value->def;
+        if (!def || (def->op != IR_OP_COPY && def->op != IR_OP_LOAD
+                     && def->op != IR_OP_NOMINAL_CAST)
+            || !def->n_operands) break;
+        value = ir_operand_value(&def->operands[0]);
+    }
+    return false;
+}
+
+static bool
 n00bb_rewrite_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                        th_type *receiver_type)
 {
+    bool callback_dispatch = in->n_operands
+        && in->operands[0].kind == IR_OPD_NAME
+        && core_string_eq(in->operands[0].name,
+                          CORE_STRING_STATIC("dispatch"));
+    th_type *call_shape = ir_instr_call_signature(in);
+    call_shape = call_shape ? th_resolve(call_shape) : nullptr;
+    const th_param *call_self = call_shape
+        && th_kind_of(call_shape) == TH_FUNCTION && th_func_nparams(call_shape)
+        ? th_func_param(call_shape, 0) : nullptr;
+    ir_value_t *call_receiver = in->n_operands > 1
+        ? ir_operand_value(&in->operands[1]) : nullptr;
+    if (call_self && call_self->mode != TH_IN && call_self->mode != TH_VIEW
+        && n00bb_callback_read_only_receiver(rewrite, call_receiver)) {
+        core_string_t type = n00bb_print_type(
+            ir_module_types(rewrite->context.module), call_receiver->type);
+        n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
+            rewrite->unit, N00B_DIAG_NOT_WRITABLE,
+            n00bb_span_location(in->span),
+            N00B_TEXT_CALLBACK_RECEIVER_READ_ONLY,
+            N00BB_ARGS(ARG_TEXT(type)));
+        return core_diagnostics_failed(
+            core_translation_unit_diagnostics(rewrite->unit));
+    }
+    n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
+    if (callback_dispatch) {
+        for (size_t u = 0; u < analysis->units.len; u++) {
+            n00bb_callback_contract_t *contract =
+                n00bb_callback_contract_for_type(
+                    tu_state(analysis->units.data[u]), receiver_type);
+            if (!contract) continue;
+            ir_func_t *current = rewrite->context.function;
+            ir_func_t *hook = contract->call_hook
+                ? link_ir_function_for_symbol(analysis, contract->call_hook)
+                : nullptr;
+            ir_func_t *body = hook ? n00bb_cached_body(hook) : nullptr;
+            bool valid = current && hook
+                && (current == hook || current == body
+                    || current->definition == hook
+                    || (body && current->definition == body));
+            if (!valid) {
+                n00bb_report(core_translation_unit_diagnostics(rewrite->unit),
+                    rewrite->unit, N00B_DIAG_CALLBACK_DISPATCH_LOCATION,
+                    n00bb_span_location(in->span),
+                    N00B_TEXT_CALLBACK_DISPATCH_LOCATION, N00BB_NO_ARGS);
+                return core_diagnostics_failed(
+                    core_translation_unit_diagnostics(rewrite->unit));
+            }
+            break;
+        }
+    }
+    n00bb_callback_contract_t *contract = nullptr;
+    for (size_t u = 0; !contract && u < analysis->units.len; u++)
+        contract = n00bb_callback_contract_for_type(
+            tu_state(analysis->units.data[u]), receiver_type);
+    if (!callback_dispatch && contract && contract->call_hook) {
+        n00bb_dispatch_target_t target = {
+            .kind = N00BB_TARGET_FUNCTION,
+            .signature = contract->call_hook->type,
+            .function = contract->call_hook,
+        };
+        return n00bb_rewrite_method_call(rewrite, in, &target);
+    }
     th_ctx *types = ir_module_types(rewrite->context.module);
     th_type *instance = ir_instr_call_signature(in);
     instance = instance ? th_resolve(instance) : nullptr;
     if (!instance || th_kind_of(instance) != TH_FUNCTION
         || !th_func_nparams(instance))
         return false;
-    size_t count = th_func_nparams(instance) - 1;
-    th_param *params = core_alloc_array(th_param, count ? count : 1);
-    for (size_t i = 0; i < count; i++)
-        params[i] = *th_func_param(instance, i + 1);
-    th_type *signature = th_func_with_error(types, th_func_ret(instance),
-        th_func_error(instance), params, count, nullptr, nullptr, 0);
-    core_free(params);
+    th_type *signature = n00bb_callback_without_receiver(types, instance);
     for (uint32_t o = 1; o < in->n_operands; o++)
         in->operands[o - 1] = in->operands[o];
     in->n_operands--;
@@ -2107,9 +2332,29 @@ n00bb_rewrite_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in,
         ? IR_OP_CALL : IR_OP_CALLBACK_INVOKE;
     if (!signature || !ir_instr_set_call_signature(in, signature))
         return false;
+    if (in->op == IR_OP_CALLBACK_INVOKE && contract
+        && th_func_rest(th_resolve(signature))) {
+        const n00bb_written_call_t *site = core_dict_get(
+            &tu_state(rewrite->unit)->callback_call_sites, in, nullptr);
+        th_type *handler = n00bb_specialize_callback_signature(types,
+            contract, receiver_type, contract->handler_type);
+        size_t receiver = contract->state_type ? 1 : 0;
+        bool packed = false;
+        if (!n00bb_rewrite_written_call_operands(rewrite, in, site,
+                contract->symbol, handler, receiver, 1, signature, &packed))
+            return false;
+        if (!packed) {
+            const th_param *rest = th_func_rest(th_resolve(signature));
+            th_type *collected = rest ? th_array(types, rest->type) : nullptr;
+            if (!collected || !n00bb_rewrite_pack_operands(rewrite, in,
+                    (uint32_t)th_func_nparams(th_resolve(signature)),
+                    collected)) return false;
+        }
+    }
+    th_type *rewritten_signature = th_resolve(ir_instr_call_signature(in));
     for (uint32_t o = 1; o < in->n_operands
-         && o <= th_func_nparams(signature); o++) {
-        const th_param *formal = th_func_param(signature, o - 1);
+         && o <= th_func_nparams(rewritten_signature); o++) {
+        const th_param *formal = th_func_param(rewritten_signature, o - 1);
         if (!n00bb_rewrite_delegation_allowed(rewrite, in, o, formal))
             return core_diagnostics_failed(
                 core_translation_unit_diagnostics(rewrite->unit));
@@ -2118,19 +2363,47 @@ n00bb_rewrite_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in,
                                         (core_string_t){0}))
             return core_diagnostics_failed(
                 core_translation_unit_diagnostics(rewrite->unit));
+        continue;
+    }
+    for (uint32_t o = 1; o < in->n_operands
+         && o <= th_func_nparams(rewritten_signature); o++) {
+        const th_param *formal = th_func_param(rewritten_signature, o - 1);
+        if (formal && th_mode_is_in(formal->mode)
+            && !n00bb_rewrite_operand(rewrite, in, o, formal->type))
+            return false;
     }
     if (in->op != IR_OP_CALLBACK_INVOKE)
         return n00bb_rewrite_splice(rewrite, in);
-    n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
-    n00bb_callback_contract_t *contract = nullptr;
-    for (size_t u = 0; !contract && u < analysis->units.len; u++)
-        contract = n00bb_callback_contract_for_type(
-            tu_state(analysis->units.data[u]), receiver_type);
-    return (!contract || !contract->stateful
+    uint64_t optional = 0;
+    parse_tree_t *formals = contract
+        ? callable_formal_parameters(rewrite->grammar, contract->symbol)
+        : nullptr;
+    th_type *handler = contract ? th_resolve(contract->handler_type) : nullptr;
+    for (size_t i = 0; handler && i < th_func_nparams(handler); i++) {
+        uint8_t flags = 0;
+        if (!function_parameter_info(rewrite->grammar, contract->symbol,
+                formals, i, nullptr, nullptr, &flags, nullptr))
+            continue;
+        if ((flags & 1u) && i >= 64) return false;
+        if (flags & 1u) optional |= UINT64_C(1) << i;
+    }
+    if (optional && !ir_annot_set(ir_module_ctx(rewrite->context.module),
+            &in->annots, (ir_annot_t){
+                .key = CORE_STRING_STATIC("n00bb.callback-optionals"),
+                .kind = IR_ANNOT_INT, .i = {.mag = optional},
+            })) return false;
+    return (!contract
             || ir_instr_set_callback_invoke_handler(in,
-               n00bb_specialize_callback_role(types, contract, receiver_type,
-                                              contract->handler->type)))
-        && n00bb_rewrite_splice(rewrite, in);
+               n00bb_specialize_callback_signature(types, contract,
+                                                   receiver_type,
+                                              contract->handler_type)))
+        && (!callback_dispatch
+            || ir_annot_set(ir_module_ctx(rewrite->context.module),
+                &in->annots, (ir_annot_t){
+                    .key = CORE_STRING_STATIC("n00bb.callback-dispatch"),
+                    .kind = IR_ANNOT_BOOL, .b = true}))
+        && n00bb_rewrite_splice(rewrite, in)
+        && n00bb_rewrite_arguments(rewrite, in, n00bb_rewrite_operand);
 }
 
 static const ir_instr_t *
@@ -2481,7 +2754,9 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 {
     core_string_t method = in->operands[0].name;
     n00bb_dispatch_target_t chosen = {0};
-    if (n00bb_overload_target(rewrite->dispatch, in, &chosen))
+    if (!ir_annot_get(&in->annots,
+            CORE_STRING_STATIC("n00bb.wrap.proceed-call"))
+        && n00bb_overload_target(rewrite->dispatch, in, &chosen))
         return n00bb_rewrite_method_call(rewrite, in, &chosen);
     ir_value_t *receiver = in->n_operands > 1
         ? ir_operand_value(&in->operands[1]) : nullptr;
@@ -2575,7 +2850,7 @@ n00bb_rewrite_dispatch(n00bb_rewrite_t *rewrite, ir_instr_t *in)
         return n00bb_rewrite_assign_call(rewrite, in, &assign);
     if (found && (target.kind == N00BB_TARGET_METHOD
                   || target.kind == N00BB_TARGET_FUNCTION
-                  || target.wrap_clause))
+                  || target.wrap_clause || target.wrap_layer))
         return n00bb_rewrite_method_call(rewrite, in, &target);
     if (target.kind == N00BB_TARGET_ZEROED && in->n_operands > 2) {
         core_string_t type = n00bb_print_type(
@@ -3022,8 +3297,88 @@ n00bb_rewrite_condition(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 }
 
 static bool
+n00bb_rewrite_inferred_callback(n00bb_rewrite_t *rewrite, ir_instr_t *in)
+{
+    n00bb_tu_state_t *state = tu_state(rewrite->unit);
+    n00bb_deferred_callback_t *deferred = core_dict_get(
+        &state->deferred_callbacks, in, nullptr);
+    if (!deferred) return true;
+    core_dict_remove(&state->deferred_callbacks, in);
+    th_type *type = in->dest ? th_resolve(in->dest->type) : nullptr;
+    th_type *callback_type = type && th_kind_of(type) != TH_VAR
+        ? n00bb_callback_construction_type(rewrite->unit, type) : nullptr;
+    if (!callback_type) {
+        if (type && th_kind_of(type) != TH_VAR) {
+            core_string_t text = lower_type_text(&rewrite->context, type);
+            (void)lower_report(&rewrite->context,
+                N00B_DIAG_CALLBACK_CONSTRUCTOR_TARGET, in->span,
+                N00B_TEXT_CALLBACK_CONSTRUCTOR_TARGET,
+                N00BB_ARGS(ARG_TEXT(text)));
+            core_free(text.data);
+        }
+        else (void)lower_report(&rewrite->context,
+            N00B_DIAG_CALLBACK_TYPE_UNINFERRED, in->span,
+            N00B_TEXT_CALLBACK_TYPE_UNINFERRED, N00BB_NO_ARGS);
+        ir_lower_result_t failed = lower_placeholder(&rewrite->context,
+            in->dest->type, in->span);
+        return failed.status == IR_LOWER_VALUE
+            && n00bb_rewrite_replace(rewrite, in, failed.value);
+    }
+    parse_visit_t visit = {.grammar = rewrite->grammar,
+                           .node = deferred->node};
+    ir_lower_result_t result = n00bb_lower_callback_create(&rewrite->context,
+        &visit, nullptr, 0, type, in->span, deferred);
+    if (result.status != IR_LOWER_VALUE) {
+        ir_lower_result_t failed = lower_placeholder(&rewrite->context,
+            in->dest->type, in->span);
+        return failed.status == IR_LOWER_VALUE
+            && n00bb_rewrite_replace(rewrite, in, failed.value);
+    }
+    if (result.status == IR_LOWER_VALUE)
+        for (size_t i = 0; i < rewrite->scratch->n_instrs; i++) {
+            ir_instr_t *generated = rewrite->scratch->instrs[i];
+            if (generated->op == IR_OP_DISPATCH)
+                core_list_push(state->rewrite_sites, generated);
+        }
+    return result.status == IR_LOWER_VALUE
+        && n00bb_rewrite_replace(rewrite, in, result.value);
+}
+
+static bool
 n00bb_rewrite_instruction(n00bb_rewrite_t *rewrite, ir_instr_t *in)
 {
+    if (in->op == IR_OP_CALLBACK_CREATE && core_dict_contains(
+            &tu_state(rewrite->unit)->deferred_callbacks, in))
+        return n00bb_rewrite_inferred_callback(rewrite, in);
+    if (in->op == IR_OP_CALL && in->n_operands
+        && ir_annot_get(&in->annots,
+            CORE_STRING_STATIC("n00bb.wrap.deferred-callback"))) {
+        ir_value_t *receiver = in->n_operands > 1
+            ? ir_operand_value(&in->operands[1]) : nullptr;
+        th_type *reference = receiver ? th_resolve(receiver->type) : nullptr;
+        th_type *referent = reference
+                && th_kind_of(reference) == TH_INDIRECTION
+            ? th_resolve(th_ind_referent(reference)) : nullptr;
+        n00bb_callback_contract_t *contract = nullptr;
+        n00bb_link_analysis_t *analysis = tu_state(rewrite->unit)->link_analysis;
+        for (size_t u = 0; referent && !contract && analysis
+                && u < analysis->units.len; u++)
+            contract = n00bb_callback_contract_for_type(
+                tu_state(analysis->units.data[u]), referent);
+        if (contract) {
+            ir_value_t *read = n00bb_emit_indirect_read(&rewrite->context,
+                receiver, referent, in->span);
+            if (!read) return false;
+            in->operands[1] = (ir_operand_t){.kind = IR_OPD_VALUE,
+                                            .value = read};
+            ir_instr_uses_changed(in);
+        }
+        in->op = IR_OP_DISPATCH;
+        in->operands[0] = (ir_operand_t){
+            .kind = IR_OPD_NAME, .name = CORE_STRING_STATIC("call")};
+        ir_instr_uses_changed(in);
+        return n00bb_rewrite_dispatch(rewrite, in);
+    }
     parse_sym_entry_t *intrinsic = n00bb_rewrite_intrinsic_symbol(rewrite, in);
     if (intrinsic)
         return n00bb_rewrite_intrinsic(rewrite, in, intrinsic);
@@ -3123,8 +3478,6 @@ n00bb_rewrite_instruction(n00bb_rewrite_t *rewrite, ir_instr_t *in)
             N00BB_ARGS(ARG_TEXT(from), ARG_TEXT(trait)));
         return false;
     }
-    if (in->op == IR_OP_CALLBACK_CREATE)
-        return n00bb_rewrite_callback_setup(rewrite, in);
     bool arm_store = false;
     if (in->op == IR_OP_STORE) {
         if (!n00bb_rewrite_arm_store(rewrite, in, &arm_store)) return false;
@@ -3301,6 +3654,12 @@ n00bb_rewrite_sites(n00bb_rewriter_t *rewriter,
     bool ok = true;
     for (size_t i = 0; i < sites->len; i++) {
         ir_instr_t *in = sites->data[i];
+        ir_func_t *owner = in && in->block ? in->block->owner : nullptr;
+        if (owner && ir_annot_get(&owner->annots,
+                CORE_STRING_STATIC("n00bb.wrap.deferred-skeleton"))
+            && !ir_annot_get(&owner->annots,
+                CORE_STRING_STATIC("n00bb.wrap.deferred-instance")))
+            continue;
         bool failed_before = false;
         core_dict_get(&rewriter->failed, in, &failed_before);
         if (failed_before) {
@@ -3612,6 +3971,17 @@ n00bb_rewrite_typed_ir(n00bb_link_analysis_t *analysis,
         core_dict_put(&rewriter.modules,
                       tu_state(analysis->units.data[u])->ir_module,
                       analysis->units.data[u]);
+    for (size_t i = 0; i < analysis->emitted_functions.len; i++) {
+        ir_func_t *function = analysis->emitted_functions.data[i];
+        if (!function || (!ir_annot_get(&function->annots,
+                CORE_STRING_STATIC("n00bb.wrap.deferred-instance"))
+            && !ir_annot_get(&function->annots,
+                CORE_STRING_STATIC("n00bb.wrap.callback-instance"))))
+            continue;
+        if (analysis->units.len)
+            core_dict_put(&rewriter.modules, function->owner,
+                          analysis->units.data[0]);
+    }
     core_dict_init(&rewriter.failed, nullptr, nullptr);
     rewriter.request_calls = core_list_new(n00bb_ir_instr_ptr_t);
     bool ok = n00bb_rewrite_sites(&rewriter, &typing->outcome_calls,

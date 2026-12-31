@@ -1,6 +1,4 @@
-callback Transform {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Transform(value: int) -> int {
 }
 
 func apply(t: Transform, value: int) -> int {

@@ -607,17 +607,11 @@ specialize_callback(specialize_state_t *state, ir_func_t *caller,
                     size_t parent, ir_instr_t *creation)
 {
     th_type *handler_signature = nullptr;
-    th_type *setup_signature = nullptr;
-    if (!ir_instr_callback_contract(creation, nullptr, &handler_signature,
-                                    &setup_signature)) return true;
-    uint32_t at = setup_signature ? 1 : 0;
-    if (setup_signature && creation->n_operands
-        && creation->operands[0].kind == IR_OPD_VALUE
-        && !retarget_reference(state, caller, parent,
-               &creation->operands[0].value, setup_signature)) return false;
-    if (creation->n_operands <= at
-        || creation->operands[at].kind != IR_OPD_VALUE) return true;
-    ir_value_t *reference = creation->operands[at].value;
+    if (!ir_instr_callback_contract(creation, nullptr,
+                                    &handler_signature)) return true;
+    if (!creation->n_operands
+        || creation->operands[0].kind != IR_OPD_VALUE) return true;
+    ir_value_t *reference = creation->operands[0].value;
     ir_instr_t *retained = reference && reference->kind == IR_VAL_INSTR
         ? reference->def : nullptr;
     if (!retained || retained->op != IR_OP_RETAIN_REF
@@ -1287,9 +1281,17 @@ bind_wrap_method(const n00bb_trait_binder_t *binder, ir_func_t *caller,
     if (receiver && !th_is_closed(ir_module_types(caller->owner),
                                  receiver->type))
         return 0;
-    ir_func_t *implementation = receiver && method.u8_bytes && binder
+    th_type *receiver_type = receiver ? receiver->type : nullptr;
+    th_type *call_signature = ir_instr_call_signature(call);
+    const th_param *formal = call_signature && th_func_nparams(call_signature)
+        ? th_func_param(call_signature, 0) : nullptr;
+    th_type *reference = receiver_type ? th_resolve(receiver_type) : nullptr;
+    if (formal && th_mode_by_reference(formal->mode) && reference
+        && th_kind_of(reference) == TH_INDIRECTION)
+        receiver_type = th_ind_referent(reference);
+    ir_func_t *implementation = receiver_type && method.u8_bytes && binder
         && binder->wrap_method
-        ? binder->wrap_method(binder->context, receiver->type, method)
+        ? binder->wrap_method(binder->context, receiver_type, method)
         : nullptr;
     if (!implementation) {
         if (failure)

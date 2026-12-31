@@ -1,0 +1,5 @@
+tests/diagnostics/lower/callback_handler_signature.n:12:47: error N00B-T1046: handler for callback `Transform` has type `(string) -> string`, but the declared handler type is `(int) -> int`
+tests/diagnostics/lower/callback_handler_signature.n:13:36: error N00B-T1046: handler for callback `Transform` has type `(string) -> string`, but the declared handler type is `(int) -> int`
+tests/diagnostics/lower/callback_handler_signature.n:14:24: error N00B-T1047: callback `Transform` has no `__init`, so only a handler may be passed
+  help: declare `__init` to accept callback capture arguments, or remove the extra arguments
+tests/diagnostics/lower/callback_handler_signature.n:16:37: error N00B-T1046: handler for callback `Transform` has type `(string) -> string`, but the declared handler type is `(int) -> int`

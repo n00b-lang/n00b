@@ -1,0 +1,3 @@
+callback Counter(value: int) -> int {
+    count: int
+}

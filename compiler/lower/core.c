@@ -449,6 +449,13 @@ source_text_of(const core_translation_unit_t *unit, parse_tree_t *node)
 }
 
 core_string_t
+lower_type_node_text(const core_translation_unit_t *unit, parse_tree_t *node)
+{
+    core_string_t text = source_text_of(unit, node);
+    return core_string_dup(text.data ? text : CORE_STRING_STATIC("?"));
+}
+
+core_string_t
 lower_type_text(ir_lower_context_t *context, th_type *type)
 {
     th_ctx *types = context && context->module

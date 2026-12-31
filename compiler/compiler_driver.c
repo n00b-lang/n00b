@@ -1088,7 +1088,9 @@ process_locate_job(locate_worker_context_t *context, core_work_job_t *job)
                                       &wrap_marker_bytes, &wrap_types);
     bool wrappers_cached = declares_wrappers
         && n00bb_wrap_archive_module_supported(wrap_marker, wrap_marker_bytes);
-    bool interface_allowed = (!declares_wrappers || wrappers_cached)
+    bool interface_allowed = !(module && n00bb_cache_bypasses(
+            context->cache, module->identifier))
+        && (!declares_wrappers || wrappers_cached)
         && (!context->cache
         || (module && (n00bb_cache_has_module(context->cache,
                                               module->identifier)
@@ -4834,6 +4836,12 @@ specialize_emitted(n00bb_link_analysis_t *analysis,
     core_dict_free(&visited);
     core_dict_free(&binder_state.found);
     core_list_free(callers);
+    if (ok && !n00bb_wrap_validate_deferred_instances(analysis)) {
+        if (!failure->message.byte_len)
+            core_buffer_puts(&failure->message,
+                "a deferred wrapper instance could not be specialized");
+        ok = false;
+    }
     if (ok && analysis->specializations.len > 1)
         qsort(analysis->specializations.data, analysis->specializations.len,
               sizeof(*analysis->specializations.data), instance_order);
@@ -5621,6 +5629,7 @@ n00bb_compile_analyze(n00bb_compile_t *c)
         core_translation_unit_t *library_root = link
             ? core_link_unit_root(link, 0) : nullptr;
         located = interface_environment && library_root
+            && n00bb_register_wrapper_module_metadata(link_analysis)
             && n00bb_emit_abi_artifacts(link, link_analysis,
                    !c->preprocessor_options.release_mode)
             && n00bb_register_library_abi(link, link_analysis)

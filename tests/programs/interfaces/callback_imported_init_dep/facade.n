@@ -1,0 +1,7 @@
+import impl
+
+package callback_imported_init_dep {
+    export callback_imported_init_dep.impl
+    export callback_imported_init_dep.impl.Imported_Callback.count
+    export callback_imported_init_dep.impl.Metered.calls
+}

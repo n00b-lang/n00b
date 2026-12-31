@@ -1,0 +1,3 @@
+tests/diagnostics/packages/callback_fields_friend/consumer.n:5:17: error N00B-N0027: field `other` of callback `Counter` is not exported by package `callback_fields_friend_owner`'s manifest
+  tests/diagnostics/packages/callback_fields_friend_owner/impl.n:3:5: note: field `other` is declared here
+  help: use an accessor, or export this public field individually or with `Type.*` from the package manifest

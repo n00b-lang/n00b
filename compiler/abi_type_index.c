@@ -1,4 +1,5 @@
 #include "abi_type_index.h"
+#include "compiler_tu.h"
 
 #include <limits.h>
 #include <string.h>
@@ -684,6 +685,16 @@ n00bb_abi_type_index_collect_symbols(n00bb_abi_type_index_t *index,
             if (!include) continue;
             th_type *type = symbol->type;
             if (!type || !add_type(index, type, nullptr)) return false;
+            if (core_string_eq(symbol->adt_kind,
+                               CORE_STRING_STATIC("callback"))) {
+                n00bb_callback_contract_t *contract = parse_sym_binding(symbol,
+                    CORE_STRING_STATIC("n00bb.callback-contract"));
+                if (contract
+                    && (!add_type(index, contract->call_type, nullptr)
+                        || !add_type(index, contract->handler_type, nullptr)
+                        || !add_type(index, contract->dispatch_type, nullptr)))
+                    return false;
+            }
             core_dict_put(&index->symbol_types, (void *)symbol, type);
         }
     }

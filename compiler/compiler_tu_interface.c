@@ -290,13 +290,30 @@ materialize_interface_callback(n00bb_interface_context_t *loader,
     core_buffer_release(&protocol);
     roles = roles ? th_resolve(roles) : nullptr;
     th_type *call_contract = roles && th_kind_of(roles) == TH_RECORD
-        ? th_record_lookup(roles, CORE_STRING_STATIC("call")) : nullptr;
+        ? th_record_lookup(roles, CORE_STRING_STATIC("public")) : nullptr;
     th_type *handler_contract = roles && th_kind_of(roles) == TH_RECORD
         ? th_record_lookup(roles, CORE_STRING_STATIC("handler")) : nullptr;
-    th_type *setup_contract = roles && th_kind_of(roles) == TH_RECORD
-        ? th_record_lookup(roles, CORE_STRING_STATIC("setup")) : nullptr;
+    th_type *capture_contract = roles && th_kind_of(roles) == TH_RECORD
+        ? th_record_lookup(roles, CORE_STRING_STATIC("capture")) : nullptr;
+    th_type *capture_shape_contract = roles && th_kind_of(roles) == TH_RECORD
+        ? th_record_lookup(roles, CORE_STRING_STATIC("capture_shape")) : nullptr;
+    bool custom_call = roles && th_kind_of(roles) == TH_RECORD
+        && th_record_lookup(roles, CORE_STRING_STATIC("custom"));
     if (!call_contract || !handler_contract) {
-        if (failure) *failure = CORE_STRING_STATIC("interface callback role contract is incomplete");
+        if (failure) *failure = CORE_STRING_STATIC("interface callback contract is incomplete");
+        return false;
+    }
+
+    if (!restore_interface_typevars(loader, state, symbol,
+            TH_ENV_METADATA_TYPE, qualified_name,
+            CORE_STRING_STATIC("n00b.type-typevars"), roles)) {
+        if (failure) *failure = CORE_STRING_STATIC("interface callback has invalid type variables");
+        return false;
+    }
+    th_type *capture = capture_contract;
+    if (capture && (!capture_shape_contract
+        || !th_type_define(state->types, capture, capture_shape_contract))) {
+        if (failure) *failure = CORE_STRING_STATIC("interface callback capture is invalid");
         return false;
     }
 
@@ -315,72 +332,50 @@ materialize_interface_callback(n00bb_interface_context_t *loader,
     symbol->member_scope = members;
     symbol->adt_kind = CORE_STRING_STATIC("callback");
     ok = symbol->type
-        && n00bb_define_callback_type(state->types, symbol->type);
+        && n00bb_define_callback_capture_type(state->types, symbol->type,
+                                              capture);
 
-    static const core_string_t role_names[] = {
-        CORE_STRING_STATIC("call"), CORE_STRING_STATIC("handler"),
-        CORE_STRING_STATIC("setup"),
-    };
-    th_type *role_contracts[] = {
-        call_contract, handler_contract, setup_contract,
-    };
-    parse_sym_entry_t *role_symbols[3] = {0};
-    for (size_t i = 0; ok && i < 3; i++) {
-        th_type *role_contract = role_contracts[i];
-        if (!role_contract) continue;
-        th_type *signature = nullptr, *error_type = nullptr;
-        ok = th_env_signature_channels(state->types, role_contract,
-                                        &signature, &error_type);
-        parse_sym_entry_t *entry = ok ? parse_symtab_add(symtab,
-            CORE_STRING_STATIC(""), role_names[i],
-            PARSE_SYM_FUNCTION, nullptr) : nullptr;
-        ok = entry != nullptr;
-        if (ok) {
-            entry->type = signature;
-            entry->error_type = error_type;
-            entry->callable_contract = role_contract;
-            entry->visibility = symbol->visibility;
-            entry->owner_type = symbol;
-            core_buffer_t key = {0};
-            core_buffer_printf(&key, "n00b.callback-params.%.*s",
-                               (int)role_names[i].u8_bytes,
-                               role_names[i].data);
-            size_t parameter_size = 0;
-            const uint8_t *parameter_data = key.data
-                ? interface_owned_metadata(loader, TH_ENV_METADATA_TYPE,
-                    qualified_name, core_buffer_string(&key), 1,
-                    &parameter_size) : nullptr;
-            ok = parameter_data && restore_function_semantics_data(entry,
-                parameter_data, parameter_size);
-            core_buffer_release(&key);
-            role_symbols[i] = entry;
-        }
-    }
+    th_type *call_type = nullptr;
+    th_type *handler_type = nullptr;
+    ok = th_env_signature_channels(state->types, call_contract,
+                                   &call_type, nullptr)
+        && th_env_signature_channels(state->types, handler_contract,
+                                     &handler_type, nullptr);
     parse_symtab_pop_scope_all(symtab);
     if (!ok) {
-        if (failure) *failure = CORE_STRING_STATIC("could not materialize interface callback roles");
+        if (failure) *failure = CORE_STRING_STATIC("could not materialize interface callback contract");
         return false;
     }
 
-    if (!restore_interface_typevars(loader, state, symbol,
-            TH_ENV_METADATA_TYPE, qualified_name,
-            CORE_STRING_STATIC("n00b.type-typevars"), roles)) {
-        if (failure) *failure = CORE_STRING_STATIC("interface callback has invalid type variables");
-        return false;
+    size_t parameter_size = 0;
+    const uint8_t *parameters = interface_owned_metadata(loader,
+        TH_ENV_METADATA_TYPE, qualified_name,
+        CORE_STRING_STATIC("n00b.function-params"), 1, &parameter_size);
+    if (parameters) {
+        parse_sym_entry_t handler_symbol = {.type = handler_type};
+        if (!restore_function_semantics_data(&handler_symbol, parameters,
+                                             parameter_size)) {
+            if (failure) *failure = CORE_STRING_STATIC("interface callback has invalid parameter metadata");
+            return false;
+        }
+        symbol->user_data = handler_symbol.user_data;
     }
-    th_type *handler = th_resolve(role_symbols[1]->type);
-    const th_param *state_parameter = setup_contract && handler
-        && th_kind_of(handler) == TH_FUNCTION
-        ? th_func_param(handler, 0) : nullptr;
+
+    th_type *state_type = nullptr;
+    th_type *dispatch = n00bb_callback_default_call_signature(state->types,
+        handler_type, symbol->type, &state_type);
     n00bb_callback_contract_t *contract = core_arena_alloc(
         &state->semantic_values, sizeof(*contract));
     if (!contract) return false;
     *contract = (n00bb_callback_contract_t){
-        .call = role_symbols[0],
-        .handler = role_symbols[1],
-        .setup = role_symbols[2],
-        .state_type = state_parameter ? state_parameter->type : nullptr,
-        .stateful = setup_contract != nullptr,
+        .symbol = symbol,
+        .declaration = symbol->decl_node,
+        .handler_type = handler_type,
+        .call_type = call_type,
+        .state_type = state_type,
+        .capture_type = capture,
+        .dispatch_type = dispatch,
+        .custom_call = custom_call,
     };
     if (!parse_sym_set_binding(symbol,
             CORE_STRING_STATIC("n00bb.callback-contract"), contract)) {
@@ -1413,16 +1408,41 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
                                    const th_env_declaration_view_t *declaration,
                                    core_string_t *failure)
 {
-    if (!state || !symtab || !module_type_scope || !type_symbol ||
-        !declaration || !declaration->type_shape ||
-        declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_NONE ||
-        declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_ALIAS ||
-        declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_NOMINAL) return true;
+    if (!state || !symtab || !module_type_scope || !type_symbol
+        || !declaration) return true;
+    size_t callback_marker_size = 0;
+    bool callback = core_string_eq(type_symbol->adt_kind,
+                                   CORE_STRING_STATIC("callback"))
+        || interface_owned_metadata(loader, TH_ENV_METADATA_TYPE,
+            declaration->qualified_name, CORE_STRING_STATIC("n00b.callback"),
+            1, &callback_marker_size) != nullptr;
+    if (!callback && (!declaration->type_shape
+        || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_NONE
+        || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_ALIAS
+        || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_NOMINAL))
+        return true;
+    th_type *member_shape = declaration->type_shape;
+    if (callback && !member_shape) {
+        core_buffer_t protocol = {0};
+        bool formed = callback_protocol_name(declaration->qualified_name,
+            CORE_STRING_STATIC("__callback_contract__"), &protocol);
+        th_type *roles = formed
+            ? interface_value_type(loader, core_buffer_string(&protocol))
+            : nullptr;
+        core_buffer_release(&protocol);
+        roles = roles ? th_resolve(roles) : nullptr;
+        member_shape = roles && th_kind_of(roles) == TH_RECORD
+            ? th_record_lookup(roles, CORE_STRING_STATIC("capture_shape"))
+            : nullptr;
+        if (!member_shape) member_shape = th_record(state->types, nullptr, 0);
+    }
+    if (!member_shape) return false;
     parse_scope_t *type_namespace_scope = parse_symtab_scope_in_namespace(
         symtab, module_type_scope, CORE_STRING_STATIC("type"));
     if (!type_namespace_scope) return false;
     parse_symtab_enter_scope_all(symtab, type_namespace_scope);
-    core_string_t scope_tag = declaration->type_shape_kind ==
+    core_string_t scope_tag = callback ? CORE_STRING_STATIC("callback")
+        : declaration->type_shape_kind ==
             TH_ENV_TYPE_SHAPE_VARIANT ? CORE_STRING_STATIC("variant")
         : declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_ENUM
             ? CORE_STRING_STATIC("enum")
@@ -1441,8 +1461,8 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
     member_scope->scope_tag = scope_tag;
     member_scope->adt_kind = scope_tag;
     type_symbol->member_scope = member_scope;
-    type_symbol->adt_kind =
-        declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_RECORD
+    type_symbol->adt_kind = callback ? CORE_STRING_STATIC("callback")
+        : declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_RECORD
             ? CORE_STRING_STATIC("record") : scope_tag;
 
     size_t metadata_size = 0;
@@ -1485,14 +1505,14 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
 
     bool ok = true;
     n00bb_enum_range_t range = {0};
-    size_t member_count = th_record_len(declaration->type_shape);
+    size_t member_count = th_record_len(member_shape);
     size_t *order = member_count
         ? core_alloc_array(size_t, member_count) : nullptr;
     uint32_t *positions = member_count
         ? core_alloc_array(uint32_t, member_count) : nullptr;
     ok = !member_count || (order && positions);
     for (size_t i = 0; ok && i < member_count; i++) {
-        const th_member *member = th_record_member(declaration->type_shape, i);
+        const th_member *member = th_record_member(member_shape, i);
         positions[i] = (uint32_t)i;
         if (metadata && member && member->name.data)
             (void)decode_interface_member_metadata(metadata, metadata_size,
@@ -1506,8 +1526,7 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
         order[at] = i;
     }
     for (size_t i = 0; ok && i < member_count; i++) {
-        const th_member *member = th_record_member(declaration->type_shape,
-                                                   order[i]);
+        const th_member *member = th_record_member(member_shape, order[i]);
         if (!member || !member->name.data || !member->type) {
             ok = false;
             break;
@@ -1581,7 +1600,7 @@ materialize_interface_type_members(n00bb_interface_context_t *loader,
             }
             entry->has_static_value = true;
         }
-        if (declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_RECORD
+        if (callback || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_RECORD
             || declaration->type_shape_kind == TH_ENV_TYPE_SHAPE_OBJECT)
             entry->is_field = true;
         if (metadata) {
@@ -1866,6 +1885,19 @@ materialize_interface_module_symbols(n00bb_interface_context_t *loader,
                 return false;
             }
             if (package_export) {
+                bool callback_field = interface_owned_metadata(loader,
+                    metadata_kind, declaration.qualified_name,
+                    CORE_STRING_STATIC("n00b.callback-field-export"), 1,
+                    nullptr) != nullptr;
+                if (callback_field) {
+                    core_list_push(root_package->exports,
+                        ((n00bb_package_export_t){
+                            .source_name = store_semantic_string(state,
+                                archived.declaration),
+                            .export_name = store_semantic_string(state, name),
+                        }));
+                    continue;
+                }
                 bool own = core_string_eq(archived.module,
                                           unit->module.identifier);
                 th_env_declaration_view_t source = {0};
@@ -2295,7 +2327,14 @@ restore_semantic_unit(void *context, core_translation_unit_t *unit)
         core_string_t failure = {0};
         bool restored = materialize_interface_module_symbols(loader, unit,
                                                              &failure);
-        if (restored && !n00bb_wrap_restore_interface(loader->cache, unit)) {
+        size_t wrapper_size = 0;
+        const uint8_t *wrapper_data = restored
+            ? interface_owned_metadata(loader, TH_ENV_METADATA_ENVIRONMENT,
+                unit->module.identifier,
+                CORE_STRING_STATIC("n00b.module-wrappers"), 1, &wrapper_size)
+            : nullptr;
+        if (restored && !n00bb_wrap_restore_interface(loader->cache, unit,
+                wrapper_data, wrapper_size)) {
             restored = false;
             failure = CORE_STRING_STATIC("its wrapper declarations could not be restored");
         }

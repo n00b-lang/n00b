@@ -728,6 +728,7 @@ static eval_graph_t *graph_for(n00bb_link_analysis_t *analysis,
         eval_graphs_ready = true;
     }
     eval_graph_t *graph = core_dict_get(&eval_graphs, unit, nullptr);
+    if (graph && analysis) graph->analysis = analysis;
     if (graph || !create) return graph;
     graph = core_alloc(eval_graph_t);
     graph->analysis = analysis;
@@ -830,8 +831,8 @@ void n00bb_static_eval_callback_handlers(n00bb_link_analysis_t *analysis)
 }
 
 const n00bb_abi_graph_source_t *n00bb_static_eval_graph(
-    core_translation_unit_t *unit)
+    core_translation_unit_t *unit, n00bb_link_analysis_t *analysis)
 {
-    eval_graph_t *graph = graph_for(nullptr, unit, false);
+    eval_graph_t *graph = graph_for(analysis, unit, false);
     return graph && graph->roots.len ? &graph->source : nullptr;
 }

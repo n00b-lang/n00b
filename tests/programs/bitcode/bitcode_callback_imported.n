@@ -1,0 +1,20 @@
+import callback_imported_init_dep
+
+let counter: callback_imported_init_dep.impl.Imported_Callback = callback(
+    callback_imported_init_dep.impl.handle, 3)
+require counter.call(2) == 5
+require counter.count == 5
+
+let metered = callback[callback_imported_init_dep.impl.Metered](
+    callback_imported_init_dep.impl.double)
+require metered.call(3) == 6
+require metered.calls == 1
+require metered.call(-1) == -1
+require metered.calls == 2
+
+let variadic = callback[callback_imported_init_dep.impl.Imported_Variadic](
+    callback_imported_init_dep.impl.variadic_handle, 2)
+require variadic.call(1, 2, 3, bias = 10) == 18
+require variadic.call(1, 2, 3) == 9
+require variadic.call(1, rest = [2, 3]) == 9
+raw_debug("ok")

@@ -340,6 +340,9 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
         && ir_lowerer_register_nt_visit(lowerer,
             CORE_STRING_STATIC("embed-lit"), n00bb_lower_scalar_litmod,
             nullptr)
+        && ir_lowerer_register_nt_visit(lowerer,
+            CORE_STRING_STATIC("callback-expr"),
+            n00bb_lower_callback_annotation, nullptr)
         && ir_lowerer_register_visit(lowerer, PARSE_ANNOT_CALL,
                                      n00bb_mark_call_lvalues, nullptr)
         && ir_lowerer_register_nt_visit(lowerer,
@@ -471,6 +474,9 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     if (ok && !lower_all_module_initializers(analysis, lowerer, grammar,
                                              &units, ir_context))
         ok = explained_by_errors(&units);
+    if (ok && !n00bb_wrap_lower_deferred_templates(lowerer, grammar, analysis,
+                                                   ir_context))
+        ok = explained_by_errors(&units);
     n00bb_typing_t typing = {0};
     bool profile = n00bb_setting_bool(N00BB_KEY_DEV_PROFILE_COMPILE);
     double typing_start = profile ? n00bb_profile_seconds() : 0;
@@ -479,6 +485,8 @@ lower_requests_to_ir(parse_grammar_t *grammar, core_link_unit_t *link,
     ok = ok && reintern_unit_types(&units);
     double rewrite_start = profile ? n00bb_profile_seconds() : 0;
     if (ok && !n00bb_rewrite_typed_ir(analysis, grammar, &typing, lowerer))
+        ok = explained_by_errors(&units);
+    if (ok && !validate_callback_dispatch(analysis))
         ok = explained_by_errors(&units);
     if (ok)
         ok = n00bb_wrap_lower_templates(lowerer, grammar, analysis, ir_context);

@@ -262,7 +262,7 @@ func jcs_items(o: List[Tuple[string, Json]]) -> Tuple[Array[string],
         i += 1
     }
     let by: sort.Comparator[string] =
-        callback[sort.Comparator](ref utf16_compare)
+        callback[sort.Comparator](utf16_compare)
     sort.sort_by(arr, by)
     return (arr, values)
 }

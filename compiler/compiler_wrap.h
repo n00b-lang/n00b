@@ -74,7 +74,7 @@ bool n00bb_wrap_clause_matches_inner(core_translation_unit_t *unit,
 struct n00bb_cache_t;
 bool n00bb_wrap_archive_module(n00bb_tu_state_t *state, core_buffer_t *out);
 bool n00bb_wrap_restore_interface(const struct n00bb_cache_t *cache,
-    core_translation_unit_t *unit);
+    core_translation_unit_t *unit, const uint8_t *linked, size_t linked_size);
 
 struct n00bb_link_analysis_t;
 const n00bb_wrap_clause_t *n00bb_wrap_select_clause(
@@ -107,6 +107,11 @@ struct ir_lowerer_t;
 struct ir_ctx_t;
 struct ir_func_t;
 core_list_decl(core_translation_unit_ptr_t);
+bool n00bb_wrap_validate_deferred_instances(
+    struct n00bb_link_analysis_t *analysis);
+bool n00bb_wrap_lower_deferred_templates(struct ir_lowerer_t *lowerer,
+    parse_grammar_t *grammar, struct n00bb_link_analysis_t *analysis,
+    struct ir_ctx_t *ir_context);
 bool n00bb_wrap_lower_templates(struct ir_lowerer_t *lowerer,
     parse_grammar_t *grammar, struct n00bb_link_analysis_t *analysis,
     struct ir_ctx_t *ir_context);
@@ -155,6 +160,10 @@ bool n00bb_wrap_emit_release(ir_lower_context_t *context,
 ir_lower_result_t n00bb_wrap_construct_layer(
     ir_lower_context_t *context, parse_visit_t *visit,
     th_type *layer, ir_span_t span);
+ir_lower_result_t n00bb_wrap_construct_callback_layer(
+    ir_lower_context_t *context, parse_visit_t *visit, th_type *layer,
+    ir_value_t *callback, const n00bb_deferred_callback_t *deferred,
+    ir_span_t span);
 
 bool n00bb_wrap_clause_body(parse_grammar_t *grammar, parse_tree_t *body);
 bool n00bb_wrap_clause_optional_proceed(parse_grammar_t *grammar,

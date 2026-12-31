@@ -1147,51 +1147,38 @@ bool ir_instr_set_call_signature(ir_instr_t *call, th_type *signature)
 bool
 ir_instr_set_callback_contract(ir_instr_t *construction,
                                th_type *call_signature,
-                               th_type *handler_signature,
-                               th_type *setup_signature)
+                               th_type *handler_signature)
 {
     if (!construction || construction->op != IR_OP_CALLBACK_CREATE
         || !call_signature || !handler_signature
         || th_kind_of(th_resolve(call_signature)) != TH_FUNCTION
-        || th_kind_of(th_resolve(handler_signature)) != TH_FUNCTION
-        || (setup_signature
-            && th_kind_of(th_resolve(setup_signature)) != TH_FUNCTION))
+        || th_kind_of(th_resolve(handler_signature)) != TH_FUNCTION)
         return false;
     return set_type_annot(construction, CORE_STRING_STATIC("ir.callback.call"),
                           call_signature)
         && set_type_annot(construction,
                           CORE_STRING_STATIC("ir.callback.handler"),
-                          handler_signature)
-        && (!setup_signature
-            || set_type_annot(construction,
-                              CORE_STRING_STATIC("ir.callback.setup"),
-                              setup_signature));
+                          handler_signature);
 }
 
 bool
 ir_instr_callback_contract(const ir_instr_t *construction,
                            th_type **call_signature,
-                           th_type **handler_signature,
-                           th_type **setup_signature)
+                           th_type **handler_signature)
 {
     if (call_signature) *call_signature = nullptr;
     if (handler_signature) *handler_signature = nullptr;
-    if (setup_signature) *setup_signature = nullptr;
     if (!construction || construction->op != IR_OP_CALLBACK_CREATE)
         return false;
     ir_annot_t *call = ir_annot_get(
         (ir_annots_t *)&construction->annots, CORE_STRING_STATIC("ir.callback.call"));
     ir_annot_t *handler = ir_annot_get(
         (ir_annots_t *)&construction->annots, CORE_STRING_STATIC("ir.callback.handler"));
-    ir_annot_t *setup = ir_annot_get(
-        (ir_annots_t *)&construction->annots, CORE_STRING_STATIC("ir.callback.setup"));
     if (!call || call->kind != IR_ANNOT_TYPE || !call->t
-        || !handler || handler->kind != IR_ANNOT_TYPE || !handler->t
-        || (setup && (setup->kind != IR_ANNOT_TYPE || !setup->t)))
+        || !handler || handler->kind != IR_ANNOT_TYPE || !handler->t)
         return false;
     if (call_signature) *call_signature = call->t;
     if (handler_signature) *handler_signature = handler->t;
-    if (setup_signature) *setup_signature = setup ? setup->t : nullptr;
     return true;
 }
 

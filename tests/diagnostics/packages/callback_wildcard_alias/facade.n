@@ -1,0 +1,5 @@
+import impl
+
+package callback_wildcard_alias {
+    export impl.Counter.* as fields
+}

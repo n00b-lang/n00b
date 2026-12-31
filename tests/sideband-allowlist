@@ -434,7 +434,6 @@ key	ir.call_signature	existing
 key	ir.callable_contract	existing
 key	ir.callback.call	existing
 key	ir.callback.handler	existing
-key	ir.callback.setup	existing
 key	ir.comment	existing
 key	ir.const.bytes	existing
 key	ir.declaration_default	existing
@@ -499,9 +498,12 @@ key	n00bb.cached_body	existing
 key	n00bb.call-graph	existing
 key	n00bb.call-may-fail	existing
 key	n00bb.callback-call	existing
+key	n00bb.callback-capture	capture allocation must remain non-local
 key	n00bb.callback-contract	existing
+key	n00bb.callback-dispatch	marks saved-handler dispatch inside custom __call
+key	n00bb.callback-owner	capture field checks use the source callback owner
+key	n00bb.callback-optionals	handler optional-parameter positions define the native call ABI
 key	n00bb.callback-public-signature	existing
-key	n00bb.callback-setup	existing
 key	n00bb.callback_bound	existing
 key	n00bb.canonical-declaration-facts	existing
 key	n00bb.case	existing
@@ -645,6 +647,10 @@ key	n00bb.wrap.proceed-call	a proceed call retains its identity for archived ali
 key	n00bb.wrap.optional-null	optional proceed preserves missing-target control flow for wrapper result analysis
 key	n00bb.wrap.proceed-result	marks proceed-produced result writes separately from wrapper-body fallback writes
 key	n00bb.wrap.layer	a receiverless storage-hook function records the composed layer type it allocates
+key	n00bb.wrap.callback-instance	a concrete callback wrapper specialization participates in inference and infallible outcome settling
+key	n00bb.wrap.deferred-callback	a default-callback proceed call converts to dispatch only after inference has processed optional omissions
+key	n00bb.wrap.deferred-instance	a completed archival skeleton participates in inference and post-specialization validation
+key	n00bb.wrap.deferred-skeleton	an uninstantiated archival body stays out of concrete source rewriting
 key	n00bb.wrap.forwarded	a wrapper constructor handler records its forwarded inner-initializer parameter range so proceed passes those arguments while erasing the layer's own `+` arguments
 key	n00bb.wrap.inner-call	a generic clause marks only its proceed call for receiver-directed late binding during specialization
 key	n00bb.wrap.proceed-target	a generic clause retains its synthetic proceed declaration so lowering can emit the annotated late-bound call
@@ -666,7 +672,6 @@ key	n00bb.zeroed-new	existing
 macro	DECLARATIONS_KEY	existing
 macro	IR_SOURCE_NAME_KEY	existing
 macro	N00BB_ARRAY_ZERO_OBJECTS_KEY	existing
-macro	N00BB_CALLBACK_SETUP_KEY	existing
 macro	N00BB_CASE_INDEX_KEY	existing
 macro	N00BB_CASE_KEY	existing
 macro	N00BB_CASE_KIND_KEY	existing

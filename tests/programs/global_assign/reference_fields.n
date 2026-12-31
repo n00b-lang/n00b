@@ -3,9 +3,7 @@ record Slots {
     values: Array[u32][3]
 }
 
-callback Filler {
-    call (modify words: Array[u32]) -> nil
-    handler (modify words: Array[u32]) -> nil
+callback Filler(modify words: Array[u32]) -> nil {
 }
 
 func refill(modify words: Array[u32]) -> nil {
@@ -24,7 +22,7 @@ func main() -> nil {
     var slots: Slots = (tag = 1, values = [1, 2, 3])
     refill(slots.values)
     four(slots.values)
-    let filler: Filler = callback[Filler](ref fixed)
+    let filler: Filler = callback[Filler](fixed)
     var loose: Array[u32] = [1]
     filler.call(loose)
 }

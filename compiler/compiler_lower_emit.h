@@ -15,7 +15,6 @@
 #define N00BB_TRAIT_CAST_KEY CORE_STRING_STATIC("n00bb.trait-cast")
 #define N00BB_MAY_FAIL_KEY CORE_STRING_STATIC("n00bb.call-may-fail")
 #define N00BB_WITH_VALUE_EXIT_KEY CORE_STRING_STATIC("n00bb.with-value-exit")
-#define N00BB_CALLBACK_SETUP_KEY CORE_STRING_STATIC("n00bb.callback-setup")
 #define N00BB_TUPLE_INDEX_KEY CORE_STRING_STATIC("n00bb.tuple-index")
 #define N00BB_COMPOUND_KEY CORE_STRING_STATIC("n00bb.compound")
 #define N00BB_ZEROED_NEW_KEY CORE_STRING_STATIC("n00bb.zeroed-new")

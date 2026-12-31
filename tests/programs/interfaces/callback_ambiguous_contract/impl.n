@@ -1,14 +1,12 @@
-record Shared_State {
+callback Shared_Callback(modify self: Shared_Callback, value: int) -> int {
     count: int
 }
 
-callback Shared_Callback {
-    call(value: int) -> int
-    handler(modify state: Shared_State, value: int) -> int
-    setup(handler: Ref[(modify state: Shared_State, value: int) -> int],
-          state: Ref[Shared_State]) -> nil
+func handle(modify self: Shared_Callback, value: int) -> int {
+    self.count += value
+    return self.count
 }
 
-func handle(modify state: Shared_State, value: int) -> int {
-    return value
+func __init(modify self: Shared_Callback) {
+    self.count = 0
 }

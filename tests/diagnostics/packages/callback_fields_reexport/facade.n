@@ -1,0 +1,5 @@
+import consumer
+
+package callback_fields_reexport {
+    export consumer
+}

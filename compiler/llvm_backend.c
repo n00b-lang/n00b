@@ -1,6 +1,7 @@
 #include "llvm_backend.h"
 #include "cached_body.h"
 #include "compiler_axioms.h"
+#include "compiler_tu.h"
 #include "sequence_transfer.h"
 #include "inline_globals.h"
 
@@ -6428,8 +6429,6 @@ native_call_outcome_within(ir_module_t *module, const ir_value_t *value,
     if (instruction->op == IR_OP_CALL
         || instruction->op == IR_OP_CALLBACK_INVOKE)
         signature = ir_instr_call_signature(instruction);
-    else if (instruction->op == IR_OP_CALLBACK_CREATE)
-        ir_instr_callback_contract(instruction, nullptr, nullptr, &signature);
     th_type *failure = signature ? th_func_error(signature) : nullptr;
     return failure && ir_machine_of(module, failure).class != IR_CLASS_VOID;
 }
@@ -6462,8 +6461,6 @@ native_call_outcome_signature(const ir_value_t *value, unsigned depth)
     if (instruction->op == IR_OP_CALL
         || instruction->op == IR_OP_CALLBACK_INVOKE)
         signature = ir_instr_call_signature(instruction);
-    else if (instruction->op == IR_OP_CALLBACK_CREATE)
-        ir_instr_callback_contract(instruction, nullptr, nullptr, &signature);
     return signature;
 }
 
@@ -7369,14 +7366,6 @@ adapt_call_value_with(lower_state_t *state, LLVMValueRef value,
 }
 
 static LLVMValueRef
-adapt_call_value(lower_state_t *state, LLVMValueRef value,
-                 th_type *source_type, th_type *target_type)
-{
-    return adapt_call_value_with(state, value, source_type, target_type,
-                                 false);
-}
-
-static LLVMValueRef
 adapt_call_argument(lower_state_t *state, LLVMValueRef value,
                     th_type *source_type, th_type *target_type)
 {
@@ -7448,6 +7437,19 @@ by_reference_argument(lower_state_t *state, const ir_value_t *operand,
         ? th_ind(ir_module_types(owner), 0, formal_type) : nullptr;
     LLVMTypeRef type = reference ? value_type(owner, reference, context)
                                  : nullptr;
+    ir_instr_t *load = operand ? operand->def : nullptr;
+    ir_value_t *address = load && load->op == IR_OP_LOAD
+            && load->n_operands == 1
+        ? ir_operand_value(&load->operands[0]) : nullptr;
+    th_type *address_type = address ? th_resolve(address->type) : nullptr;
+    if (type && address && address_type
+        && !n00bb_object_type(ir_module_types(owner), formal_type)
+        && th_kind_of(address_type) == TH_INDIRECTION
+        && th_same_type(th_resolve(th_ind_referent(address_type)),
+                        th_resolve(formal_type))) {
+        LLVMValueRef place = lowered_value(state, address);
+        if (place && LLVMTypeOf(place) == type) return place;
+    }
     LLVMValueRef value = type ? lowered_value(state, operand) : nullptr;
     if (!value) return nullptr;
     if (LLVMTypeOf(value) != type
@@ -11539,19 +11541,12 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         return save_result(state, instruction, result);
     }
     case IR_OP_CALLBACK_CREATE: {
-        th_type *setup_signature = nullptr;
         if (!instruction->dest
-            || !ir_instr_callback_contract(instruction, nullptr, nullptr,
-                &setup_signature)
-            || (setup_signature ? count < 3 : count != 1)
+            || !ir_instr_callback_contract(instruction, nullptr, nullptr)
+            || count < 1 || count > 2
             || operands[0].kind != IR_OPD_VALUE
             || !operands[0].value) break;
-        if (setup_signature
-            && (operands[1].kind != IR_OPD_VALUE
-                || !operands[1].value
-                || operands[2].kind != IR_OPD_VALUE
-                || !operands[2].value)) break;
-        ir_value_t *handler_ref = operands[setup_signature ? 1 : 0].value;
+        ir_value_t *handler_ref = operands[0].value;
         const ir_instr_t *retained = handler_ref->def;
         ir_value_t *handler = retained && retained->op == IR_OP_RETAIN_REF
             && retained->n_operands == 1
@@ -11566,17 +11561,6 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             break;
         }
         th_type *callback_type = instruction->dest->type;
-        th_type *failure = setup_signature
-            ? th_func_error(setup_signature) : nullptr;
-        bool can_fail = failure && ir_machine_of(state->function->owner,
-            failure).class != IR_CLASS_VOID;
-        if (can_fail) {
-            th_type *definition = ir_type_definition(state->function->owner,
-                callback_type);
-            callback_type = definition
-                ? th_record_lookup(definition, CORE_STRING_STATIC("ok"))
-                : nullptr;
-        }
         uint32_t callback_index = 0;
         bool callback_indexed = callback_type
             && (!th_is_closed(ir_module_types(state->function->owner),
@@ -11621,154 +11605,15 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
             index_value, 0, "callback.handler");
         callback = LLVMBuildInsertValue(state->builder, callback,
             type_value, 1, "callback.type");
-        LLVMValueRef environment = setup_signature
-            && operands[2].kind == IR_OPD_VALUE
-            ? lowered_value(state, operands[2].value)
+        ir_value_t *environment_value = count == 2
+            && operands[1].kind == IR_OPD_VALUE ? operands[1].value : nullptr;
+        LLVMValueRef environment = environment_value
+            ? lowered_value(state, environment_value)
             : LLVMConstNull(LLVMPointerTypeInContext(context, 0));
         callback = environment ? LLVMBuildInsertValue(state->builder,
             callback, environment, 2, "callback.environment") : nullptr;
         if (!callback) break;
-        if (!setup_signature) return save_result(state, instruction, callback);
-        ir_value_t *setup_value = operands[0].value;
-        ir_func_t *setup_target = setup_value->kind == IR_VAL_FUNC
-            ? setup_value->owner : nullptr;
-        LLVMValueRef setup = setup_target
-            ? lowered_value(state, setup_value) : nullptr;
-        LLVMTypeRef setup_type = setup ? LLVMGlobalGetValueType(setup)
-            : nullptr;
-        size_t formal_count = setup_target
-            ? th_func_nparams(setup_target->type) : 0;
-        unsigned native_count = setup_type
-            ? LLVMCountParamTypes(setup_type) : 0;
-        ir_value_t **provided = formal_count
-            ? calloc(formal_count, sizeof(*provided)) : nullptr;
-        LLVMValueRef *setup_args = native_count
-            ? calloc(native_count, sizeof(*setup_args)) : nullptr;
-        LLVMTypeRef *expected = native_count
-            ? calloc(native_count, sizeof(*expected)) : nullptr;
-        bool valid = setup && setup_type && formal_count >= 2
-            && provided && setup_args && expected;
-        if (valid) LLVMGetParamTypes(setup_type, expected);
-        if (valid) {
-            provided[0] = handler_ref;
-            provided[1] = operands[2].value;
-        }
-        size_t positional = 2;
-        for (uint32_t i = 3; valid && i < count; i++) {
-            if (operands[i].kind == IR_OPD_VALUE) {
-                valid = positional < formal_count
-                    && !provided[positional]
-                    && operands[i].value;
-                if (valid) provided[positional++] = operands[i].value;
-            } else if (operands[i].kind == IR_OPD_NAMED_ARG) {
-                size_t at = 0;
-                for (; at < formal_count; at++)
-                    if (setup_target->params[at]
-                        && setup_target->params[at]->name.data
-                        && core_string_eq(setup_target->params[at]->name,
-                                          operands[i].named.name)) break;
-                valid = at >= 2 && at < formal_count
-                    && !provided[at] && operands[i].named.value;
-                if (valid) provided[at] = operands[i].named.value;
-            } else valid = false;
-        }
-        size_t native_at = 0, optional_at = 0;
-        uint64_t omissions = 0;
-        LLVMTypeRef record_type = optional_record_type(state->module,
-                                                        setup_target);
-        LLVMValueRef record = record_type
-            ? entry_alloca(state, record_type) : nullptr;
-        if (record)
-            LLVMBuildStore(state->builder, LLVMConstNull(record_type), record);
-        for (size_t i = 0; valid && i < formal_count; i++) {
-            bool optional = ir_func_parameter_is_optional(setup_target, i);
-            if (!provided[i]) {
-                valid = optional && optional_at < 64;
-                if (valid) omissions |= UINT64_C(1) << optional_at++;
-                continue;
-            }
-            LLVMValueRef value = lowered_value(state, provided[i]);
-            LLVMTypeRef wanted = optional
-                ? record_type ? LLVMStructGetTypeAtIndex(record_type,
-                    (unsigned)optional_at + 1) : nullptr
-                : native_at < native_count ? expected[native_at] : nullptr;
-            const th_param *formal = th_func_param(setup_target->type, i);
-            if (value && wanted && LLVMTypeOf(value) != wanted && formal)
-                value = adapt_call_value(state, value, provided[i]->type,
-                                         formal->type);
-            valid = value && wanted && LLVMTypeOf(value) == wanted;
-            if (!valid) break;
-            if (optional) {
-                LLVMValueRef slot = LLVMBuildStructGEP2(state->builder,
-                    record_type, record, (unsigned)optional_at + 1,
-                    "callback.setup.optional");
-                LLVMBuildStore(state->builder, value, slot);
-                optional_at++;
-            } else setup_args[native_at++] = value;
-        }
-        if (valid && record) {
-            LLVMValueRef omission_slot = LLVMBuildStructGEP2(state->builder,
-                record_type, record, 0, "callback.setup.omissions");
-            LLVMBuildStore(state->builder,
-                LLVMConstInt(LLVMInt64TypeInContext(context), omissions,
-                             false), omission_slot);
-            if (native_at < native_count) setup_args[native_at++] = record;
-            else valid = false;
-        }
-        valid = valid && native_at == native_count;
-        if (valid) result = LLVMBuildCall2(state->builder, setup_type, setup,
-            setup_args, native_count, can_fail ? "callback.setup" : "");
-        free(provided);
-        free(setup_args);
-        free(expected);
-        if (!valid) break;
-        if (!result) break;
-        if (!can_fail) return save_result(state, instruction, callback);
-        LLVMTypeRef setup_outcome = LLVMTypeOf(result);
-        LLVMTypeRef outcome = native_outcome_type(state->module,
-            state->function->owner, callback_type, failure, context);
-        LLVMTypeRef failure_type = value_type(state->function->owner,
-            failure, context);
-        if (!outcome || !failure_type
-            || LLVMGetTypeKind(setup_outcome) != LLVMStructTypeKind
-            || LLVMCountStructElementTypes(setup_outcome) != 2
-            || LLVMGetTypeKind(outcome) != LLVMStructTypeKind
-            || LLVMCountStructElementTypes(outcome) != 2) break;
-        LLVMValueRef storage = entry_alloca(state, outcome);
-        LLVMBuildStore(state->builder, LLVMConstNull(outcome), storage);
-        LLVMValueRef tag = LLVMBuildExtractValue(state->builder, result, 1,
-            "callback.setup.tag");
-        LLVMValueRef outcome_tag = LLVMBuildStructGEP2(state->builder,
-            outcome, storage, 1, "callback.result.tag");
-        LLVMBuildStore(state->builder, tag, outcome_tag);
-        LLVMValueRef payload = LLVMBuildStructGEP2(state->builder, outcome,
-            storage, 0, "callback.setup.payload");
-        LLVMValueRef success = LLVMBuildICmp(state->builder, LLVMIntEQ,
-            tag, LLVMConstInt(LLVMTypeOf(tag), 0, false),
-            "callback.setup.ok");
-        LLVMBasicBlockRef yes = LLVMAppendBasicBlockInContext(context,
-            state->target_function, "callback.setup.success");
-        LLVMBasicBlockRef no = LLVMAppendBasicBlockInContext(context,
-            state->target_function, "callback.setup.failure");
-        LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context,
-            state->target_function, "callback.setup.done");
-        LLVMBuildCondBr(state->builder, success, yes, no);
-        LLVMPositionBuilderAtEnd(state->builder, yes);
-        LLVMBuildStore(state->builder, callback, payload);
-        LLVMBuildBr(state->builder, done);
-        LLVMPositionBuilderAtEnd(state->builder, no);
-        LLVMValueRef setup_storage = entry_alloca(state, setup_outcome);
-        LLVMBuildStore(state->builder, result, setup_storage);
-        LLVMValueRef setup_payload = LLVMBuildStructGEP2(state->builder,
-            setup_outcome, setup_storage, 0, "callback.setup.error");
-        LLVMValueRef error_value = LLVMBuildLoad2(state->builder,
-            failure_type, setup_payload, "callback.error.value");
-        LLVMBuildStore(state->builder, error_value, payload);
-        LLVMBuildBr(state->builder, done);
-        LLVMPositionBuilderAtEnd(state->builder, done);
-        result = LLVMBuildLoad2(state->builder, outcome, storage,
-            "callback.setup.outcome");
-        return save_result(state, instruction, result);
+        return save_result(state, instruction, callback);
     }
     case IR_OP_CALLBACK_INVOKE: {
         if (!count || operands[0].kind != IR_OPD_VALUE
@@ -11782,15 +11627,55 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
                 "callback value is not a native callback record");
             break;
         }
-        th_type *handler_type = ir_instr_callback_invoke_handler(instruction);
+        th_ctx *types = ir_module_types(state->function->owner);
+        th_type *handler_type = th_func_collect_rest(types,
+            ir_instr_callback_invoke_handler(instruction));
         if (!handler_type)
-            handler_type = ir_instr_call_signature(instruction);
-        LLVMTypeRef signature = native_function_type(state->module,
-            state->function->owner, handler_type, false);
+            handler_type = th_func_collect_rest(types,
+                ir_instr_call_signature(instruction));
+        th_type *public_type = th_func_collect_rest(types,
+            ir_instr_call_signature(instruction));
+        size_t handler_parameters = handler_type
+            && th_kind_of(th_resolve(handler_type)) == TH_FUNCTION
+            ? th_func_nparams(th_resolve(handler_type)) : 0;
+        size_t public_parameters = public_type
+            && th_kind_of(th_resolve(public_type)) == TH_FUNCTION
+            ? th_func_nparams(th_resolve(public_type)) : 0;
+        ir_annot_t *optional_annotation = ir_annot_get(&instruction->annots,
+            CORE_STRING_STATIC("n00bb.callback-optionals"));
+        uint64_t optional_bits = optional_annotation
+            && optional_annotation->kind == IR_ANNOT_INT
+            ? optional_annotation->i.mag : 0;
+        bool optional_parameters[64] = {0};
+        size_t optional_count = 0;
+        for (size_t i = 0; i < handler_parameters && i < 64; i++)
+            if (optional_bits & (UINT64_C(1) << i)) {
+                optional_parameters[i] = true;
+                optional_count++;
+            }
+        ir_func_t shape = {
+            .type = handler_type,
+            .owner = state->function->owner,
+            .optional_parameters = optional_parameters,
+            .n_optional_parameters = handler_parameters <= 64
+                ? (uint32_t)handler_parameters : 64,
+        };
+        LLVMTypeRef signature = optional_count
+            ? function_type(state->module, &shape)
+            : native_function_type(state->module, state->function->owner,
+                                   handler_type, false);
+        LLVMTypeRef record_type = optional_count
+            ? optional_record_type(state->module, &shape) : nullptr;
         unsigned parameter_count = signature
             ? LLVMCountParamTypes(signature) : 0;
-        bool stateful = parameter_count == count;
-        if (!signature || (parameter_count != count - 1 && !stateful)) {
+        unsigned result_base = handler_type && returns_through_box(
+            state->function->owner, handler_type, context) ? 1 : 0;
+        bool has_receiver = handler_parameters == public_parameters + 1;
+        size_t native_parameters = handler_parameters - optional_count
+            + (optional_count != 0) + result_base;
+        if (!signature || !public_type || (optional_count && !record_type)
+            || (!has_receiver && handler_parameters != public_parameters)
+            || parameter_count != native_parameters) {
             state->failure_detail =
                 FAILURE_DETAIL("callback handler signature is not native");
             break;
@@ -11808,7 +11693,8 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         uint32_t site_type_index = 0;
         bool site_typed = runtime_type_index(state, operands[0].value->type,
                                              &site_type_index);
-        for (size_t i = 0; !stateful && state->callback_bindings
+        for (size_t i = 0; !has_receiver && !optional_count
+             && state->callback_bindings
              && i < state->callback_bindings->len; i++) {
             const callback_binding_t *binding =
                 &state->callback_bindings->data[i];
@@ -11956,50 +11842,98 @@ lower_instruction(lower_state_t *state, ir_instr_t *instruction)
         by_reference_writeback_t *writebacks = parameter_count
             ? calloc(parameter_count, sizeof(*writebacks)) : nullptr;
         valid = valid && (!parameter_count || writebacks);
-        if (valid && stateful) {
+        LLVMValueRef record = optional_count
+            ? entry_alloca(state, record_type) : nullptr;
+        if (record) LLVMBuildStore(state->builder,
+                                   LLVMConstNull(record_type), record);
+        valid = valid && (!optional_count || record);
+        size_t native_index = result_base, optional_index = 0;
+        uint64_t omissions = 0;
+        if (valid && result_base) {
+            arguments[0] = prepare_result_box(state, instruction,
+                                              handler_type);
+            valid = arguments[0] != nullptr;
+        }
+        if (valid && has_receiver) {
             const th_param *parameter = th_func_param(handler_type, 0);
-            th_type *state_type = parameter && parameter->mode == TH_INOUT
-                ? parameter->type : nullptr;
-            th_type *reference = state_type ? th_ind(
-                ir_module_types(state->function->owner), 0, state_type)
-                : nullptr;
-            LLVMTypeRef native_reference = reference
-                ? value_type(state->function->owner, reference, context)
-                : nullptr;
-            LLVMValueRef environment = LLVMBuildExtractValue(state->builder,
-                callback, 2, "callback.environment");
-            valid = native_reference && environment && expected[0] == pointer
-                && native_reference != box_llvm_type(context);
-            if (valid) {
-                emit_failure_if(state, LLVMBuildIsNull(state->builder,
-                    environment, "callback.missing.environment"),
-                    &unset_callback);
-                arguments[0] = environment;
+            if (parameter && th_mode_by_reference(parameter->mode)) {
+                LLVMValueRef storage = entry_alloca(state,
+                                                    LLVMTypeOf(callback));
+                LLVMBuildStore(state->builder, callback, storage);
+                arguments[native_index] = storage;
+                valid = expected[native_index] == pointer;
             }
+            else {
+                arguments[native_index] = callback;
+                valid = parameter != nullptr;
+            }
+            native_index++;
         }
         for (uint32_t i = 1; valid && i < count; i++) {
-            unsigned ordinal = i - 1 + (stateful ? 1 : 0);
+            unsigned ordinal = i - 1 + (has_receiver ? 1 : 0);
             const th_param *formal = th_func_param(handler_type, ordinal);
-            if (formal && th_mode_by_reference(formal->mode)) {
-                arguments[ordinal] = operands[i].kind == IR_OPD_VALUE
-                    ? by_reference_argument(state, operands[i].value,
-                          formal->type, 0, &writebacks[ordinal])
-                    : nullptr;
-                valid = arguments[ordinal] != nullptr;
+            bool optional = ordinal < 64
+                && (optional_bits & (UINT64_C(1) << ordinal));
+            if (operands[i].kind == IR_OPD_MISSING) {
+                valid = optional && formal
+                    && th_mode_is_input_only(formal->mode)
+                    && optional_index < 64;
+                if (valid) omissions |= UINT64_C(1) << optional_index++;
                 continue;
             }
-            arguments[ordinal] = operands[i].kind == IR_OPD_VALUE
+            if (formal && th_mode_by_reference(formal->mode)) {
+                valid = !optional;
+                arguments[native_index] = operands[i].kind == IR_OPD_VALUE
+                    ? by_reference_argument(state, operands[i].value,
+                          formal->type, 0, &writebacks[native_index])
+                    : nullptr;
+                valid = valid && arguments[native_index] != nullptr;
+                native_index++;
+                continue;
+            }
+            LLVMValueRef value = operands[i].kind == IR_OPD_VALUE
                 ? lowered_value(state, operands[i].value) : nullptr;
-            if (arguments[ordinal] && formal
-                && (LLVMTypeOf(arguments[ordinal]) != expected[ordinal]
+            if (optional) {
+                LLVMTypeRef wanted = LLVMStructGetTypeAtIndex(record_type,
+                    (unsigned)optional_index + 1);
+                if (value && formal && (LLVMTypeOf(value) != wanted
                     || crosses_any_boundary(state, operands[i].value->type,
-                        formal->type)))
-                arguments[ordinal] = adapt_call_argument(state,
-                    arguments[ordinal], operands[i].value->type,
+                                            formal->type)))
+                    value = adapt_call_argument(state, value,
+                        operands[i].value->type, formal->type);
+                valid = value && LLVMTypeOf(value) == wanted;
+                if (valid) {
+                    LLVMValueRef slot = LLVMBuildStructGEP2(state->builder,
+                        record_type, record, (unsigned)optional_index + 1,
+                        "callback.optional.address");
+                    LLVMBuildStore(state->builder, value, slot);
+                }
+                optional_index++;
+                continue;
+            }
+            arguments[native_index] = value;
+            if (arguments[native_index] && formal
+                && (LLVMTypeOf(arguments[native_index])
+                        != expected[native_index]
+                    || crosses_any_boundary(state, operands[i].value->type,
+                                            formal->type)))
+                arguments[native_index] = adapt_call_argument(state,
+                    arguments[native_index], operands[i].value->type,
                     formal->type);
-            valid = arguments[ordinal]
-                && LLVMTypeOf(arguments[ordinal]) == expected[ordinal];
+            valid = arguments[native_index]
+                && LLVMTypeOf(arguments[native_index])
+                    == expected[native_index];
+            native_index++;
         }
+        if (valid && optional_count) {
+            LLVMValueRef slot = LLVMBuildStructGEP2(state->builder,
+                record_type, record, 0, "callback.omissions.address");
+            LLVMBuildStore(state->builder,
+                LLVMConstInt(LLVMInt64TypeInContext(context), omissions,
+                             false), slot);
+            arguments[native_index++] = record;
+        }
+        valid = valid && native_index == parameter_count;
         if (valid) result = LLVMBuildCall2(state->builder, signature, callee,
             arguments, parameter_count,
             instruction->dest && !returns_void ? "callback.call" : "");
@@ -13919,7 +13853,8 @@ lower_module(LLVMModuleRef target, const ir_module_t *source,
         ir_func_t *function = ir_func_at((ir_module_t *)source, i);
         LLVMTypeRef signature = function_type(target, function);
         if (!signature) {
-            if (!function->n_blocks) continue;
+            if (!function->n_blocks
+                || !function_body_emitted(function, reachable)) continue;
             core_buffer_t message = {0};
             core_string_t module_name = ir_module_name(source);
             core_string_t printed = th_print(
@@ -14405,7 +14340,7 @@ n00bb_llvm_callback_bindings_new(ir_func_t *const *functions, size_t count)
                 th_type *signature = nullptr;
                 if (!handler || handler->kind != IR_VAL_FUNC
                     || !ir_instr_callback_contract(creation, nullptr,
-                        &signature, nullptr)) continue;
+                                                   &signature)) continue;
                 core_list_push(bindings->list,
                     ((callback_binding_t){handler->owner,
                         creation->dest->type, signature}));

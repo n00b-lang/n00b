@@ -1,25 +1,13 @@
-record Archived_State {
+callback Archived_Callback(modify self: Archived_Callback, value: int) -> int fail: string {
     count: int
 }
 
-callback Archived_Callback {
-    call(value: int) -> int fail: string
-    handler(modify state: Archived_State, value: int) -> int fail: string
-    setup(handler: Ref[(modify state: Archived_State, value: int) -> int fail: string],
-          state: Ref[Archived_State], priority: int = 1) -> nil
+func __init(modify self: Archived_Callback, initial: int, priority: int = 1) {
+    self.count = initial + priority
 }
 
-callback Archived_Event {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Archived_Event(value: int) -> int {
 }
 
-callback Archived_Transform {
-    call(value: 'T) -> 'U fail: 'E
-    handler(value: 'T) -> 'U fail: 'E
-}
-
-func setup(
-    handler: Ref[(modify state: Archived_State, value: int) -> int fail: string],
-    state: Ref[Archived_State], priority: int = 1) -> nil {
+callback Archived_Transform(value: 'T) -> 'U fail: 'E {
 }

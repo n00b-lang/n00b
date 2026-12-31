@@ -1,0 +1,6 @@
+import callback_multi_a
+import callback_multi_b
+
+require callback_multi_a.value() == 14
+require callback_multi_b.value() == 14
+raw_debug("ok")

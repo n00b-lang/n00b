@@ -46,7 +46,7 @@ func wait_for_ticks(past: u64) {
 
 func check_suspend() {
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref worker))
+        callback[sys.threads.Thread_Entry](worker))
     let started: u64 = sys.os.now_ns()
     while __atomic_load(ref worker_control) == 0 {
         require sys.os.now_ns() - started < timeout_ns
@@ -107,7 +107,7 @@ func check_fresh_threads() {
     var started: u64 = 0
     while started < fresh_threads {
         require sys.threads.thread_start(
-            callback[sys.threads.Thread_Entry](ref fresh))
+            callback[sys.threads.Thread_Entry](fresh))
         started += 1
     }
     let began: u64 = sys.os.now_ns()

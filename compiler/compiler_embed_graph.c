@@ -358,6 +358,7 @@ n00bb_embed_graph_source(core_translation_unit_t *unit,
     if (!state || !state->embed_inputs.len) return legacy;
     if (state->embed_graph) {
         n00bb_embed_graph_t *existing = state->embed_graph;
+        existing->analysis = analysis;
         existing->legacy = legacy;
         existing->source.node_count = existing->nodes.len
             + (legacy ? legacy->node_count : 0);

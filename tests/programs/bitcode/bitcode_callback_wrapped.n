@@ -1,0 +1,174 @@
+callback Plain(value: int) -> int {
+}
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+wrapper Meter {
+    calls: uint
+    wrap func __init(self: Meter, ...) {
+        proceed
+        self.calls = 0
+    }
+    wrap func __call(self: Meter, ...) {
+        proceed
+        self.calls += 1
+        return result
+    }
+}
+
+wrapper Transparent {
+    wrap func __init(self: Transparent, ...) { proceed }
+}
+
+wrapper Tagged {
+    tag: int
+    wrap func __init(self: Tagged, + tag: int, ...) {
+        self.tag = tag
+        proceed
+    }
+}
+
+wrapper Bare {
+    wrap func __init(self: Bare, ...) { proceed }
+    wrap func __call(self: Bare, ...) {
+        proceed
+        return result
+    }
+}
+
+callback Seeded(modify self: Seeded, value: int) -> int {
+    base: int
+}
+
+func seeded_handler(modify self: Seeded, value: int) -> int {
+    return self.base + value
+}
+
+func __init(modify self: Seeded, initial: int) {
+    self.base = initial
+}
+
+callback Custom(value: int) -> int {
+}
+
+func __call(self: Custom, value: int) -> int {
+    return self.dispatch(value) + 1
+}
+
+callback Configured(value: int) -> int {
+    bias: int
+}
+
+func __init(modify self: Configured, initial: int) {
+    self.bias = initial
+}
+
+func __call(self: Configured, value: int) -> int {
+    return self.dispatch(value) + self.bias
+}
+
+callback Variadic(first: int, *rest: int, bias: int = 0) -> int {
+}
+
+func variadic_handler(first: int, *rest: int, bias: int = 0) -> int {
+    var total = first + bias
+    for item in rest { total += item }
+    return total
+}
+
+callback Custom_Variadic(first: int, *rest: int, bias: int = 0) -> int {
+}
+
+func __call(modify self: Custom_Variadic, first: int, *rest: int,
+            bias: int = 1) -> int {
+    return self.dispatch(first, rest = rest.__copy(), bias = bias)
+}
+
+callback Logger(value: string) {
+}
+
+callback Custom_Logger(value: string) {
+}
+
+func __call(modify self: Custom_Logger, value: string) {
+    self.dispatch(value)
+}
+
+func log_handler(value: string) {
+}
+
+callback Checked(value: int) -> int fail: string {
+}
+
+func checked_handler(value: int) -> int fail: string {
+    if value < 0 { fail "negative" }
+    return value
+}
+
+var evaluations = 0
+func make_bias(value: int) -> int {
+    evaluations += 1
+    return value
+}
+
+var plain: Meter[Plain] = callback(twice)
+require plain.call(2) == 4
+require plain.calls == 1
+
+var nested = callback[Transparent[Meter[Plain]]](twice)
+require nested.call(3) == 6
+require nested.calls == 1
+
+var tagged = callback[Tagged[Plain]](twice, 9)
+require tagged.call(4) == 8
+require tagged.tag == 9
+
+var seeded = callback[Meter[Seeded]](seeded_handler, 3)
+require seeded.call(2) == 5
+
+var custom = callback[Meter[Custom]](twice)
+require custom.call(2) == 5
+
+var configured = callback[Meter[Configured]](twice, make_bias(4))
+require configured.call(2) == 8
+require evaluations == 1
+
+var inferred: Meter[Configured] = callback(twice, make_bias(5))
+require inferred.call(2) == 9
+require evaluations == 2
+
+var bare = callback[Bare[Configured]](twice, 2)
+require bare.call(3) == 8
+
+var variadic = callback[Meter[Variadic]](variadic_handler)
+require variadic.call(1, 2, 3, bias = 10) == 16
+require variadic.call(1) == 1
+require variadic.call(1, rest = [2, 3], bias = 10) == 16
+
+var custom_variadic = callback[Meter[Custom_Variadic]](variadic_handler)
+require custom_variadic.call(1, 2, 3) == 7
+require custom_variadic.call(1) == 2
+require custom_variadic.call(bias = 10, 1, 2, 3) == 16
+require custom_variadic.call(1, rest = [2, 3], bias = 10) == 16
+
+var logger = callback[Meter[Logger]](log_handler)
+logger.call("one")
+logger.call("two")
+require logger.calls == 2
+
+var custom_logger = callback[Meter[Custom_Logger]](log_handler)
+custom_logger.call("three")
+require custom_logger.calls == 1
+
+var checked = callback[Meter[Checked]](checked_handler)
+try {
+    require checked.call(2)! == 2
+    let unused = checked.call(-1)!
+    require false
+} fail(err) {
+    require err == "negative"
+}
+
+raw_debug("ok")

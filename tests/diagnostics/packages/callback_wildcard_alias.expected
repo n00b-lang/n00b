@@ -1,0 +1,1 @@
+tests/diagnostics/packages/callback_wildcard_alias/facade.n:4:5: error N00B-M0025: a wildcard callback-field export cannot be renamed with `as`; export fields individually instead

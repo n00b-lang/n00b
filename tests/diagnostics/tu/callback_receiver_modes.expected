@@ -1,0 +1,2 @@
+tests/diagnostics/tu/callback_receiver_modes.n:1:1: error N00B-T0624: callback `Output` cannot use an `out` receiver
+tests/diagnostics/tu/callback_receiver_modes.n:4:1: error N00B-T0624: callback `One_Shot` uses a `consume` receiver, but one-shot callbacks are not implemented yet

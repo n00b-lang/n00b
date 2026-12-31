@@ -88,8 +88,10 @@ retarget(box_calls_t *calls, ir_func_t *caller, ir_instr_t *instruction,
     if (!ir_instr_set_call_signature(instruction, signature)) return false;
     core_list_push(calls->analysis->specialization_requests,
         ((n00bb_specialization_request_t){caller->owner, target}));
-    if (core_dict_add(&calls->emitted, target, 1))
+    if (core_dict_add(&calls->emitted, target, 1)) {
         core_list_push(calls->analysis->emitted_functions, target);
+        core_list_push(calls->analysis->boxed_functions, target);
+    }
     return true;
 }
 
@@ -1938,8 +1940,11 @@ emit_callees(box_calls_t *calls, size_t first)
                     ir_value_t *value = in->operands[k].kind == IR_OPD_VALUE
                         ? in->operands[k].value : nullptr;
                     if (value && value->kind == IR_VAL_FUNC && value->owner
-                        && core_dict_add(&calls->emitted, value->owner, 1))
+                        && core_dict_add(&calls->emitted, value->owner, 1)) {
                         core_list_push(*emitted, value->owner);
+                        core_list_push(calls->analysis->boxed_functions,
+                                       value->owner);
+                    }
                 }
             }
         }
@@ -1963,6 +1968,7 @@ n00bb_rewrite_box_operations(n00bb_link_analysis_t *analysis)
             CORE_STRING_STATIC("builtin.floating")),
     };
     analysis->boxes_rewritten = true;
+    size_t first_request = analysis->specialization_requests.len;
     if (!calls.runtime && !calls.floating) return true;
     core_dict_init(&calls.emitted, nullptr, nullptr);
     core_dict_init(&calls.type_indices, nullptr, nullptr);
@@ -1971,6 +1977,11 @@ n00bb_rewrite_box_operations(n00bb_link_analysis_t *analysis)
     size_t reached = analysis->emitted_functions.len;
     bool ok = rewrite_emitted(&calls);
     if (ok) emit_callees(&calls, reached);
+    for (size_t i = first_request; i < analysis->specialization_requests.len;
+         i++)
+        if (analysis->specialization_requests.data[i].instance)
+            core_list_push(analysis->boxed_functions,
+                analysis->specialization_requests.data[i].instance);
     core_dict_free(&calls.emitted);
     core_dict_free(&calls.type_indices);
     core_buffer_release(&calls.detail);

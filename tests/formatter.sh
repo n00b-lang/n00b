@@ -99,6 +99,11 @@ diff -u "$tmp/comments.expected" "$tmp/comments.n"
 diff -u "$program_dir/fmt_branches.expected" "$tmp/branches.n"
 "$compiler" fmt --check "$tmp/branches.n"
 
+"$compiler" fmt --output "$tmp/callbacks.n" \
+    "$program_dir/fmt_callbacks.n"
+diff -u "$program_dir/fmt_callbacks.n" "$tmp/callbacks.n"
+"$compiler" fmt --check "$tmp/callbacks.n"
+
 cat >"$tmp/unformatted.n" <<'EOF'
 func example(value:int)->int { return value }
 EOF

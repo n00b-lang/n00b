@@ -37,6 +37,11 @@ N00B_DIAG(FIELD_MISSING, "N00B-N0005", ERROR,
     "    }\n"
     "    require p.x == 1\n"
     "Check the spelling against the type's fields.")
+N00B_DIAG(CALLBACK_FIELD_NOT_EXPORTED, "N00B-N0027", ERROR,
+    "a callback field is hidden by the automatic package manifest",
+    "The automatic manifest exports a callback type but not its capture\n"
+    "fields. Use an accessor, or export the callback type from an\n"
+    "explicit package manifest to expose its public fields.")
 N00B_DIAG(FIELD_NOT_VISIBLE, "N00B-N0006", ERROR,
     "a private field or variant arm is used outside its module",
     "A `private` field is visible only inside the module that declares its\n"

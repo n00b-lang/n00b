@@ -1,0 +1,5 @@
+callback Output(out self: Output, value: int) -> int {
+}
+
+callback One_Shot(consume self: One_Shot, value: int) -> int {
+}

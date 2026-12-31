@@ -132,9 +132,9 @@ shapes() {
     expect_stored "inline body and cycle edit" "ping,pong shapes user"
 
     mkdir -p "$tmp/relay/hooks"
-    printf 'import hooks\n\nfunc twice(value: int) -> int {\n    return value * 2\n}\n\nlet step: hooks.Step = callback[hooks.Step](ref twice)\nrequire step.call(3) == 6\n' \
+    printf 'import hooks\n\nfunc twice(value: int) -> int {\n    return value * 2\n}\n\nlet step: hooks.Step = callback[hooks.Step](twice)\nrequire step.call(3) == 6\n' \
         >"$tmp/relay/main.n"
-    printf 'callback Step {\n    call(value: int) -> int\n    handler(value: int) -> int\n}\n\nfunc extra() -> int {\n    return 1\n}\n' \
+    printf 'callback Step(value: int) -> int {\n}\n\nfunc extra() -> int {\n    return 1\n}\n' \
         >"$tmp/relay/hooks/impl.n"
     printf 'import impl\n\npackage hooks {\n    export impl.Step\n}\n' \
         >"$tmp/relay/hooks/facade.n"

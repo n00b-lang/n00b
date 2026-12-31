@@ -503,6 +503,16 @@ n00bb_lower_array_new(ir_lower_context_t *context, parse_visit_t *visit,
                               "`new` has no resolved result type");
     th_type *resolved_type = th_resolve(result_type);
     n00bb_lower_context_t *lower = context->user;
+    if (lower && n00bb_callback_construction_type(lower->unit, result_type)) {
+        parse_tree_t *type_node = child_nt(visit->grammar, visit->node,
+            CORE_STRING_STATIC("type-spec"));
+        core_string_t type = lower_type_node_text(lower->unit, type_node);
+        ir_lower_result_t failed = lower_report(context,
+            N00B_DIAG_CALLBACK_CONSTRUCTOR_WITH_NEW, span,
+            N00B_TEXT_CALLBACK_CONSTRUCTOR_WITH_NEW, N00BB_ARGS(ARG_TEXT(type)));
+        core_free(type.data);
+        return failed;
+    }
     const n00bb_wrap_declaration_t *bare_wrapper =
         lower ? n00bb_wrap_self_type(lower->unit, result_type) : nullptr;
     if (bare_wrapper) {

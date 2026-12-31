@@ -411,6 +411,18 @@ N00B_DIAG(INLINE_FUNCTION_REFERENCE, "N00B-S0087", ERROR,
     "An `inline func` is inlined at every direct call, so it has no\n"
     "address that a reference could call through. Remove `inline`, or\n"
     "call the function directly.")
+N00B_DIAG(CALLBACK_EXPLICIT_FUNCTION_REF, "N00B-S0096", WARNING,
+    "a direct callback handler is explicitly referenced",
+    "The handler argument of `callback` implicitly references a function\n"
+    "named directly. Remove `ref` and use `callback[Type](function)`.")
+N00B_DIAG(CALLBACK_DISPATCH_LOCATION, "N00B-S0105", ERROR,
+    "callback dispatch is used outside its `__call`",
+    "`self.dispatch` is only available inside the `__call` belonging to\n"
+    "the callback type, and must dispatch through that receiver.")
+N00B_DIAG(CALLBACK_DISPATCH_REQUIRED, "N00B-S0106", ERROR,
+    "a callback `__call` never dispatches to its handler",
+    "At least one reachable path through `__call` must directly invoke\n"
+    "`self.dispatch`. Other paths may return without dispatching.")
 N00B_DIAG(CONDITION_NOT_BOOL, "N00B-T1000", ERROR,
     "a condition is not a `bool`",
     "Conditions of `if`, `while`, `assert` and `require`, and the operands\n"
@@ -539,6 +551,30 @@ N00B_DIAG(INTEGER_TO_ENUM_CAST, "N00B-T1043", ERROR,
     "An integer is not necessarily a member of the enum, so `cast` cannot\n"
     "convert it safely. When the value is known to be a member, write\n"
     "`unsafe_cast[E](value)`.")
+N00B_DIAG(CALLBACK_TYPE_UNINFERRED, "N00B-T1045", ERROR,
+    "the result type of a callback construction is unknown",
+    "Write `callback[Type](handler, ...)` or use `callback(handler, ...)`\n"
+    "where a declared or parameter type supplies the callback type. The\n"
+    "handler's signature alone does not identify a user-defined callback\n"
+    "type, because multiple callbacks may accept that signature.")
+N00B_DIAG(CALLBACK_HANDLER_SIGNATURE, "N00B-T1046", ERROR,
+    "a callback handler does not have the declared signature",
+    "The handler must match the callback declaration exactly, including\n"
+    "its optional receiver, parameter modes, varargs, success, and failure.\n"
+    "A generic handler is accepted only when it can instantiate to that\n"
+    "exact type.")
+N00B_DIAG(CALLBACK_INIT_ARGUMENTS, "N00B-T1047", ERROR,
+    "a callback without `__init` receives capture arguments",
+    "Only the handler is accepted when the callback has no `__init`.\n"
+    "Remove the other arguments or declare an infallible `__init`.")
+N00B_DIAG(CALLBACK_CONSTRUCTOR_WITH_NEW, "N00B-T1048", ERROR,
+    "`new` is used to construct a callback type",
+    "Callback values, including callbacks inside wrapper layers, are built\n"
+    "with `callback[Type](handler, ...)` so construction can save the handler.")
+N00B_DIAG(CALLBACK_CONSTRUCTOR_TARGET, "N00B-T1049", ERROR,
+    "`callback` is used to construct a non-callback type",
+    "The callback initializer saves a handler in a callback value. Use the\n"
+    "ordinary constructor for a non-callback type, normally `new[Type](...)`.")
 N00B_DIAG(SYSCALL_ERRNO_TYPE, "N00B-T1044", ERROR,
     "a syscall's failure type cannot hold every errno",
     "The `error * -> \"Type\"` item of an 'ffi literal chooses the type that\n"

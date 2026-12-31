@@ -1,7 +1,5 @@
 import sys.io
-callback Step {
-    call (n: int) -> int
-    handler (n: int) -> int
+callback Step(n: int) -> int {
 }
 
 func run(view step: Step, n: int) -> int {
@@ -26,12 +24,12 @@ func shout(n: int) -> int {
 
 func quiet() -> int {
     forbids_effect(output)
-    return relay(callback[Step](ref add1), 1)
+    return relay(callback[Step](add1), 1)
 }
 
 func loud() -> int {
     forbids_effect(output)
-    return relay(callback[Step](ref shout), 1)
+    return relay(callback[Step](shout), 1)
 }
 
 forbids_effect(run, output)

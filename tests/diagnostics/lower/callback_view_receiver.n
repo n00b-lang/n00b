@@ -1,0 +1,19 @@
+callback Step(modify self: Step, value: int) -> int {
+    count: int
+}
+
+func bump(modify self: Step, value: int) -> int {
+    self.count += value
+    return self.count
+}
+
+func run(view step: Step) -> int {
+    return step.call(1)
+}
+
+func main() {
+    var step = callback[Step](bump)
+    require run(step) == 1
+}
+
+main()

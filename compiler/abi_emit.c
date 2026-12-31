@@ -1,4 +1,5 @@
 #include "abi_emit.h"
+#include "compiler_tu.h"
 
 #include <limits.h>
 #include <string.h>
@@ -1296,6 +1297,7 @@ publish_graph_type_rows(n00bb_abi_type_index_t *index, ir_module_t *runtime,
             types->rows[i].unpacked_storage_bits =
                 (uint32_t)final->intrinsic_bits;
         if (graphs->prepare && types->declared_elsewhere
+            && !n00bb_abi_wrapper_instance_type(type)
             && (types->rows[i].kind == N00B_ABI_TYPE_RECORD
                 || types->rows[i].kind == N00B_ABI_TYPE_VARIANT
                 || types->rows[i].kind == N00B_ABI_TYPE_TUPLE))
@@ -1484,8 +1486,18 @@ append_imported_type_requirements(
             valid = n00bb_abi_type_variables_bind_import(index,
                 type_context, owner, definition, (uint32_t)next,
                 types, &reason);
-        for (parse_sym_entry_t *member = (type->kind == N00B_ABI_TYPE_CALLBACK
-                || type->kind == N00B_ABI_TYPE_TRAIT) && owner->member_scope
+        if (valid && type->kind == N00B_ABI_TYPE_CALLBACK) {
+            n00bb_callback_contract_t *contract = parse_sym_binding(owner,
+                CORE_STRING_STATIC("n00bb.callback-contract"));
+            valid = contract
+                && n00bb_abi_type_variables_bind_import(index, type_context,
+                    owner, contract->call_type, (uint32_t)next, types, &reason)
+                && n00bb_abi_type_variables_bind_import(index, type_context,
+                    owner, contract->handler_type, (uint32_t)next, types,
+                    &reason);
+        }
+        for (parse_sym_entry_t *member = type->kind == N00B_ABI_TYPE_TRAIT
+                && owner->member_scope
                 ? owner->member_scope->first_in_scope : nullptr;
              valid && member; member = member->next_in_scope) {
             if (member->kind != PARSE_SYM_FUNCTION || !member->type)
@@ -2007,7 +2019,9 @@ n00bb_abi_emit_unit(
             && (core_string_eq(symbol->owner_type->adt_kind,
                                CORE_STRING_STATIC("record"))
                 || core_string_eq(symbol->owner_type->adt_kind,
-                                  CORE_STRING_STATIC("object")));
+                                  CORE_STRING_STATIC("object"))
+                || core_string_eq(symbol->owner_type->adt_kind,
+                                  CORE_STRING_STATIC("callback")));
         bool enum_item = symbol && symbol->kind == PARSE_SYM_ENUM_CONST
             && symbol->owner_type
             && (core_string_eq(symbol->owner_type->adt_kind,

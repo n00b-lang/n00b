@@ -778,7 +778,7 @@ func descending(left: uint, right: uint) -> Comparison {
 
 func comparator_check() {
     var items: Array[uint] = [1, 3, 2]
-    let by: sort.Comparator[uint] = callback[sort.Comparator](ref descending)
+    let by: sort.Comparator[uint] = callback[sort.Comparator](descending)
     sort.sort_by(items, by)
     require items[0] == 3 and items[1] == 2 and items[2] == 1
 }
@@ -1228,9 +1228,7 @@ func option_narrowing_check() {
     require in_condition(pair) == 30
 }
 
-callback Transform {
-    call(value: int) -> int
-    handler(value: int) -> int
+callback Transform(value: int) -> int {
 }
 
 func plus_one(value: int) -> int {
@@ -1247,7 +1245,7 @@ func callback_handler_ref_check() {
 }
 
 func unspecialized_pair(first: 'T, second: 'T) -> List['T] {
-    let cb = callback[Transform](ref plus_one)
+    let cb = callback[Transform](plus_one)
     var items: List['T] = new[List['T]]()
     items.append(first)
     items.append(second)
@@ -1255,12 +1253,12 @@ func unspecialized_pair(first: 'T, second: 'T) -> List['T] {
 }
 
 func unspecialized_chars(source: Array['C]) -> List['C] {
-    let cb = callback[Transform](ref plus_one)
+    let cb = callback[Transform](plus_one)
     return new[List['C]](items = source.__copy())
 }
 
 func unspecialized_copy(source: Array['C]) -> Array['C] {
-    let cb = callback[Transform](ref plus_one)
+    let cb = callback[Transform](plus_one)
     var target: Array['C] = new[Array['C]](cast[int] len(source))
     sys.abi.copy_items(target, 0, source, 0, len(source))
     return target
@@ -1277,7 +1275,7 @@ func __init(self: Generic_Cell['T], value: 'T) {
 }
 
 func unspecialized_cell(value: 'T) -> 'T {
-    let cb = callback[Transform](ref plus_one)
+    let cb = callback[Transform](plus_one)
     let cell: Generic_Cell['T] = new[Generic_Cell['T]](value)
     require cell.tag == 7
     return cell.value
@@ -1286,7 +1284,7 @@ func unspecialized_cell(value: 'T) -> 'T {
 var unspecialized_stash: List[Boxed_Entry] = new[List[Boxed_Entry]]()
 
 func unspecialized_append(into: List['E], entry: 'E) {
-    let cb = callback[Transform](ref plus_one)
+    let cb = callback[Transform](plus_one)
     into.append(entry)
 }
 
@@ -1433,191 +1431,98 @@ func parameter_rules_check() {
     require named_area(height = 3, width = 2) == 6
 }
 
-record Counter_State {
+callback State_Counter(modify self: State_Counter, value: int) -> int {
     count: int
 }
 
-callback State_Counter {
-    call(value: int) -> int
-    handler(modify state: Counter_State, value: int) -> int
-    setup(handler: Ref[(modify state: Counter_State, value: int) -> int],
-          state: Ref[Counter_State]) -> nil
+func state_handle(modify self: State_Counter, value: int) -> int {
+    self.count += value
+    return self.count
 }
 
-func state_handle(modify state: Counter_State, value: int) -> int {
-    state.count += value
-    return state.count
+func __init(modify self: State_Counter, initial: int = 0) {
+    self.count = initial
 }
 
-func setup(handler: Ref[(modify state: Counter_State, value: int) -> int],
-           state: Ref[Counter_State]) -> nil {
-}
-
-func make_counter(initial: Counter_State) -> State_Counter {
-    var state: Counter_State = initial
-    return callback[State_Counter](ref state_handle, ref state)
+func make_counter(initial: int) -> State_Counter {
+    return callback[State_Counter](state_handle, initial)
 }
 
 func callback_state_check() {
-    var initial: Counter_State
-    initial.count = 0
-    let counter = make_counter(initial)
+    let counter = make_counter(0)
     require counter.call(2) == 2
     require counter.call(3) == 5
 }
 
-record Ref_State {
+callback Ref_Counter(modify self: Ref_Counter, value: int) -> int {
     count: int
 }
 
-callback Ref_Counter {
-    call(value: int) -> int
-    handler(modify state: Ref_State, value: int) -> int
-    setup(handler: Ref[(modify state: Ref_State, value: int) -> int],
-          state: Ref[Ref_State]) -> nil
+func ref_handle(modify self: Ref_Counter, value: int) -> int {
+    self.count += value
+    return self.count
 }
 
-func ref_handle(modify state: Ref_State, value: int) -> int {
-    state.count += value
-    return state.count
+func __init(modify self: Ref_Counter, initial: int) {
+    self.count = initial
 }
 
-func setup(handler: Ref[(modify state: Ref_State, value: int) -> int],
-           state: Ref[Ref_State]) -> nil {
-}
-
-func make_from_ref(state: Ref[Ref_State]) -> Ref_Counter {
-    return callback[Ref_Counter](ref ref_handle, state)
-}
-
-func make_ref_counter(input: Ref_State) -> Ref_Counter {
-    var state = input
-    return make_from_ref(ref state)
+func make_ref_counter(input: int) -> Ref_Counter {
+    return callback[Ref_Counter](ref_handle, input)
 }
 
 func callback_state_ref_check() {
-    var initial: Ref_State
-    initial.count = 0
-    let cb = make_ref_counter(initial)
+    let cb = make_ref_counter(0)
     require cb.call(2) == 2
     require cb.call(3) == 5
 }
 
-record Setup_State {
+callback Initialized_Counter(modify self: Initialized_Counter, value: int) -> int {
     count: int
 }
 
-callback Setup_Counter {
-    call(value: int) -> int
-    handler(modify state: Setup_State, value: int) -> int
-    setup(handler: Ref[(modify state: Setup_State, value: int) -> int],
-          state: Ref[Setup_State], priority: int = 1) -> nil
+func initialized_handle(modify self: Initialized_Counter, value: int) -> int {
+    self.count += value
+    return self.count
 }
 
-func setup_handle(modify state: Setup_State, value: int) -> int {
-    state.count += value
-    return state.count
+func __init(modify self: Initialized_Counter, initial: int, priority: int = 1) {
+    self.count = initial + priority
 }
 
-func setup(handler: Ref[(modify state: Setup_State, value: int) -> int],
-           state: Ref[Setup_State], priority: int = 1) -> nil {
-    var current = state.__value
-    current.count = priority
-    state.__value = current
+func with_default(input: int) -> Initialized_Counter {
+    return callback[Initialized_Counter](initialized_handle, input)
 }
 
-func with_default(input: Setup_State) -> Setup_Counter {
-    var state: Setup_State = input
-    return callback[Setup_Counter](ref setup_handle, ref state)
+func with_keyword(input: int) -> Initialized_Counter {
+    return callback[Initialized_Counter](initialized_handle, input, priority = 5)
 }
 
-func with_keyword(input: Setup_State) -> Setup_Counter {
-    var state: Setup_State = input
-    return callback[Setup_Counter](ref setup_handle, ref state, priority = 5)
-}
-
-func callback_setup_check() {
-    var initial: Setup_State
-    initial.count = 0
-    let defaulted = with_default(initial)
-    let named = with_keyword(initial)
+func callback_init_check() {
+    let defaulted = with_default(0)
+    let named = with_keyword(0)
     require defaulted.call(2) == 3
     require named.call(2) == 7
 }
 
-record Setup_Fail_State {
+callback Fail_Counter(modify self: Fail_Counter, value: int) -> int fail: string {
     count: int
 }
 
-callback Setup_Fail_Counter {
-    call(value: int) -> int
-    handler(modify state: Setup_Fail_State, value: int) -> int
-    setup(handler: Ref[(modify state: Setup_Fail_State, value: int) -> int],
-          state: Ref[Setup_Fail_State], should_fail: bool) -> nil fail: int
-}
-
-func setup_fail_handle(modify state: Setup_Fail_State, value: int) -> int {
-    state.count += value
-    return state.count
-}
-
-func setup(handler: Ref[(modify state: Setup_Fail_State, value: int) -> int],
-           state: Ref[Setup_Fail_State], should_fail: bool) -> nil fail: int {
-    if should_fail {
-        fail 7
-    }
-}
-
-func make_setup_fail_counter(input: Setup_Fail_State,
-                             should_fail: bool) -> Setup_Fail_Counter fail: int {
-    var state = input
-    return callback[Setup_Fail_Counter](ref setup_fail_handle, ref state,
-                                        should_fail)!
-}
-
-func callback_setup_failure_check() {
-    var initial: Setup_Fail_State
-    initial.count = 0
-    try {
-        let counter = make_setup_fail_counter(initial, false)!
-        require counter.call(2) == 2
-    } fail(err) {
-        require false
-    }
-    try {
-        let unused = make_setup_fail_counter(initial, true)!
-        require false
-    } fail(err) {
-        require true
-    }
-}
-
-record Fail_State {
-    count: int
-}
-
-callback Fail_Counter {
-    call(value: int) -> int fail: string
-    handler(modify state: Fail_State, value: int) -> int fail: string
-    setup(handler: Ref[(modify state: Fail_State, value: int) -> int fail: string],
-          state: Ref[Fail_State]) -> nil fail: string
-}
-
-func fail_handle(modify state: Fail_State, value: int) -> int fail: string {
-    state.count += value
+func fail_handle(modify self: Fail_Counter, value: int) -> int fail: string {
+    self.count += value
     if value < 0 {
         fail "negative"
     }
-    return state.count
+    return self.count
 }
 
-func setup(handler: Ref[(modify state: Fail_State, value: int) -> int fail: string],
-           state: Ref[Fail_State]) -> nil fail: string {
+func __init(modify self: Fail_Counter, initial: int) {
+    self.count = initial
 }
 
-func run_fail_counter(input: Fail_State) -> int fail: string {
-    var state = input
-    let counter = callback[Fail_Counter](ref fail_handle, ref state)!
+func run_fail_counter(input: int) -> int fail: string {
+    let counter = callback[Fail_Counter](fail_handle, input)
     try {
         let unused = counter.call(-1)!
         require false
@@ -1628,10 +1533,8 @@ func run_fail_counter(input: Fail_State) -> int fail: string {
 }
 
 func callback_failure_check() {
-    var initial: Fail_State
-    initial.count = 0
     try {
-        require run_fail_counter(initial)! == 1
+        require run_fail_counter(0)! == 1
     } fail(err) {
         require false
     }
@@ -2341,8 +2244,7 @@ func main() -> nil {
     parameter_rules_check()
     callback_state_check()
     callback_state_ref_check()
-    callback_setup_check()
-    callback_setup_failure_check()
+    callback_init_check()
     callback_failure_check()
     native_frame_scan_check()
     gc_trace_record_check()

@@ -1,0 +1,5 @@
+import impl
+
+package callback_wildcard_noncallback {
+    export impl.Point.*
+}

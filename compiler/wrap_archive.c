@@ -75,6 +75,7 @@ put_clause(core_buffer_t *out, const n00bb_wrap_archive_clause_t *clause)
         put_u32(out, item->layer_index);
         core_buffer_putc(out, item->record_inner ? 1 : 0);
         core_buffer_putc(out, item->exact ? 1 : 0);
+        core_buffer_putc(out, item->deferred ? 1 : 0);
     }
 }
 
@@ -283,12 +284,13 @@ take_clause(wrap_cursor_t *cursor, n00bb_wrap_archive_clause_t *clause)
         items[t].optional_mask = take_u64(cursor);
         items[t].mode_bits = take_u64(cursor);
         items[t].layer_index = take_u32(cursor);
-        if (cursor->size - cursor->at < 2) {
+        if (cursor->size - cursor->at < 3) {
             cursor->failed = true;
             break;
         }
         items[t].record_inner = cursor->data[cursor->at++] != 0;
         items[t].exact = cursor->data[cursor->at++] != 0;
+        items[t].deferred = cursor->data[cursor->at++] != 0;
     }
     clause->templates = items;
     clause->template_count = templates;

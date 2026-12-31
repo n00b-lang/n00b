@@ -1,0 +1,13 @@
+callback Transform(value: int) -> int {
+}
+
+func plus_one(value: int) -> int {
+    return value + 1
+}
+
+let known: Transform = callback(plus_one)
+let unknown = callback(plus_one)
+let wrong: int = callback(plus_one)
+_ = known
+_ = unknown
+_ = wrong

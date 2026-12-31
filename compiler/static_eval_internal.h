@@ -85,7 +85,7 @@ struct eval_value_t {
 bool n00bb_static_eval_publish(n00bb_link_analysis_t *analysis,
     core_translation_unit_t *unit, ir_global_t *global, eval_value_t *value);
 const n00bb_abi_graph_source_t *n00bb_static_eval_graph(
-    core_translation_unit_t *unit);
+    core_translation_unit_t *unit, n00bb_link_analysis_t *analysis);
 void n00bb_static_eval_function_roots(n00bb_link_analysis_t *analysis,
     core_list_t(n00bb_ir_func_ptr_t) *roots);
 void n00bb_static_eval_callback_handlers(n00bb_link_analysis_t *analysis);

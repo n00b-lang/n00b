@@ -169,11 +169,19 @@ N00B_DIAG(LITERAL_MODIFIER_SIGNATURE, "N00B-T0536", ERROR,
     "A literal modifier takes the literal as its one typed parameter (a\n"
     "fence may add `site: Literal_Site`), returns the value it builds, and\n"
     "declares `fail: string`.")
-N00B_DIAG(CALLBACK_ROLES_MISMATCH, "N00B-T0544", ERROR,
-    "the roles of a callback declaration do not fit together",
-    "A callback has a `call` and a `handler` role. The handler takes the\n"
-    "call's parameters, after a `modify` state when there is a `setup`\n"
-    "role; `setup` takes references to the handler and the state.")
+N00B_DIAG(CALLBACK_CALL_MODULE, "N00B-T0622", ERROR,
+    "a callback `__call` is defined outside its declaring module",
+    "A callback's custom call-side contract is part of the callback type.\n"
+    "Define `__call` in the module that declares the callback.")
+N00B_DIAG(CALLBACK_CALL_AMBIGUOUS, "N00B-T0623", ERROR,
+    "a callback has more than one applicable `__call`",
+    "Receiver-distinct `__call` functions may coexist, but each callback\n"
+    "type must have one unambiguous call-side implementation.")
+N00B_DIAG(CALLBACK_RECEIVER_MODE, "N00B-T0624", ERROR,
+    "a callback receiver uses an unsupported passing mode",
+    "Callback handlers and `__call` currently support `in`, `view`, `ref`\n"
+    "and `modify` receivers. `out` is invalid, and one-shot `consume`\n"
+    "callbacks are deferred.")
 N00B_DIAG(FUNCTION_BODY_SIGNATURE_MISMATCH, "N00B-T0546", ERROR,
     "a function body returns or fails with a type its declaration does not allow",
     "The values a function returns, and the failures it raises, must match\n"

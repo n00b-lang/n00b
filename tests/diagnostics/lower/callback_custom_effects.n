@@ -1,0 +1,46 @@
+import sys.io
+
+callback Step(value: int) -> int {
+    calls: int
+}
+
+func quiet(value: int) -> int {
+    return value
+}
+
+func loud(value: int) -> int {
+    try {
+        print(sys.io.stderr, "x\n")!
+    } fail(err) {
+    }
+    return value
+}
+
+func __call(modify self: Step, value: int) -> int {
+    self.calls += 1
+    return self.dispatch(value)
+}
+
+func run(step: Step, value: int) -> int {
+    forbids_effect(step, output)
+    return step.call(value)
+}
+
+func good() {
+    forbids_effect(output)
+    _ = run(callback[Step](quiet), 1)
+}
+
+func bad() {
+    forbids_effect(output)
+    _ = run(callback[Step](loud), 1)
+}
+
+forbids_effect(run, output)
+
+func main() {
+    good()
+    bad()
+}
+
+main()

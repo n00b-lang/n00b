@@ -1,0 +1,1 @@
+tests/diagnostics/lower/callback_dispatch_required.n:8:1: error N00B-S0106: `__call` must directly dispatch to the saved handler on at least one reachable path

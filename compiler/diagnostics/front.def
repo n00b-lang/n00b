@@ -363,6 +363,13 @@ N00B_DIAG(EXPORT_OUTSIDE_PACKAGE, "N00B-M0024", ERROR,
     "Only a manifest's `package` block can export names; a module makes\n"
     "a declaration visible by leaving it public. Move the `export` into\n"
     "the package's `package` block, or remove it.")
+N00B_DIAG(EXPORT_WILDCARD_ALIAS, "N00B-M0025", ERROR,
+    "a wildcard callback-field export is renamed",
+    "Export the fields individually when different external names are needed.")
+N00B_DIAG(EXPORT_WILDCARD_CALLBACK, "N00B-M0026", ERROR,
+    "a wildcard field export does not name a callback type",
+    "Use `export Type.*` only for a callback. Other declarations use\n"
+    "ordinary named exports.")
 N00B_DIAG(INPUT_NOT_FOUND, "N00B-B0001", ERROR,
     "a module or file named on the command line cannot be found",
     "Pass a path to a `.n` file or the name of a module on the search path.\n"

@@ -30,14 +30,10 @@ record Object_Callback {
     function: Ref[(ref Object_Counter) -> int]
 }
 
-callback Ref_Callback {
-    call(ref value: Counter) -> nil
-    handler(ref value: Counter) -> nil
+callback Ref_Callback(ref value: Counter) -> nil {
 }
 
-callback Object_Ref_Callback {
-    call(ref value: Object_Counter) -> int
-    handler(ref value: Object_Counter) -> int
+callback Object_Ref_Callback(ref value: Object_Counter) -> int {
 }
 
 object Object_Counter {
@@ -120,7 +116,7 @@ object_handler.function = ref increment_object
 require object_handler.function.call(held_object) == 10
 require object_handler.function.call((count = 20)) == 21
 let boxed_object: Object_Ref_Callback =
-    callback[Object_Ref_Callback](ref increment_object)
+    callback[Object_Ref_Callback](increment_object)
 require boxed_object.call(held_object) == 11
 
 func increment_generic(ref counter: Generic_Counter['T]) {
@@ -156,7 +152,7 @@ increment_first(values)
 require values[0] == 11 and values[1] == 20
 increment_reborrow(counter)
 require counter.count == 6
-let boxed_counter: Ref_Callback = callback[Ref_Callback](ref increment)
+let boxed_counter: Ref_Callback = callback[Ref_Callback](increment)
 boxed_counter.call(counter)
 require counter.count == 7
 

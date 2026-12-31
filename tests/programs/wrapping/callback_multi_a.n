@@ -1,0 +1,11 @@
+import callback_wrapped_dep
+
+func double_a(value: int) -> int {
+    return value * 2
+}
+
+func value() -> int {
+    var wrapped = callback[callback_wrapped_dep.Observed[
+        callback_wrapped_dep.Imported]](double_a)
+    return wrapped.call(2)
+}

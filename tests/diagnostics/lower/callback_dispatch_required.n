@@ -1,0 +1,13 @@
+callback Step(value: int) -> int {
+}
+
+func twice(value: int) -> int {
+    return value * 2
+}
+
+func __call(self: Step, value: int) -> int {
+    return value
+}
+
+let step = callback[Step](twice)
+require step.call(2) == 2

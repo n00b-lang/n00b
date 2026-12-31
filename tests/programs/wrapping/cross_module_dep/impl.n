@@ -13,3 +13,5 @@ wrapper Cross_Observed {
         return result + 1
     }
 }
+
+var archive_instance = new[Cross_Observed[Cross_Item]]()

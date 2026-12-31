@@ -4,6 +4,7 @@
 
 #include "compiler_cache.h"
 #include "compiler_link.h"
+#include "compiler_wrap.h"
 #include "diagnostics.h"
 #include "signature_typevars.h"
 #include "compiler_tu.h"
@@ -641,14 +642,17 @@ register_unit_environment(parse_grammar_t *grammar, th_env *environment,
                 module_text, package_text, symbol_visibility(symbol));
             th_env_type_shape_kind_t shape_kind = TH_ENV_TYPE_SHAPE_NONE;
             th_type *shape = nullptr;
+            bool callback_decl = nt_is(grammar, symbol->decl_node,
+                                       CORE_STRING_STATIC("callback-decl"));
             if (ok && !exported_type_shape(grammar, unit, symbol,
                                             &shape_kind, &shape)) ok = false;
             if (ok && shape_kind != TH_ENV_TYPE_SHAPE_NONE)
                 ok = th_env_register_type_shape(environment, core_buffer_string(&qualified),
                                                  shape_kind, shape);
-            if (ok && shape_kind != TH_ENV_TYPE_SHAPE_NONE)
+            if (ok && (shape_kind != TH_ENV_TYPE_SHAPE_NONE || callback_decl)) {
                 ok = register_type_member_metadata(grammar, unit,
                     environment, symbol, core_buffer_string(&qualified));
+            }
             if (ok && shape)
                 ok = register_typevar_order(state->types, environment,
                     symbol, shape, TH_ENV_METADATA_TYPE, core_buffer_string(&qualified),
@@ -729,81 +733,68 @@ register_unit_environment(parse_grammar_t *grammar, th_env *environment,
             core_buffer_release(&qualified);
             continue;
         }
-        core_list_t(th_member) methods = core_list_new(th_member);
-        core_list_t(th_member) callback_roles = core_list_new(th_member);
-        for (parse_sym_entry_t *symbol = scope->first_in_scope; symbol;
-             symbol = symbol->next_in_scope) {
-            if (symbol->kind != PARSE_SYM_FUNCTION || !symbol->type) continue;
-            th_type *role_contract = n00bb_symbol_contract(state->types,
-                                                           symbol);
-            if (callback_contract)
-                core_list_push(callback_roles, ((th_member){
-                    .name = symbol->name,
-                    .type = role_contract,
-                }));
-            if (callback_contract && ok) {
-                core_buffer_t owner = {0}, key = {0};
-                n00bb_qualify(&owner, module_text, scope->name);
-                core_buffer_printf(&key, "n00b.callback-params.%.*s",
-                    (int)symbol->name.u8_bytes, symbol->name.data);
-                ok = owner.data && key.data
-                    && register_callable_parameter_metadata(grammar,
-                        environment, symbol->decl_node, symbol->type,
-                        TH_ENV_METADATA_TYPE, core_buffer_string(&owner),
-                        core_buffer_string(&key));
-                core_buffer_release(&key);
-                core_buffer_release(&owner);
-            }
-            if (!callback_contract || core_string_eq(symbol->name,
-                    CORE_STRING_STATIC("setup"))) {
-                th_type *contract = callback_contract
-                    ? callback_setup_dispatch_contract(state->types,
-                                                        symbol->type)
-                    : role_contract;
-                core_list_push(methods, ((th_member){
-                    .name = symbol->name,
-                    .type = contract,
-                }));
-            }
+        core_list_t(th_member) callback_members = core_list_new(th_member);
+        parse_sym_entry_t *callback_symbol = parse_tree_sym(scope->node);
+        n00bb_callback_contract_t *semantic = callback_symbol
+            ? parse_sym_binding(callback_symbol,
+                CORE_STRING_STATIC("n00bb.callback-contract")) : nullptr;
+        if (semantic && semantic->call_type && semantic->handler_type) {
+            th_type *public = th_env_signature_contract(state->types,
+                semantic->call_type,
+                th_func_error(th_resolve(semantic->call_type)));
+            th_type *handler = th_env_signature_contract(state->types,
+                semantic->handler_type,
+                th_func_error(th_resolve(semantic->handler_type)));
+            core_list_push(callback_members, ((th_member){
+                .name = CORE_STRING_STATIC("public"), .type = public}));
+            core_list_push(callback_members, ((th_member){
+                .name = CORE_STRING_STATIC("handler"), .type = handler}));
         }
-        if (callback_roles.len) {
-            th_type *role_record = th_record(state->types,
-                callback_roles.data, callback_roles.len);
+        if (semantic && semantic->capture_type) {
+            th_type *capture = th_type_definition(state->types,
+                                                  semantic->capture_type);
+            if (capture) {
+                core_list_push(callback_members, ((th_member){
+                    .name = CORE_STRING_STATIC("capture"),
+                    .type = semantic->capture_type,
+                }));
+                core_list_push(callback_members, ((th_member){
+                    .name = CORE_STRING_STATIC("capture_shape"),
+                    .type = capture,
+                }));
+            }
+            ok = capture != nullptr;
+        }
+        if (semantic && semantic->custom_call)
+            core_list_push(callback_members, ((th_member){
+                .name = CORE_STRING_STATIC("custom"),
+                .type = th_name(state->types, CORE_STRING_STATIC("bool")),
+            }));
+        if (callback_members.len >= 2) {
+            th_type *contract_record = th_record(state->types,
+                callback_members.data, callback_members.len);
             core_buffer_t qualified = {0};
             core_buffer_printf(&qualified, "%.*s.__callback_contract__%.*s",
                 (int)module_text.u8_bytes, module_text.data,
                 (int)scope->name.u8_bytes, scope->name.data);
-            ok = role_record && th_env_register_value(environment,
-                core_buffer_string(&qualified), core_buffer_string(&qualified), module_text, package_text,
-                TH_ENV_PRIVATE, role_record);
+            ok = contract_record && th_env_register_value(environment,
+                core_buffer_string(&qualified), core_buffer_string(&qualified),
+                module_text, package_text, TH_ENV_PRIVATE, contract_record);
             core_buffer_release(&qualified);
-            parse_sym_entry_t *callback_symbol = parse_tree_sym(scope->node);
             core_buffer_t type_name = {0};
             n00bb_qualify(&type_name, module_text, scope->name);
             ok = ok && callback_symbol && type_name.data
                 && register_typevar_order(state->types, environment,
-                    callback_symbol, role_record, TH_ENV_METADATA_TYPE,
+                    callback_symbol, contract_record, TH_ENV_METADATA_TYPE,
                     core_buffer_string(&type_name),
-                    CORE_STRING_STATIC("n00b.type-typevars"));
+                    CORE_STRING_STATIC("n00b.type-typevars"))
+                && register_callable_parameter_metadata(grammar, environment,
+                    callback_symbol->decl_node, semantic->handler_type,
+                    TH_ENV_METADATA_TYPE, core_buffer_string(&type_name),
+                    CORE_STRING_STATIC("n00b.function-params"));
             core_buffer_release(&type_name);
         }
-        if (ok && methods.len) {
-            th_type *method_record = th_record(state->types, methods.data,
-                                               methods.len);
-            core_buffer_t qualified = {0};
-            core_buffer_printf(&qualified,
-                callback_contract ? "%.*s.__callback_setup__%.*s"
-                                  : "%.*s.%.*s",
-                (int)module_text.u8_bytes, module_text.data,
-                (int)scope->name.u8_bytes, scope->name.data);
-            parse_sym_entry_t *trait_symbol = parse_tree_sym(scope->node);
-            ok = th_env_register_trait_contracts(environment, core_buffer_string(&qualified),
-                module_text, package_text, symbol_visibility(trait_symbol),
-                method_record);
-            core_buffer_release(&qualified);
-        }
-        core_list_free(callback_roles);
-        core_list_free(methods);
+        core_list_free(callback_members);
         if (!ok && n00bb_unit_failed(unit)) ok = true;
     }
     if (!ok && !core_diagnostics_failed(
@@ -1021,6 +1012,9 @@ register_package_export_declaration(n00bb_link_analysis_t *analysis,
         : nullptr;
     if (!source || !source_unit || !source->type) return false;
     n00bb_tu_state_t *source_state = tu_state(source_unit);
+    bool callback_field = source->is_field && source->owner_type
+        && core_string_eq(source->owner_type->adt_kind,
+                          CORE_STRING_STATIC("callback"));
     core_buffer_t external = {0}, origin = {0};
     core_string_t module = source_unit->module.identifier;
     bool qualify = export_name_has_origins(package, binding);
@@ -1107,6 +1101,13 @@ register_package_export_declaration(n00bb_link_analysis_t *analysis,
         ok = append_package_export_origin(environment, metadata_kind,
             core_buffer_string(&external), source_unit,
             core_buffer_string(&origin));
+    if (ok && callback_field) {
+        uint8_t marker = 1;
+        ok = th_env_register_metadata(environment, metadata_kind,
+            core_buffer_string(&external),
+            CORE_STRING_STATIC("n00b.callback-field-export"), 1,
+            &marker, sizeof(marker));
+    }
     core_buffer_release(&origin);
     core_buffer_release(&external);
     return ok;
@@ -1487,6 +1488,29 @@ register_package_module_metadata(n00bb_link_analysis_t *analysis)
     return true;
 }
 
+bool
+n00bb_register_wrapper_module_metadata(n00bb_link_analysis_t *analysis)
+{
+    th_env *environment = analysis ? analysis->interface_environment : nullptr;
+    if (!environment) return false;
+    for (size_t u = 0; u < analysis->units.len; u++) {
+        core_translation_unit_t *unit = analysis->units.data[u];
+        n00bb_tu_state_t *state = tu_state(unit);
+        if (!state || state->interface_module || !state->declares_wrappers)
+            continue;
+        core_buffer_t wrappers = {0};
+        bool ok = n00bb_wrap_archive_module(state, &wrappers);
+        if (ok)
+            ok = th_env_register_metadata(environment,
+                TH_ENV_METADATA_ENVIRONMENT, unit->module.identifier,
+                CORE_STRING_STATIC("n00b.module-wrappers"), 1,
+                wrappers.data, wrappers.byte_len);
+        core_buffer_release(&wrappers);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 static bool
 append_grant_string(core_buffer_t *payload, core_string_t text)
 {
@@ -1510,11 +1534,22 @@ register_package_grants(n00bb_link_analysis_t *analysis, th_env *environment,
         core_translation_unit_t *source_unit = source
             ? unit_for_symbol(analysis->grammar, &analysis->units, source)
             : nullptr;
+        core_buffer_t field_local = {0};
+        core_string_t local = source->name;
+        if (source->is_field && source->owner_type
+            && core_string_eq(source->owner_type->adt_kind,
+                              CORE_STRING_STATIC("callback"))) {
+            core_buffer_append_string(&field_local, source->owner_type->name);
+            core_buffer_putc(&field_local, '.');
+            core_buffer_append_string(&field_local, source->name);
+            local = core_buffer_string(&field_local);
+        }
         ok = source_unit
             && append_grant_string(&entries, export->export_name)
             && append_grant_string(&entries, export->grantee)
             && append_grant_string(&entries, source_unit->module.identifier)
-            && append_grant_string(&entries, source->name);
+            && append_grant_string(&entries, local);
+        core_buffer_release(&field_local);
         count++;
     }
     core_buffer_t payload = {0};
@@ -1979,8 +2014,14 @@ find_grant(core_translation_unit_t *provider, core_string_t grantee,
                 continue;
             }
             if (!core_string_eq(export->export_name, name)) continue;
-            if (!export->symbol && export->source_name.data)
-                (void)resolve_one_package_export(provider, package, export);
+            if (!export->symbol && export->source_name.data) {
+                int result = resolve_one_package_export(provider, package,
+                                                        export);
+                if (result == 2) {
+                    e = (size_t)-1;
+                    continue;
+                }
+            }
             if (export->symbol) return export->symbol;
         }
     }
@@ -2031,6 +2072,66 @@ find_reachable_import(core_translation_unit_t *unit, core_string_t module)
     core_dict_free(&seen);
     core_list_free(pending);
     return found;
+}
+
+static int
+expand_callback_field_wildcard(core_translation_unit_t *unit,
+                               n00bb_package_declaration_t *package,
+                               n00bb_package_export_t *export,
+                               parse_sym_entry_t *symbol)
+{
+    if (!symbol->member_scope
+        || !core_string_eq(symbol->adt_kind, CORE_STRING_STATIC("callback"))) {
+        package_error(unit, export->node, N00B_DIAG_EXPORT_WILDCARD_CALLBACK,
+            N00B_TEXT_EXPORT_WILDCARD_NOT_CALLBACK,
+            N00BB_ARGS(ARG_TEXT(export->source_name)));
+        return -1;
+    }
+    n00bb_tu_state_t *state = tu_state(unit);
+    core_list_t(n00bb_package_export_t) expanded =
+        core_list_new(n00bb_package_export_t);
+    bool ok = true;
+    for (parse_sym_entry_t *field = symbol->member_scope->first_in_scope;
+         field; field = field->next_in_scope) {
+        if (!field->is_field || member_is_private(field, symbol)) continue;
+        n00bb_package_export_t item = *export;
+        item.field_wildcard = false;
+        item.renamed = false;
+        item.symbol = nullptr;
+        item.source_unit = nullptr;
+        item.module_export = false;
+        item.litmod_alias = false;
+        item.export_name = field->name;
+        core_buffer_t source = {0};
+        core_buffer_append_string(&source, export->source_name);
+        core_buffer_putc(&source, '.');
+        core_buffer_append_string(&source, field->name);
+        item.source_name = store_semantic_string(state,
+            core_buffer_string(&source));
+        core_buffer_release(&source);
+        if (!item.source_name.data) {
+            ok = false;
+            break;
+        }
+        core_list_push(expanded, item);
+    }
+    if (!ok) {
+        core_list_free(expanded);
+        return -1;
+    }
+    size_t at = (size_t)(export - package->exports.data);
+    if (!expanded.len) {
+        memmove(&package->exports.data[at], &package->exports.data[at + 1],
+            (package->exports.len - at - 1) * sizeof(*export));
+        package->exports.len--;
+    }
+    else {
+        package->exports.data[at] = expanded.data[0];
+        for (size_t i = 1; i < expanded.len; i++)
+            core_list_push(package->exports, expanded.data[i]);
+    }
+    core_list_free(expanded);
+    return 2;
 }
 
 static int
@@ -2144,6 +2245,8 @@ resolve_one_package_export(core_translation_unit_t *unit,
                 N00BB_ARGS(ARG_TEXT(symbol->name)));
         return -1;
     }
+    if (export->field_wildcard)
+        return expand_callback_field_wildcard(unit, package, export, symbol);
     export->source_unit = source_unit;
     if (export->grantee.data) {
         export->symbol = symbol;
@@ -2205,6 +2308,11 @@ resolve_unit_package_exports(core_translation_unit_t *unit, bool *progress,
                 || export->litmod_alias) continue;
             int result = resolve_one_package_export(unit, package, export);
             if (result < 0) return -1;
+            if (result == 2) {
+                *progress = true;
+                e = (size_t)-1;
+                continue;
+            }
             if (result > 0) *progress = true;
             else (*unresolved)++;
         }

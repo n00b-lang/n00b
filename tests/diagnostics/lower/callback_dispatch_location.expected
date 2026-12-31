@@ -1,0 +1,1 @@
+tests/diagnostics/lower/callback_dispatch_location.n:9:14: error N00B-S0105: `self.dispatch` is only valid inside the callback type's `__call`

@@ -595,7 +595,9 @@ annotate_allocations(ir_ctx_t *context, ir_summaries_t *summaries,
                 || (!array
                     && (ir_instr_storage_class(allocation, &required).data
                         || required))) continue;
-            bool local = !block_in_cycle(block)
+            bool callback_capture = ir_annot_get(&allocation->annots,
+                CORE_STRING_STATIC("n00bb.callback-capture")) != nullptr;
+            bool local = !callback_capture && !block_in_cycle(block)
                 && (array ? array <= budget
                             && array_stays(function,
                                    indexed_uses(function, &uses, &indexed),

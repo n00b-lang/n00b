@@ -44,7 +44,7 @@ func churn(n: int) {
 func sliced() -> bool {
     let s: string = g
     require sys.threads.thread_start(
-        callback[sys.threads.Thread_Entry](ref appender))
+        callback[sys.threads.Thread_Entry](appender))
     churn(3000000)
     while !__atomic_load(ref appended) {
         sys.threads.thread_yield()

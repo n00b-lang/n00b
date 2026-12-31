@@ -14,7 +14,8 @@ n00bb_lower_overloaded_call(ir_lower_context_t *context,
                             parse_grammar_t *grammar, parse_tree_t *call_node,
                             parse_tree_t *arguments, core_string_t name,
                             th_type *result_type, ir_span_t span,
-                            core_list_t(parse_sym_entry_ptr_t) candidates);
+                            core_list_t(parse_sym_entry_ptr_t) candidates,
+                            bool record_callback);
 static ir_lower_result_t
 n00bb_lower_dispatch_call(ir_lower_context_t *context, parse_visit_t *visit,
                           parse_tree_t *call_node,
@@ -416,6 +417,28 @@ n00bb_overloaded(parse_grammar_t *grammar, n00bb_tu_state_t *state,
 }
 
 static bool
+n00bb_retain_callback_call(ir_lower_context_t *context,
+                           parse_tree_t *call_node, parse_tree_t *arguments,
+                           ir_instr_t *instruction)
+{
+    n00bb_lower_context_t *lower = context->user;
+    n00bb_written_call_t *site = n00bb_written_call_record(
+        lower->grammar, call_node, arguments);
+    if (!site) return false;
+    core_list_t(n00bb_tree_ptr_t) keywords = core_list_new(n00bb_tree_ptr_t);
+    collect_keyword_nodes(lower->grammar,
+        child_nt(lower->grammar, arguments, CORE_STRING_STATIC("keyword-args")),
+        &keywords);
+    for (size_t i = 0; i < keywords.len && i < site->keywords.len; i++)
+        site->keywords.data[i].expression = child_nt(lower->grammar,
+            keywords.data[i], CORE_STRING_STATIC("expression"));
+    core_list_free(keywords);
+    core_dict_put(&tu_state(lower->unit)->callback_call_sites, instruction,
+                  site);
+    return true;
+}
+
+static bool
 mark_write_back(ir_lower_context_t *context, parse_grammar_t *grammar,
                 parse_tree_t *receiver, ir_value_t *value)
 {
@@ -431,7 +454,8 @@ n00bb_lower_overloaded_call(ir_lower_context_t *context,
                             parse_grammar_t *grammar, parse_tree_t *call_node,
                             parse_tree_t *arguments, core_string_t name,
                             th_type *result_type, ir_span_t span,
-                            core_list_t(parse_sym_entry_ptr_t) candidates)
+                            core_list_t(parse_sym_entry_ptr_t) candidates,
+                            bool record_callback)
 {
     th_ctx *types = ir_module_types(context->module);
     n00bb_lower_context_t *lower = context->user;
@@ -457,6 +481,10 @@ n00bb_lower_overloaded_call(ir_lower_context_t *context,
         : nullptr;
     if (value && !n00bb_dispatch_keywords(context, grammar, call_node,
                                           arguments, value->def))
+        value = nullptr;
+    if (value && record_callback
+        && !n00bb_retain_callback_call(context, call_node, arguments,
+                                       value->def))
         value = nullptr;
     if (value && lower->unit) {
         n00bb_overload_site_t *site = core_alloc(n00bb_overload_site_t);
@@ -522,6 +550,13 @@ n00bb_lower_dispatch_call(ir_lower_context_t *context, parse_visit_t *visit,
     if (value && !index_call
         && !n00bb_dispatch_keywords(context, grammar, call_node, arguments,
                                     value->def))
+        value = nullptr;
+    if (value && !index_call
+        && (core_string_eq(method, CORE_STRING_STATIC("call"))
+            || core_string_eq(method, CORE_STRING_STATIC("__call"))
+            || core_string_eq(method, CORE_STRING_STATIC("dispatch")))
+        && !n00bb_retain_callback_call(context, call_node, arguments,
+                                       value->def))
         value = nullptr;
     if (value && !index_call
         && !mark_write_back(context, grammar, receiver_node, value))
@@ -924,10 +959,25 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     parse_sym_entry_t *symbol = index_call ? nullptr : facts->call_function;
     bool callback_call = member_call
         && n00bb_builtin_callback_function(symbol);
-    th_type *callback_type = callback_call && receiver_node && caller_state
-        ? n00bb_dereferenced_type(caller_state->types,
-                                  n00bb_node_type(context, receiver_node))
+    bool callback_dispatch = call_site && call_site->callback_dispatch;
+    bool possible_callback_call = receiver_node
+        && (callback_call || core_string_eq(facts->call_method,
+                                            CORE_STRING_STATIC("call")));
+    ir_value_t *callback_receiver = possible_callback_call
+        ? ir_lower_node_value(context, receiver_node) : nullptr;
+    th_type *receiver_type = callback_receiver && caller_state
+        ? n00bb_dereferenced_type(caller_state->types, callback_receiver->type)
+        : possible_callback_call && caller_state
+            ? n00bb_dereferenced_type(caller_state->types,
+                                      n00bb_node_type(context, receiver_node))
+            : nullptr;
+    th_type *callback_type = receiver_type
+        ? callback_dispatch ? receiver_type
+            : n00bb_callback_construction_type(lower->unit, receiver_type)
         : nullptr;
+    bool wrapped_callback = receiver_type && callback_type
+        && th_hash(caller_state->types, th_resolve(receiver_type))
+            != th_hash(caller_state->types, th_resolve(callback_type));
     n00bb_callback_contract_t *nominal_callback = callback_type
         ? n00bb_callback_contract_for_type(caller_state, callback_type)
         : nullptr;
@@ -935,6 +985,40 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             context->module, callback_type))
         return lower_internal(context, span,
             "callback call has no registered value representation");
+    if (callback_dispatch
+        && (!nominal_callback || !nominal_callback->call_hook
+            || canonical_symbol(call_site->function_owner)
+                != canonical_symbol(nominal_callback->call_hook))) {
+        (void)lower_report(context, N00B_DIAG_CALLBACK_DISPATCH_LOCATION,
+            span, N00B_TEXT_CALLBACK_DISPATCH_LOCATION, N00BB_NO_ARGS);
+        return (ir_lower_result_t){.status = IR_LOWER_FAILED};
+    }
+    if (callback_dispatch) {
+        core_string_t receiver_name = {0};
+        if (!simple_identifier_expression(visit->grammar, receiver_node,
+                                          &receiver_name)
+            || !core_string_eq(receiver_name, CORE_STRING_STATIC("self"))) {
+            (void)lower_report(context, N00B_DIAG_CALLBACK_DISPATCH_LOCATION,
+                span, N00B_TEXT_CALLBACK_DISPATCH_LOCATION, N00BB_NO_ARGS);
+            return (ir_lower_result_t){.status = IR_LOWER_FAILED};
+        }
+    }
+    th_type *callback_public = callback_call && symbol
+        ? parse_sym_binding(symbol,
+            CORE_STRING_STATIC("n00bb.callback-public-signature")) : nullptr;
+    th_type *callback_signature = callback_public
+        ? callback_public : symbol ? symbol->type : nullptr;
+    bool record_callback = callback_call && callback_signature
+        && th_func_rest(th_resolve(callback_signature));
+    if ((callback_call || wrapped_callback) && !callback_dispatch
+        && nominal_callback && (wrapped_callback || nominal_callback->call_hook)) {
+        parse_tree_t *arguments = call_arguments_node(visit->grammar,
+                                                      call_node);
+        ir_lower_result_t result = n00bb_lower_dispatch_call(context, visit,
+            call_node, receiver_node, arguments, false,
+            CORE_STRING_STATIC("__call"), result_type, span);
+        return result;
+    }
     if (index_call || (member_call && !callback_call)) {
         core_string_t method = index_call ? index_method
                                           : facts->call_method;
@@ -965,7 +1049,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             : call_arguments_node(visit->grammar, call_node);
         return n00bb_lower_overloaded_call(context, visit->grammar, call_node,
                                            arguments, symbol->name,
-                                           result_type, span, candidates);
+                                           result_type, span, candidates,
+                                           record_callback);
     }
     if (!symbol && !bound && core_diagnostics_failed(lower_diagnostics(context)))
         return (ir_lower_result_t){.status = IR_LOWER_FAILED};
@@ -1094,8 +1179,8 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     if (!no_function_body && !callee_function)
         return lower_internal(context, span,
                               "call target has no canonical function");
-    ir_value_t *callee_value = callback_call && receiver_node
-        ? ir_lower_node_value(context, receiver_node)
+    ir_value_t *callee_value = callback_call
+        ? callback_receiver
         : callee_function
             ? ir_func_address(callee_function->owner, callee_function)
                         : nullptr;
@@ -1107,10 +1192,13 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                               "call target has no function declaration");
     th_type *callable = n00bb_symbol_signature(symbol);
     if (callback_call && callee_value) {
-        if (nominal_callback && nominal_callback->call)
-            callable = n00bb_specialize_callback_role(
+        th_type *role = callback_dispatch
+            ? nominal_callback ? nominal_callback->dispatch_type : nullptr
+            : nominal_callback ? nominal_callback->call_type : nullptr;
+        if (role)
+            callable = n00bb_specialize_callback_signature(
                 ir_module_types(context->module), nominal_callback,
-                callee_value->type, nominal_callback->call->type);
+                callee_value->type, role);
         else {
             th_type *reference_type = th_resolve(callee_value->type);
             callable = reference_type
@@ -1574,9 +1662,9 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
             && ir_instr_set_call_signature(instruction, call_signature);
         if (emitted && nominal_callback)
             emitted = ir_instr_set_callback_invoke_handler(instruction,
-                n00bb_specialize_callback_role(
+                n00bb_specialize_callback_signature(
                     ir_module_types(context->module), nominal_callback,
-                    callee_value->type, nominal_callback->handler->type));
+                    callee_value->type, nominal_callback->handler_type));
         core_list_free(call_params);
         core_list_free(keywords);
     }
@@ -1587,6 +1675,10 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                            "could not emit the function call");
     }
     instruction->span = span;
+    if (emitted && callback_dispatch)
+        emitted = ir_annot_set(lower->ir_context, &instruction->annots,
+            (ir_annot_t){.key = CORE_STRING_STATIC("n00bb.callback-dispatch"),
+                         .kind = IR_ANNOT_BOOL, .b = true});
     if (query && !annotate_effects_query(lower->ir_context, instruction,
                                          query_subject, query_name)) {
         core_list_free(values);
@@ -1625,6 +1717,11 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     if (!written)
         return lower_internal(context, span,
             "could not write a by-reference temporary back to its place");
+    if (record_callback
+        && !n00bb_retain_callback_call(context, call_node, args,
+                                       instruction))
+        return lower_internal(context, span,
+            "could not retain variadic callback arguments");
     return (ir_lower_result_t){IR_LOWER_VALUE, instruction->dest};
 }
 

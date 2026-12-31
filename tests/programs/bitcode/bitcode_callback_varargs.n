@@ -1,0 +1,56 @@
+callback Variadic(modify self: Variadic, first: int, *rest: int, bias: int = 0) -> int {
+    initial: int
+}
+
+func variadic_handler(modify self: Variadic, first: int, *rest: int,
+                      bias: int = 0) -> int {
+    var total = self.initial + first + bias
+    for item in rest {
+        total += item
+    }
+    return total
+}
+
+func __init(modify self: Variadic, initial: int, *rest: int, bias: int = 0) {
+    self.initial = initial + bias + len(rest)
+}
+
+callback Custom(first: int, *rest: int, bias: int = 0) -> int {
+}
+
+func custom_handler(first: int, *rest: int, bias: int = 0) -> int {
+    var total = first + bias
+    for item in rest {
+        total += item
+    }
+    return total
+}
+
+func __call(modify self: Custom, first: int, *rest: int, bias: int = 1) -> int {
+    return self.dispatch(first, rest = rest.__copy(), bias = bias)
+}
+
+let direct: Variadic = callback(variadic_handler, 1, 2, 3, bias = 10)
+require direct.initial == 13
+require direct.call(1, 2, 3, bias = 10) == 29
+require direct.call(bias = 10, 1, 2, 3) == 29
+require direct.call(1, 2, 3) == 19
+require direct.call(1) == 14
+require direct.call(first = 1, bias = 10) == 24
+require direct.call(1, rest = [2, 3], bias = 10) == 29
+
+let defaulted = callback[Variadic](variadic_handler, 2)
+require defaulted.initial == 2
+require defaulted.call(3) == 5
+
+let named_init = callback[Variadic](variadic_handler, 2,
+                                    rest = [4, 5], bias = 1)
+require named_init.initial == 5
+require named_init.call(1) == 6
+
+let custom = callback[Custom](custom_handler)
+require custom.call(1, 2, 3) == 7
+require custom.call(1) == 2
+require custom.call(bias = 10, 1, 2, 3) == 16
+require custom.call(1, rest = [2, 3], bias = 10) == 16
+raw_debug("ok")

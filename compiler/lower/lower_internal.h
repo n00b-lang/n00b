@@ -652,6 +652,8 @@ core_string_t
 source_text_of(const core_translation_unit_t *unit, parse_tree_t *node);
 
 core_string_t
+lower_type_node_text(const core_translation_unit_t *unit, parse_tree_t *node);
+core_string_t
 lower_type_text(ir_lower_context_t *context, th_type *type);
 
 parse_sym_entry_t *
@@ -1064,6 +1066,14 @@ ir_instr_t *
 n00bb_emit_uint_constant(ir_lower_context_t *context, th_type *uint_type,
                          uint64_t value, ir_span_t span, core_string_t prefix);
 
+bool
+validate_callback_dispatch(n00bb_link_analysis_t *analysis);
+
+bool
+n00bb_lower_callback_annotation(ir_lower_context_t *context,
+                                parse_visit_t *visit, bool entering,
+                                void *opaque);
+
 ir_lower_result_t
 n00bb_lower_callback_create(ir_lower_context_t *context,
                             parse_visit_t *visit,
@@ -1344,7 +1354,8 @@ n00bb_lower_slice_read(ir_lower_context_t *context, parse_grammar_t *grammar,
 
 ir_value_t *
 n00bb_field_storage(ir_lower_context_t *context, ir_value_t *base,
-                    core_string_t name, th_type *type, ir_span_t span);
+                    parse_sym_entry_t *member, core_string_t name,
+                    th_type *type, ir_span_t span);
 
 typedef struct {
     ir_value_t *container;

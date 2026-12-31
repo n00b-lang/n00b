@@ -1,0 +1,7 @@
+import impl
+
+package callback_fields_friend_owner {
+    export callback_fields_friend_owner.impl.Counter
+    export callback_fields_friend_owner.impl.Counter.count to callback_fields_friend
+    export callback_fields_friend_owner.impl.bump
+}
