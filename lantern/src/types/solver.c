@@ -93,6 +93,8 @@ struct ty_solver {
     ty_why_t                   cause;
     core_list_t(ty_type_ptr_t) results;
     core_list_t(nil_slot_t)    nils;
+    core_dict_t                protected_vars;
+    core_list_t(ty_type_ptr_t) channel_defaults;
     core_dict_t                schemes;
     core_dict_t                joined;
     core_dict_t                defaults;
@@ -123,6 +125,8 @@ struct ty_solver {
     void                      *coerces_context;
     ty_omittable_fn            omittable;
     void                      *omittable_context;
+    ty_literal_type_fn         literal_type;
+    void                      *literal_type_context;
 };
 
 static bool flow(ty_solver_t *s, th_type *slot, th_type *value, ty_why_t why);
@@ -130,6 +134,9 @@ static bool member_fits(ty_solver_t *s, th_type *subject, th_type *member);
 static void free_vars(th_type *t, core_list_t(ty_type_ptr_t) *out);
 static bool integral(ty_solver_t *s, th_type *t);
 static th_type *renamed(ty_solver_t *s, th_type *t);
+static th_type *dispatch_renamed(ty_solver_t *s, th_type *t);
+static th_type *dispatch_renamed_keep(ty_solver_t *s, th_type *t,
+                                      th_type *keep_var);
 static bool same(ty_solver_t *s, th_type *a, th_type *b, ty_why_t why);
 static bool call_outcome(th_type *type);
 static th_type *call_outcome_failure(th_type *type);
@@ -209,6 +216,8 @@ ty_solver_t *ty_solver_new(th_ctx *types, core_datalog_engine_t *logic)
     s->failures   = core_list_new(ty_failure_t);
     s->results    = core_list_new(ty_type_ptr_t);
     s->nils       = core_list_new(nil_slot_t);
+    core_dict_init(&s->protected_vars, nullptr, nullptr);
+    s->channel_defaults = core_list_new(ty_type_ptr_t);
     core_dict_init(&s->links_of, nullptr, nullptr);
     core_dict_init(&s->origins, nullptr, nullptr);
     core_dict_init(&s->schemes, nullptr, nullptr);
@@ -259,6 +268,8 @@ void ty_solver_free(ty_solver_t *s)
     core_list_free(s->sites);
     core_list_free(s->conversions);
     core_list_free(s->nils);
+    core_dict_free(&s->protected_vars);
+    core_list_free(s->channel_defaults);
     core_dict_free(&s->links_of);
     core_list_free(s->pending);
     core_list_free(s->live);
@@ -619,7 +630,10 @@ static bool settle_nil(ty_solver_t *s, th_type *given)
     for (size_t i = 0; i < s->nils.len; i++) {
         nil_slot_t *n = &s->nils.data[i];
 
-        if (n->slot && !th_var_ref(n->item) && th_resolve(n->slot) == given) {
+        if (n->slot && !th_var_ref(n->item) && th_resolve(n->slot) == given
+            && th_var_ref(n->slot)
+            && th_resolve(th_option_item(th_resolve(th_var_ref(n->slot))))
+                   == th_resolve(n->item)) {
             th_var_rebind(n->slot, th_nil(s->types));
             note(s, n->slot, th_nil(s->types), (ty_why_t){.rule = 6});
             n->slot = nullptr;
@@ -1121,11 +1135,41 @@ static bool flow_call(ty_solver_t *s, th_type *shape, th_type *signature,
         }
     }
 
-    th_type *failure = th_func_error(shape);
+    th_type *failure = th_func_error(shape)
+        ? th_func_error(shape) : th_nil(s->types);
     th_type *callee  = th_func_error(signature) ? th_func_error(signature)
                                                 : th_nil(s->types);
 
-    if (failure && !th_is_nil(th_resolve(failure))
+    th_type *resolved_failure = failure ? th_resolve(failure) : nullptr;
+    th_type *resolved_callee  = callee ? th_resolve(callee) : nullptr;
+    th_type *item = resolved_failure
+        ? th_resolve(th_option_item(resolved_failure)) : nullptr;
+    if (item && th_kind_of(item) == TH_VAR && !th_var_ref(item)
+        && resolved_callee && th_kind_of(resolved_callee) == TH_VAR
+        && !th_var_ref(resolved_callee)
+        && !th_var_name(resolved_callee).u8_bytes) {
+        if (!bind(s, item, resolved_callee, why))
+            return false;
+    }
+    else if (resolved_callee && th_kind_of(resolved_callee) == TH_VAR
+        && !th_var_ref(resolved_callee)
+        && !th_var_name(resolved_callee).u8_bytes
+        && resolved_failure && th_kind_of(resolved_failure) != TH_VAR
+        && !th_is_nil(resolved_failure)) {
+        if (!bind(s, resolved_callee, resolved_failure, why))
+            return false;
+    }
+    else if (resolved_callee && th_kind_of(resolved_callee) == TH_VAR
+        && !th_var_ref(resolved_callee)
+        && !th_var_name(resolved_callee).u8_bytes
+        && resolved_failure && th_kind_of(resolved_failure) != TH_VAR) {
+        bool wrap_proceed = why.at
+            && ir_annot_get(&why.at->annots,
+                CORE_STRING_STATIC("n00bb.wrap.proceed-call")) != nullptr;
+        if (!wrap_proceed)
+            ty_record_channel_default(s, resolved_callee);
+    }
+    else if (failure && !th_is_nil(th_resolve(failure))
         && !th_is_nil(th_resolve(callee))
         && !flow(s, failure, callee, why)) {
         return false;
@@ -1210,7 +1254,7 @@ static bool dispatch_call(ty_solver_t *s, pending_t *p, th_type *signature)
                           p->pred.name, p->pred.other, signature, nullptr, 0)
         : 0;
     if (!count) {
-        return dispatch_as(s, p, renamed(s, signature));
+        return dispatch_as(s, p, dispatch_renamed(s, signature));
     }
 
     th_trait_requirement *requirements =
@@ -1231,7 +1275,14 @@ static bool dispatch_call(ty_solver_t *s, pending_t *p, th_type *signature)
         items[i + 1] = th_tuple(s->types, pair, 2);
     }
 
-    th_type *fresh = renamed(s, th_tuple(s->types, items, count + 1));
+    th_type *resolved_signature = th_resolve(signature);
+    th_type *keep_error = resolved_signature
+        && th_kind_of(resolved_signature) == TH_FUNCTION
+        ? th_func_error(resolved_signature) : nullptr;
+    th_type *fresh = dispatch_renamed_keep(s,
+                                           th_tuple(s->types, items,
+                                                    count + 1),
+                                           keep_error);
     bool     ok    = dispatch_as(s, p, tuple_member(fresh, 0));
 
     for (size_t i = 0; ok && i < count; i++) {
@@ -1296,6 +1347,18 @@ th_type *ty_dispatch_instance(ty_solver_t *s, const ir_instr_t *at)
 static verdict_t judge(ty_solver_t *s, pending_t *p)
 {
     th_type *subject = th_resolve(p->pred.subject);
+    th_type *lit = nullptr;
+    if (p->pred.kind == TY_PRED_DISPATCH && subject && unbound(subject)
+        && !th_var_name(subject).u8_bytes && s->literal_type && p->why.at
+        && p->why.at->op == IR_OP_DISPATCH && p->why.at->n_operands > 1
+        && p->why.at->operands[0].kind == IR_OPD_NAME
+        && (p->why.at->operands[0].name.u8_bytes < 2
+            || p->why.at->operands[0].name.data[0] != '_'
+            || p->why.at->operands[0].name.data[1] != '_')) {
+        lit = s->literal_type(s->literal_type_context, p->why.at, 1,
+                              nullptr);
+        if (lit) lit = th_resolve(lit);
+    }
     th_type *failure = p->pred.kind != TY_PRED_OUTCOME_VALUE
         ? call_outcome_failure(subject) : nullptr;
 
@@ -1305,6 +1368,8 @@ static verdict_t judge(ty_solver_t *s, pending_t *p)
     if (failure && th_is_nil(failure)) {
         subject = th_resolve(th_named_arg(subject, 0)->type);
     }
+    if (lit) subject = lit;
+    th_type *open_subject = th_resolve(p->pred.subject);
 
     if (p->pred.kind == TY_PRED_DISPATCH && !p->pred.bound && s->overloads
         && p->why.at) {
@@ -1400,7 +1465,7 @@ static verdict_t judge(ty_solver_t *s, pending_t *p)
                                             p->pred.name, p->pred.other)
                                : nullptr;
 
-        if (!signature && !th_is_closed(s->types, subject)) {
+        if (!signature && !th_is_closed(s->types, open_subject)) {
             return OPEN;
         }
 
@@ -1642,7 +1707,12 @@ static void default_nils(ty_solver_t *s)
         bool joined = false;
 
         core_dict_get(&s->joined, n->item, &joined);
-        if (n->slot && !th_var_ref(n->item) && !joined) {
+        th_type *resolved_slot = n->slot ? th_resolve(n->slot) : nullptr;
+        th_type *slot_item = resolved_slot
+            ? th_resolve(th_option_item(resolved_slot)) : nullptr;
+        bool tentative = slot_item && n->item
+            && slot_item == th_resolve(n->item);
+        if (n->slot && tentative && !th_var_ref(n->item) && !joined) {
             th_var_rebind(n->slot, th_nil(s->types));
             note(s, n->slot, th_nil(s->types), (ty_why_t){.rule = 6});
         }
@@ -1755,6 +1825,65 @@ void ty_solver_set_omittable(ty_solver_t *s, ty_omittable_fn omittable,
         s->omittable         = omittable;
         s->omittable_context = context;
     }
+}
+
+void ty_solver_set_literal_type(ty_solver_t *s,
+                                ty_literal_type_fn literal_type,
+                                void *context)
+{
+    if (s) {
+        s->literal_type         = literal_type;
+        s->literal_type_context = context;
+    }
+}
+
+void ty_protect_var(ty_solver_t *s, th_type *var)
+{
+    if (s && var) core_dict_put(&s->protected_vars, (void *)var,
+                                (void *)(uintptr_t)1);
+}
+
+bool ty_var_protected(ty_solver_t *s, th_type *var)
+{
+    bool found = false;
+    return s && var
+        && core_dict_get(&s->protected_vars, (void *)var, &found) && found;
+}
+
+void ty_record_channel_default(ty_solver_t *s, th_type *var)
+{
+    if (!s || !var) return;
+    th_type *resolved = th_resolve(var);
+    for (size_t i = 0; i < s->channel_defaults.len; i++)
+        if (s->channel_defaults.data[i] == resolved) return;
+    core_list_push(s->channel_defaults, resolved);
+}
+
+size_t ty_finalize_channels(ty_solver_t *s)
+{
+    if (!s) return 0;
+    size_t   settled = 0;
+    th_type *nil     = th_name(s->types, CORE_STRING_STATIC("nil"));
+
+    for (size_t i = 0; i < s->channel_defaults.len; i++) {
+        th_type *var = th_resolve(s->channel_defaults.data[i]);
+        if (var && th_kind_of(var) == TH_VAR && !th_var_ref(var)
+            && !th_var_name(var).u8_bytes) {
+            th_var_bind(var, nil);
+            settled++;
+        }
+    }
+    s->channel_defaults.len = 0;
+
+    return settled;
+}
+
+th_type *ty_solver_literal_type(ty_solver_t *s, const ir_instr_t *at,
+                                uint32_t operand, ir_interval_t *range_out)
+{
+    return s && s->literal_type
+        ? s->literal_type(s->literal_type_context, at, operand, range_out)
+        : nullptr;
 }
 
 bool ty_declare_trait_method(ty_solver_t *s, core_string_t trait,
@@ -2019,6 +2148,40 @@ static pending_t swap_pred(ty_solver_t *s, const pending_t *p,
     return copy;
 }
 
+static th_type *dispatch_renamed_keep(ty_solver_t *s, th_type *t,
+                                      th_type *keep_var)
+{
+    th_type *error = th_resolve(keep_var);
+    bool     keep  = error && th_kind_of(error) == TH_VAR
+        && !th_var_name(error).u8_bytes;
+
+    core_list_t(ty_type_ptr_t) vars = core_list_new(ty_type_ptr_t);
+
+    free_vars(t, &vars);
+
+    th_type **fresh = core_alloc_array(th_type *, vars.len ? vars.len : 1);
+
+    for (size_t i = 0; i < vars.len; i++) {
+        fresh[i] = keep && vars.data[i] == error
+            ? error : th_var(s->types);
+    }
+
+    th_type *copy = vars.len ? swap(s, t, &vars, fresh) : th_resolve(t);
+
+    core_free(fresh);
+    core_list_free(vars);
+
+    return copy;
+}
+
+static th_type *dispatch_renamed(ty_solver_t *s, th_type *t)
+{
+    th_type *resolved = th_resolve(t);
+    th_type *error    = resolved && th_kind_of(resolved) == TH_FUNCTION
+        ? th_func_error(resolved) : nullptr;
+    return dispatch_renamed_keep(s, t, error);
+}
+
 static th_type *renamed(ty_solver_t *s, th_type *t)
 {
     core_list_t(ty_type_ptr_t) vars = core_list_new(ty_type_ptr_t);
@@ -2086,7 +2249,8 @@ th_type *ty_instantiate_declared(ty_solver_t *s, th_type *t, ty_why_t why)
     return copy;
 }
 
-th_type *ty_generalize(ty_solver_t *s, th_type *t)
+th_type *ty_generalize_keep_channel(ty_solver_t *s, th_type *t,
+                                    bool keep_channel)
 {
     if (!s || !t) {
         return nullptr;
@@ -2096,6 +2260,19 @@ th_type *ty_generalize(ty_solver_t *s, th_type *t)
     core_list_t(ty_type_ptr_t) vars = core_list_new(ty_type_ptr_t);
 
     free_vars(t, &vars);
+    th_type *resolved = th_resolve(t);
+    th_type *channel = resolved && th_kind_of(resolved) == TH_FUNCTION
+        ? th_resolve(th_func_error(resolved)) : nullptr;
+    if (!keep_channel && channel && th_kind_of(channel) == TH_VAR
+        && !th_var_name(channel).u8_bytes) {
+        for (size_t i = 0; i < vars.len;) {
+            if (th_resolve(vars.data[i]) == channel) {
+                vars.data[i] = vars.data[vars.len - 1];
+                vars.len--;
+            }
+            else i++;
+        }
+    }
     if (!vars.len) {
         core_list_free(vars);
         return th_resolve(t);
@@ -2125,6 +2302,16 @@ th_type *ty_generalize(ty_solver_t *s, th_type *t)
     return body;
 }
 
+th_type *ty_freshen(ty_solver_t *s, th_type *t)
+{
+    return s && t ? renamed(s, t) : t;
+}
+
+th_type *ty_generalize(ty_solver_t *s, th_type *t)
+{
+    return ty_generalize_keep_channel(s, t, false);
+}
+
 th_type *ty_instantiate(ty_solver_t *s, th_type *t, ty_why_t why)
 {
     bool      found  = false;
@@ -2132,7 +2319,7 @@ th_type *ty_instantiate(ty_solver_t *s, th_type *t, ty_why_t why)
                               : nullptr;
 
     if (!found) {
-        return s && t ? renamed(s, t) : t;
+        return s && t ? dispatch_renamed(s, t) : t;
     }
 
     th_type **fresh = core_alloc_array(th_type *, scheme->vars.len);

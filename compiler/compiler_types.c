@@ -9,6 +9,7 @@
 #include "compiler_wrap.h"
 #include "diagnostics.h"
 #include "field_extent.h"
+#include "ir/abcd.h"
 #include "ir/operands.h"
 #include "ir/pass.h"
 #include "ir/pdg_memory.h"
@@ -2080,6 +2081,9 @@ static bool takes_arity(const n00bb_dispatch_index_t *index,
             || arity <= params + th_func_nkw(signature));
 }
 
+static bool numeric_promotes(ir_module_t *module, th_type *from,
+                             th_type *to);
+
 static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
                                           th_type *receiver,
                                           core_string_t method, bool exact,
@@ -2091,6 +2095,7 @@ static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
         (core_dict_t *)&index->functions, &method, &found);
     parse_sym_entry_t *fallback = nullptr;
     int                fallback_rank = 0;
+    parse_sym_entry_t *promoted = nullptr;
     parse_sym_entry_t *matched  = nullptr;
     th_type           *matched_self = nullptr;
 
@@ -2138,6 +2143,14 @@ static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
             continue;
         }
         if ((!accepts && !coerced) || bounds < 0) {
+            ir_module_t *module = index->analysis->units.len
+                ? tu_state(index->analysis->units.data[0])->ir_module
+                : nullptr;
+            if (!accepts && !coerced && !wrapped && !promoted && !exact
+                && module && th_is_closed(types, receiver)
+                && numeric_promotes(module, receiver,
+                                    th_resolve(self->type)))
+                promoted = symbol;
             continue;
         }
         if (n00bb_same_type_constructor(th_resolve(self->type), receiver)) {
@@ -2163,7 +2176,9 @@ static parse_sym_entry_t *module_function(const n00bb_dispatch_index_t *index,
         }
     }
 
-    return matched ? matched : exact ? nullptr : fallback;
+    if (matched) return matched;
+    if (exact) return nullptr;
+    return fallback ? fallback : promoted;
 }
 
 bool n00bb_reference_dispatch(core_string_t method, bool *writable)
@@ -2717,6 +2732,57 @@ static void overload_options_free(core_list_t(overload_option_t) *options)
     core_list_free(*options);
 }
 
+static th_type *literal_integer_type(th_ctx *types,
+                                     const ir_value_t *value,
+                                     ir_interval_t *range);
+static th_type *best_integer_fit(th_ctx *types, ir_abcd_range_t found);
+static bool promotable_integer(th_ctx *types, th_type *type,
+                               ir_interval_t *range);
+
+static th_type *literal_settled_type(const n00bb_dispatch_index_t *index,
+                                     const ir_instr_t *at, uint32_t operand,
+                                     ir_interval_t *range_out)
+{
+    if (!at || at->op != IR_OP_DISPATCH || operand >= at->n_operands
+        || !at->n_operands || at->operands[0].kind != IR_OPD_NAME
+        || (at->operands[0].name.u8_bytes >= 2
+            && at->operands[0].name.data[0] == '_'
+            && at->operands[0].name.data[1] == '_'))
+        return nullptr;
+    const ir_value_t *value = ir_operand_value(&at->operands[operand]);
+    th_ctx *types = ir_ctx_types(index->analysis->ir_context);
+    if (value && value->def && value->def->op == IR_OP_CONST
+        && value->def->n_operands
+        && value->def->operands[0].kind == IR_OPD_CONST
+        && !value->def->operands[0].lit.is_float
+        && !value->def->operands[0].lit.text.data) {
+        ir_interval_t range = {0};
+        th_type *lit = literal_integer_type(types, value, &range);
+        if (lit && range_out) *range_out = range;
+        return lit;
+    }
+    ir_func_t *owner = at->block ? at->block->owner : nullptr;
+    ir_abcd_t *abcd = owner ? ir_func_abcd(owner) : nullptr;
+    ir_abcd_range_t range = {0};
+    th_type *value_type = value ? th_resolve(value->type) : nullptr;
+    if (value && value_type && th_kind_of(value_type) == TH_VAR
+        && !th_var_name(value_type).u8_bytes && abcd
+        && ir_abcd_range_of(abcd, value, at, &range)
+        && !range.unbounded_min && !range.unbounded_max) {
+        if (range_out) *range_out = range.seen;
+        return best_integer_fit(types, range);
+    }
+    return nullptr;
+}
+
+static th_type *literal_settled_hook(void *context, const ir_instr_t *at,
+                                     uint32_t operand,
+                                     ir_interval_t *range_out)
+{
+    return literal_settled_type((const n00bb_dispatch_index_t *)context, at,
+                                operand, range_out);
+}
+
 static overload_outcome_t choose_overload(
     const n00bb_dispatch_index_t *index, const n00bb_overload_site_t *site,
     const ir_instr_t *at, th_type *call, parse_sym_entry_t **chosen,
@@ -2752,6 +2818,11 @@ static overload_outcome_t choose_overload(
     for (size_t i = 0; i < count; i++) {
         th_type *arg = th_resolve(th_func_param(call, i)->type);
 
+        if (th_kind_of(arg) == TH_VAR) {
+            th_type *lit = literal_settled_type(index, at, i + 1,
+                                                nullptr);
+            if (lit) arg = th_resolve(lit);
+        }
         if (th_kind_of(arg) != TH_VAR) {
             continue;
         }
@@ -2773,10 +2844,30 @@ static overload_outcome_t choose_overload(
         for (size_t i = 0; fits && i < count; i++) {
             th_type *arg = th_resolve(th_func_param(call, i)->type);
 
-            option->fits[i] = th_kind_of(arg) == TH_VAR
+            ir_interval_t lit_range = {0};
+            bool from_literal = false;
+            if (th_kind_of(arg) == TH_VAR) {
+                th_type *lit = literal_settled_type(index, at, i + 1,
+                                                    &lit_range);
+                if (lit) {
+                    arg = th_resolve(lit);
+                    from_literal = true;
+                }
+            }
+            overload_fit_t fit = th_kind_of(arg) == TH_VAR
                 ? FIT_EXACT
                 : overload_fit(index, module, option->symbol,
                                option->params[i], arg);
+            if (from_literal && fit != FIT_NONE) {
+                ir_interval_t param_range = {0};
+                if (promotable_integer(
+                        ir_ctx_types(index->analysis->ir_context),
+                        option->params[i], &param_range)
+                    && (lit_range.lo < param_range.lo
+                        || lit_range.hi > param_range.hi))
+                    fit = FIT_NONE;
+            }
+            option->fits[i] = fit;
             fits = option->fits[i] != FIT_NONE;
         }
         for (size_t k = 0; fits && k < th_func_nkw(call); k++) {
@@ -5976,6 +6067,34 @@ static bool settle_parameters(th_ctx *types, th_type *declared,
     return settled;
 }
 
+
+static void sync_error_channels(n00bb_dispatch_index_t *index)
+{
+    for (size_t l = 0; l < index->lists.len; l++) {
+        function_list_t *list = index->lists.data[l];
+        for (size_t i = 0; list && i < list->len; i++) {
+            parse_sym_entry_t *symbol = list->data[i];
+            th_type *slot = symbol && symbol->error_type
+                ? symbol->error_type : nullptr;
+            th_type *resolved_slot = slot ? th_resolve(slot) : nullptr;
+            if (!slot || !resolved_slot
+                || th_kind_of(resolved_slot) != TH_VAR
+                || th_var_ref(resolved_slot)
+                || th_var_name(resolved_slot).u8_bytes)
+                continue;
+            ir_func_t *function = link_ir_function_for_symbol(
+                index->analysis, symbol);
+            th_type *ft = function && function->type
+                ? th_resolve(function->type) : nullptr;
+            th_type *solved = ft && th_kind_of(ft) == TH_FUNCTION
+                ? th_resolve(th_func_error(ft)) : nullptr;
+            if (solved && (th_kind_of(solved) != TH_VAR
+                    || th_var_name(solved).u8_bytes))
+                th_var_bind(resolved_slot, solved);
+        }
+    }
+}
+
 static void settle_symbol_signatures(n00bb_dispatch_index_t *index)
 {
     th_ctx *types = ir_ctx_types(index->analysis->ir_context);
@@ -8217,7 +8336,21 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     ty_solver_set_constant_index(solver, constant_index, typing->dispatch);
     ty_solver_set_coercion(solver, coerces, typing->dispatch);
     ty_solver_set_omittable(solver, union_arm, typing->dispatch);
+    ty_solver_set_literal_type(solver, literal_settled_hook,
+                               typing->dispatch);
     declare_bounds(solver, typing->dispatch);
+    for (size_t l = 0; l < typing->dispatch->lists.len; l++) {
+        function_list_t *list = typing->dispatch->lists.data[l];
+        for (size_t i = 0; list && i < list->len; i++) {
+            parse_sym_entry_t *symbol = list->data[i];
+            if (symbol->error_type)
+                ty_protect_var(solver, symbol->error_type);
+            th_type *st = symbol->type ? th_resolve(symbol->type) : nullptr;
+            if (st && th_kind_of(st) == TH_FUNCTION && th_func_error(st))
+                ty_protect_var(solver,
+                               th_resolve(th_func_error(st)));
+        }
+    }
 
     ty_declare_trait(solver, CORE_STRING_STATIC("Some_Integer"), nullptr, 0);
     for (size_t i = 0; i < sizeof(integer_names) / sizeof(*integer_names);
@@ -8280,6 +8413,12 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     }
     typing->dispatch->sizing_pending = false;
     ty_solve(solver);
+
+    if (ty_failure_count(solver) == 0) {
+        sync_error_channels(typing->dispatch);
+        if (ty_finalize_channels(solver)) ty_solve(solver);
+        sync_error_channels(typing->dispatch);
+    }
 
     bool switched = switches_fit(typing->dispatch, units, count, &functions);
     bool arities  = check_dispatch_arities(types, typing->dispatch, units,
@@ -8421,9 +8560,8 @@ bool n00bb_infer_types(n00bb_link_analysis_t *analysis,
     }
     core_dict_free(&failed);
     typing->group = group;
-    if (ok || typing->recovered) {
+    if (ok || typing->recovered)
         settle_symbol_signatures(typing->dispatch);
-    }
     ty_solver_free(solver);
     core_datalog_engine_free(logic);
     core_list_free(functions);
