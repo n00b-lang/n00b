@@ -1,0 +1,129 @@
+import langtools
+import langtools.grammar
+import langtools.lex
+import langtools.parse
+import sys.fs
+import sys.io
+import text
+
+func read_source(path: string) -> string? {
+    try {
+        var bytes: Array[u8] = sys.fs.read_file(path)!
+        return from_raw(ref bytes, __array_length(bytes))
+    } fail(code) {
+        return nil
+    }
+}
+
+func load_n00b_grammar(path: string) -> langtools.grammar.Grammar?
+    fail: sys.io.Errno {
+    let original: string? = read_source(path)
+    if original == nil {
+        print("cannot read grammar")!
+        return nil
+    }
+    var gtext: string = "trivia: %COMMENT\n" + original
+    for round: uint from 0 .. 40 {
+        try {
+            return langtools.grammar.load(gtext, source_name = path)!
+        } fail(diags) {
+            var fixes: List[langtools.Fix] = []
+            for d in diags {
+                if d.fixes.len() == 0 and d.code != "ebnf/too-many-errors" {
+                    printf("grammar error with no fix: [#]"'r, d.code)!
+                    return nil
+                }
+                for f in d.fixes {
+                    fixes.append(f)
+                }
+            }
+            gtext = langtools.apply_fixes(gtext, fixes)
+        }
+    }
+    print("grammar fixes did not converge")!
+    return nil
+}
+
+private func literal_tid(g: langtools.grammar.Grammar, text_of: string)
+    -> u128 {
+    let lit: langtools.grammar.Literal? =
+        langtools.grammar.find_literal(g, text_of)
+    if lit == nil {
+        return 0
+    }
+    let l: langtools.grammar.Literal = lit
+    return langtools.grammar.raw_token_id(l.id)
+}
+
+private func class_tid(g: langtools.grammar.Grammar, name: string) -> u128 {
+    let c: langtools.grammar.Token_Class? =
+        langtools.grammar.find_class(g, name)
+    if c == nil {
+        return 0
+    }
+    let cls: langtools.grammar.Token_Class = c
+    return langtools.grammar.raw_token_id(cls.id)
+}
+
+func parse_file(grammar_path: string, spec_path: string,
+                source_path: string) -> int fail: sys.io.Errno {
+    let g: langtools.grammar.Grammar? = load_n00b_grammar(grammar_path)!
+    if g == nil {
+        return 1
+    }
+    let gg: langtools.grammar.Grammar = g
+    let spec_text: string = read_source(spec_path).get_or_else("")
+    let source: string = read_source(source_path).get_or_else("")
+    if byte_len(spec_text) == 0 or byte_len(source) == 0 {
+        print("cannot read inputs")!
+        return 1
+    }
+    var lx: langtools.lex.Lexer?
+    var tokens: List[langtools.lex.Token]?
+    try {
+        let spec: langtools.lex.Spec = langtools.lex.load(spec_text,
+            source_name = spec_path)!
+        lx = langtools.lex.compile(spec, gg)!
+        tokens = langtools.lex.tokenize(lx, source)!
+    } fail(diags) {
+        printf("lexing failed: [#] diagnostics"'r, diags.len())!
+        for d in diags {
+            printf("  [#]: [#]"'r, d.code, d.message)!
+        }
+        return 1
+    }
+    let l: langtools.lex.Lexer = lx
+    let toks: List[langtools.lex.Token] = tokens
+    let newline: u128 = class_tid(gg, "NEWLINE")
+    let indent: u128 = class_tid(gg, "INDENT")
+    let dedent: u128 = class_tid(gg, "DEDENT")
+    let comment: u128 = class_tid(gg, "COMMENT")
+    var statement_ends: List[u128] = [newline, literal_tid(gg, ";")]
+    var continue_after: List[u128] = [literal_tid(gg, "("),
+        literal_tid(gg, "["), literal_tid(gg, "{")]
+    let stream: langtools.parse.Token_Stream =
+        langtools.parse.stream_of(toks, source, newline, comment)
+    let start: langtools.parse.Exp = langtools.parse.build(gg, gg.start)
+    var p: langtools.parse.Parser = langtools.parse.parser(gg, stream,
+        start, newline = newline, indent = indent, dedent = dedent,
+        statement_ends = statement_ends,
+        continue_after = continue_after)
+    printf("tokens [#], parsing..."'r, toks.len())!
+    if langtools.parse.parse(p) {
+        let tree: langtools.parse.Node? = langtools.parse.parse_tree(p)
+        if tree != nil {
+            let t: langtools.parse.Node = tree
+            printf("parsed: [#] node [#]..[#]"'r, t.name, t.start,
+                t.end)!
+            return 0
+        }
+        print("parsed but no tree")!
+        return 1
+    }
+    printf("parse failed at token [#]"'r, p.error_pos)!
+    if p.error_pos < toks.len() {
+        let t: langtools.lex.Token = toks[p.error_pos]
+        printf("  near [#]"'r, byte_slice(source, t.start, t.end))!
+    }
+    return 1
+}

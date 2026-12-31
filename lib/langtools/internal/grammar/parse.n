@@ -106,6 +106,23 @@ private func class_slot(p: Parser, name: string, span: internal.diag.Span)
     return at
 }
 
+private func is_class_name(text: string) -> bool {
+    let n: uint = byte_len(text)
+    var upper: bool = false
+    var at: uint = 0
+    while at < n {
+        let b: u8 = byte_at(text, at)
+        if b >= 0x41 and b <= 0x5a {
+            upper = true
+        }
+        elif !(b >= 0x30 and b <= 0x39) and b != 0x5f {
+            return false
+        }
+        at += 1
+    }
+    return n > 0 and upper
+}
+
 private func literal_slot(p: Parser, text: string, hard: bool,
                           span: internal.diag.Span) -> uint {
     let found: uint? = p.g.literal_index[text]
@@ -154,9 +171,15 @@ private func item(p: Parser) -> internal.grammar.model.Item? {
             advance(p)
         }
         case internal.grammar.scan.Kind.class_ref {
-            let slot: uint = class_slot(p, p.tok.text, start)
-            p.class_uses.append({.index = slot, .span = start})
-            atom = {.class = slot}
+            if is_class_name(p.tok.text) {
+                let slot: uint = class_slot(p, p.tok.text, start)
+                p.class_uses.append({.index = slot, .span = start})
+                atom = {.class = slot}
+            }
+            else {
+                atom = {.literal = literal_slot(p, p.tok.text, false,
+                                                start)}
+            }
             advance(p)
         }
         case internal.grammar.scan.Kind.hard_lit, internal.grammar.scan.Kind.lit {

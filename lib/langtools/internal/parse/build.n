@@ -1,0 +1,164 @@
+import internal.grammar.model
+import internal.parse.model
+
+object Build {
+    g:       internal.grammar.model.Grammar
+    nt_exps: List[internal.parse.model.Exp]
+    all:     List[internal.parse.model.Exp]
+}
+
+private func register(b: Build, e: internal.parse.model.Exp) {
+    b.all.append(e)
+}
+
+private func blank(kind: internal.parse.model.Exp_Kind)
+    -> internal.parse.model.Exp {
+    return {.mem = nil, .kind = kind,
+        .list_role = internal.parse.model.List_Role.none,
+        .rule_ix = nil, .nt_id = nil, .nchildren = 0,
+        .tid = 0, .match_tid = 0, .contextual_spelling = "",
+        .class_index = 0, .seq_name = "", .seq_children = [],
+        .alt_alts = []}
+}
+
+private func make_tok_exp(b: Build, tid: internal.parse.model.Token_Raw,
+                          match_tid: internal.parse.model.Token_Raw,
+                          contextual: string) -> internal.parse.model.Exp {
+    var e: internal.parse.model.Exp = blank(internal.parse.model.Exp_Kind.tok)
+    e.tid = tid
+    e.match_tid = match_tid
+    e.contextual_spelling = contextual
+    register(b, e)
+    return e
+}
+
+private func make_seq_exp(b: Build, name: string, nt_id: i32?, rule_ix: i32?,
+                          children: List[internal.parse.model.Exp])
+    -> internal.parse.model.Exp {
+    var e: internal.parse.model.Exp = blank(internal.parse.model.Exp_Kind.seq)
+    e.seq_name = name
+    e.nt_id = nt_id
+    e.rule_ix = rule_ix
+    e.nchildren = cast[i32](children.len())
+    e.seq_children = children
+    register(b, e)
+    return e
+}
+
+private func make_alt_exp(b: Build, nt_id: i32?) -> internal.parse.model.Exp {
+    var e: internal.parse.model.Exp = blank(internal.parse.model.Exp_Kind.alt)
+    e.nt_id = nt_id
+    register(b, e)
+    return e
+}
+
+private func make_empty_seq(b: Build, name: string, nt_id: i32?)
+    -> internal.parse.model.Exp {
+    return make_seq_exp(b, name, nt_id, nil, [])
+}
+
+private func atom_exp(b: Build, atom: internal.grammar.model.Atom,
+                      depth: uint) -> internal.parse.model.Exp {
+    switch atom {
+        case rule {
+            return b.nt_exps[atom.rule]
+        }
+        case class {
+            let id: internal.grammar.model.Token_Id =
+                b.g.classes[atom.class].id
+            let raw: internal.parse.model.Token_Raw =
+                internal.grammar.model.raw_token_id(id)
+            return make_tok_exp(b, raw, raw, "")
+        }
+        case literal {
+            let lit: internal.grammar.model.Literal =
+                b.g.literals[atom.literal]
+            let raw: internal.parse.model.Token_Raw =
+                internal.grammar.model.raw_token_id(lit.id)
+            if lit.hard {
+                return make_tok_exp(b, raw, raw, "")
+            }
+            let ident: internal.grammar.model.Token_Id =
+                internal.grammar.model.token_id(
+                    internal.grammar.model.identifier_token_id)
+            return make_tok_exp(b, raw,
+                internal.grammar.model.raw_token_id(ident), lit.text)
+        }
+        case group {
+            var alt: internal.parse.model.Exp = make_alt_exp(b, nil)
+            add_alts(b, alt, atom.group, nil, "", depth + 1)
+            return alt
+        }
+    }
+}
+
+private func repeat_seqs(b: Build, name: string, nt_id: i32?,
+                         alt: internal.parse.model.Exp,
+                         body: List[internal.parse.model.Exp]) {
+    for i: uint from 0 .. body.len() {
+        let body_seq: internal.parse.model.Exp = body[i]
+        var children: List[internal.parse.model.Exp] = [alt]
+        for j: uint from 0 .. body_seq.seq_children.len() {
+            children.append(body_seq.seq_children[j])
+        }
+        alt.alt_alts.append(make_seq_exp(b, name, nt_id,
+            body_seq.rule_ix, children))
+    }
+}
+
+private func item_exp(b: Build, rule_name: string, nt_id: i32?,
+                      item: internal.grammar.model.Item, depth: uint)
+    -> internal.parse.model.Exp {
+    if depth > 64 {
+        return make_alt_exp(b, nil)
+    }
+    let base: internal.parse.model.Exp = atom_exp(b, item.atom, depth)
+    let q: internal.grammar.model.Quant = item.quant
+    if q == internal.grammar.model.Quant.one {
+        return base
+    }
+    var body_alt: internal.parse.model.Exp = make_alt_exp(b, nt_id)
+    body_alt.alt_alts.append(make_seq_exp(b, rule_name, nt_id, -1,
+        [base]))
+    var alt: internal.parse.model.Exp = make_alt_exp(b, nt_id)
+    if q == internal.grammar.model.Quant.opt {
+        alt.alt_alts.append(body_alt.alt_alts[0])
+        alt.alt_alts.append(make_empty_seq(b, rule_name, nt_id))
+        return alt
+    }
+    repeat_seqs(b, rule_name, nt_id, alt, body_alt.alt_alts)
+    if q == internal.grammar.model.Quant.star {
+        alt.alt_alts.append(make_empty_seq(b, rule_name, nt_id))
+    }
+    else {
+        alt.alt_alts.append(body_alt.alt_alts[0])
+    }
+    return alt
+}
+
+private func add_alts(b: Build, target: internal.parse.model.Exp,
+                      alts: List[internal.grammar.model.Alt], nt_id: i32?,
+                      name: string, depth: uint) {
+    for a: uint from 0 .. alts.len() {
+        var children: List[internal.parse.model.Exp] = []
+        let items: List[internal.grammar.model.Item] = alts[a].items
+        for i: uint from 0 .. items.len() {
+            children.append(item_exp(b, name, nt_id, items[i], depth))
+        }
+        target.alt_alts.append(make_seq_exp(b, name, nt_id,
+            cast[i32](a), children))
+    }
+}
+
+func build(g: internal.grammar.model.Grammar, start: uint)
+    -> internal.parse.model.Exp {
+    var b: Build = {.g = g, .nt_exps = [], .all = []}
+    for i: uint from 0 .. g.rules.len() {
+        b.nt_exps.append(make_alt_exp(b, cast[i32](i)))
+    }
+    for i: uint from 0 .. g.rules.len() {
+        add_alts(b, b.nt_exps[i], g.rules[i].alts, cast[i32](i),
+            g.rules[i].name, 0)
+    }
+    return b.nt_exps[start]
+}

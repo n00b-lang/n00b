@@ -26,11 +26,13 @@ object Context {
     g:        internal.grammar.model.Grammar
     source:   string
     policies: List[internal.grammar.model.Token_Policy]
+    soft:     Dict[u128, bool]
 }
 
 func __init(self: Context, g: internal.grammar.model.Grammar, source: string) {
     self.g = g
     self.source = source
+    self.soft = new[Dict[u128, bool]]()
     self.policies = []
     for i : uint from 0 .. g.classes.len() {
         self.policies.append(internal.grammar.model.Token_Policy.normal)
@@ -79,15 +81,17 @@ func emit(ctx: Context, start: uint, end: uint,
     var alt_id: internal.grammar.model.Token_Id? = nil
     let raw:    u128 = internal.grammar.model.raw_token_id(id)
     if raw == internal.grammar.model.identifier_token_id {
+        let spelling: string = byte_slice(ctx.source, start, end)
         let lit: internal.grammar.model.Literal? =
-            internal.grammar.model.find_literal(ctx.g,
-                byte_slice(ctx.source, start, end))
+            internal.grammar.model.find_literal(ctx.g, spelling)
         if lit != nil and lit.identifier {
-            if lit.hard {
-                id = lit.id
+            let l: internal.grammar.model.Literal = lit
+            let soft: bool = ctx.soft[spelling.hash()] != nil
+            if l.hard and !soft {
+                id = l.id
             }
             else {
-                alt_id = lit.id
+                alt_id = l.id
             }
         }
     }

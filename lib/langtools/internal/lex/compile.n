@@ -195,6 +195,7 @@ object Lexer {
     recover:        bool
     bidi:           Policy
     bidi_classes:   Dict[u128, Policy]
+    soft:           Dict[u128, bool]
     comments:       List[Comment]
     line_comments:  List[string]
     regions:        List[Region]
@@ -235,6 +236,7 @@ func __init(self: Lexer, g: internal.grammar.model.Grammar) {
     self.recover = true
     self.bidi = Policy.allow
     self.bidi_classes = new[Dict[u128, Policy]]()
+    self.soft = new[Dict[u128, bool]]()
     self.comments = []
     self.line_comments = []
     self.regions = []
@@ -404,7 +406,15 @@ private func policy(c: Compiler, b: internal.lex.spec.Block, key: string,
 private func texts(b: internal.lex.spec.Block, key: string) -> List[string] {
     var out: List[string] = []
     let any_case: bool = internal.lex.spec.has_modifier(b, key, "any case")
-    for v in internal.lex.spec.head(b, key) {
+    var values: List[internal.lex.spec.Value] = []
+    for s in internal.lex.spec.settings(b, key) {
+        if s.groups.len() > 0 {
+            for v in s.groups[0] {
+                values.append(v)
+            }
+        }
+    }
+    for v in values {
         if v.text == "none" and !v.quoted {
             continue
         }
@@ -1474,6 +1484,9 @@ func compile(spec: internal.lex.spec.Spec, g: internal.grammar.model.Grammar)
     number_forms(c)
     if c.diags.len() > 0 {
         fail internal.diag.sorted_by_position(c.diags)
+    }
+    for w in spec.soft_keywords {
+        c.lexer.soft[internal.lex.chars.decoded(w).hash()] = true
     }
     tables(c.lexer)
     value_classes(c.lexer)

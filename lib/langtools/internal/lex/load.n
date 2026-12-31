@@ -321,6 +321,7 @@ private func body_line(l: Loader, out: internal.lex.spec.Block, i: uint)
 record Raw {
     base:    string
     removes: List[internal.lex.spec.Value]
+    soft:    List[string]
     blocks:  List[internal.lex.spec.Block]
     escapes: Dict[string, internal.lex.spec.Setting]
     sets:    Dict[string, internal.lex.spec.Setting]
@@ -344,6 +345,7 @@ private func definition(l: Loader, i: uint, line: Line,
 
 private func parse(l: Loader) -> Raw {
     var raw: Raw = {.base = "", .removes = [],
+        .soft = [],
         .blocks = [],
         .escapes = new[Dict[string, internal.lex.spec.Setting]](),
         .sets = new[Dict[string, internal.lex.spec.Setting]]()}
@@ -360,6 +362,16 @@ private func parse(l: Loader) -> Raw {
                 }
                 elif !line.items[k].comma {
                     raw.removes.append(value_of(line.items[k]))
+                }
+            }
+            i += 1
+            continue
+        }
+        if (first.key or is_word(first, "soft-keywords"))
+            and first.text == "soft-keywords" and line.items.len() > 1 {
+            for k: uint from 1 .. line.items.len() {
+                if !line.items[k].comma {
+                    raw.soft.append(line.items[k].text)
                 }
             }
             i += 1
@@ -619,8 +631,11 @@ private func resolve(r: Resolver, name: string) {
         return
     }
     r.done[name] = false
-    let like: List[internal.lex.spec.Value] =
+    var like: List[internal.lex.spec.Value] =
         internal.lex.spec.values(w, "like")
+    if like.len() == 0 {
+        like = internal.lex.spec.values(w, "kind")
+    }
     if like.len() == 0 {
         if internal.lex.spec.listed(internal.lex.spec.special_blocks, name) {
             b.kind = name
@@ -777,6 +792,12 @@ private func inherit(l: Loader, raw: Raw, base: internal.lex.spec.Spec,
     }
     for key, value in raw.sets {
         spec.sets[key] = value
+    }
+    for w in base.soft_keywords {
+        spec.soft_keywords.append(w)
+    }
+    for w in raw.soft {
+        spec.soft_keywords.append(w)
     }
     return spec
 }

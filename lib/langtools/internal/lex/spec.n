@@ -70,10 +70,11 @@ private func overlay(base: List[Setting], top: List[Setting])
 }
 
 record Spec {
-    source_name: string
-    blocks:      List[Block]
-    escapes:     Dict[string, Setting]
-    sets:        Dict[string, Setting]
+    source_name:   string
+    blocks:        List[Block]
+    escapes:       Dict[string, Setting]
+    sets:          Dict[string, Setting]
+    soft_keywords: List[string]
 }
 
 func __init(modify self: Spec, source_name: string) {
@@ -81,6 +82,7 @@ func __init(modify self: Spec, source_name: string) {
     self.blocks = []
     self.escapes = new[Dict[string, Setting]]()
     self.sets = new[Dict[string, Setting]]()
+    self.soft_keywords = []
 }
 
 func find_block(spec: Spec, name: string) -> Block? {
@@ -189,7 +191,7 @@ func is_token_block(name: string) -> bool {
     return first >= 0x41 and first <= 0x5a
 }
 
-const token_keys: Array[string] = ["like", "emits", "on-error"]
+const token_keys: Array[string] = ["like", "kind", "emits", "on-error"]
 
 func kind_keys(kind: string) -> Array[string] {
     let found: Array[string]? = all_kind_keys()[kind]

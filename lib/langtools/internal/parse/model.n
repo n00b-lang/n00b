@@ -1,0 +1,129 @@
+alias Token_Raw = u128
+
+const PWZ_POS_BOTTOM: u32 = 0x7ffffffe
+const PWZ_MEM_IN_PROGRESS_BIT: u32 = 0x80000000
+
+enum Cxt_Kind {
+    top = 0, seq, alt
+}
+
+enum List_Role {
+    none = 0, step, end
+}
+
+object Cxt_Node {
+    cxt:  Cxt?
+    next: Cxt_Node?
+}
+
+object Mem {
+    parents:   Cxt_Node?
+    result:    Res?
+    start_pos: u32
+    end_pos:   u32
+}
+
+func mem_in_progress(m: Mem) -> bool {
+    return (m.end_pos & PWZ_MEM_IN_PROGRESS_BIT) != 0
+}
+
+func mem_set_in_progress(m: Mem, v: bool) {
+    if v {
+        m.end_pos = m.end_pos | PWZ_MEM_IN_PROGRESS_BIT
+    } else {
+        m.end_pos = m.end_pos & ~PWZ_MEM_IN_PROGRESS_BIT
+    }
+}
+
+func mem_end_pos(m: Mem) -> u32 {
+    return m.end_pos & ~PWZ_MEM_IN_PROGRESS_BIT
+}
+
+object Cxt {
+    kind:      Cxt_Kind
+    list_role: List_Role
+    nt_id:     i32?
+    rule_ix:   i32?
+    nleft:     i32
+    seq_mem:   Mem?
+    seq_left:  List[Res]
+    seq_right: List[Exp]
+    alt_mem:   Mem?
+}
+
+enum Exp_Kind {
+    tok = 0, seq, alt, class, any, set
+}
+
+object Exp {
+    mem:                 Mem?
+    kind:                Exp_Kind
+    list_role:           List_Role
+    rule_ix:             i32?
+    nt_id:               i32?
+    nchildren:           i32
+    tid:                 Token_Raw
+    match_tid:           Token_Raw
+    contextual_spelling: string
+    class_index:         uint
+    seq_name:            string
+    seq_children:        List[Exp]
+    alt_alts:            List[Exp]
+}
+
+object Res {
+    id:        u64
+    kind:      Exp_Kind
+    list_role: List_Role
+    rule_ix:   i32?
+    nt_id:     i32?
+    tid:       Token_Raw
+    children:  List[Res]
+    alts:      List[List[Res]]
+}
+
+object Zipper {
+    result: Res?
+    mem:    Mem?
+}
+
+enum Step_Kind {
+    dd = 0, ddp, du, dup, du_done
+}
+
+object Step {
+    kind:   Step_Kind
+    pos:    uint
+    tok:    uint
+    cxt:    Cxt?
+    exp:    Exp?
+    result: Res?
+    mem:    Mem?
+}
+
+object Score_Entry {
+    exp:      Res?
+    pos:      u32
+    score:    i32
+    end_pos:  u32
+    visiting: bool
+    done:     bool
+}
+
+const PWZ_EXPECTED_DEPTH: uint = 64
+
+record Rule_Frame {
+    rule:  string
+    start: i32
+}
+
+record Expected {
+    tid:         Token_Raw?
+    spelling:    string
+    frames:      List[Rule_Frame]
+    frame_count: u8
+}
+
+enum End_Run {
+    none = 0, ended, continued
+}

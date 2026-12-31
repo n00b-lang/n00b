@@ -1,0 +1,294 @@
+import internal.grammar.model
+import internal.parse.model
+import internal.parse.engine
+
+object Node {
+    name:       string
+    rule_index: i32?
+    start:      uint
+    end:        uint
+    group:      bool
+    epsilon:    bool
+    leaf:       bool
+    token:      internal.parse.engine.Token_Info?
+    children:   List[Node]
+}
+
+func is_leaf(t: Node) -> bool {
+    return t.leaf
+}
+
+func kids(t: Node) -> List[Node] {
+    return t.children
+}
+
+private func make_token_node(tok: internal.parse.engine.Token_Info)
+    -> Node {
+    return {.name = tok.spelling, .rule_index = nil,
+        .start = tok.start, .end = tok.end, .group = false,
+        .epsilon = false, .leaf = true, .token = tok, .children = []}
+}
+
+private func make_epsilon_node(pos: uint) -> Node {
+    return {.name = "ε", .rule_index = nil, .start = pos, .end = pos,
+        .group = false, .epsilon = true, .leaf = false, .token = nil,
+        .children = []}
+}
+
+private func make_nt_node(g: internal.grammar.model.Grammar, nt_id: i32,
+                          rule_ix: i32?, start: uint, end: uint) -> Node {
+    var name: string = "?"
+    if nt_id >= 0 and cast[uint](nt_id) < g.rules.len() {
+        name = g.rules[nt_id].name
+    }
+    return {.name = name, .rule_index = rule_ix, .start = start,
+        .end = end, .group = false, .epsilon = false, .leaf = false,
+        .token = nil, .children = []}
+}
+
+private func make_group_node(name: string, start: uint, end: uint) -> Node {
+    return {.name = name, .rule_index = nil, .start = start,
+        .end = end, .group = true, .epsilon = false, .leaf = false,
+        .token = nil, .children = []}
+}
+
+private func same_group_node(a: Node, b: Node) -> bool {
+    if !a.group or !b.group {
+        return false
+    }
+    if byte_len(a.name) != byte_len(b.name) {
+        return false
+    }
+    if byte_len(a.name) == 0 {
+        return true
+    }
+    return a.name == b.name
+}
+
+private func add_child_flattening(parent: Node, child: Node) {
+    if same_group_node(parent, child) {
+        for i: uint from 0 .. child.children.len() {
+            parent.children.append(child.children[i])
+        }
+        return
+    }
+    parent.children.append(child)
+}
+
+private func res_is_bottom(p: internal.parse.engine.Parser,
+                           e: internal.parse.model.Res) -> bool {
+    return e.id == 0
+}
+
+private func resolve_alts(p: internal.parse.engine.Parser,
+                          exp: internal.parse.model.Res, pos: uint)
+    -> internal.parse.model.Res? {
+    var e: internal.parse.model.Res? = exp
+    while e != nil {
+        let cur: internal.parse.model.Res = e
+        if res_is_bottom(p, cur)
+            or cur.kind != internal.parse.model.Exp_Kind.alt {
+            return cur
+        }
+        if cur.alts.len() == 0 or cur.alts[0].len() == 0 {
+            return nil
+        }
+        let pick: uint = cur.alts[0].len() - 1
+        e = cur.alts[0][pick]
+    }
+    return e
+}
+
+record Conv_Frame {
+    exp:        internal.parse.model.Res?
+    start:      uint
+    tail_start: uint
+    child_ix:   i32
+    kids_mark:  uint
+    entered:    bool
+}
+
+record Conv_State {
+    pos:     uint
+    invalid: bool
+}
+
+private func convert(p: internal.parse.engine.Parser,
+                     exp: internal.parse.model.Res,
+                     modify st: Conv_State) -> Node {
+    var frames: List[Conv_Frame] = []
+    var done: List[Node] = []
+    frames.append({.exp = exp, .start = 0, .tail_start = 0,
+        .child_ix = 0, .kids_mark = 0, .entered = false})
+    while frames.len() > 0 {
+        var f: Conv_Frame = frames[frames.len() - 1]
+        if !f.entered {
+            f.entered = true
+            frames[frames.len() - 1] = f
+            st.pos = internal.parse.engine.live_pos(p, st.pos)
+            if f.exp == nil {
+                st.invalid = true
+                done.append(make_epsilon_node(st.pos))
+                frames.pop()
+                continue
+            }
+            let unresolved: internal.parse.model.Res = f.exp
+            let resolved: internal.parse.model.Res? =
+                resolve_alts(p, unresolved, st.pos)
+            if resolved == nil {
+                st.invalid = true
+                done.append(make_epsilon_node(st.pos))
+                frames.pop()
+                continue
+            }
+            f.exp = resolved
+            frames[frames.len() - 1] = f
+            let e: internal.parse.model.Res = resolved
+            if res_is_bottom(p, e) {
+                done.append(make_epsilon_node(st.pos))
+                frames.pop()
+                continue
+            }
+            if e.kind == internal.parse.model.Exp_Kind.tok
+                or e.kind == internal.parse.model.Exp_Kind.class
+                or e.kind == internal.parse.model.Exp_Kind.any
+                or e.kind == internal.parse.model.Exp_Kind.set {
+                st.pos = internal.parse.engine.live_pos(p, st.pos)
+                let tok: internal.parse.engine.Token_Info? =
+                    internal.parse.engine.get_token(p, st.pos)
+                if tok == nil {
+                    done.append(make_epsilon_node(st.pos))
+                }
+                else {
+                    done.append(make_token_node(tok))
+                    st.pos += 1
+                }
+                frames.pop()
+                continue
+            }
+            if e.kind != internal.parse.model.Exp_Kind.seq {
+                done.append(make_epsilon_node(st.pos))
+                frames.pop()
+                continue
+            }
+            f.start = st.pos
+            if e.children.len() == 0 {
+                var t: Node
+                if e.nt_id != nil {
+                    let nt: i32 = e.nt_id
+                    t = make_nt_node(p.g, nt, e.rule_ix, f.start,
+                        f.start)
+                }
+                else {
+                    t = make_epsilon_node(f.start)
+                }
+                done.append(t)
+                frames.pop()
+                continue
+            }
+            f.kids_mark = done.len()
+            frames[frames.len() - 1] = f
+        }
+        if f.exp == nil {
+            frames.pop()
+            continue
+        }
+        let e2: internal.parse.model.Res = f.exp
+        if f.child_ix < cast[i32](e2.children.len()) {
+            if f.child_ix == 1 {
+                f.tail_start = st.pos
+                frames[frames.len() - 1] = f
+            }
+            let child: internal.parse.model.Res =
+                e2.children[f.child_ix]
+            frames[frames.len() - 1].child_ix += 1
+            frames.append({.exp = child, .start = 0, .tail_start = 0,
+                .child_ix = 0, .kids_mark = 0, .entered = false})
+            continue
+        }
+        let start: uint = f.start
+        let end: uint = st.pos
+        let mark: uint = f.kids_mark
+        var kids: List[Node] = []
+        for i: uint from mark .. done.len() {
+            kids.append(done[i])
+        }
+        if e2.nt_id == nil and kids.len() == 1 {
+            while done.len() > mark {
+                done.pop()
+            }
+            done.append(kids[0])
+            frames.pop()
+            continue
+        }
+        var t: Node = {.name = "?", .rule_index = nil,
+            .start = start, .end = end, .group = false,
+            .epsilon = false, .leaf = false, .token = nil,
+            .children = []}
+        if e2.nt_id != nil {
+            let nt: i32 = e2.nt_id
+            t = make_nt_node(p.g, nt, e2.rule_ix, start, end)
+        }
+        for i: uint from 0 .. kids.len() {
+            add_child_flattening(t, kids[i])
+        }
+        while done.len() > mark {
+            done.pop()
+        }
+        done.append(t)
+        frames.pop()
+    }
+    if done.len() > 0 {
+        return done[done.len() - 1]
+    }
+    return make_epsilon_node(st.pos)
+}
+
+private func byte_spans(p: internal.parse.engine.Parser, t: Node) {
+    if t.leaf {
+        return
+    }
+    var first: bool = true
+    for i: uint from 0 .. t.children.len() {
+        byte_spans(p, t.children[i])
+    }
+    for i: uint from 0 .. t.children.len() {
+        let k: Node = t.children[i]
+        if first {
+            t.start = k.start
+            first = false
+        }
+        t.end = k.end
+    }
+}
+
+func tree_of(p: internal.parse.engine.Parser,
+             top: internal.parse.model.Res) -> Node? {
+    var st: Conv_State = {.pos = 0, .invalid = false}
+    let t: Node = convert(p, top, st)
+    if st.invalid {
+        return nil
+    }
+    byte_spans(p, t)
+    return t
+}
+
+func parse_tree(p: internal.parse.engine.Parser) -> Node? {
+    if p.tops.len() == 0 {
+        return nil
+    }
+    return tree_of(p, p.tops[0])
+}
+
+func render(t: Node, depth: uint) -> string {
+    var pad: string = ""
+    for i: uint from 0 .. depth {
+        pad += "  "
+    }
+    var out: string = pad + t.name + " " + decimal(t.start) + ".." +
+        decimal(t.end)
+    for i: uint from 0 .. t.children.len() {
+        out += "\n" + render(t.children[i], depth + 1)
+    }
+    return out
+}

@@ -1,0 +1,71 @@
+import sys.os
+import sys.io
+import lexdump
+import parsefile
+
+func usage() -> int fail: sys.io.Errno {
+    print("usage: n00b-docs <command> [args]")!
+    print("  extract   scan sources and append observations to the store")!
+    print("  compact   fold journals into snapshots")!
+    print("  review    export the editable review document")!
+    print("  import    merge an edited review document")!
+    print("  sign      sign approvals from the last import")!
+    print("  emit      generate external documentation (approved only)")!
+    print("  inject    write approved comments back into sources")!
+    print("  policy    show or check documentation policy")!
+    return 0
+}
+
+func run() -> int fail: sys.io.Errno {
+    if sys.os.arg_count() < 2 {
+        return usage()!
+    }
+    let command: string = sys.os.arg_at(1).get_or_else("")
+    if command == "parsefile" {
+        let g: string = sys.os.arg_at(2).get_or_else("grammar/n00b.bnf")
+        let s: string = sys.os.arg_at(3).get_or_else(
+            "grammar/langtools/n00b.lex")
+        let src: string = sys.os.arg_at(4).get_or_else("")
+        try {
+            return parsefile.parse_file(g, s, src)!
+        } fail(e) {
+            print("parsefile failed")!
+            return 1
+        }
+    }
+    if command == "lexdump" {
+        let g: string = sys.os.arg_at(2).get_or_else("grammar/n00b.bnf")
+        let s: string = sys.os.arg_at(3).get_or_else(
+            "grammar/langtools/n00b.lex")
+        let src: string = sys.os.arg_at(4).get_or_else("")
+        try {
+            return lexdump.lex_dump(g, s, src)!
+        } fail(diags) {
+            print("lexdump: diagnostics")!
+            return 1
+        }
+    }
+    if command == "extract" or command == "compact"
+        or command == "review" or command == "import"
+        or command == "sign" or command == "emit"
+        or command == "inject" or command == "policy" {
+        printf("n00b-docs [#]: not implemented yet"'r, command)!
+        return 2
+    }
+    printf("n00b-docs: unknown command [#]"'r, command)!
+    return usage()!
+}
+
+func main() -> int fail: sys.io.Errno {
+    return run()!
+}
+
+try {
+    let code: int = main()!
+    if code != 0 {
+        sys.os.exit(cast[i32](code))
+    }
+} fail(err) {
+    raw_debug("n00b-docs: failed")
+    sys.os.exit(1)
+}

@@ -41,6 +41,9 @@ record Queued {
 func __init(self: Run, lx: internal.lex.compile.Lexer, source: string) {
     self.lx = lx
     self.ctx = new[internal.lex.tokens.Context](lx.g, source)
+    for h, v in lx.soft {
+        self.ctx.soft[h] = v
+    }
     self.sc = new[internal.scan.Scanner](source, "lex")
     self.tokens = []
     self.stopped = false
@@ -203,7 +206,8 @@ private func comment(r: Run) -> bool {
                 continue
             }
         }
-        if best == nil or n > best_len {
+        if best == nil or n > best_len
+            or (n == best_len and best.class == nil and k.class != nil) {
             best = k
             best_len = n
             level = fills

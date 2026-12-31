@@ -1,0 +1,90 @@
+import langtools
+import langtools.grammar
+import langtools.lex
+import sys.fs
+import sys.io
+import text
+
+func read_text(path: string) -> string? {
+    try {
+        var bytes: Array[u8] = sys.fs.read_file(path)!
+        return from_raw(ref bytes, __array_length(bytes))
+    } fail(code) {
+        return nil
+    }
+}
+
+func convert_grammar(path: string, original: string) -> langtools.grammar.Grammar? {
+    var text: string = original
+    for round: uint from 0 .. 20 {
+        try {
+            return langtools.grammar.load(text, source_name = path)!
+        } fail(diags) {
+            var fixes: List[langtools.Fix] = []
+            for d in diags {
+                if d.fixes.len() == 0 and d.code != "ebnf/too-many-errors" {
+                    print("grammar error with no fix: {d.code}")!
+                    return nil
+                }
+                for f in d.fixes {
+                    fixes.append(f)
+                }
+            }
+            text = langtools.apply_fixes(text, fixes)
+        }
+    }
+    print("grammar fixes did not converge")!
+    return nil
+}
+
+func lex_dump(grammar_path: string, spec_path: string, source_path: string)
+    -> int fail: sys.io.Errno {
+    let grammar_text: string = read_text(grammar_path).get_or_else("")
+    let spec_text: string = read_text(spec_path).get_or_else("")
+    let source: string = read_text(source_path).get_or_else("")
+    if byte_len(grammar_text) == 0 or byte_len(spec_text) == 0
+        or byte_len(source) == 0 {
+        print("lexdump: cannot read an input")!
+        return 1
+    }
+    let g: langtools.grammar.Grammar? = convert_grammar(grammar_path,
+        "trivia: %COMMENT\n" + grammar_text)!
+    if g == nil {
+        return 1
+    }
+    var spec: langtools.lex.Spec?
+    var lx: langtools.lex.Lexer?
+    var tokens: List[langtools.lex.Token]?
+    try {
+        spec = langtools.lex.load(spec_text, source_name = spec_path)!
+        lx = langtools.lex.compile(spec, g)!
+        tokens = langtools.lex.tokenize(lx, source)!
+    } fail(diags) {
+        print("lexdump: " + decimal(diags.len()) + " langtools diagnostics")!
+        for d in diags {
+            print("  " + d.code + ": " + d.message)!
+        }
+        return 1
+    }
+    var names: Dict[u128, string] = new[Dict[u128, string]]()
+    for c in g.classes {
+        names[langtools.grammar.raw_token_id(c.id)] = c.name
+    }
+    for lit in g.literals {
+        names[langtools.grammar.raw_token_id(lit.id)] = lit.text
+    }
+    let toks: List[langtools.lex.Token] = tokens
+    for i: uint from 0 .. toks.len() {
+        let t: langtools.lex.Token = toks[i]
+        let spelling: string = byte_slice(source, t.start, t.end)
+        let named: string? = names[langtools.grammar.raw_token_id(t.id)]
+        var kind: string = named.get_or_else(spelling)
+        var mark: string = ""
+        if t.flags & langtools.lex.Token_Flags.trivia
+            != langtools.lex.Token_Flags.none {
+            mark = " [trivia]"
+        }
+        print(kind + " " + decimal(t.start) + ".." + decimal(t.end) + mark)!
+    }
+    return 0
+}

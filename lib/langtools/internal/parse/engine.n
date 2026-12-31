@@ -1,0 +1,798 @@
+import internal.grammar.model
+import internal.lex.tokens
+import internal.parse.model
+import sys.env
+
+record Token_Info {
+    tid:       internal.parse.model.Token_Raw
+    alt_tid:   internal.parse.model.Token_Raw
+    spelling:  string
+    start:     uint
+    end:       uint
+    comment:   bool
+    ignorable: bool
+}
+
+object Token_Stream {
+    tokens:  List[internal.lex.tokens.Token]
+    source:  string
+    infos:   List[Token_Info]
+    newline: internal.parse.model.Token_Raw
+    comment: internal.parse.model.Token_Raw
+}
+
+func stream_of(tokens: List[internal.lex.tokens.Token], source: string,
+               newline: internal.parse.model.Token_Raw,
+               comment: internal.parse.model.Token_Raw) -> Token_Stream {
+    var s: Token_Stream = {.tokens = tokens, .source = source,
+        .infos = [], .newline = newline, .comment = comment}
+    for i: uint from 0 .. tokens.len() {
+        let t: internal.lex.tokens.Token = tokens[i]
+        let trivia: bool = t.flags & internal.lex.tokens.Token_Flags.trivia
+            != internal.lex.tokens.Token_Flags.none
+        var alt: internal.parse.model.Token_Raw = 0
+        if t.alt_id != nil {
+            alt = internal.grammar.model.raw_token_id(t.alt_id)
+        }
+        s.infos.append({.tid = internal.grammar.model.raw_token_id(t.id),
+            .alt_tid = alt,
+            .spelling = byte_slice(source, t.start, t.end),
+            .start = t.start, .end = t.end,
+            .comment = trivia
+                and internal.grammar.model.raw_token_id(t.id) == comment,
+            .ignorable = trivia
+                or internal.grammar.model.raw_token_id(t.id) == newline
+                or byte_len(byte_slice(source, t.start, t.end)) == 0})
+    }
+    return s
+}
+
+func stream_len(s: Token_Stream) -> uint {
+    return s.infos.len()
+}
+
+func stream_at(s: Token_Stream, pos: uint) -> Token_Info? {
+    if pos >= s.infos.len() {
+        return nil
+    }
+    return s.infos[pos]
+}
+
+object Parser {
+    g:              internal.grammar.model.Grammar
+    stream:         Token_Stream
+    start_exp:      internal.parse.model.Exp
+    all_exps:       List[internal.parse.model.Exp]
+    next_res_id:    u64
+    res_bottom:     internal.parse.model.Res
+    mem_bottom:     internal.parse.model.Mem
+    steps:          List[internal.parse.model.Step]
+    worklist:       List[internal.parse.model.Zipper]
+    worklist_swap:  List[internal.parse.model.Zipper]
+    tops:           List[internal.parse.model.Res]
+    expected:       List[internal.parse.model.Expected]
+    expected_pos:   uint
+    longest_top:    internal.parse.model.Res?
+    longest_end:    uint
+    error_pos:      uint
+    error_unterminated: bool
+    error_commented:    bool
+    statement_ends: List[internal.parse.model.Token_Raw]
+    continue_after: List[internal.parse.model.Token_Raw]
+    skipped:        List[uint]
+    held:           List[internal.parse.model.Zipper]
+    held_pos:       int?
+    held_indent_pos: int?
+    end_run:        internal.parse.model.End_Run
+    newline_tid:    internal.parse.model.Token_Raw
+    indent_tid:     internal.parse.model.Token_Raw
+    dedent_tid:     internal.parse.model.Token_Raw
+    continuation_indent_pos: uint
+    continuation_indents:    uint
+}
+
+func get_token(p: Parser, pos: uint) -> Token_Info? {
+    if pos >= p.stream.infos.len() {
+        return nil
+    }
+    return p.stream.infos[pos]
+}
+
+private func alloc_mem(p: Parser) -> internal.parse.model.Mem {
+    var m: internal.parse.model.Mem = {.parents = nil,
+        .result = p.res_bottom,
+        .start_pos = internal.parse.model.PWZ_POS_BOTTOM,
+        .end_pos = internal.parse.model.PWZ_POS_BOTTOM}
+    return m
+}
+
+private func alloc_result(p: Parser) -> internal.parse.model.Res {
+    let id: u64 = p.next_res_id
+    p.next_res_id += 1
+    return {.id = id, .kind = internal.parse.model.Exp_Kind.tok,
+        .list_role = internal.parse.model.List_Role.none,
+        .rule_ix = nil, .nt_id = nil, .tid = 0, .children = [], .alts = []}
+}
+
+private func alloc_cxt(p: Parser) -> internal.parse.model.Cxt {
+    return {.kind = internal.parse.model.Cxt_Kind.top,
+        .list_role = internal.parse.model.List_Role.none,
+        .nt_id = nil, .rule_ix = nil, .nleft = 0, .seq_mem = nil,
+        .seq_left = [], .seq_right = [], .alt_mem = nil}
+}
+
+private func cxt_node(c: internal.parse.model.Cxt,
+                      next: internal.parse.model.Cxt_Node?)
+    -> internal.parse.model.Cxt_Node {
+    return {.cxt = c, .next = next}
+}
+
+private func token_matches(p: Parser, tok: Token_Info?,
+                           exp: internal.parse.model.Exp) -> bool {
+    if tok == nil {
+        return false
+    }
+    if exp.kind == internal.parse.model.Exp_Kind.tok {
+        let t: Token_Info = tok
+        let matched: bool = t.tid == exp.match_tid
+            or (exp.match_tid != 0 and t.alt_tid == exp.match_tid)
+            or (byte_len(exp.contextual_spelling) > 0
+                and t.alt_tid == exp.tid)
+        if !matched {
+            return false
+        }
+        if byte_len(exp.contextual_spelling) == 0 {
+            return true
+        }
+        return t.spelling == exp.contextual_spelling
+    }
+    if exp.kind == internal.parse.model.Exp_Kind.any {
+        return true
+    }
+    return false
+}
+
+private func push_step(p: Parser, s: internal.parse.model.Step) {
+    p.steps.append(s)
+}
+
+private func reverse_steps(p: Parser, mark: uint) {
+    var lo: uint = mark
+    var hi: uint = p.steps.len()
+    while hi > lo + 1 {
+        hi -= 1
+        let tmp: internal.parse.model.Step = p.steps[lo]
+        p.steps[lo] = p.steps[hi]
+        p.steps[hi] = tmp
+        lo += 1
+    }
+}
+
+private func step_dd(p: Parser, pos: uint,
+                     tok: Token_Info?,
+                     cxt: internal.parse.model.Cxt,
+                     exp: internal.parse.model.Exp) {
+    push_step(p, {.kind = internal.parse.model.Step_Kind.dd, .pos = pos,
+        .tok = 0, .cxt = cxt, .exp = exp, .result = nil, .mem = nil})
+}
+
+private func step_ddp(p: Parser, pos: uint,
+                      tok: Token_Info?,
+                      mem: internal.parse.model.Mem,
+                      exp: internal.parse.model.Exp) {
+    push_step(p, {.kind = internal.parse.model.Step_Kind.ddp, .pos = pos,
+        .tok = 0, .cxt = nil, .exp = exp, .result = nil, .mem = mem})
+}
+
+private func step_du(p: Parser, pos: uint,
+                     res: internal.parse.model.Res,
+                     mem: internal.parse.model.Mem) {
+    push_step(p, {.kind = internal.parse.model.Step_Kind.du, .pos = pos,
+        .tok = 0, .cxt = nil, .exp = nil, .result = res, .mem = mem})
+}
+
+private func step_dup(p: Parser, pos: uint,
+                      res: internal.parse.model.Res,
+                      cxt: internal.parse.model.Cxt) {
+    push_step(p, {.kind = internal.parse.model.Step_Kind.dup, .pos = pos,
+        .tok = 0, .cxt = cxt, .exp = nil, .result = res, .mem = nil})
+}
+
+private func run_dd(p: Parser, pos: uint,
+                    tok: Token_Info?,
+                    cxt: internal.parse.model.Cxt,
+                    exp: internal.parse.model.Exp) {
+    if exp.mem != nil {
+        let old: internal.parse.model.Mem = exp.mem
+        if old.start_pos == cast[u32](pos) {
+            old.parents = cxt_node(cxt, old.parents)
+            if internal.parse.model.mem_end_pos(old)
+                != internal.parse.model.PWZ_POS_BOTTOM
+                and old.result != nil {
+                step_dup(p, cast[uint](
+                    internal.parse.model.mem_end_pos(old)),
+                    old.result, cxt)
+            }
+            return
+        }
+    }
+    var mem: internal.parse.model.Mem = alloc_mem(p)
+    mem.start_pos = cast[u32](pos)
+    mem.parents = cxt_node(cxt, nil)
+    exp.mem = mem
+    step_ddp(p, pos, tok, mem, exp)
+}
+
+private func record_expected(p: Parser, mem: internal.parse.model.Mem,
+                             exp: internal.parse.model.Exp) {
+    var entry: internal.parse.model.Expected = {.tid = nil,
+        .spelling = exp.contextual_spelling, .frames = [],
+        .frame_count = 0}
+    if exp.kind == internal.parse.model.Exp_Kind.tok {
+        entry.tid = exp.match_tid
+    }
+    p.expected.append(entry)
+}
+
+private func run_ddp(p: Parser, pos: uint,
+                     tok: Token_Info?,
+                     mem: internal.parse.model.Mem,
+                     exp: internal.parse.model.Exp) {
+    if exp.kind == internal.parse.model.Exp_Kind.tok
+        or exp.kind == internal.parse.model.Exp_Kind.class
+        or exp.kind == internal.parse.model.Exp_Kind.any
+        or exp.kind == internal.parse.model.Exp_Kind.set {
+        if debug_parse() and tok != nil {
+            let tt: Token_Info = tok
+            try {
+                printf("match exp [#] tid [#] tok [#] -> [#]"'r,
+                    cast[int](exp.kind), cast[int](exp.match_tid),
+                    cast[int](tt.tid), token_matches(p, tok, exp))!
+            } fail(e) {
+                raw_debug("p")
+            }
+        }
+        if pos == p.expected_pos and !token_matches(p, tok, exp) {
+            record_expected(p, mem, exp)
+        }
+        if token_matches(p, tok, exp) {
+            var res: internal.parse.model.Res = alloc_result(p)
+            res.kind = exp.kind
+            if tok != nil {
+                let t: Token_Info = tok
+                res.tid = t.tid
+            }
+            p.worklist_swap.append({.result = res, .mem = mem})
+        }
+        return
+    }
+    if exp.kind == internal.parse.model.Exp_Kind.seq {
+        if exp.nchildren == 0 {
+            var res: internal.parse.model.Res = alloc_result(p)
+            res.kind = internal.parse.model.Exp_Kind.seq
+            res.list_role = exp.list_role
+            res.nt_id = exp.nt_id
+            res.rule_ix = exp.rule_ix
+            step_du(p, pos, res, mem)
+            return
+        }
+        var seq_cxt: internal.parse.model.Cxt = alloc_cxt(p)
+        seq_cxt.kind = internal.parse.model.Cxt_Kind.seq
+        seq_cxt.list_role = exp.list_role
+        seq_cxt.seq_mem = mem
+        seq_cxt.nt_id = exp.nt_id
+        seq_cxt.rule_ix = exp.rule_ix
+        seq_cxt.nleft = 0
+        for i: i32 from 1 .. exp.nchildren {
+            seq_cxt.seq_right.append(exp.seq_children[i])
+        }
+        step_dd(p, pos, tok, seq_cxt, exp.seq_children[0])
+        return
+    }
+    if exp.kind == internal.parse.model.Exp_Kind.alt {
+        let mark: uint = p.steps.len()
+        for i: uint from 0 .. exp.alt_alts.len() {
+            var alt_cxt: internal.parse.model.Cxt = alloc_cxt(p)
+            alt_cxt.kind = internal.parse.model.Cxt_Kind.alt
+            alt_cxt.alt_mem = mem
+            step_dd(p, pos, tok, alt_cxt, exp.alt_alts[i])
+        }
+        reverse_steps(p, mark)
+        return
+    }
+}
+
+private func run_du(p: Parser, pos: uint,
+                    res: internal.parse.model.Res,
+                    mem: internal.parse.model.Mem) {
+    let ep: u32 = internal.parse.model.mem_end_pos(mem)
+    if ep != internal.parse.model.PWZ_POS_BOTTOM {
+        if cast[u32](pos) == ep and mem.result != nil {
+            var existing: internal.parse.model.Res = mem.result
+            if existing.kind == internal.parse.model.Exp_Kind.alt
+                and existing.nt_id == nil {
+                existing.alts[0].append(result)
+            }
+            else {
+                var copy: internal.parse.model.Res = alloc_result(p)
+                copy.kind = existing.kind
+                copy.list_role = existing.list_role
+                copy.rule_ix = existing.rule_ix
+                copy.nt_id = existing.nt_id
+                copy.tid = existing.tid
+                copy.children = existing.children
+                copy.alts = existing.alts
+                existing.kind = internal.parse.model.Exp_Kind.alt
+                existing.nt_id = nil
+                existing.children = []
+                existing.alts = [[copy, res]]
+            }
+            return
+        }
+        if internal.parse.model.mem_in_progress(mem) {
+            return
+        }
+    }
+    mem.end_pos = cast[u32](pos) | internal.parse.model.PWZ_MEM_IN_PROGRESS_BIT
+    mem.result = res
+    push_step(p, {.kind = internal.parse.model.Step_Kind.du_done,
+        .pos = pos, .tok = 0, .cxt = nil, .exp = nil, .result = nil,
+        .mem = mem})
+    let mark: uint = p.steps.len()
+    var node: internal.parse.model.Cxt_Node? = mem.parents
+    while node != nil {
+        let n: internal.parse.model.Cxt_Node = node
+        if n.cxt != nil {
+            step_dup(p, pos, res, n.cxt)
+        }
+        node = n.next
+    }
+    reverse_steps(p, mark)
+}
+
+private func run_dup(p: Parser, pos: uint,
+                     res: internal.parse.model.Res,
+                     cxt: internal.parse.model.Cxt) {
+    if cxt.kind == internal.parse.model.Cxt_Kind.top {
+        p.tops.append(res)
+        return
+    }
+    if cxt.kind == internal.parse.model.Cxt_Kind.alt {
+        if cxt.alt_mem != nil {
+            step_du(p, pos, res, cxt.alt_mem)
+        }
+        return
+    }
+    var new_left: List[internal.parse.model.Res] = []
+    for i: i32 from 0 .. cxt.nleft {
+        new_left.append(cxt.seq_left[i])
+    }
+    new_left.append(res)
+    if cxt.seq_right.len() == 0 {
+        var seq_res: internal.parse.model.Res = alloc_result(p)
+        seq_res.kind = internal.parse.model.Exp_Kind.seq
+        seq_res.list_role = cxt.list_role
+        seq_res.nt_id = cxt.nt_id
+        seq_res.rule_ix = cxt.rule_ix
+        seq_res.children = new_left
+        if cxt.seq_mem != nil {
+            step_du(p, pos, seq_res, cxt.seq_mem)
+        }
+        return
+    }
+    var new_cxt: internal.parse.model.Cxt = alloc_cxt(p)
+    new_cxt.kind = internal.parse.model.Cxt_Kind.seq
+    new_cxt.list_role = cxt.list_role
+    new_cxt.seq_mem = cxt.seq_mem
+    new_cxt.nt_id = cxt.nt_id
+    new_cxt.rule_ix = cxt.rule_ix
+    new_cxt.seq_left = new_left
+    new_cxt.nleft = cast[i32](new_left.len())
+    for i: uint from 1 .. cxt.seq_right.len() {
+        new_cxt.seq_right.append(cxt.seq_right[i])
+    }
+    if debug_parse() {
+        try {
+            printf("continue seq nleft [#] right0 tid [#] rightlen [#]"'r,
+                cast[int](new_cxt.nleft),
+                cast[int](cxt.seq_right[0].match_tid),
+                cast[int](cxt.seq_right.len()))!
+        } fail(e) {
+            raw_debug("p")
+        }
+    }
+    step_dd(p, pos, get_token(p, pos), new_cxt, cxt.seq_right[0])
+}
+
+private func run_steps(p: Parser, base: uint) {
+    while p.steps.len() > base {
+        let s: internal.parse.model.Step = p.steps[p.steps.len() - 1]
+        p.steps.pop()
+        if debug_parse() {
+            try {
+                printf("step [#] pos [#]"'r,
+                    cast[int](s.kind), cast[int](s.pos))!
+            } fail(e) {
+                raw_debug("p")
+            }
+        }
+        if s.kind == internal.parse.model.Step_Kind.dd {
+            if s.cxt != nil and s.exp != nil {
+                run_dd(p, s.pos, get_token(p, s.pos), s.cxt, s.exp)
+            }
+        }
+        elif s.kind == internal.parse.model.Step_Kind.ddp {
+            if s.mem != nil and s.exp != nil {
+                run_ddp(p, s.pos, get_token(p, s.pos), s.mem, s.exp)
+            }
+        }
+        elif s.kind == internal.parse.model.Step_Kind.du {
+            if s.result != nil and s.mem != nil {
+                run_du(p, s.pos, s.result, s.mem)
+            }
+        }
+        elif s.kind == internal.parse.model.Step_Kind.dup {
+            if s.result != nil and s.cxt != nil {
+                run_dup(p, s.pos, s.result, s.cxt)
+            }
+        }
+        elif s.kind == internal.parse.model.Step_Kind.du_done {
+            if s.mem != nil {
+                internal.parse.model.mem_set_in_progress(s.mem, false)
+            }
+        }
+    }
+}
+
+private func d_d(p: Parser, pos: uint,
+                 tok: Token_Info?,
+                 cxt: internal.parse.model.Cxt,
+                 exp: internal.parse.model.Exp) {
+    let base: uint = p.steps.len()
+    step_dd(p, pos, tok, cxt, exp)
+    run_steps(p, base)
+}
+
+private func d_u(p: Parser, pos: uint,
+                 res: internal.parse.model.Res,
+                 mem: internal.parse.model.Mem) {
+    let base: uint = p.steps.len()
+    step_du(p, pos, res, mem)
+    run_steps(p, base)
+}
+
+private func init_parse(p: Parser) {
+    p.worklist = []
+    p.worklist_swap = []
+    p.tops = []
+    p.steps = []
+    p.longest_top = nil
+    p.longest_end = 0
+    var mem_top: internal.parse.model.Mem = alloc_mem(p)
+    mem_top.start_pos = 0
+    var top_cxt: internal.parse.model.Cxt = alloc_cxt(p)
+    top_cxt.kind = internal.parse.model.Cxt_Kind.top
+    mem_top.parents = cxt_node(top_cxt, nil)
+    var alt_cxt: internal.parse.model.Cxt = alloc_cxt(p)
+    alt_cxt.kind = internal.parse.model.Cxt_Kind.alt
+    alt_cxt.alt_mem = mem_top
+    d_d(p, 0, get_token(p, 0), alt_cxt, p.start_exp)
+}
+
+private func tid_in(tids: List[internal.parse.model.Token_Raw],
+                    tok: Token_Info?) -> bool {
+    if tok == nil {
+        return false
+    }
+    let t: Token_Info = tok
+    for i: uint from 0 .. tids.len() {
+        if tids[i] == t.tid {
+            return true
+        }
+    }
+    return false
+}
+
+private func skipped_at(p: Parser, pos: uint) -> bool {
+    for i: uint from 0 .. p.skipped.len() {
+        if p.skipped[i] == pos {
+            return true
+        }
+    }
+    return false
+}
+
+func live_pos(p: Parser, pos: uint) -> uint {
+    var at: uint = pos
+    while skipped_at(p, at) {
+        at += 1
+    }
+    return at
+}
+
+private func retain_worklist(p: Parser, pos: uint, wl_len: uint) {
+    p.skipped.append(pos)
+    for i: uint from 0 .. wl_len {
+        let z: internal.parse.model.Zipper = p.worklist[i]
+        p.worklist_swap.append({.result = z.result, .mem = z.mem})
+    }
+}
+
+private func continue_line(p: Parser, pos: uint, wl_len: uint) {
+    let next: Token_Info? = get_token(p, pos + 1)
+    if next != nil {
+        let n: Token_Info = next
+        if n.tid == p.indent_tid {
+            p.continuation_indent_pos = pos + 1
+        }
+    }
+    p.end_run = internal.parse.model.End_Run.continued
+    retain_worklist(p, pos, wl_len)
+}
+
+private func newline_has_comment(p: Parser, pos: uint) -> bool {
+    if pos > 0 {
+        let before: Token_Info? = get_token(p, pos - 1)
+        if before != nil {
+            let b: Token_Info = before
+            if b.comment {
+                return true
+            }
+        }
+    }
+    let here: Token_Info? = get_token(p, pos)
+    if here != nil {
+        let h: Token_Info = here
+        if h.comment {
+            return true
+        }
+    }
+    let after: Token_Info? = get_token(p, pos + 1)
+    if after != nil {
+        let a: Token_Info = after
+        if a.comment {
+            return true
+        }
+    }
+    return false
+}
+
+private func drop_continuation(p: Parser) {
+    p.held = []
+    p.held_pos = nil
+}
+
+private func hold_continuation(p: Parser, pos: uint, wl_len: uint) {
+    drop_continuation(p)
+    for i: uint from 0 .. wl_len {
+        p.held.append(p.worklist[i])
+    }
+    p.held_pos = cast[int](pos)
+}
+
+private func apply_layout(p: Parser, pos: uint, tok: Token_Info,
+                          wl_len: uint) -> bool {
+    let tid: internal.parse.model.Token_Raw = tok.tid
+    if tid == p.indent_tid and pos == p.continuation_indent_pos {
+        p.continuation_indents += 1
+        retain_worklist(p, pos, wl_len)
+        return true
+    }
+    if tid == p.dedent_tid and p.continuation_indents > 0 {
+        p.continuation_indents -= 1
+        retain_worklist(p, pos, wl_len)
+        return true
+    }
+    if !tid_in(p.statement_ends, tok) {
+        return false
+    }
+    let newline: bool = tid == p.newline_tid
+    let commented: bool = newline and newline_has_comment(p, pos)
+    if newline and !commented
+        and p.end_run == internal.parse.model.End_Run.none
+        and tid_in(p.continue_after, get_token(p, pos - 1)) {
+        continue_line(p, pos, wl_len)
+        return true
+    }
+    for i: uint from 0 .. wl_len {
+        let z: internal.parse.model.Zipper = p.worklist[i]
+        if z.result != nil and z.mem != nil {
+            d_u(p, pos, z.result, z.mem)
+        }
+    }
+    if p.worklist_swap.len() > 0 or p.tops.len() > 0 {
+        if newline and !commented
+            and p.end_run == internal.parse.model.End_Run.none {
+            hold_continuation(p, pos, wl_len)
+        }
+        p.end_run = internal.parse.model.End_Run.ended
+        if p.tops.len() > 0 {
+            p.longest_top = p.tops[0]
+            p.longest_end = pos
+        }
+        return true
+    }
+    if p.end_run == internal.parse.model.End_Run.ended {
+        retain_worklist(p, pos, wl_len)
+        return true
+    }
+    if newline and !commented
+        and p.end_run == internal.parse.model.End_Run.none {
+        continue_line(p, pos, wl_len)
+        return true
+    }
+    p.error_unterminated = p.end_run == internal.parse.model.End_Run.continued
+    p.error_commented = commented
+        and p.end_run == internal.parse.model.End_Run.none
+    return true
+}
+
+private func step_input(p: Parser, complete_pos: uint, input: Token_Info?,
+                        wl_len: uint) {
+    if input != nil and p.statement_ends.len() > 0 {
+        let inp: Token_Info = input
+        if apply_layout(p, complete_pos, inp, wl_len) {
+            return
+        }
+    }
+    p.end_run = internal.parse.model.End_Run.none
+    for i: uint from 0 .. wl_len {
+        let z: internal.parse.model.Zipper = p.worklist[i]
+        let before: uint = p.worklist_swap.len()
+        let before_tops: uint = p.tops.len()
+        if z.result != nil and z.mem != nil {
+            d_u(p, complete_pos, z.result, z.mem)
+        }
+        if input != nil {
+            let inp: Token_Info = input
+            if inp.ignorable and p.worklist_swap.len() == before
+                and p.tops.len() == before_tops {
+                p.worklist_swap.append({.result = z.result, .mem = z.mem})
+            }
+        }
+    }
+    if p.tops.len() > 0 {
+        p.longest_top = p.tops[0]
+        p.longest_end = complete_pos
+    }
+}
+
+private func resume_continuation(p: Parser, complete_pos: uint,
+                                 input: Token_Info?) {
+    if p.held_pos != nil {
+        p.skipped.append(cast[uint](p.held_pos))
+    }
+    p.worklist = []
+    for i: uint from 0 .. p.held.len() {
+        p.worklist.append(p.held[i])
+    }
+    p.held = []
+    p.held_pos = nil
+    p.end_run = internal.parse.model.End_Run.continued
+    p.error_unterminated = false
+    if input != nil {
+        let inp: Token_Info = input
+        if inp.tid == p.indent_tid {
+            p.continuation_indent_pos = complete_pos
+            p.held_indent_pos = cast[int](complete_pos)
+        }
+    }
+    step_input(p, complete_pos, input, p.worklist.len())
+}
+
+private func debug_parse() -> bool {
+    let v: string? = sys.env.get("N00BB_PARSE_DEBUG")
+    return v != nil
+}
+
+func run_parse(p: Parser) -> bool {
+    if p.tops.len() > 0 and get_token(p, 0) == nil {
+        return true
+    }
+    var pos: uint = 0
+    while true {
+        let tmp: List[internal.parse.model.Zipper] = p.worklist
+        p.worklist = p.worklist_swap
+        p.worklist_swap = []
+        p.tops = []
+        let wl_len: uint = p.worklist.len()
+        if debug_parse() {
+            try {
+                printf("pos [#] wl [#] swap [#] tops [#] steps [#]"'r,
+                    pos, wl_len, p.worklist_swap.len(), p.tops.len(),
+                    p.steps.len())!
+            } fail(e) {
+                raw_debug("debug print failed")
+            }
+        }
+        if wl_len == 0 {
+            var trailing: uint = pos
+            var tok: Token_Info? = get_token(p, trailing)
+            while tok != nil {
+                let t: Token_Info = tok
+                if !t.ignorable {
+                    break
+                }
+                trailing += 1
+                tok = get_token(p, trailing)
+            }
+            if tok == nil and p.longest_top != nil
+                and p.longest_end == pos {
+                p.tops = [p.longest_top]
+                return true
+            }
+            p.error_pos = pos
+            if p.held_indent_pos != nil {
+                let hi: int = p.held_indent_pos
+                if cast[int](pos) == hi + 1 {
+                    p.error_pos = cast[uint](hi)
+                }
+            }
+            return false
+        }
+        let complete_pos: uint = pos + 1
+        let have_next: bool = get_token(p, complete_pos) != nil
+        let input: Token_Info? = get_token(p, complete_pos)
+        step_input(p, complete_pos, input, wl_len)
+        if p.held_pos != nil
+            and cast[uint](p.held_pos) == complete_pos - 1 {
+            if p.worklist_swap.len() > 0 or p.tops.len() > 0 {
+                drop_continuation(p)
+            }
+            else {
+                resume_continuation(p, complete_pos, input)
+            }
+        }
+        elif p.held_pos != nil
+            and cast[uint](p.held_pos) != complete_pos {
+            drop_continuation(p)
+        }
+        if !have_next {
+            if p.tops.len() > 0 {
+                return true
+            }
+            p.error_pos = complete_pos
+            return false
+        }
+        pos += 1
+    }
+    return false
+}
+
+func parser(g: internal.grammar.model.Grammar,
+            stream: Token_Stream,
+            start: internal.parse.model.Exp,
+            newline: internal.parse.model.Token_Raw = 0,
+            indent: internal.parse.model.Token_Raw = 0,
+            dedent: internal.parse.model.Token_Raw = 0,
+            statement_ends: List[internal.parse.model.Token_Raw] = [],
+            continue_after: List[internal.parse.model.Token_Raw] = [])
+    -> Parser {
+    var p: Parser = {.g = g, .stream = stream, .start_exp = start,
+        .all_exps = [], .next_res_id = 1,
+        .res_bottom = {.id = 0,
+            .kind = internal.parse.model.Exp_Kind.tok,
+            .list_role = internal.parse.model.List_Role.none,
+            .rule_ix = 0, .nt_id = 0, .tid = 0, .children = [],
+            .alts = []},
+        .mem_bottom = {.parents = nil, .result = nil, .start_pos = 0,
+            .end_pos = 0},
+        .steps = [], .worklist = [], .worklist_swap = [], .tops = [],
+        .expected = [], .expected_pos = 0,
+        .longest_top = nil, .longest_end = 0,
+        .error_pos = 0, .error_unterminated = false,
+        .error_commented = false,
+        .statement_ends = statement_ends,
+        .continue_after = continue_after,
+        .skipped = [], .held = [], .held_pos = nil, .held_indent_pos = nil,
+        .end_run = internal.parse.model.End_Run.none,
+        .newline_tid = newline, .indent_tid = indent,
+        .dedent_tid = dedent,
+        .continuation_indent_pos = 0, .continuation_indents = 0}
+    return p
+}
+
+func parse(p: Parser) -> bool {
+    init_parse(p)
+    return run_parse(p)
+}
