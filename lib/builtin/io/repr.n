@@ -16,12 +16,12 @@ private const default_string_format: io.format.String_Repr = (
 private func format_style_tag(w: io.core.Writer, tag: string, closing: bool)
     -> uint fail: sys.io.Errno {
     var out: uint = 0
-    out += io.format.format_string(w, "«")!
+    out += io.format.format_string(w, "[")!
     if closing {
         out += io.format.format_byte(w, 0x2f)!
     }
     out += io.format.format_string(w, tag)!
-    out += io.format.format_string(w, "»")!
+    out += io.format.format_string(w, "]")!
     return out
 }
 
@@ -37,7 +37,7 @@ func closes_here(r: string.style.Style_Record, pos: u64) -> bool {
 
 private func format_substitution(w: io.core.Writer, r: string.style.Style_Record) -> uint fail: sys.io.Errno {
     var out: uint = 0
-    out += io.format.format_string(w, "«#")!
+    out += io.format.format_string(w, "[#")!
     let sub: string.style.Sub_Spec = r.substitution
     switch sub {
         case argname {
@@ -59,7 +59,7 @@ private func format_substitution(w: io.core.Writer, r: string.style.Style_Record
         out += io.format.format_byte(w, 0x3a)!
         out += io.format.format_string(w, r.format_spec)!
     }
-    out += io.format.format_string(w, "»")!
+    out += io.format.format_string(w, "]")!
     return out
 }
 

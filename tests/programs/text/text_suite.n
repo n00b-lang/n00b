@@ -504,7 +504,7 @@ func raw_offset_probe_main() {
     require byte_len(from_raw(ref offset_pool, 0, at = 64)) == 0
 }
 
-let fancy: string = "«b»Hello«/b» «i»world«/i»"'r
+let fancy: string = "[b]Hello[/b] [i]world[/i]"'r
 
 func check_rich(s: string, plain: string, markup: string) {
     require tag(s) == 3
@@ -517,18 +517,18 @@ func check_rich(s: string, plain: string, markup: string) {
 }
 
 func local_literals() {
-    check_rich("«b»Hi«/b»"'r, "Hi", "r\"«b»Hi«/b»\"")
-    check_rich("«u»a rich literal well past the inline capacity«/u»"'r,
+    check_rich("[b]Hi[/b]"'r, "Hi", "r\"[b]Hi[/b]\"")
+    check_rich("[u]a rich literal well past the inline capacity[/u]"'r,
                "a rich literal well past the inline capacity",
-               "r\"«u»a rich literal well past the inline capacity«/u»\"")
-    check_rich("x «#» y «#:04d» «#a_rather_long_argument_name»"'r, "x  y  ",
-               "r\"x «#0» y «#1:04d» «#a_rather_long_argument_name»\"")
+               "r\"[u]a rich literal well past the inline capacity[/u]\"")
+    check_rich("x [#] y [#:04d] [#a_rather_long_argument_name]"'r, "x  y  ",
+               "r\"x [#0] y [#1:04d] [#a_rather_long_argument_name]\"")
 }
 
 func dispatch() {
-    let bold: string = "«b»Hi«/b»"'r
-    let same: string = "«b»Hi«/b»"'r
-    let italic: string = "«i»Hi«/i»"'r
+    let bold: string = "[b]Hi[/b]"'r
+    let same: string = "[b]Hi[/b]"'r
+    let italic: string = "[i]Hi[/i]"'r
     require bold == same
     require bold != italic
     require bold != "Hi"
@@ -572,7 +572,7 @@ let text_offset: u64? = rich_body_text_offset()
 func string_rich_literal_main() {
     require text_offset != nil
     require text_offset == 0
-    check_rich(fancy, "Hello world", "r\"«b»Hello«/b» «i»world«/i»\"")
+    check_rich(fancy, "Hello world", "r\"[b]Hello[/b] [i]world[/i]\"")
     local_literals()
     dispatch()
 }
@@ -1450,14 +1450,14 @@ func rich_build_checks() {
     check(byte_len(built) == 4 and byte_at(built, 0) == cast[u8] 't', "rich_build_probe", "2")
     check(record_count(built) == 1, "rich_build_probe", "3")
 
-    let literal: string = "«b»text«/b»"'r
+    let literal: string = "[b]text[/b]"'r
     check(built == literal, "rich_build_probe", "4")
     check(built.hash() == literal.hash(), "rich_build_probe", "5")
 
     var ext: List[text.Style_Span] = new[List[text.Style_Span]]()
     push_span(ext, 0, text.index_extends, "b")
     let open_ended: string = text.rich_string("text", ext)
-    let unclosed: string = "«b»text"'r
+    let unclosed: string = "[b]text"'r
     check(open_ended == unclosed, "rich_build_probe", "6")
     check(built != open_ended, "rich_build_probe", "7")
 
@@ -1472,7 +1472,7 @@ func rich_build_checks() {
         check(second.style_tag != nil, "rich_build_probe", "10")
     }
 
-    let nested: string = "«b»alpha «i»beta«/i»«/b»"'r
+    let nested: string = "[b]alpha [i]beta[/i][/b]"'r
     let tail: string = byte_slice_of(nested, 6, 10)
     check(text.eq(tail, "beta"), "rich_build_probe", "11")
     check(record_count(tail) == 2, "rich_build_probe", "12")
@@ -1489,7 +1489,7 @@ func rich_build_checks() {
     let head: string = byte_slice_of(nested, 0, 5)
     check(record_count(head) == 1, "rich_build_probe", "14")
 
-    let carry: string = byte_slice_of("«b»head tail"'r, 5, 9)
+    let carry: string = byte_slice_of("[b]head tail"'r, 5, 9)
     check(record_count(carry) == 1, "rich_build_probe", "15")
     if record_count(carry) == 1 {
         let er: text.Style_Record = body_of(carry).__value.style_info[0]
@@ -1545,24 +1545,24 @@ func nested_spans() -> string {
 
 func cascade_checks() {
     check(text.is_empty(style_at("plain", 0)), "cascade_probe", "1")
-    check(yes(style_at("«b»hi«/b»"'r, 0).bold) and
-          !yes(style_at("«b»hi«/b»"'r, 2).bold), "cascade_probe", "2")
+    check(yes(style_at("[b]hi[/b]"'r, 0).bold) and
+          !yes(style_at("[b]hi[/b]"'r, 2).bold), "cascade_probe", "2")
 
-    let nested: string = "«b»a«i»b«/i»c«/b»"'r
+    let nested: string = "[b]a[i]b[/i]c[/b]"'r
     check(yes(style_at(nested, 0).bold) and
           !yes(style_at(nested, 0).italic) and
           yes(style_at(nested, 1).bold) and yes(style_at(nested, 1).italic) and
           yes(style_at(nested, 2).bold) and
           !yes(style_at(nested, 2).italic), "cascade_probe", "3")
 
-    let crossed: string = "«u»a«b»b«/u»c«/b»"'r
+    let crossed: string = "[u]a[b]b[/u]c[/b]"'r
     check(yes(style_at(crossed, 0).underline) and
           !yes(style_at(crossed, 0).bold) and
           yes(style_at(crossed, 1).underline) and
           yes(style_at(crossed, 1).bold) and
           !yes(style_at(crossed, 2).underline) and
           yes(style_at(crossed, 2).bold), "cascade_probe", "4")
-    check(yes(style_at("«b»text"'r, 3).bold), "cascade_probe", "5")
+    check(yes(style_at("[b]text"'r, 3).bold), "cascade_probe", "5")
 
     mid_body.base_style = styled(nil, true)
     mid_body.opaque = false
@@ -1575,7 +1575,7 @@ func cascade_checks() {
     check(yes(style_at(outer, 0).italic) and !yes(style_at(outer, 0).bold),
           "cascade_probe", "7")
 
-    let slotted: string = "«b»«#0»«/b»x"'r
+    let slotted: string = "[b][#0][/b]x"'r
     check(byte_len(slotted) == 1 and
           !yes(style_at(slotted, 0, inclusive = false).bold) and
           yes(style_at(slotted, 0, inclusive = true).bold),
@@ -2128,10 +2128,10 @@ let plain_s: string = rich_over(ref plain_body)
 let based_s: string = rich_over(ref based_body)
 let opaque_s: string = rich_over(ref opaque_body)
 
-var bold_outer_body: text.Rich_Body = {.s = "«b»hello"'r,
+var bold_outer_body: text.Rich_Body = {.s = "[b]hello"'r,
                                        .style_info = no_records(),
                                        .base_style = nil, .opaque = false}
-var italic_outer_body: text.Rich_Body = {.s = "«i»hello"'r,
+var italic_outer_body: text.Rich_Body = {.s = "[i]hello"'r,
                                          .style_info = no_records(),
                                          .base_style = nil, .opaque = false}
 
@@ -2181,8 +2181,8 @@ func collect() {
 }
 
 func rich_literal_probe_main() {
-    let closed: string = "«b»text«/b»"'r
-    let unclosed: string = "«b»text"'r
+    let closed: string = "[b]text[/b]"'r
+    let unclosed: string = "[b]text"'r
     check(is_rich(closed) and is_rich(unclosed), "rich_literal_probe", "1")
     check(byte_len(closed) == 4 and byte_len(unclosed) == 4, "rich_literal_probe", "2")
 
@@ -2222,41 +2222,41 @@ func rich_repr_probe_main() {
     let slice: string = byte_slice(lng, 3, 8)
     check(repr_of(slice) == "\"defgh\"", "rich_repr_probe", "4")
 
-    let rich: string = "«b»example «#arg:>10»«/b» "'r
-    check(repr_of(rich) == "r\"«b»example «#arg:>10»«/b» \"", "rich_repr_probe", "5")
+    let rich: string = "[b]example [#arg:>10][/b] "'r
+    check(repr_of(rich) == "r\"[b]example [#arg:>10][/b] \"", "rich_repr_probe", "5")
 
-    let indexed: string = "«i»«#»-«#»«/i»"'r
-    check(repr_of(indexed) == "r\"«i»«#0»-«#1»«/i»\"", "rich_repr_probe", "6")
+    let indexed: string = "[i][#]-[#][/i]"'r
+    check(repr_of(indexed) == "r\"[i][#0]-[#1][/i]\"", "rich_repr_probe", "6")
 
-    let nested: string = "«b»a«i»b«/i»c«/b»"'r
-    check(repr_of(nested) == "r\"«b»a«i»b«/i»c«/b»\"", "rich_repr_probe", "10")
+    let nested: string = "[b]a[i]b[/i]c[/b]"'r
+    check(repr_of(nested) == "r\"[b]a[i]b[/i]c[/b]\"", "rich_repr_probe", "10")
 
-    let crossing: string = "«u»a«b»b«/u»c«/b»"'r
-    check(repr_of(crossing) == "r\"«u»a«b»b«/u»c«/b»\"", "rich_repr_probe", "11")
+    let crossing: string = "[u]a[b]b[/u]c[/b]"'r
+    check(repr_of(crossing) == "r\"[u]a[b]b[/u]c[/b]\"", "rich_repr_probe", "11")
 
-    let open_ended: string = "«b»tail"'r
-    check(repr_of(open_ended) == "r\"«b»tail\"", "rich_repr_probe", "12")
+    let open_ended: string = "[b]tail"'r
+    check(repr_of(open_ended) == "r\"[b]tail\"", "rich_repr_probe", "12")
 
-    let slotted: string = "x«#0»y«#name:>4»"'r
-    check(repr_of(slotted) == "r\"x«#0»y«#name:>4»\"", "rich_repr_probe", "13")
+    let slotted: string = "x[#0]y[#name:>4]"'r
+    check(repr_of(slotted) == "r\"x[#0]y[#name:>4]\"", "rich_repr_probe", "13")
 
     var spans: List[text.Style_Span] = new[List[text.Style_Span]]()
     let under: text.Style_Span = {.start = 0, .end = 5, .tag = "u"}
     spans.append(under)
-    let layered: string = text.rich_string("«b»alpha«/b»"'r, spans)
-    check(repr_of(layered) == "r\"«u»«b»alpha«/b»«/u»\"", "rich_repr_probe", "14")
+    let layered: string = text.rich_string("[b]alpha[/b]"'r, spans)
+    check(repr_of(layered) == "r\"[u][b]alpha[/b][/u]\"", "rich_repr_probe", "14")
 
     check(repr_of(["a", "b"]'array) == "[\"a\", \"b\"]",
           "rich_repr_probe", "15")
     check(repr_of("a\n") == "\"a\\n\"" and to_string("a\n") == "a\n",
           "rich_repr_probe", "16")
-    check(to_string("world", fmt = "Hello «#0»"'r) == "Hello world",
+    check(to_string("world", fmt = "Hello [#0]"'r) == "Hello world",
           "rich_repr_probe", "17")
 
     var streamed: Buffer = new[Buffer]()
     var produced: string? = "unexpected"
     try {
-        produced = format("«#0»+«#1»"'r, "a", "b", file = streamed)!
+        produced = format("[#0]+[#1]"'r, "a", "b", file = streamed)!
     } fail(failure) {
         require false
     }
@@ -2264,7 +2264,7 @@ func rich_repr_probe_main() {
           "rich_repr_probe", "18")
     var allocated: string? = nil
     try {
-        allocated = format("«#0»-«#1»"'r, "a", "b")!
+        allocated = format("[#0]-[#1]"'r, "a", "b")!
     } fail(failure) {
         require false
     }
@@ -2272,7 +2272,7 @@ func rich_repr_probe_main() {
 
     var printed: Buffer = new[Buffer]()
     try {
-        printf("«#0»*«#1»"'r, "a", "b", file = printed)!
+        printf("[#0]*[#1]"'r, "a", "b", file = printed)!
     } fail(failure) {
         require false
     }
@@ -2621,11 +2621,11 @@ func emit_themed(buffer: Buffer, mode: Style_Mode,
                  view theme: text.Resolved_Theme? = nil) {
     try {
         if theme == nil {
-            print("«@error»bad«/@error»"'r, file = buffer, end = "",
+            print("[@error]bad[/@error]"'r, file = buffer, end = "",
                   style = mode)!
         }
         else {
-            print("«@error»bad«/@error»"'r, file = buffer, end = "",
+            print("[@error]bad[/@error]"'r, file = buffer, end = "",
                   style = mode, theme = theme)!
         }
     } fail(failure) {
@@ -2658,7 +2658,7 @@ func theme_probe_main() {
 
     var formatted: Buffer = new[Buffer](styled = true)
     try {
-        printf("«@error»bad «#0»«/@error»"'r, 42,
+        printf("[@error]bad [#0][/@error]"'r, 42,
                file = formatted, style = Style_Mode.always)!
     } fail(failure) {
         require false
@@ -2670,7 +2670,7 @@ func theme_probe_main() {
 
     var allocated: string? = nil
     try {
-        allocated = format("«@error»bad«/@error»"'r,
+        allocated = format("[@error]bad[/@error]"'r,
                            style = Style_Mode.always)!
     } fail(failure) {
         require false

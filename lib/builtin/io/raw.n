@@ -94,10 +94,6 @@ private func write_formatted(w: io.core.Writer, fmt: string,
                              single: Raw_Repr?, state: io.style.Style_State?,
                              view theme: io.style.Resolved_Theme?)
     -> nil fail: sys.io.Errno {
-    if !string.style.is_rich(fmt) {
-        io.style.write_text(w, fmt, state, theme)!
-        return
-    }
     let body: Ref[string.style.Rich_Body] = string.style.rich_body(fmt)
     let text: string = body.__value.s
     let n: uint = body.__value.style_info.len()
@@ -177,6 +173,10 @@ private func format_values(fmt: string, values: Array[Box[Raw_Repr]],
                            style: io.style.Style_Mode,
                            view theme: io.style.Resolved_Theme?)
     -> string? fail: sys.io.Errno {
+    if !string.style.is_rich(fmt) {
+        panic.panic("format string is not rich; spell it with the 'r " +
+            "literal modifier or convert it with string.style.rich()")
+    }
     if file == nil {
         var b: containers.buffer.Buffer = new[containers.buffer.Buffer]()
         write_formatted_with_style(b, fmt, values, names, nil, style, theme)!

@@ -1068,15 +1068,6 @@ private func parse_rich_markup(raw: string,
     while i < n {
         let c: u8 = string.core.byte_at(raw, i)
         if c == 0x5c {
-            if i + 2 < n and string.core.byte_at(raw, i + 1) == 0xc2 {
-                let after: u8 = string.core.byte_at(raw, i + 2)
-                if after == 0xab or after == 0xbb {
-                    containers.buffer.put_u8(text, 0xc2)
-                    containers.buffer.put_u8(text, after)
-                    i += 3
-                    continue
-                }
-            }
             if i + 1 < n and string.core.byte_at(raw, i + 1) == 0x5b {
                 containers.buffer.put_u8(text, 0x5b)
                 i += 2
@@ -1089,31 +1080,18 @@ private func parse_rich_markup(raw: string,
             i += len
             continue
         }
-        if c == 0xc2 and i + 1 < n and string.core.byte_at(raw, i + 1) == 0xab {
-            let j: uint = pair_end(raw, i + 2, 0xc2, 0xbb)
-            if j + 1 < n {
-                classify_tag(segments, numbering,
-                    string.core.byte_slice(raw, cast[int] (i + 2),
-                                           cast[int] j),
-                    cast[u32] string.core.byte_len(text))!
-                i = j + 2
+        if c == 0x5b {
+            var j: uint = i + 1
+            while j < n and string.core.byte_at(raw, j) != 0x5d {
+                j += 1
             }
-            else {
-                containers.buffer.put_u8(text, 0xc2)
-                containers.buffer.put_u8(text, 0xab)
-                i += 2
-            }
-            continue
-        }
-        if c == 0x5b and i + 1 < n and string.core.byte_at(raw, i + 1) == 0x3a {
-            let j: uint = pair_end(raw, i + 2, 0x3a, 0x5d)
-            if j + 1 >= n {
-                fail "rich string contains an unclosed ASCII tag"
+            if j >= n {
+                fail "rich string contains an unclosed tag"
             }
             classify_tag(segments, numbering,
-                string.core.byte_slice(raw, cast[int] (i + 2), cast[int] j),
+                string.core.byte_slice(raw, cast[int] (i + 1), cast[int] j),
                 cast[u32] string.core.byte_len(text))!
-            i = j + 2
+            i = j + 1
             continue
         }
         containers.buffer.put_u8(text, c)
