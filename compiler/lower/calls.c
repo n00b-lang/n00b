@@ -1402,6 +1402,10 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
                     break;
                 }
             }
+            ir_value_t *narrowed = n00bb_narrowed_conversion(context,
+                value, parameter->type,
+                lower_span_for_tree(context, argument));
+            if (narrowed) value = narrowed;
             value_by_parameter[index] = value;
             continue;
         }

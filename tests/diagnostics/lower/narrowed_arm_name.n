@@ -1,0 +1,96 @@
+variant Shape {
+    dot: Point
+    radius: int
+}
+
+record Point {
+    x: int
+    y: int
+}
+
+record Collide {
+    cell: int
+}
+
+variant Crash {
+    cell: Collide
+    other: int
+}
+
+func warn_read(s: Shape) -> int {
+    switch (s) {
+        case dot {
+            let p: Point = s.dot
+            return p.x
+        }
+        case radius { return 0 }
+        else { }
+    }
+    return -1
+}
+
+func warn_field_write(modify s: Shape) -> int {
+    switch (s) {
+        case dot {
+            s.dot.x = 5
+            return s.dot.x
+        }
+        case radius { return 0 }
+        else { }
+    }
+    return -1
+}
+
+func quiet_scalar_read(s: Shape) -> int {
+    switch (s) {
+        case dot { return 0 }
+        case radius { return s.radius }
+        else { }
+    }
+    return -1
+}
+
+func quiet_scalar_write(modify s: Shape) -> int {
+    switch (s) {
+        case dot { return 0 }
+        case radius {
+            s.radius = 5
+            return s.radius
+        }
+        else { }
+    }
+    return -1
+}
+
+func quiet_payload_assign(modify s: Shape) -> int {
+    switch (s) {
+        case dot {
+            s.dot = {.x = 1, .y = 2}
+            return s.x
+        }
+        case radius { return 0 }
+        else { }
+    }
+    return -1
+}
+
+func quiet_variant_assign(modify s: Shape) -> int {
+    switch (s) {
+        case dot {
+            s = {.radius = 3}
+            return 0
+        }
+        case radius { return 1 }
+        else { }
+    }
+    return -1
+}
+
+func quiet_collision(s: Crash) -> int {
+    switch (s) {
+        case cell { return s.cell.cell }
+        case other { return 0 }
+        else { }
+    }
+    return -1
+}

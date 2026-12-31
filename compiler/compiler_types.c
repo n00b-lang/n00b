@@ -11,6 +11,7 @@
 #include "field_extent.h"
 #include "ir/operands.h"
 #include "ir/pass.h"
+#include "ir/pdg_memory.h"
 #include "ir/pdg.h"
 #include "lib/list.h"
 #include "logic/datalog.h"
@@ -7340,8 +7341,83 @@ static const ir_value_t *arm_test(const ir_block_t *block, uint64_t *tag,
 
 static uint64_t other_arm(th_ctx *types, th_type *variant, uint64_t tag);
 
+static const ir_value_t *
+tag_place_root(const ir_value_t *place, uint32_t *steps)
+{
+    uint32_t count = 0;
+    while (place && place->kind == IR_VAL_INSTR && place->def
+           && (place->def->op == IR_OP_FIELD
+               || place->def->op == IR_OP_INDEX)
+           && place->def->n_operands
+           && place->def->operands[0].kind == IR_OPD_VALUE) {
+        place = place->def->operands[0].value;
+        count++;
+    }
+    if (steps) *steps = count;
+    return place;
+}
+
+static const ir_value_t *
+load_place(const ir_value_t *value)
+{
+    for (size_t depth = 0; value && value->kind == IR_VAL_INSTR && value->def
+           && depth < 16; depth++) {
+        const ir_instr_t *def = value->def;
+        if (def->op == IR_OP_COPY && def->n_operands == 1
+            && def->operands[0].kind == IR_OPD_VALUE) {
+            value = def->operands[0].value;
+            continue;
+        }
+        return def->op == IR_OP_LOAD && def->n_operands == 1
+            && def->operands[0].kind == IR_OPD_VALUE
+            ? def->operands[0].value : nullptr;
+    }
+    return nullptr;
+}
+
+static bool
+tag_preserved_subject(ir_pdg_memory_t *memory, const ir_instr_t *read,
+                      const ir_value_t *tested, const ir_value_t *subject,
+                      uint64_t tag)
+{
+    if (!memory) return false;
+    const ir_value_t *tested_place = load_place(tested);
+    const ir_value_t *subject_place0 = load_place(subject);
+    const ir_value_t *subject_place = subject_place0;
+    if (!subject_place && subject == tested_place) subject_place = subject;
+    if (!tested_place || tested_place != subject_place) return false;
+    const ir_instr_t *tested_load = tested->def;
+    uint32_t target = ir_pdg_memory_def_before(memory, tested_load);
+    for (uint32_t id = ir_pdg_memory_def_before(memory, read);
+         id != UINT32_MAX; id = ir_pdg_memory_def_prev(memory, id)) {
+        if (id == target) return true;
+        const ir_memdef_t *def = ir_pdg_memory_def(memory, id);
+        if (!def || def->kind != IR_MEMDEF_STORE || !def->instr) return false;
+        const ir_instr_t *store = def->instr;
+        if (store->op != IR_OP_STORE || !store->n_operands
+            || store->operands[0].kind != IR_OPD_VALUE) return false;
+        uint32_t steps = 0;
+        const ir_value_t *root = tag_place_root(store->operands[0].value,
+                                                &steps);
+        if (!steps) {
+            const ir_instr_t *make = store->n_operands > 1
+                && store->operands[1].kind == IR_OPD_VALUE
+                && store->operands[1].value->kind == IR_VAL_INSTR
+                ? store->operands[1].value->def : nullptr;
+            if (root != tested_place || !make
+                || make->op != IR_OP_VARIANT_MAKE || make->n_operands < 2
+                || make->operands[0].kind != IR_OPD_NAME
+                || th_arm_tag(make->operands[0].name) != tag) return false;
+            continue;
+        }
+        if (root != tested_place) return false;
+    }
+    return false;
+}
+
 static bool arm_guarded(ir_func_t *function, ir_doms_t *doms,
-                        ir_value_numbers_t *numbers, const ir_instr_t *read,
+                        ir_value_numbers_t *numbers,
+                        ir_pdg_memory_t *memory, const ir_instr_t *read,
                         const ir_value_t *subject, uint64_t tag,
                         uint64_t *other)
 {
@@ -7367,7 +7443,9 @@ static bool arm_guarded(ir_func_t *function, ir_doms_t *doms,
 
             if (!held || !side || ir_pred_count(doms, side) != 1
                 || !ir_dominates(doms, side, read->block)
-                || !ir_value_numbers_same(numbers, value, subject)) {
+                || (!ir_value_numbers_same(numbers, value, subject)
+                    && !tag_preserved_subject(memory, read, value, subject,
+                                              tag))) {
                 continue;
             }
             if (held == tag) {
@@ -7458,6 +7536,7 @@ static bool variant_arms_checked(core_translation_unit_t *const *units,
         ir_func_t *function = functions->data[f];
         ir_doms_t          *doms    = nullptr;
         ir_value_numbers_t *numbers = nullptr;
+        ir_pdg_memory_t    *memory  = nullptr;
 
         for (uint32_t b = 0; b < function->n_blocks; b++) {
             for (uint32_t i = 0; i < function->blocks[b]->n_instrs; i++) {
@@ -7475,6 +7554,8 @@ static bool variant_arms_checked(core_translation_unit_t *const *units,
                 if (!numbers) {
                     numbers = ir_func_value_numbers(function);
                     doms    = ir_func_doms(function);
+                    memory  = doms ? ir_pdg_memory_build(function, doms)
+                                   : nullptr;
                 }
 
                 const ir_value_t *subject = ir_operand_value(&in->operands[0]);
@@ -7482,8 +7563,8 @@ static bool variant_arms_checked(core_translation_unit_t *const *units,
                 uint64_t          other   = 0;
                 bool              guarded = !doms || !numbers || !subject
                     || !ir_block_reachable(doms, in->block)
-                    || arm_guarded(function, doms, numbers, in, subject,
-                                   th_arm_tag(arm), &other);
+                    || arm_guarded(function, doms, numbers, memory, in,
+                                   subject, th_arm_tag(arm), &other);
 
                 if (guarded) {
                     continue;
@@ -7529,6 +7610,7 @@ static bool variant_arms_checked(core_translation_unit_t *const *units,
                 }
             }
         }
+        if (memory) ir_pdg_memory_free(memory);
     }
 
     return ok;

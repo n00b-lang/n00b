@@ -641,6 +641,13 @@ N00B_DIAG(PROPAGATE_OPTION_NIL, "N00B-S0100", ERROR,
     "otherwise fails with `nil`. That needs the function's failure type to\n"
     "be an option, as in `fail: string?`. Change the failure type, or test\n"
     "the option against `nil` instead.")
+N00B_DIAG(NARROWED_ARM_NAME, "N00B-S0107", WARNING,
+    "an arm name is repeated where the switch already narrowed the subject",
+    "Inside a `case` for one arm of a variant, the subject is narrowed to\n"
+    "the arm's payload type: its fields are read and written directly, and\n"
+    "the subject itself converts to the payload type. Spelling the arm name\n"
+    "is only needed to assign a whole new payload, or to reach a field that\n"
+    "shares its name with an arm.")
 N00B_DIAG(STATIC_EVALUATION_FAILED, "N00B-S0103", ERROR,
     "this static initializer cannot be evaluated",
     "Static initialization executes typed functions without running the\n"

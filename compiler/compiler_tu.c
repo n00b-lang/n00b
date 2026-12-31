@@ -9220,6 +9220,42 @@ n00bb_narrowed_subject(parse_grammar_t *grammar,
     return symbol;
 }
 
+th_type *
+n00bb_narrowed_arm_payload(parse_grammar_t *grammar,
+                           core_translation_unit_t *unit,
+                           parse_tree_t *node, parse_sym_entry_t *subject,
+                           core_string_t *arm_name)
+{
+    if (!subject || !subject->type) return nullptr;
+    parse_tree_t *case_block = parse_tree_parent(node);
+    while (case_block && !NT_IS(grammar, case_block, "switch-case-block")
+           && !NT_IS(grammar, case_block, "switch-value-case-block"))
+        case_block = parse_tree_parent(case_block);
+    if (!case_block) return nullptr;
+    parse_tree_t *switch_node = parse_tree_parent(case_block);
+    while (switch_node && !NT_IS(grammar, switch_node, "switch-stmt")
+           && !NT_IS(grammar, switch_node, "switch-value-expr"))
+        switch_node = parse_tree_parent(switch_node);
+    parse_sym_entry_t *narrowed = switch_node
+        ? n00bb_narrowed_subject(grammar, unit, switch_node) : nullptr;
+    if (narrowed != subject) return nullptr;
+    parse_tree_t *list = CHILD_NT(grammar, case_block, "case-expr-list");
+    parse_tree_t *item = list && !CHILD_NT(grammar, list, "case-expr-list")
+        ? CHILD_NT(grammar, list, "case-expr-item") : nullptr;
+    if (!item || CHILD_NT(grammar, item, "range-sep")
+        || core_tree_num_children(item) != 1) return nullptr;
+    core_string_t name = parse_tree_case_spelled(item);
+    if (!name.data) return nullptr;
+    n00bb_tu_state_t *state = tu_state(unit);
+    th_type *variant = th_resolve(subject->type);
+    while (variant && th_kind_of(variant) == TH_INDIRECTION)
+        variant = th_resolve(th_ind_referent(variant));
+    th_type *payload = state && state->types && variant
+        ? th_record_lookup_in(state->types, variant, name) : nullptr;
+    if (payload && arm_name) *arm_name = name;
+    return payload;
+}
+
 static parse_sym_entry_t *
 typecase_subject_symbol(parse_grammar_t *grammar,
                         core_translation_unit_t *unit,
