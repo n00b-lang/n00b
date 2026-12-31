@@ -67,7 +67,7 @@ record Json_Path {
 }
 
 private func path_error(message: string, at: uint) -> Json_Error {
-    return (message = message, offset = at, line = 1, col = at + 1)
+    return {.message = message, .offset = at, .line = 1, .col = at + 1}
 }
 
 private func is_name_first(b: u8) -> bool {
@@ -263,18 +263,18 @@ private func parse_selector(q: string, modify i: uint,
     let b: u8 = byte_at(q, i)
     if b == 0x2a {
         i += 1
-        sels.append((wild = nil))
+        sels.append({.wild = nil})
         return
     }
     if b == 0x22 or b == 0x27 {
         let name: string = scan_quoted(q, i)!
-        sels.append((name = name))
+        sels.append({.name = name})
         return
     }
     if b == 0x3f {
         i += 1
         let expr: Filter_Expr = parse_filter_or(q, i)!
-        sels.append((filter = expr))
+        sels.append({.filter = expr})
         return
     }
     if b == 0x3a or b == 0x2d or (b >= 0x30 and b <= 0x39) {
@@ -303,15 +303,15 @@ private func parse_selector(q: string, modify i: uint,
             if third.get_or_else(1) == 0 {
                 fail path_error("a slice step must not be zero", int_start)
             }
-            sels.append((slice = (start = first, end = second,
-                step = third)))
+            sels.append({.slice = {.start = first, .end = second,
+                .step = third}})
             return
         }
         if first == nil {
             i = int_start
             fail path_error("expected a selector", int_start)
         }
-        sels.append((index = first))
+        sels.append({.index = first})
         return
     }
     fail path_error("expected a selector", i)
@@ -349,7 +349,7 @@ private func parse_filter_path(q: string, modify i: uint) -> Filter_Path
     let segments: List[Segment] = {}
     while parse_path_segment(q, i, segments)! {
     }
-    return (absolute = absolute, segments = segments)
+    return {.absolute = absolute, .segments = segments}
 }
 
 private func scan_filter_number(q: string, modify i: uint) -> Json
@@ -418,25 +418,25 @@ private func parse_filter_operand(q: string, modify i: uint)
     }
     let b: u8 = byte_at(q, i)
     if b == 0x40 or b == 0x24 {
-        return (path = parse_filter_path(q, i)!)
+        return {.path = parse_filter_path(q, i)!}
     }
     if b == 0x22 or b == 0x27 {
-        return (lit = (s = scan_quoted(q, i)!))
+        return {.lit = {.s = scan_quoted(q, i)!}}
     }
     if b == 0x2d or (b >= 0x30 and b <= 0x39) {
-        return (lit = scan_filter_number(q, i)!)
+        return {.lit = scan_filter_number(q, i)!}
     }
     if filter_keyword(q, i, "true") {
         i += 4
-        return (lit = (b = true))
+        return {.lit = {.b = true}}
     }
     if filter_keyword(q, i, "false") {
         i += 5
-        return (lit = (b = false))
+        return {.lit = {.b = false}}
     }
     if filter_keyword(q, i, "null") {
         i += 4
-        return (lit = (n = nil))
+        return {.lit = {.n = nil}}
     }
     fail path_error("expected an operand in filter", i)
 }
@@ -484,7 +484,7 @@ private func parse_filter_cmp(q: string, modify i: uint) -> Filter_Expr
     if op == nil {
         switch left {
             case path {
-                return (path = left.path)
+                return {.path = left.path}
             }
             else {
                 fail path_error("expected a comparison operator in filter", i)
@@ -492,7 +492,7 @@ private func parse_filter_cmp(q: string, modify i: uint) -> Filter_Expr
         }
     }
     let right: Filter_Operand = parse_filter_operand(q, i)!
-    return (cmp = (op = op, left = left, right = right))
+    return {.cmp = {.op = op, .left = left, .right = right}}
 }
 
 private func parse_filter_unary(q: string, modify i: uint) -> Filter_Expr
@@ -507,7 +507,7 @@ private func parse_filter_unary(q: string, modify i: uint) -> Filter_Expr
         i += 1
         var inner: List[Filter_Expr] = {}
         inner.append(parse_filter_unary(q, i)!)
-        return (not_ = inner)
+        return {.not_ = inner}
     }
     if b == 0x28 {
         i += 1
@@ -544,9 +544,9 @@ private func parse_filter_chain(q: string, modify i: uint, or_chain: bool)
         return items[0]
     }
     if or_chain {
-        return (or_ = items)
+        return {.or_ = items}
     }
-    return (and_ = items)
+    return {.and_ = items}
 }
 
 private func parse_filter_and(q: string, modify i: uint) -> Filter_Expr
@@ -580,33 +580,33 @@ private func parse_path_segment(q: string, modify i: uint,
             }
             elif c == 0x2a {
                 i += 1
-                sels.append((wild = nil))
+                sels.append({.wild = nil})
             }
             else {
                 let name: string = scan_shorthand(q, i)!
-                sels.append((name = name))
+                sels.append({.name = name})
             }
-            segments.append((desc = sels))
+            segments.append({.desc = sels})
         }
         elif i + 1 < n and byte_at(q, i + 1) == 0x2a {
             i += 2
             let sels: List[Selector] = {}
-            sels.append((wild = nil))
-            segments.append((child = sels))
+            sels.append({.wild = nil})
+            segments.append({.child = sels})
         }
         else {
             i += 1
             let name: string = scan_shorthand(q, i)!
             let sels: List[Selector] = {}
-            sels.append((name = name))
-            segments.append((child = sels))
+            sels.append({.name = name})
+            segments.append({.child = sels})
         }
         return true
     }
     if b == 0x5b {
         let sels: List[Selector] = {}
         parse_bracketed(q, i, sels)!
-        segments.append((child = sels))
+        segments.append({.child = sels})
         return true
     }
     return false
@@ -625,7 +625,7 @@ func select_compile(q: string) -> Json_Path fail: Json_Error {
             fail path_error("expected a segment", i)
         }
     }
-    return (segments = segments)
+    return {.segments = segments}
 }
 
 private func emit_name(node: Json, name: string, out: List[Json]) {
@@ -781,7 +781,7 @@ private func cmp_operand(root: Json, node: Json, op: Filter_Operand)
         case path {
             let vals = filter_values(root, node, op.path)!
             if len(vals) != 1 {
-                let missing: Json = (n = nil)
+                let missing: Json = {.n = nil}
                 return (missing, false)
             }
             return (vals[0], true)

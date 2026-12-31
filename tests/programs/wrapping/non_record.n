@@ -9,7 +9,7 @@ func side(self: Shape) -> int {
     }
 }
 func set_square(modify self: Shape, s: int) {
-    self = (square = s)
+    self = {.square = s}
 }
 
 wrapper Observed {

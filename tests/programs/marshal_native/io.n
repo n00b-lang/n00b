@@ -9,8 +9,8 @@ func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
 func pipe_roundtrip(base: Ref[byte], complete: uint, capacity: uint)
     -> sys.marshal.Status fail: sys.io.Errno {
     let ends: sys.os.Pipe = sys.os.pipe()!
-    let output: sys.io.Fd = (handle = ends.write)
-    let input: sys.io.Fd = (handle = ends.read)
+    let output: sys.io.Fd = {.handle = ends.write}
+    let input: sys.io.Fd = {.handle = ends.read}
     write_all(output, base, complete)!
     sys.os.close(ends.write)!
 

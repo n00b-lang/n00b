@@ -12,5 +12,5 @@ func scaled(s: scales.Scales) -> int {
     return s.scale() + s.scale(by = 10)
 }
 
-let box: Holder = (v = 3)
+let box: Holder = {.v = 3}
 require scaled(box) == 36

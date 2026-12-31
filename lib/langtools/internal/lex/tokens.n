@@ -65,8 +65,8 @@ private func flags_of(ctx: Context, raw: u128) -> Token_Flags {
 
 func literal_token(id: internal.grammar.model.Token_Id, start: uint,
                    end: uint) -> Token {
-    return (id = id, alt_id = nil, start = start, end = end,
-            flags = Token_Flags.none, modifier = nil, content = nil)
+    return {.id = id, .alt_id = nil, .start = start, .end = end,
+            .flags = Token_Flags.none, .modifier = nil, .content = nil}
 }
 
 func emit(ctx: Context, start: uint, end: uint,
@@ -91,6 +91,6 @@ func emit(ctx: Context, start: uint, end: uint,
             }
         }
     }
-    return (id = id, alt_id = alt_id, start = start, end = end,
-            flags = flags_of(ctx, raw), modifier = nil, content = nil)
+    return {.id = id, .alt_id = alt_id, .start = start, .end = end,
+            .flags = flags_of(ctx, raw), .modifier = nil, .content = nil}
 }

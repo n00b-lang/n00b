@@ -53,21 +53,21 @@ func diag_checks() {
     var d: langtools.Diagnostic = new[langtools.Diagnostic]("ebnf/test",
         "something broke", span(4, 7))
     d.help = "try harder"
-    let src: langtools.Source = (name = "x.bnf", text = "abc def ghi\nnext")
+    let src: langtools.Source = {.name = "x.bnf", .text = "abc def ghi\nnext"}
     check(langtools.render(d, src) ==
           "x.bnf:1:5: error: something broke [ebnf/test]\n\n" +
           "    1 | abc def ghi\n      |     ^^^\n\n  help: try harder\n",
           "render")
 
     var fixes: List[langtools.Fix] = []
-    let replace: langtools.Fix = (message = "a", span = span(0, 3),
-                                  replacement = "XYZ")
-    let insert_one: langtools.Fix = (message = "b", span = span(0, 0),
-                                     replacement = "1")
-    let insert_two: langtools.Fix = (message = "c", span = span(0, 0),
-                                     replacement = "2")
-    let overlap: langtools.Fix = (message = "d", span = span(1, 5),
-                                  replacement = "!")
+    let replace: langtools.Fix = {.message = "a", .span = span(0, 3),
+                                  .replacement = "XYZ"}
+    let insert_one: langtools.Fix = {.message = "b", .span = span(0, 0),
+                                     .replacement = "1"}
+    let insert_two: langtools.Fix = {.message = "c", .span = span(0, 0),
+                                     .replacement = "2"}
+    let overlap: langtools.Fix = {.message = "d", .span = span(1, 5),
+                                  .replacement = "!"}
     fixes.append(replace)
     fixes.append(insert_one)
     fixes.append(overlap)
@@ -498,7 +498,7 @@ func token_check(path: string) {
         lx = langtools.lex.compile(spec, g)!
     } fail(diags) {
         check(false, spec_path + ": " + langtools.render_all(diags,
-            (name = spec_path, text = spec_text)))
+            {.name = spec_path, .text = spec_text}))
         return
     }
     try {
@@ -510,7 +510,7 @@ func token_check(path: string) {
               path + ": tokens match")
     } fail(diags) {
         check(false, path + ": " + langtools.render_all(diags,
-            (name = path, text = source)))
+            {.name = path, .text = source}))
     }
 }
 

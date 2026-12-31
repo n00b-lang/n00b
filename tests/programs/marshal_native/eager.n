@@ -11,7 +11,7 @@ func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
 }
 
 func link_typehash() -> u64 {
-    var probe: Link = (value = 0, next = nil)
+    var probe: Link = {.value = 0, .next = nil}
     let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
     require found != nil
     let row: Ref[sys.abi.Type_Record] = found
@@ -21,8 +21,8 @@ func link_typehash() -> u64 {
 func write_graph(base: Ref[byte], typehash: u64, pointer_tag: u64) -> uint {
     var writer: sys.marshal.Stream_Writer =
         sys.marshal.writer_open(base, 4096, 0x4d1cbab0, 1)
-    var root: Link = (value = 11, next = nil)
-    var child: Link = (value = 22, next = nil)
+    var root: Link = {.value = 11, .next = nil}
+    var child: Link = {.value = 22, .next = nil}
     require sys.marshal.writer_root(writer, typehash,
         unsafe_cast[Ref[byte]] ref root, 16) == sys.marshal.Status.ok
     let stream: Ref[sys.marshal.Stream_Header] =

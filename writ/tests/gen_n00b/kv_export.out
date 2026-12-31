@@ -245,7 +245,7 @@ private func __export_drop(handle: uint) {
 
 private func __export_hold(handle: uint, items: List[Array[u8]]) {
     __export_drop(handle)
-    let hold: Export_Hold = (handle = handle, items = items)
+    let hold: Export_Hold = {.handle = handle, .items = items}
     __export_holds.append(hold)
 }
 

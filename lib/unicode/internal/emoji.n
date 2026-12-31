@@ -51,7 +51,7 @@ private func take_char(s: string, modify pos: u32) -> char? {
 }
 
 func emoji_scan(s: string, byte_pos: u32) -> Emoji_Scan {
-    var out: Emoji_Scan = (kind = Emoji_Type.none, seq_bytes = 0)
+    var out: Emoji_Scan = {.kind = Emoji_Type.none, .seq_bytes = 0}
     let len: uint = byte_len(s)
 
     if cast[uint](byte_pos) >= len or !is_text(s) {

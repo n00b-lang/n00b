@@ -280,7 +280,7 @@ literal_global_root(parse_grammar_t *grammar, n00bb_tu_state_t *state,
     while (node && !core_tree_is_leaf(node)
            && core_tree_num_children(node) == 1)
         node = core_tree_child(node, 0);
-    return node && (nt_is(grammar, node, CORE_STRING_STATIC("brace_literal"))
+    return node && (nt_is(grammar, node, CORE_STRING_STATIC("dict-or-set-lit"))
         || nt_is(grammar, node, CORE_STRING_STATIC("list-lit"))
         || (nt_is(grammar, node, CORE_STRING_STATIC("tuple-or-paren"))
             && child_nt(grammar, node, CORE_STRING_STATIC("named-field-list"))));

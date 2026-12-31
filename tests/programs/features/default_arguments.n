@@ -28,7 +28,7 @@ show("default-file")
 require seen == "missing"
 show("default-payload", file = buffer)
 require seen == "missing"
-show("explicit", file = buffer, payload = (name = "payload"))
+show("explicit", file = buffer, payload = {.name = "payload"})
 require seen == "payload"
 require shared(3) == 3
 require shared(3, other = 4) == 4

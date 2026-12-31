@@ -65,7 +65,7 @@ func main() -> nil {
     require b.cells[1][1] == 4 and b.cells[0][0] == 0
     b.cells = [[1, 2, 3], [4, 5, 6]]
     require b.cells[1][2] == 6
-    var c: Board = (tag = 9, cells = [[7, 7, 7], [8, 8, 8]], after = 5)
+    var c: Board = {.tag = 9, .cells = [[7, 7, 7], [8, 8, 8]], .after = 5}
     require c.cells[1][0] == 8 and c.tag == 9 and c.after == 5
     require board_total(c.cells) == 15
     bump(c.cells)

@@ -22,7 +22,7 @@ object Counter_1 {
 func drop(consume c: Counter_1) {
 }
 func f_1() {
-    var c: Counter_1 = (count = 1)
+    var c: Counter_1 = {.count = 1}
     drop(c)
     drop(c)
 }
@@ -80,7 +80,7 @@ object Counter_5 {
     count: int
 }
 
-const FIXED: Counter_5 = (count = 1)
+const FIXED: Counter_5 = {.count = 1}
 
 func poke(c: Counter_5) {
     c.count = 9
@@ -108,7 +108,7 @@ func run(entry: Entry, other: Ref[Entry]) -> int {
     return 1
 }
 
-var entry: Entry = (value = 4)
+var entry: Entry = {.value = 4}
 require run(entry, ref entry) > 0
 func loud() -> bool {
     try {

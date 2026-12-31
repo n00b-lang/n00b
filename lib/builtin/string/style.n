@@ -99,12 +99,12 @@ private record Intrinsic_Tag {
     style: Text_Style
 }
 
-private const empty_style: Text_Style = (
-    bold = nil, italic = nil, underline = nil, double_underline = nil,
-    strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-    text_case = Text_Case.none, font_hint = Font_Hint.default,
-    font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-    fg_rgb = nil, bg_rgb = nil, font_size = nil)
+private const empty_style: Text_Style = {
+    .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+    .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+    .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+    .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+    .fg_rgb = nil, .bg_rgb = nil, .font_size = nil}
 
 private func tri_rank(v: bool?) -> u64 {
     if v == nil {
@@ -701,174 +701,174 @@ func is_empty(self: Text_Style) -> bool {
 }
 
 private const intrinsic_tags: Array[Intrinsic_Tag] = [
-    (name = "b", style = (
-        bold = true, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "bold", style = (
-        bold = true, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "i", style = (
-        bold = nil, italic = true, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "italic", style = (
-        bold = nil, italic = true, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "u", style = (
-        bold = nil, italic = nil, underline = true, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "underline", style = (
-        bold = nil, italic = nil, underline = true, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "uu", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = true,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "2u", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = true,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "st", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = true, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "strike", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = true, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "strikethrough", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = true, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "r", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = true, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "reverse", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = true, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "dim", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = true, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "faint", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = true, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "blink", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = true,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "upper", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.upper, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "up", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.upper, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "lower", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.lower, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "l", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.lower, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "title", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.title, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "t", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.title, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "caps", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.caps, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    )),
-    (name = "allcaps", style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.caps, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil
-    ))
+    {.name = "b", .style = {
+        .bold = true, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "bold", .style = {
+        .bold = true, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "i", .style = {
+        .bold = nil, .italic = true, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "italic", .style = {
+        .bold = nil, .italic = true, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "u", .style = {
+        .bold = nil, .italic = nil, .underline = true, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "underline", .style = {
+        .bold = nil, .italic = nil, .underline = true, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "uu", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = true,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "2u", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = true,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "st", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = true, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "strike", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = true, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "strikethrough", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = true, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "r", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = true, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "reverse", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = true, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "dim", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = true, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "faint", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = true, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "blink", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = true,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "upper", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.upper, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "up", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.upper, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "lower", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.lower, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "l", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.lower, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "title", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.title, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "t", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.title, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "caps", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.caps, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }},
+    {.name = "allcaps", .style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.caps, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil
+    }}
 ]
 
 func intrinsic_tag_style(tag: string) -> Text_Style {
@@ -915,9 +915,9 @@ private func segment(kind: Markup_Kind, at: u32, raw_tag: string,
                      name: string = "", prop: Text_Style = empty_style,
                      sub_index: u64? = nil, format_spec: string? = nil)
     -> Markup_Segment {
-    return (kind = kind, at = at, name = name, prop = prop,
-            sub_index = sub_index, raw_tag = raw_tag,
-            format_spec = format_spec)
+    return {.kind = kind, .at = at, .name = name, .prop = prop,
+            .sub_index = sub_index, .raw_tag = raw_tag,
+            .format_spec = format_spec}
 }
 
 private func classify_tag(modify segments: List[Markup_Segment],
@@ -1061,8 +1061,8 @@ private func parse_rich_markup(raw: string,
                                modify segments: List[Markup_Segment])
     -> string fail: string {
     var text: containers.buffer.Buffer = new[containers.buffer.Buffer](length = 0)
-    var numbering: Slot_Numbering = (next_auto = 0, saw_auto = false,
-                                     saw_explicit = false)
+    var numbering: Slot_Numbering = {.next_auto = 0, .saw_auto = false,
+                                     .saw_explicit = false}
     let n: uint = string.core.byte_len(raw)
     var i: uint = 0
     while i < n {
@@ -1134,9 +1134,9 @@ private func pair_end(raw: string, from: uint, first: u8, second: u8)
 }
 
 private func span_record(pending: Pending_Style, end: u32?) -> Style_Record {
-    return (start_ix = pending.start_byte, end_ix = end,
-            style_tag = pending.raw_tag, format_spec = nil,
-            substitution = (none = nil))
+    return {.start_ix = pending.start_byte, .end_ix = end,
+            .style_tag = pending.raw_tag, .format_spec = nil,
+            .substitution = {.none = nil}}
 }
 
 private func without(pending: List[Pending_Style], index: int)
@@ -1185,10 +1185,10 @@ private func build_style_records(segments: List[Markup_Segment])
         s += 1
         switch seg.kind {
             case Markup_Kind.prop_on, Markup_Kind.case_on, Markup_Kind.style_on, Markup_Kind.role_on {
-                let opened: Pending_Style = (kind = seg.kind, name = seg.name,
-                                             prop = seg.prop,
-                                             raw_tag = seg.raw_tag,
-                                             start_byte = seg.at)
+                let opened: Pending_Style = {.kind = seg.kind, .name = seg.name,
+                                             .prop = seg.prop,
+                                             .raw_tag = seg.raw_tag,
+                                             .start_byte = seg.at}
                 pending.append(opened)
             }
             case Markup_Kind.prop_off, Markup_Kind.case_off, Markup_Kind.style_off, Markup_Kind.role_off {
@@ -1211,14 +1211,14 @@ private func build_style_records(segments: List[Markup_Segment])
                 containers.list.clear(pending)
             }
             case Markup_Kind.subst {
-                var substitution: Sub_Spec = (argname = seg.name)
+                var substitution: Sub_Spec = {.argname = seg.name}
                 if seg.sub_index != nil {
-                    substitution = (position = seg.sub_index)
+                    substitution = {.position = seg.sub_index}
                 }
-                let slot: Style_Record = (start_ix = seg.at, end_ix = nil,
-                                          style_tag = nil,
-                                          format_spec = seg.format_spec,
-                                          substitution = substitution)
+                let slot: Style_Record = {.start_ix = seg.at, .end_ix = nil,
+                                          .style_tag = nil,
+                                          .format_spec = seg.format_spec,
+                                          .substitution = substitution}
                 records.append(slot)
             }
         }
@@ -1235,7 +1235,7 @@ alias litmod r = rich
 quotes litmod rich(raw: string) -> string fail: string {
     var segments: List[Markup_Segment] = new[List[Markup_Segment]]()
     let text: string = parse_rich_markup(raw, segments)!
-    var body: Rich_Body = (s = text, style_info = build_style_records(segments),
-                           base_style = nil, opaque = false)
+    var body: Rich_Body = {.s = text, .style_info = build_style_records(segments),
+                           .base_style = nil, .opaque = false}
     return string.core.__string_make_rich(ref body)
 }

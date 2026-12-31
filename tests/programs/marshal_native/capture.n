@@ -17,7 +17,7 @@ func buffer_base(ref storage: Array[byte]) -> Ref[byte] {
 }
 
 func make_child() -> Ref[byte] {
-    var probe: Node = (value = 0, next = nil)
+    var probe: Node = {.value = 0, .next = nil}
     let found: Ref[sys.abi.Type_Record]? = sys.abi.type_for(typeof(probe))
     require found != nil
     let row: Ref[sys.abi.Type_Record] = found
@@ -35,8 +35,8 @@ func make_child() -> Ref[byte] {
 
 func array_capture_roundtrip(child: Ref[byte]) {
     var items: Array[Node] = new[Array[Node]](2)
-    items[0] = (value = 1, next = child)
-    items[1] = (value = 2, next = child)
+    items[0] = {.value = 1, .next = child}
+    items[1] = {.value = 2, .next = child}
     var storage: Array[byte] = new[Array[byte]](8192)
     let base: Ref[byte] = buffer_base(storage)
     var writer: sys.marshal.Stream_Writer =
@@ -82,10 +82,10 @@ func main() {
     require capture.status == sys.marshal.Status.ok
 
     let child: Ref[byte] = make_child()
-    var first: Pair = (left = child, right = child)
+    var first: Pair = {.left = child, .right = child}
     require sys.marshal.capture_add(capture, first) ==
         sys.marshal.Status.ok
-    var second: Pair = (left = child, right = nil)
+    var second: Pair = {.left = child, .right = nil}
     require sys.marshal.capture_add(capture, second) ==
         sys.marshal.Status.ok
     require capture.next_pending == cast[uint]capture.pending.len()

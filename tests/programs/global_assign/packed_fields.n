@@ -22,7 +22,7 @@ func set_corner(modify g: Array[bool][2][2]) -> nil {
 }
 
 func main() -> nil {
-    var p: Packed = (a = true, flags = [false, true, false], b = true, n = 5)
+    var p: Packed = {.a = true, .flags = [false, true, false], .b = true, .n = 5}
     require p.flags[1] and !p.flags[0] and p.a and p.b and p.n == 5
     p.flags[2] = true
     require p.flags[2] and p.b and p.n == 5

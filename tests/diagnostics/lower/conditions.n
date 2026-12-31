@@ -11,7 +11,7 @@ object Counter {
 }
 
 func fill(out c: Counter) {
-    c = (count = 0)
+    c = {.count = 0}
 }
 
 func keep(c: Counter) {

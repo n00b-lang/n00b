@@ -20,11 +20,11 @@ func capture_open(ref writer: Stream_Writer, validate: bool = true) -> Graph_Cap
     if heap == nil {
         status = Status.bad_state
     }
-    return (writer = ref writer, heap = heap, nodes = new[List[Capture_Node]](),
-            pending = new[List[u32]](), next_pending = 0,
-            memo = new[Dict[Capture_Key, int]](),
-            runtime_types = new[Dict[u64, u32]](), validate = validate,
-            status = status)
+    return {.writer = ref writer, .heap = heap, .nodes = new[List[Capture_Node]](),
+            .pending = new[List[u32]](), .next_pending = 0,
+            .memo = new[Dict[Capture_Key, int]](),
+            .runtime_types = new[Dict[u64, u32]](), .validate = validate,
+            .status = status}
 }
 
 func capture_walker(ref capture: Graph_Capture) -> Materializer {
@@ -32,12 +32,12 @@ func capture_walker(ref capture: Graph_Capture) -> Materializer {
     var parser: Parser = blank_parser(writer.__value.base, writer.__value.cursor,
         false, capture.validate)
     parser.base_address = writer.__value.base_address
-    return (parser = parser, batch_active = false, batch_offset = 0,
-            root_offset = 0, root_type = 0,
-            logical_bindings = new[Dict[u32, u32]](),
-            hash_bindings = new[Dict[u64, u32]](),
-            capture = ref capture, restoring = false, image = nil,
-            status = Status.ok)
+    return {.parser = parser, .batch_active = false, .batch_offset = 0,
+            .root_offset = 0, .root_type = 0,
+            .logical_bindings = new[Dict[u32, u32]](),
+            .hash_bindings = new[Dict[u64, u32]](),
+            .capture = ref capture, .restoring = false, .image = nil,
+            .status = Status.ok}
 }
 
 func capture_add(ref capture: Graph_Capture, value: 'T) -> Status {

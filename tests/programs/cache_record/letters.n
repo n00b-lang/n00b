@@ -9,5 +9,5 @@ func word(name: string) -> Word? {
     if name == "" {
         return nil
     }
-    return (text = letters, size = letters.len())
+    return {.text = letters, .size = letters.len()}
 }

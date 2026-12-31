@@ -129,9 +129,9 @@ private func unmap_pages(address: Ref[byte], bytes: uint) -> i32 {
         }
         return 0
     } else when target_os() == "windows" {
-        var info: Windows_Memory_Info = (base = 0, allocation_base = 0,
-            allocation_protect = 0, partition = 0, region_size = 0,
-            state = 0, protection = 0, kind = 0, padding = 0)
+        var info: Windows_Memory_Info = {.base = 0, .allocation_base = 0,
+            .allocation_protect = 0, .partition = 0, .region_size = 0,
+            .state = 0, .protection = 0, .kind = 0, .padding = 0}
         let size: uint = 48
         if virtual_query_raw(address, unsafe_cast[Ref[byte]] (ref info),
                 size) == 0 or info.state == memory_free {

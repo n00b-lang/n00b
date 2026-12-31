@@ -24,7 +24,7 @@ record Slots {
     after: u64
 }
 
-var held: Slots = (tag = 7, values = [1, 2, 3], after = 99)
+var held: Slots = {.tag = 7, .values = [1, 2, 3], .after = 99}
 
 func main() -> nil {
     let before = table
@@ -41,7 +41,7 @@ func main() -> nil {
     fill(local)
     require local[2] == 3
 
-    var slots: Slots = (tag = 1, values = [1, 2, 3], after = 2)
+    var slots: Slots = {.tag = 1, .values = [1, 2, 3], .after = 2}
     bump(slots.values, 1)
     require slots.values[1] == 102 and slots.values[2] == 30
     require slots.tag == 1 and slots.after == 2

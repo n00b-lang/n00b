@@ -9,4 +9,4 @@ func scaled(p: Plain) -> int {
     return p.v
 }
 var all: List[Scales] = []
-let checked = scaled((v = 3))
+let checked = scaled({.v = 3})

@@ -62,7 +62,7 @@ private inline func is_digit(b: u8) -> bool {
 private func json_error(src: Source, message: string, at: uint) -> Json_Error
     {
     let lc: Tuple[uint, uint] = src.line_col(at)
-    return (message = message, offset = at, line = lc[0], col = lc[1])
+    return {.message = message, .offset = at, .line = lc[0], .col = lc[1]}
 }
 
 private func ensure_byte(src: Source, modify ptr: Ref[byte],
@@ -388,14 +388,14 @@ private func scan_number(src: Source) -> Json fail: Json_Error
     if is_float {
         try {
             let f: f64 = parse_float_literal(text)!
-            return (f = f)
+            return {.f = f}
         } fail(e) {
             fail json_error(src, "invalid number", start)
         }
     }
     try {
         let v: i128 = parse_int_literal(text)!
-        return (i = v)
+        return {.i = v}
     } fail(e) {
         fail json_error(src, "number out of range", start)
     }
@@ -407,12 +407,12 @@ private func close_container(self: Json_Cursor['S]) -> Json_Event {
     let top: Nest = self.stack
     self.stack = top.parent
     self.state = State.after_value
-    return (exit = nil)
+    return {.exit = nil}
 }
 
 func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
     if self.done {
-        return (done = nil)
+        return {.done = nil}
     }
     while true {
         skip_ws(self.src)
@@ -428,43 +428,43 @@ func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
                     self.src.consume(1)
                     self.stack = new[Nest](self.stack, true)
                     self.state = State.key_or_end
-                    return (enter_object = nil)
+                    return {.enter_object = nil}
                 }
                 elif c == 0x5b {
                     self.src.consume(1)
                     self.stack = new[Nest](self.stack, false)
                     self.state = State.value_or_end
-                    return (enter_array = nil)
+                    return {.enter_array = nil}
                 }
                 elif c == 0x22 {
                     let s: string = scan_string(self.src)!
                     self.state = State.after_value
-                    return (s = s)
+                    return {.s = s}
                 }
                 elif c == 0x74 {
                     expect_word(self.src, "true")!
                     self.state = State.after_value
-                    return (true_value = nil)
+                    return {.true_value = nil}
                 }
                 elif c == 0x66 {
                     expect_word(self.src, "false")!
                     self.state = State.after_value
-                    return (false_value = nil)
+                    return {.false_value = nil}
                 }
                 elif c == 0x6e {
                     expect_word(self.src, "null")!
                     self.state = State.after_value
-                    return (n = nil)
+                    return {.n = nil}
                 }
                 elif c == 0x2d or is_digit(c) {
                     let v: Json = scan_number(self.src)!
                     self.state = State.after_value
                     switch v {
                         case i {
-                            return (i = v.i)
+                            return {.i = v.i}
                         }
                         case f {
-                            return (f = v.f)
+                            return {.f = v.f}
                         }
                         else {
                             fail json_error(self.src, "invalid number",
@@ -498,7 +498,7 @@ func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
                 elif b == 0x22 {
                     let k: string = scan_string(self.src)!
                     self.state = State.colon
-                    return (key = k)
+                    return {.key = k}
                 }
                 else {
                     fail json_error(self.src, "expected an object key",
@@ -513,7 +513,7 @@ func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
                 if b == 0x22 {
                     let k: string = scan_string(self.src)!
                     self.state = State.colon
-                    return (key = k)
+                    return {.key = k}
                 }
                 fail json_error(self.src, "expected an object key",
                     self.src.offset())
@@ -534,7 +534,7 @@ func next(self: Json_Cursor['S]) -> Json_Event fail: Json_Error {
                 if self.stack == nil {
                     if b == nil {
                         self.done = true
-                        return (done = nil)
+                        return {.done = nil}
                     }
                     fail json_error(self.src,
                         "trailing characters after document",

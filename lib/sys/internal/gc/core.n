@@ -485,12 +485,12 @@ inline func resolve_array_backing(type_index: u32,
         data_mask = mask
     }
 
-    let backing: Array_Backing = (shape = shape, element_index = element_index,
-        element = element,
-        stride = (element_bytes + mask) & ~mask,
-        packed_bits = internal.abi.packed_array_stride_bits(element),
-        descriptor_bytes = descriptor_bytes,
-        data_offset = (descriptor_bytes + data_mask) & ~data_mask)
+    let backing: Array_Backing = {.shape = shape, .element_index = element_index,
+        .element = element,
+        .stride = (element_bytes + mask) & ~mask,
+        .packed_bits = internal.abi.packed_array_stride_bits(element),
+        .descriptor_bytes = descriptor_bytes,
+        .data_offset = (descriptor_bytes + data_mask) & ~data_mask}
     return backing
 }
 

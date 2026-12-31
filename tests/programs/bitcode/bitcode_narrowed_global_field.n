@@ -9,7 +9,7 @@ object Holder {
 }
 
 func __init(self: Holder) {
-    self.slot = (items = [3, 4], on = true)
+    self.slot = {.items = [3, 4], .on = true}
     self.count = 7
 }
 

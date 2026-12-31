@@ -43,7 +43,7 @@ emit(["a", "b"]'array)
 raw_debug("\n")
 emit([[1, 2]'array, [3]'array]'array)
 raw_debug("\n")
-let sample: Sample = (ratio = 0.5, count = 3)
+let sample: Sample = {.ratio = 0.5, .count = 3}
 show(sample)
 raw_debug("\n")
 show(sample)

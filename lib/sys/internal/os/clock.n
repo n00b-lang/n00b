@@ -50,7 +50,7 @@ when target_os() == "linux" {
 
 func now_ns() -> u64 {
     when target_os() == "linux" {
-        var stamp: Timespec = (seconds = 0, nanoseconds = 0)
+        var stamp: Timespec = {.seconds = 0, .nanoseconds = 0}
         try {
             _ = clock_gettime(clock_monotonic,
                 unsafe_cast[Ref[byte]] (ref stamp))!

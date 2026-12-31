@@ -4,5 +4,5 @@ record Secret {
 }
 
 func secret(shown: int) -> Secret {
-    return (hidden = 0, shown = shown)
+    return {.hidden = 0, .shown = shown}
 }

@@ -39,13 +39,13 @@ func local_cases() {
     same.__value = 20
     cell(r).__value -= 1
     require a == 19
-    var p: Point = (x = 1, y = 2)
+    var p: Point = {.x = 1, .y = 2}
     let rp: Ref[Point] = ref p
     rp.__value.x = 10
     rp.__value.y = 30
     let whole: Point = rp.__value
     require whole.x == 10 and whole.y == 30
-    rp.__value = (x = 4, y = 5)
+    rp.__value = {.x = 4, .y = 5}
     require p.x == 4 and p.y == 5
     let rr: Ref[Ref[int]] = ref r
     rr.__value.__value = 40
@@ -165,14 +165,14 @@ require !__string_from_utf8(ref invalid, ref text)
 var overlong: Array[u8] = [192, 175]
 require !__string_from_utf8(ref overlong, ref text)
 
-var guard: sys.locks.Mutex = (state = 0, should_wake = 0, owner = 0,
-                               nesting = 0, collector = false)
-var table: sys.locks.Rw_Lock = (state = 0, owner = 0, parked = 0,
-                                 nonrecursive = false, collector = false)
-var signal: sys.locks.Condition = (
-    mutex = (state = 0, should_wake = 0, owner = 0, nesting = 0,
-             collector = false),
-    epoch = 0, waiters = 0, wake_slots = 0)
+var guard: sys.locks.Mutex = {.state = 0, .should_wake = 0, .owner = 0,
+                               .nesting = 0, .collector = false}
+var table: sys.locks.Rw_Lock = {.state = 0, .owner = 0, .parked = 0,
+                                 .nonrecursive = false, .collector = false}
+var signal: sys.locks.Condition = {
+    .mutex = {.state = 0, .should_wake = 0, .owner = 0, .nesting = 0,
+             .collector = false},
+    .epoch = 0, .waiters = 0, .wake_slots = 0}
 var ready: Atomic[int] = 0
 var locked_total: int = 0
 var locks_finished: Atomic[int] = 0
@@ -230,7 +230,7 @@ record Holder {
     cells: Array[uint][3]
 }
 
-thread var held: Holder = (count = 2, cells = [5, 6, 7])
+thread var held: Holder = {.count = 2, .cells = [5, 6, 7]}
 thread var grid: Array[uint][2][2] = [[1, 2], [3, 4]]
 thread var names: Array[string][2] =
     ["a fairly long string value one", "a fairly long string value two"]
@@ -536,11 +536,11 @@ record Owned_Pair {
     held: Counted
 }
 
-var atomic_three: Atomic[Three_Bytes] = (a = 1, b = 2, c = 3)
-var atomic_twelve: Atomic[Twelve_Bytes] = (a = 1, b = 2, c = 3)
+var atomic_three: Atomic[Three_Bytes] = {.a = 1, .b = 2, .c = 3}
+var atomic_twelve: Atomic[Twelve_Bytes] = {.a = 1, .b = 2, .c = 3}
 var atomic_tuple: Atomic[Tuple[u32, u16]] = (1, 2)
 var atomic_option: Atomic[u32?] = 5
-var atomic_pair: Atomic[Owned_Pair] = (lock = 0, held = new[Counted](n = 1))
+var atomic_pair: Atomic[Owned_Pair] = {.lock = 0, .held = new[Counted](n = 1)}
 
 func atomics_main() -> bool {
     let three: Three_Bytes = __atomic_load(ref atomic_three)
@@ -549,17 +549,17 @@ func atomics_main() -> bool {
     let option: u32? = __atomic_load(ref atomic_option)
     let owned: Owned_Pair = __atomic_load(ref atomic_pair)
     return __atomic_compare_exchange(ref atomic_three, three,
-               (a = 4, b = 5, c = 6))
+               {.a = 4, .b = 5, .c = 6})
         and __atomic_load(ref atomic_three).c == 6
         and __atomic_compare_exchange(ref atomic_twelve, twelve,
-               (a = 4, b = 5, c = 9))
+               {.a = 4, .b = 5, .c = 9})
         and __atomic_load(ref atomic_twelve).c == 9
         and __atomic_compare_exchange(ref atomic_tuple, pair, (7, 8))
         and __atomic_load(ref atomic_tuple)[1] == 8
         and __atomic_compare_exchange(ref atomic_option, option, nil)
         and __atomic_load(ref atomic_option) == nil
         and __atomic_compare_exchange(ref atomic_pair, owned,
-               (lock = 1, held = new[Counted](n = 2)))
+               {.lock = 1, .held = new[Counted](n = 2)})
         and __atomic_load(ref atomic_pair).held.n == 2
 }
 
@@ -591,7 +591,7 @@ when target_os() == "nowhere" {
 }
 
 func when_main() -> bool {
-    let point: When_Point = (x = 5)
+    let point: When_Point = {.x = 5}
     return cast[i32](When_Pick.chosen) == 2 and when_which() == 2
         and point.x == 5 and when_answer == 42
 }

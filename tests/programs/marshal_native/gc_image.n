@@ -54,8 +54,8 @@ func main() {
         sys.marshal.writer_open(base, 16384, 0x4d1cbab0, 1)
     var capture: sys.marshal.Graph_Capture =
         sys.marshal.capture_open(writer)
-    var first: Held = (seed = 41, keep = nil)
-    var second: Held = (seed = 73, keep = nil)
+    var first: Held = {.seed = 41, .keep = nil}
+    var second: Held = {.seed = 73, .keep = nil}
     require sys.marshal.capture_add(capture, first) ==
         sys.marshal.Status.ok
     require sys.marshal.capture_add(capture, second) ==

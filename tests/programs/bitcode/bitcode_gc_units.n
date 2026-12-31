@@ -1024,8 +1024,8 @@ func gc_epoch() {
         sys.gc.core.mark_lines(base, first * sys.gc.core.line_bytes,
             sys.gc.core.line_bytes, 256)
         assert sys.gc.core.line_marked_in(base, first, 256)
-        var wrap_bump: sys.gc.core.Bump = (cursor = nil, limit = nil,
-            blk = block, line = first, seen_epoch = 256, cache = nil)
+        var wrap_bump: sys.gc.core.Bump = {.cursor = nil, .limit = nil,
+            .blk = block, .line = first, .seen_epoch = 256, .cache = nil}
         require sys.gc.core.bump_next_hole(ref wrap_bump, sys.gc.core.line_bytes)
         let next_cursor: Ref[byte]? = wrap_bump.cursor
         if next_cursor != nil {
@@ -2287,7 +2287,7 @@ func gc_global_mark() {
                                 sys.gc.core.granule_bytes, false)
                             if nested_value != nil {
                                 assert !sys.gc.mark.is_marked(heap, nested_value)
-                                nested_root.data = (child = nested_value)
+                                nested_root.data = {.child = nested_value}
                                 sys.gc.collect.mark_global_roots(marker)
                                 assert sys.gc.mark.is_marked(heap, nested_value)
                                 nested_root.empty = nil
@@ -2613,7 +2613,7 @@ func __ref_address_mut(self: Gcref_Handle) -> Ref[Gcfin_Value] {
 }
 
 func gc_boxed_reference_dispatch() {
-    var value: Gcfin_Value = (v = 1)
+    var value: Gcfin_Value = {.v = 1}
     var handle: Gcref_Handle = new[Gcref_Handle](ref value)
     let index: u32 = sys.box.type_field_of(handle) & 0x7fffffff
     let raw: Ref[byte]? = __ref_address_mut_boxed(index,
@@ -2735,7 +2735,7 @@ object Flagged_Holder {
 }
 
 func __init(self: Flagged_Holder) {
-    self.slot = (item = watched(true), first = false, second = true)
+    self.slot = {.item = watched(true), .first = false, .second = true}
 }
 
 var flagged_holder: Flagged_Holder? = nil
@@ -2846,7 +2846,7 @@ func gc_allocator_page_route() {
     require sys.gc.alloc.allocator_callbacks_register(0x11223344,
         seen_callback, finished_callback)
     let slot: Ref[Ref[byte]?] = ref gc_allocator_live
-    let probe: Gc_Allocator_Item = (value = 0)
+    let probe: Gc_Allocator_Item = {.value = 0}
     let allocated: Ref[byte]? = sys.gc.alloc.allocator_page_allocate(
         0x11223344, typeof(probe), 8, 8, slot)
     require allocated != nil

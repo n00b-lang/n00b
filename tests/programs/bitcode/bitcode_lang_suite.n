@@ -142,9 +142,9 @@ func nominal_hard(fields: Nominal_Fields) -> bool {
 
 func nominal_field_check() {
     let id: Wide_Id = cast[Wide_Id] 0x110000
-    let fields: Nominal_Fields = (name = cast[Text] "kw", id = id,
-                                  hard = true, marked = cast[Flag] true,
-                                  word = cast[Word] 9)
+    let fields: Nominal_Fields = {.name = cast[Text] "kw", .id = id,
+                                  .hard = true, .marked = cast[Flag] true,
+                                  .word = cast[Word] 9}
     require nominal_hard(fields)
     require fields.id == id
     require cast[u64](fields.word) == 9
@@ -197,7 +197,7 @@ func empty() -> uint {
 }
 
 func variant_array_literal_check() {
-    let values: Array[Choice] = [(number = 7), (empty = nil)]
+    let values: Array[Choice] = [{.number = 7}, {.empty = nil}]
     let first = values[0]
     switch first {
         case number { require first.number == 7 }
@@ -261,7 +261,7 @@ record E {
 }
 
 func option_record_fields_check() {
-    let e: E = (code = -3, count = 4, text = "a longer piece of option text")
+    let e: E = {.code = -3, .count = 4, .text = "a longer piece of option text"}
     let count = e.count
     let text = e.text
     assert count != nil
@@ -272,7 +272,7 @@ func option_record_fields_check() {
     if text != nil {
         assert text == "a longer piece of option text"
     }
-    let n: E = (code = 1, count = nil, text = nil)
+    let n: E = {.code = 1, .count = nil, .text = nil}
     assert n.count == nil
     assert n.text == nil
 }
@@ -343,15 +343,15 @@ record Sum_Pair {
 }
 
 func __add(view self: Sum_Pair, view other: int) -> Sum_Pair {
-    return (value = self.value + other)
+    return {.value = self.value + other}
 }
 
 func compound_in_place_check() {
-    var tally: Tally = (count = 1, calls = 0)
+    var tally: Tally = {.count = 1, .calls = 0}
     tally += 4
     tally += 5
     require tally.count == 10 and tally.calls == 2
-    var pair: Sum_Pair = (value = 1)
+    var pair: Sum_Pair = {.value = 1}
     pair += 2
     require pair.value == 3
 }
@@ -374,11 +374,11 @@ func atomic_global_check() {
     let old: uint = __atomic_exchange(ref atomic_state, 6)
     require old == 5
     require __atomic_load(ref atomic_state) == 6
-    let counter: Counter = (hits = 3, name = "x")
+    let counter: Counter = {.hits = 3, .name = "x"}
     require __atomic_load(ref counter.hits) == 3
     require counter.name == "x"
     require __atomic_load(ref atomic_head) == nil
-    var node: Node = (value = 7)
+    var node: Node = {.value = 7}
     __atomic_store(ref atomic_head, ref node)
     let stored = __atomic_load(ref atomic_head)
     require stored != nil
@@ -427,7 +427,7 @@ func fill_boxed_entries() {
     var i = 0
     while i < 64 {
         let text = "boxed text that is long enough to need heap storage " + "x"
-        let e: Boxed_Entry = (value = i, other = cast[Any]text)
+        let e: Boxed_Entry = {.value = i, .other = cast[Any]text}
         boxed_entries.append(e)
         i = i + 1
     }
@@ -567,7 +567,7 @@ func frame_zeroed() -> u64 {
 }
 
 func frame_field(x: u32) -> u64 {
-    var held: Frame_Words = (tag = x, words = [1, 2, 3, 4])
+    var held: Frame_Words = {.tag = x, .words = [1, 2, 3, 4]}
     return held.words[2] + cast[u64](held.tag)
 }
 
@@ -849,8 +849,8 @@ func shut(modify self: Second) {
 func overloads_check() {
     assert measure(4) == 5
     assert measure(4, 3) == 12
-    var first: First = (raw = 0)
-    var second: Second = (raw = 0)
+    var first: First = {.raw = 0}
+    var second: Second = {.raw = 0}
     shut(second)
     shut(first)
     assert first.raw == 1
@@ -902,12 +902,12 @@ type Cell_Handle = Ref[Cell]
 alias type Other = Ref[Other_Cell]
 
 func make_cell(raw: uint) -> Cell_Handle {
-    var cell: Cell = (raw = raw)
+    var cell: Cell = {.raw = raw}
     return cast[Cell_Handle](ref cell)
 }
 
 func other(raw: uint) -> Other {
-    var cell: Other_Cell = (raw = raw)
+    var cell: Other_Cell = {.raw = raw}
     return ref cell
 }
 
@@ -939,7 +939,7 @@ func named_reference_check() {
     var modified = other(5)
     reset(modified)
     assert modified.__value.raw == 2
-    var cell: Cell = (raw = 0)
+    var cell: Cell = {.raw = 0}
     var direct: Ref[Cell] = ref cell
     clear(direct)
     assert cell.raw == 3
@@ -1037,8 +1037,8 @@ func looked_up(counts: Dict[string, int]) -> int {
 }
 
 func option_field_narrowing_check() {
-    let inner: Inner = (value = 5)
-    var entry: Entry = (value = 4, inner = inner)
+    let inner: Inner = {.value = 5}
+    var entry: Entry = {.value = 4, .inner = inner}
     narrowing_entries.append(entry)
     require guarded(entry) == 4
     require field_early(entry) == 9
@@ -1223,7 +1223,7 @@ func option_narrowing_check() {
     require count_up(find(4)) == 4 + 5 + 6
     require explicit(find(3)) == 6
     require explicit(find(1)) == 7
-    let pair: Narrow_Pair = (a = 1, b = 2, key = [7, 8])
+    let pair: Narrow_Pair = {.a = 1, .b = 2, .key = [7, 8]}
     require places(pair) == 9 + 2 * 100 + 5 * 10000
     require in_condition(pair) == 30
 }
@@ -1292,7 +1292,7 @@ func fill_unspecialized_stash() {
     var i = 0
     while i < 8 {
         let text = "boxed text that is long enough to need heap storage " + "x"
-        let e: Boxed_Entry = (value = i, other = cast[Any]text)
+        let e: Boxed_Entry = {.value = i, .other = cast[Any]text}
         unspecialized_append(unspecialized_stash, e)
         i = i + 1
     }
@@ -1678,18 +1678,18 @@ func c_text(consume bytes: Array[u8]) -> Foreign[i8]? {
 func make_root() -> Root {
     let even: Foreign[i8]? = c_text([101, 118, 101, 110, 0])
     let odd: Foreign[i8]? = c_text([111, 100, 100, 0])
-    var items: Array[Item] = [(key = 1, value = 10, label = even),
-                              (key = 2, value = 20, label = odd),
-                              (key = 3, value = 30, label = even),
-                              (key = 4, value = 40, label = odd)]
+    var items: Array[Item] = [{.key = 1, .value = 10, .label = even},
+                              {.key = 2, .value = 20, .label = odd},
+                              {.key = 3, .value = 30, .label = even},
+                              {.key = 4, .value = 40, .label = odd}]
     item_anchors.append(items)
     var codes: Array[i32] = [3, 5, 7, 0]
     code_anchors.append(codes)
     let base: uint = __abi_ref_address(ref items[0])
-    var made: Root = (early = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref items[2]),
-                      items = unsafe_cast[Foreign[Item]?] base, total = 4,
-                      codes = unsafe_cast[Foreign[i32]?] __abi_ref_address(ref codes[0]),
-                      kind = 0, other = even)
+    var made: Root = {.early = unsafe_cast[Foreign[Item]?] __abi_ref_address(ref items[2]),
+                      .items = unsafe_cast[Foreign[Item]?] base, .total = 4,
+                      .codes = unsafe_cast[Foreign[i32]?] __abi_ref_address(ref codes[0]),
+                      .kind = 0, .other = even}
     made.set_caption(c_text([119, 111, 114, 100, 0]))
     return made
 }
@@ -1725,7 +1725,7 @@ func bake_foreign_check() {
 }
 
 func foreign_bytes_check() {
-    var p: Point = (x = 1.5, y = 2.25)
+    var p: Point = {.x = 1.5, .y = 2.25}
     p.y = p.x + p.y
     require p.y == 3.75
     var r = raw()
@@ -1783,7 +1783,7 @@ func clear_option(modify value: 'T?) -> nil {
 }
 
 func generic_trait_calls_check() {
-    var handle: Checked_Handle = (fd = 0)
+    var handle: Checked_Handle = {.fd = 0}
     try {
         verify(handle)!
         repair(handle)!
@@ -1792,7 +1792,7 @@ func generic_trait_calls_check() {
     }
     require handle.fd == 7
     require measured_size(handle) == 7
-    var broken: Checked_Handle = (fd = -1)
+    var broken: Checked_Handle = {.fd = -1}
     try {
         repair(broken)!
         require false
@@ -1881,22 +1881,22 @@ func tuples_check() {
     require pair[known] == "one"
     require pair[known - 1] == 1
     require (7,) == 7
-    let field = (x = 3, y = 4)
+    let field = {.x = 3, .y = 4}
     require field.x + field.y == 7
-    require tuple_sum((y = 2, x = 1)) == 3
+    require tuple_sum({.y = 2, .x = 1}) == 3
     let typed: Tuple[y: int, x: int,] = field
     require tuple_sum(typed) == 7
     let point = cast[Tuple_Point](field)
     require point.y == 4
     let back = cast[Tuple[x: int, y: int]](point)
     require back.x == 3
-    let literal_point: Tuple_Point = (y = 6, x = 5)
+    let literal_point: Tuple_Point = {.y = 6, .x = 5}
     require literal_point.x == 5
-    let boxed = cast[Tuple_Box]((x = 5))
+    let boxed = cast[Tuple_Box]({.x = 5})
     require boxed.x == 5
     let unboxed = cast[Tuple[x: int]](boxed)
     require unboxed.x == 5
-    let built = unsafe_cast[Tuple_Built]((x = 6))
+    let built = unsafe_cast[Tuple_Built]({.x = 6})
     require built.x == 6
     var (a, b) = (1, 2)
     (a, b) = (b, a)
@@ -1964,7 +1964,7 @@ func indexed_groups(n: uint) -> List[Indexed_Group] {
     var out: List[Indexed_Group] = new[List[Indexed_Group]]()
     var sites: List[uint] = new[List[uint]]()
     sites.append(n + 5)
-    out.append((index = n, sites = sites))
+    out.append({.index = n, .sites = sites})
     return out
 }
 
@@ -2083,8 +2083,8 @@ record Field_Item {
 
 func index_field_write_check() {
     var items: List[Field_Item] = new[List[Field_Item]]()
-    let inner: Field_Inner = (k = 0)
-    let item: Field_Item = (n = 1, inner = inner)
+    let inner: Field_Inner = {.k = 0}
+    let item: Field_Item = {.n = 1, .inner = inner}
     items.append(item)
     items.append(item)
     items[0].n = 5
@@ -2100,16 +2100,16 @@ record Declared_Order {
 }
 
 func literal_field_order_check() {
-    var items: List[Declared_Order] = [(n = 1, m = 2), (n = 3, m = 4)]
+    var items: List[Declared_Order] = [{.n = 1, .m = 2}, {.n = 3, .m = 4}]
     require items[0].n == 1 and items[0].m == 2
     require items[1].n == 3 and items[1].m == 4
     items[0].n = 5
     require items[0].n == 5 and items[0].m == 2
-    let by_name: Dict[string, Declared_Order] = {"a": (n = 6, m = 7)}
+    let by_name: Dict[string, Declared_Order] = {"a": {.n = 6, .m = 7}}
     for k, v in by_name {
         require v.n == 6 and v.m == 7
     }
-    let by_key: Dict[Declared_Order, uint] = {(n = 8, m = 9): 10}
+    let by_key: Dict[Declared_Order, uint] = {{.n = 8, .m = 9}: 10}
     for k, v in by_key {
         require k.n == 8 and k.m == 9 and v == 10
     }
@@ -2135,11 +2135,11 @@ record Stored_Pair {
 
 func index_tuple_write_check() {
     var by_name: Dict[string, Stored_Pair] = new[Dict[string, Stored_Pair]]()
-    by_name["k"] = (count = 5, name = "y")
-    by_name["j"] = (name = "x", count = 4)
+    by_name["k"] = {.count = 5, .name = "y"}
+    by_name["j"] = {.name = "x", .count = 4}
     var items: List[Stored_Pair] = new[List[Stored_Pair]]()
-    items.append((count = 1, name = "q"))
-    items[0] = (count = 6, name = "z")
+    items.append({.count = 1, .name = "q"})
+    items[0] = {.count = 6, .name = "z"}
     let k = by_name["k"]
     let j = by_name["j"]
     require k != nil and j != nil
@@ -2160,18 +2160,18 @@ record Literal_Item {
 
 func index_field_tuple_write_check() {
     var items: List[Literal_Item] = new[List[Literal_Item]]()
-    let empty: Literal_Inner = (count = 0, name = "")
-    let item: Literal_Item = (maybe = nil, plain = empty)
+    let empty: Literal_Inner = {.count = 0, .name = ""}
+    let item: Literal_Item = {.maybe = nil, .plain = empty}
     items.append(item)
-    items[0].plain = (name = "p", count = 300)
-    items[0].maybe = (count = 7, name = "q")
+    items[0].plain = {.name = "p", .count = 300}
+    items[0].maybe = {.count = 7, .name = "q"}
     require items[0].plain.count == 300 and items[0].plain.name == "p"
     let maybe = items[0].maybe
     require maybe != nil and maybe.count == 7
     require maybe.name == "q"
     let count: uint = 9
     let name: string = "r"
-    items[0].maybe = (name = name, count = count)
+    items[0].maybe = {.name = name, .count = count}
     let exact = items[0].maybe
     require exact != nil and exact.count == 9
     require exact.name == "r"

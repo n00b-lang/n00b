@@ -16,10 +16,10 @@ object Counter_2 {
     count: int
 }
 
-const FIXED: Counter_2 = (count = 1)
+const FIXED: Counter_2 = {.count = 1}
 const bytes: Array[u8] = new[Array[u8]](4)
 const grid: Array[Array[u8]] = new[Array[Array[u8]]](2, 2)
-const points: Array[P] = [(x = 1), (x = 2)]
+const points: Array[P] = [{.x = 1}, {.x = 2}]
 
 func element() {
     bytes[1] = 2
@@ -72,7 +72,7 @@ record Point {
     y: int
 }
 
-let p: Point = (x = 1, y = 2)
+let p: Point = {.x = 1, .y = 2}
 require p.z == 3
 let a = 1
 let b = "two"
@@ -100,7 +100,7 @@ func view_derived(view c: Counter_11) {
     other.n = 3
 }
 
-let c: Counter_11 = (n = 0)
+let c: Counter_11 = {.n = 0}
 bump(c)
 view_derived(c)
 require c.n == 1
@@ -144,9 +144,9 @@ func risky(n: int) -> int fail: string {
     return n
 }
 let mixed = [1, 2, "three"]
-let squares: List[Sq] = [(s = 1.0), (s = 2.0)]
-let wrong_pair: Pair = (a = "no", b = 2)
-let pair_as_int: int = (a = 1)
+let squares: List[Sq] = [{.s = 1.0}, {.s = 2.0}]
+let wrong_pair: Pair = {.a = "no", .b = 2}
+let pair_as_int: int = {.a = 1}
 [-
 library c
 
@@ -165,7 +165,7 @@ func h_1(n: int) -> int {
     return n
 }
 require poisoned(1) + risky(1)! + calls_after_errors() == squares.len()
-var frozen = (x = 1, y = 2)
+var frozen = {.x = 1, .y = 2}
 frozen.x = 3
 
 object Tally {

@@ -78,13 +78,13 @@ func heap_record() -> Ref[internal.abi.Type_Record] {
 }
 
 func config_default(out config: internal.gc.core.Config) {
-    config = (initial_heap_bytes = initial_heap_bytes, growth_factor = 2.0,
-              max_heap_bytes = 0, poison_free = false,
-              handshake_timeout_us = default_handshake_timeout_us,
-              scan_stacks = false,
-              world_timeout_ms = default_world_timeout_ms,
-              finalizer_backlog_limit = 64,
-              on_pause = nil, on_cycle = nil, telemetry_user = nil)
+    config = {.initial_heap_bytes = initial_heap_bytes, .growth_factor = 2.0,
+              .max_heap_bytes = 0, .poison_free = false,
+              .handshake_timeout_us = default_handshake_timeout_us,
+              .scan_stacks = false,
+              .world_timeout_ms = default_world_timeout_ms,
+              .finalizer_backlog_limit = 64,
+              .on_pause = nil, .on_cycle = nil, .telemetry_user = nil}
 }
 
 func lock(heap: Ref[internal.gc.core.Heap]) {

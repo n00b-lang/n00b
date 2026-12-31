@@ -45,7 +45,7 @@ done
 test "$(grep -c 'declared size is' "$tmp/lengths.log")" = 5
 
 rejected fields
-for at in 4:50:.*length\ is\ 2 5:20:.*length\ is\ 4 6:27:.*length\ is\ 1; do
+for at in 4:52:.*length\ is\ 2 5:20:.*length\ is\ 4 6:27:.*length\ is\ 1; do
     reported fields "fields.n:$at, but it is stored where the declared size is 3"
 done
 test "$(grep -c 'declared size is' "$tmp/fields.log")" = 3

@@ -1,7 +1,7 @@
 record Gate {
     n: int
 }
-func gate() -> Gate { return (n = 0) }
+func gate() -> Gate { return {.n = 0} }
 func __enter(self: Gate) { require self.n == 0 }
 func __exit(self: Gate, value: nil, failure: 'E? = nil) {}
 

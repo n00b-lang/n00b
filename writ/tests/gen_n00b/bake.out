@@ -450,7 +450,7 @@ private object Bake_Root_Cell {
 alias type Bake_Root = Bake_Root_Cell
 
 func __bake_root_cell(raw: uint) -> Bake_Root {
-    let cell: Bake_Root_Cell = (raw = unsafe_cast[Foreign[Bake_Root_T]?] raw)
+    let cell: Bake_Root_Cell = {.raw = unsafe_cast[Foreign[Bake_Root_T]?] raw}
     return cell
 }
 
@@ -492,7 +492,7 @@ func bake_build(spec: string) -> Bake_Root fail: Ffi_Error {
     var returned: uint = 0
     let outcome = __bake_build(ref spec_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_build")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_build"}
         fail failure
     }
     return __bake_root_cell(returned)
@@ -512,21 +512,21 @@ func bake_query(root: Bake_Root, key: i32) -> i64 {
 
 func bake_reopen(root: Bake_Root) fail: Ffi_Error {
     if root.raw == nil {
-        let failure: Ffi_Error = (code = -1, text = "handle is closed", fn = "bake_reopen")
+        let failure: Ffi_Error = {.code = -1, .text = "handle is closed", .fn = "bake_reopen"}
         fail failure
     }
     let __fixup_root: string? = __ffi_fixup(root.raw)
     if __fixup_root != nil {
-        let failure: Ffi_Error = (code = -1, text = __fixup_root, fn = "bake_reopen")
+        let failure: Ffi_Error = {.code = -1, .text = __fixup_root, .fn = "bake_reopen"}
         fail failure
     }
     let outcome = __bake_reopen(unsafe_cast[uint] root.raw)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_reopen")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_reopen"}
         fail failure
     }
     if outcome == 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_reopen")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_reopen"}
         fail failure
     }
 }
@@ -536,7 +536,7 @@ func bake_open(path: string) -> i32 fail: Ffi_Error {
     var returned: i32 = 0
     let outcome = __bake_open(ref path_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_open")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_open"}
         fail failure
     }
     return returned
@@ -548,7 +548,7 @@ func bake_touch(path: string, text: string) -> i32 fail: Ffi_Error {
     var returned: i32 = 0
     let outcome = __bake_touch(ref path_value, ref text_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_touch")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_touch"}
         fail failure
     }
     return returned
@@ -556,16 +556,16 @@ func bake_touch(path: string, text: string) -> i32 fail: Ffi_Error {
 
 func close(modify self: Bake_Root) fail: Ffi_Error {
     if self.raw == nil {
-        let failure: Ffi_Error = (code = -1, text = "handle is closed", fn = "bake_free")
+        let failure: Ffi_Error = {.code = -1, .text = "handle is closed", .fn = "bake_free"}
         fail failure
     }
     if __abi_baked_address(unsafe_cast[uint] self.raw) {
-        let failure: Ffi_Error = (code = -1, text = "a baked object cannot be released", fn = "bake_free")
+        let failure: Ffi_Error = {.code = -1, .text = "a baked object cannot be released", .fn = "bake_free"}
         fail failure
     }
     let outcome = __bake_free(unsafe_cast[uint] self.raw)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bake_free")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bake_free"}
         fail failure
     }
     self.raw = nil

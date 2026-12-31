@@ -6,9 +6,9 @@ record Counter {
     other: uint
 }
 
-var shared: Counter = (count = 0, other = 0)
-var lock: sys.locks.Mutex = (state = 0, should_wake = 0, owner = 0,
-                             nesting = 0, collector = false)
+var shared: Counter = {.count = 0, .other = 0}
+var lock: sys.locks.Mutex = {.state = 0, .should_wake = 0, .owner = 0,
+                             .nesting = 0, .collector = false}
 var finished: Atomic[u64] = 0
 
 func bump(modify c: Counter) {
@@ -118,7 +118,7 @@ record Pair {
     right: int
 }
 
-var global_pair: Pair = (left = 1, right = 2)
+var global_pair: Pair = {.left = 1, .right = 2}
 
 func flip(modify bit: bool) {
     bit = !bit
@@ -127,7 +127,7 @@ func flip(modify bit: bool) {
 func place_check() {
     add_one(global_pair.right)
     require global_pair.left == 1 and global_pair.right == 3
-    var pair: Pair = (left = 10, right = 20)
+    var pair: Pair = {.left = 10, .right = 20}
     add_one(pair.left)
     require pair.left == 11 and pair.right == 20
     var flag: bool = false
@@ -147,8 +147,8 @@ func generic_check() {
     var number: int = 1
     replace(number, 9)
     require number == 9
-    var pair: Pair = (left = 0, right = 0)
-    replace(pair, (left = 3, right = 4))
+    var pair: Pair = {.left = 0, .right = 0}
+    replace(pair, {.left = 3, .right = 4})
     require pair.left == 3 and pair.right == 4
 }
 

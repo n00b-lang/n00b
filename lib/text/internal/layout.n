@@ -35,11 +35,11 @@ enum Layout_Order {
 }
 
 func abs_dim(n: i64) -> Layout_Dim {
-    return (abs = n)
+    return {.abs = n}
 }
 
 func pct_dim(f: f64) -> Layout_Dim {
-    return (pct = f)
+    return {.pct = f}
 }
 
 func resolve(self: Layout_Dim, available: i64) -> i64 {
@@ -328,9 +328,9 @@ func layout_calculate(items: Array[Layout], modify results: Array[Layout_Result]
         results[i].size = imax(results[i].computed_min,
                                results[i].computed_pref)
         total += results[i].size
-        work[i] = (result_ix = cast[uint] i,
-                   flex_multiple = items[i].flex_multiple,
-                   priority = items[i].priority, order = i)
+        work[i] = {.result_ix = cast[uint] i,
+                   .flex_multiple = items[i].flex_multiple,
+                   .priority = items[i].priority, .order = i}
     }
     var leftover: i64 = available - total
     if leftover > 0 {

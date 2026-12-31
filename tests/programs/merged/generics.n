@@ -48,14 +48,14 @@ func put_in_unconstrained(modify values: 'L, value: 'T) {
     values.append(value)
 }
 
-var box: Holder = (value = 0)
+var box: Holder = {.value = 0}
 put_in(box, 9)
 require box.value == 9
 put_in_typecase(box, 11)
 require box.value == 11
 put_in_appendable(box, 13)
 require box.value == 13
-var other: OtherBox = (value = 0)
+var other: OtherBox = {.value = 0}
 put_in(other, 9)
 require other.value == 10
 put_in_typecase(other, 11)
@@ -104,12 +104,12 @@ record Counter {
 }
 
 func __add(view left: Meter, view right: Meter) -> Meter {
-    result = (value = left.value + right.value)
+    result = {.value = left.value + right.value}
     return result
 }
 
 func __add(view left: Counter, view right: Counter) -> Counter {
-    result = (value = left.value + right.value)
+    result = {.value = left.value + right.value}
     return result
 }
 
@@ -121,10 +121,10 @@ func modulo(view left: 'T, view right: 'T) -> 'T where 'T: Remainder {
     return left % right
 }
 
-let meter_a: Meter = (value = 2)
-let meter_b: Meter = (value = 3)
-let counter_c: Counter = (value = 11)
-let counter_d: Counter = (value = 13)
+let meter_a: Meter = {.value = 2}
+let meter_b: Meter = {.value = 3}
+let counter_c: Counter = {.value = 11}
+let counter_d: Counter = {.value = 13}
 let meter: Meter = combine(meter_a, meter_b)
 let counter: Counter = combine(counter_c, counter_d)
 let integer: int = combine(3, 4)
@@ -166,8 +166,8 @@ func pair_cmp(left: Comparable_Item, right: Comparable_Item) -> int {
     return left.value - right.value
 }
 
-let item_a: Comparable_Item = (value = 3)
-let item_b: Comparable_Item = (value = 2)
+let item_a: Comparable_Item = {.value = 3}
+let item_b: Comparable_Item = {.value = 2}
 require compare_self(item_a) == 0
 
 func next_of(x: 'T) -> 'T {

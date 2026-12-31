@@ -6,7 +6,7 @@ func increment(ref counter: Counter) {
     counter.count += 1
 }
 
-const constant: Counter = (count = 0)
+const constant: Counter = {.count = 0}
 increment(constant)
 
 func from_view(view counter: Counter) {

@@ -520,8 +520,8 @@ record Str_Cursor {
 }
 
 func cursor(self: string, unit: Index_Unit = Index_Unit.char) -> Str_Cursor {
-    return (text = text(self), unit = unit, byte_pos = 0, unit_pos = 0,
-            cache = new[Array[u64]](cursor_cache), cache_n = 0, cache_hi = 0)
+    return {.text = text(self), .unit = unit, .byte_pos = 0, .unit_pos = 0,
+            .cache = new[Array[u64]](cursor_cache), .cache_n = 0, .cache_hi = 0}
 }
 
 func byte_pos(self: Str_Cursor) -> u64 {
@@ -1122,7 +1122,7 @@ private func push_trimmed_range(modify out: List[Text_Range], base: string,
     var lo: u64 = start
     var hi: u64 = end
     trim_bounds(base, lo, hi, Trim_Side.both)
-    let r: Text_Range = (start = lo, end = hi)
+    let r: Text_Range = {.start = lo, .end = hi}
     out.append(r)
 }
 

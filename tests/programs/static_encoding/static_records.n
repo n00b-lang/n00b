@@ -3,4 +3,4 @@ record Inner {
     y: bool
 }
 
-const base_inner: Inner = (x = -1, y = true)
+const base_inner: Inner = {.x = -1, .y = true}

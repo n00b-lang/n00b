@@ -24,7 +24,7 @@ func f_2() -> int {
 require f_2() == 3
 let a: u8 = 1
 let b = a << 9
-let repeated: Tuple[x: int, x: int] = (x = 1)
+let repeated: Tuple[x: int, x: int] = {.x = 1}
 let listed: List[x: int] = []
 let lonely: Tuple[int] = 1
 let indexed = (1, "one")

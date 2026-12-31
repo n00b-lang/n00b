@@ -283,7 +283,7 @@ private object Stmt_Cell {
 alias type Stmt = Stmt_Cell
 
 func __stmt_cell(raw: uint) -> Stmt {
-    let cell: Stmt_Cell = (raw = raw)
+    let cell: Stmt_Cell = {.raw = raw}
     return cell
 }
 
@@ -304,14 +304,14 @@ func bind_text_text_static(stmt: Stmt, text: string) -> i32 fail: Ffi_Error {
     var text_value: Array[u8] = __text_byte_array(text)
     var returned: i32 = 0
     if stmt.raw == 0 {
-        let failure: Ffi_Error = (code = -1, text = "handle is closed", fn = "bind_text")
+        let failure: Ffi_Error = {.code = -1, .text = "handle is closed", .fn = "bind_text"}
         fail failure
     }
     var text_kept: uint = 0
     let outcome = __bind_text_text_static(stmt.raw, ref text_value, ref returned, ref text_kept)
     if outcome < 0 {
         __ffi_kept_free(cast[u64](text_kept))
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bind_text")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bind_text"}
         fail failure
     }
     let text_kept_group = __ffi_hold_group()
@@ -323,12 +323,12 @@ func bind_text_text_transient(stmt: Stmt, text: string) -> i32 fail: Ffi_Error {
     var text_value: Array[u8] = __text_byte_array(text)
     var returned: i32 = 0
     if stmt.raw == 0 {
-        let failure: Ffi_Error = (code = -1, text = "handle is closed", fn = "bind_text")
+        let failure: Ffi_Error = {.code = -1, .text = "handle is closed", .fn = "bind_text"}
         fail failure
     }
     let outcome = __bind_text_text_transient(stmt.raw, ref text_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bind_text")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bind_text"}
         fail failure
     }
     return returned
@@ -338,12 +338,12 @@ func bind_text_owned(stmt: Stmt, text: string) -> i32 fail: Ffi_Error {
     var text_value: Array[u8] = __text_byte_array(text)
     var returned: i32 = 0
     if stmt.raw == 0 {
-        let failure: Ffi_Error = (code = -1, text = "handle is closed", fn = "bind_text")
+        let failure: Ffi_Error = {.code = -1, .text = "handle is closed", .fn = "bind_text"}
         fail failure
     }
     let outcome = __bind_text_with_dtor(stmt.raw, ref text_value, ref returned)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "bind_text")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "bind_text"}
         fail failure
     }
     return returned
@@ -368,7 +368,7 @@ func bind_text(stmt: Stmt, text: string, dtor: Bind_Text_Dtor) -> i32 fail: Ffi_
 func close(modify self: Stmt) fail: Ffi_Error {
     let outcome = __stmt_release(self.raw)
     if outcome < 0 {
-        let failure: Ffi_Error = (code = cast[i64]outcome, text = nil, fn = "stmt_release")
+        let failure: Ffi_Error = {.code = cast[i64]outcome, .text = nil, .fn = "stmt_release"}
         fail failure
     }
     __ffi_event("policy:stmt_release", [cast[u64](self.raw)]'array, __ffi_thread_id())

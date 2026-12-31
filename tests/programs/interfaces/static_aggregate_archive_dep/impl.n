@@ -3,8 +3,8 @@ record StaticPoint {
     label: string
 }
 
-const point: StaticPoint = (label = "point", x = 7)
-const anonymous = (right = "r", left = 8)
+const point: StaticPoint = {.label = "point", .x = 7}
+const anonymous = {.right = "r", .left = 8}
 const pair = (9, "tuple")
 const lookup: Dict[string, int] = {"one": 1, "two": 2}
 const flags: Dict[int, nil] = {1, 2}

@@ -37,9 +37,9 @@ record String_Repr {
     hex:    bool
 }
 
-const default_repr_options: Repr_Options = (
-    min_width = -1, precision = -1, left_align = false, zero_pad = false,
-    pad = false, all_caps = false, title_case = true, literal = false)
+const default_repr_options: Repr_Options = {
+    .min_width = -1, .precision = -1, .left_align = false, .zero_pad = false,
+    .pad = false, .all_caps = false, .title_case = true, .literal = false}
 
 private const intbuf_len: uint = 54
 private const hexbuf_len: uint = 36
@@ -343,13 +343,13 @@ func format_uint(n: u128, spec: Int_Format, w: io.core.Writer) -> uint
     return string.core.byte_len(text)
 }
 
-const decimal_format: Int_Format = (common = default_repr_options,
-    sep_policy = Format_Num_Sep.none, plus_policy = Format_Plus.never,
-    is_signed = false, hex = false, add_prefix = false)
+const decimal_format: Int_Format = {.common = default_repr_options,
+    .sep_policy = Format_Num_Sep.none, .plus_policy = Format_Plus.never,
+    .is_signed = false, .hex = false, .add_prefix = false}
 
-const hex_format: Int_Format = (common = default_repr_options,
-    sep_policy = Format_Num_Sep.none, plus_policy = Format_Plus.never,
-    is_signed = false, hex = true, add_prefix = true)
+const hex_format: Int_Format = {.common = default_repr_options,
+    .sep_policy = Format_Num_Sep.none, .plus_policy = Format_Plus.never,
+    .is_signed = false, .hex = true, .add_prefix = true}
 
 func integer_text(magnitude: u128, negative: bool, as_hex: bool) -> string {
     if as_hex {

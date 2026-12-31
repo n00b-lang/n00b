@@ -20,7 +20,7 @@ record Stored {
     archived: int
 }
 
-const stored: Stored = (level = 2, archived = 9)
+const stored: Stored = {.level = 2, .archived = 9}
 
 func make(x: int) -> int {
     var p: Point

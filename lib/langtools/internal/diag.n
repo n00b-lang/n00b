@@ -223,7 +223,7 @@ func render_embedded(diags: List[Diagnostic], text: string, path: string,
         moved.span.end_line += offset
         shifted.append(moved)
     }
-    return render_all(shifted, (name = path, text = text))
+    return render_all(shifted, {.name = path, .text = text})
 }
 
 func stable_order(starts: List[uint]) -> Array[uint] {

@@ -12,7 +12,7 @@ object Lent {
 }
 
 func __init(self: Store, value: int) {
-    self.slot = (value = value)
+    self.slot = {.value = value}
     self.handed = 0
 }
 

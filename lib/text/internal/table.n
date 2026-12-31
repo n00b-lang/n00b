@@ -110,12 +110,12 @@ func insets(self: Box_Props, out top: i64, out bottom: i64, out left: i64,
 
 private func palette_style(fg_ix: i8, bg_ix: i8, bold: bool,
                            which: Text_Case) -> Text_Style {
-    var s: Text_Style = (
-        bold = nil, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = Text_Case.none, font_hint = Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil)
+    var s: Text_Style = {
+        .bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = Text_Case.none, .font_hint = Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil}
     if fg_ix >= 0 {
         s.fg_palette_ix = fg_ix
     }
@@ -130,20 +130,20 @@ private func palette_style(fg_ix: i8, bg_ix: i8, bold: bool,
 }
 
 private func cell_shape(align: internal.string.Align) -> Box_Props {
-    return (border_theme = ref internal.border.border_plain,
-            border_style = nil, fill_style = nil, text_style = nil,
-            borders = internal.border.Border_Set.none, pad_top = 0,
-            pad_bottom = 0, pad_left = 1, pad_right = 1, alignment = align,
-            valignment = Valign.top)
+    return {.border_theme = ref internal.border.border_plain,
+            .border_style = nil, .fill_style = nil, .text_style = nil,
+            .borders = internal.border.Border_Set.none, .pad_top = 0,
+            .pad_bottom = 0, .pad_left = 1, .pad_right = 1, .alignment = align,
+            .valignment = Valign.top}
 }
 
 private func table_frame(theme: View[internal.border.Border_Theme],
                          border: Text_Style?,
                          borders: internal.border.Border_Set) -> Box_Props {
-    return (border_theme = theme, border_style = border, fill_style = nil,
-            text_style = nil, borders = borders, pad_top = 0, pad_bottom = 0,
-            pad_left = 0, pad_right = 0,
-            alignment = internal.string.Align.left, valignment = Valign.top)
+    return {.border_theme = theme, .border_style = border, .fill_style = nil,
+            .text_style = nil, .borders = borders, .pad_top = 0, .pad_bottom = 0,
+            .pad_left = 0, .pad_right = 0,
+            .alignment = internal.string.Align.left, .valignment = Valign.top}
 }
 
 private func shaded_style(theme: View[internal.border.Border_Theme])
@@ -170,20 +170,20 @@ private func shaded_style(theme: View[internal.border.Border_Theme])
     alt.fill_style = palette_style(
         -1, cast[i8] Palette_Ix.surface_dark, false,
         Text_Case.none)
-    return (table_props = box_props_new(frame),
-            cell_props = box_props_new(cell),
-            header_props = box_props_new(head),
-            alt_cell_props = box_props_new(alt))
+    return {.table_props = box_props_new(frame),
+            .cell_props = box_props_new(cell),
+            .header_props = box_props_new(head),
+            .alt_cell_props = box_props_new(alt)}
 }
 
 private func bare_style(frame: Box_Props) -> Table_Style {
     var head: Box_Props = cell_shape(internal.string.Align.center)
     head.text_style = palette_style(-1, -1, true, Text_Case.none)
-    return (table_props = box_props_new(frame),
-            cell_props =
+    return {.table_props = box_props_new(frame),
+            .cell_props =
                 box_props_new(cell_shape(internal.string.Align.left)),
-            header_props = box_props_new(head),
-            alt_cell_props = nil)
+            .header_props = box_props_new(head),
+            .alt_cell_props = nil}
 }
 
 private func border_tone() -> Text_Style {
@@ -207,10 +207,10 @@ func table_style_simple() -> Table_Style {
     var head: Box_Props = cell_shape(internal.string.Align.center)
     head.text_style = palette_style(
         cast[i8] Palette_Ix.primary, -1, true, Text_Case.none)
-    return (table_props = box_props_new(frame),
-            cell_props = box_props_new(cell),
-            header_props = box_props_new(head),
-            alt_cell_props = nil)
+    return {.table_props = box_props_new(frame),
+            .cell_props = box_props_new(cell),
+            .header_props = box_props_new(head),
+            .alt_cell_props = nil}
 }
 
 func table_style_ornate() -> Table_Style {
@@ -284,12 +284,12 @@ func __init(modify self: Table, num_cols: uint = 0, style: Table_Style? = nil,
         self.table_props = frame_opt
     }
     else {
-        let zero: Box_Props = (
-            border_theme = nil,
-            border_style = nil, fill_style = nil, text_style = nil,
-            borders = internal.border.Border_Set.none, pad_top = 0,
-            pad_bottom = 0, pad_left = 0, pad_right = 0,
-            alignment = internal.string.Align.left, valignment = Valign.top)
+        let zero: Box_Props = {
+            .border_theme = nil,
+            .border_style = nil, .fill_style = nil, .text_style = nil,
+            .borders = internal.border.Border_Set.none, .pad_top = 0,
+            .pad_bottom = 0, .pad_left = 0, .pad_right = 0,
+            .alignment = internal.string.Align.left, .valignment = Valign.top}
         self.table_props = box_props_new(zero)
     }
     if cells_opt != nil {
@@ -312,11 +312,11 @@ func __init(modify self: Table, num_cols: uint = 0, style: Table_Style? = nil,
     self.total_added = 0
     self.rows = new[List[Table_Row]]()
     self.col_specs = new[List[Table_Col_Spec]]()
-    self.current_row = (cells = new[List[Table_Cell]]())
+    self.current_row = {.cells = new[List[Table_Cell]]()}
     for i from 0 until num_cols {
-        let spec: Table_Col_Spec = (mode = Col_Mode.fit, min = nil, max = nil,
-                                    pref = nil, flex_multiple = 1,
-                                    priority = 0, col_props = nil)
+        let spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil, .max = nil,
+                                    .pref = nil, .flex_multiple = 1,
+                                    .priority = 0, .col_props = nil}
         self.col_specs.append(spec)
     }
 }
@@ -327,9 +327,9 @@ func add_cell(modify self: Table, content: string, col_span: i32 = 1,
     if row_span != 1 {
         panic("multi-row spanning is not supported")
     }
-    let cell: Table_Cell = (content = content, cell_props = cell_props,
-                            col_span = col_span, row_span = row_span,
-                            wrap = wrap, lines = nil, lines_width = 0)
+    let cell: Table_Cell = {.content = content, .cell_props = cell_props,
+                            .col_span = col_span, .row_span = row_span,
+                            .wrap = wrap, .lines = nil, .lines_width = 0}
     self.current_row.cells.append(cell)
 }
 
@@ -346,10 +346,10 @@ func end_row(modify self: Table) {
         if num_cols == 0 {
             let row_cols: i64 = current_row_col_count(self)
             while cast[i64](self.col_specs.len()) < row_cols {
-                let spec: Table_Col_Spec = (mode = Col_Mode.fit, min = nil,
-                                            max = nil, pref = nil,
-                                            flex_multiple = 1, priority = 0,
-                                            col_props = nil)
+                let spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil,
+                                            .max = nil, .pref = nil,
+                                            .flex_multiple = 1, .priority = 0,
+                                            .col_props = nil}
                 self.col_specs.append(spec)
             }
             num_cols = cast[i64] self.col_specs.len()
@@ -400,9 +400,9 @@ func end(modify self: Table) {
 }
 
 func col_fit(modify self: Table) -> uint {
-    let spec: Table_Col_Spec = (mode = Col_Mode.fit, min = nil, max = nil,
-                                pref = nil, flex_multiple = 1, priority = 0,
-                                col_props = nil)
+    let spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil, .max = nil,
+                                .pref = nil, .flex_multiple = 1, .priority = 0,
+                                .col_props = nil}
     return add_col_spec(self, spec)
 }
 
@@ -411,34 +411,34 @@ func col_flex(modify self: Table, factor: i64) -> uint {
     if factor > 0 {
         multiple = factor
     }
-    let spec: Table_Col_Spec = (mode = Col_Mode.flex, min = nil, max = nil,
-                                pref = nil, flex_multiple = multiple,
-                                priority = 0, col_props = nil)
+    let spec: Table_Col_Spec = {.mode = Col_Mode.flex, .min = nil, .max = nil,
+                                .pref = nil, .flex_multiple = multiple,
+                                .priority = 0, .col_props = nil}
     return add_col_spec(self, spec)
 }
 
 func col_range(modify self: Table, min: i64, max: i64) -> uint {
-    var spec: Table_Col_Spec = (mode = Col_Mode.fit, min = nil, max = nil,
-                                pref = nil, flex_multiple = 1, priority = 0,
-                                col_props = nil)
+    var spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil, .max = nil,
+                                .pref = nil, .flex_multiple = 1, .priority = 0,
+                                .col_props = nil}
     spec.min = internal.layout.abs_dim(min)
     spec.max = internal.layout.abs_dim(max)
     return add_col_spec(self, spec)
 }
 
 func col_pct(modify self: Table, min: f64, max: f64) -> uint {
-    var spec: Table_Col_Spec = (mode = Col_Mode.fit, min = nil, max = nil,
-                                pref = nil, flex_multiple = 1, priority = 0,
-                                col_props = nil)
+    var spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil, .max = nil,
+                                .pref = nil, .flex_multiple = 1, .priority = 0,
+                                .col_props = nil}
     spec.min = internal.layout.pct_dim(min)
     spec.max = internal.layout.pct_dim(max)
     return add_col_spec(self, spec)
 }
 
 func col_fixed(modify self: Table, width: i64) -> uint {
-    var spec: Table_Col_Spec = (mode = Col_Mode.fixed, min = nil, max = nil,
-                                pref = nil, flex_multiple = 0, priority = 0,
-                                col_props = nil)
+    var spec: Table_Col_Spec = {.mode = Col_Mode.fixed, .min = nil, .max = nil,
+                                .pref = nil, .flex_multiple = 0, .priority = 0,
+                                .col_props = nil}
     spec.min = internal.layout.abs_dim(width)
     spec.max = internal.layout.abs_dim(width)
     spec.pref = internal.layout.abs_dim(width)

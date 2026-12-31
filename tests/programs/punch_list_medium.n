@@ -55,20 +55,20 @@ record Style {
 record Boxed {
     style: Style
 }
-const plain_style: Style = (weight = 1)
+const plain_style: Style = {.weight = 1}
 func style_weight(s: View[Style]) -> int {
     return s.__value.weight
 }
 func make_style(n: int) -> Style {
-    return (weight = n)
+    return {.weight = n}
 }
 func viewed_local() -> int {
-    var s: Style = (weight = 1)
+    var s: Style = {.weight = 1}
     s.weight = 9
     return style_weight(s)
 }
 func viewed_field() -> int {
-    let b: Boxed = (style = (weight = 4))
+    let b: Boxed = {.style = {.weight = 4}}
     return style_weight(b.style)
 }
 require style_weight(plain_style) == 1 and style_weight(ref plain_style) == 1
@@ -84,10 +84,10 @@ record Scaled_Box {
 func scale(self: Scaled_Box, by: int) -> int {
     return self.v * by
 }
-let module_box: Scaled_Box = (v = 3)
+let module_box: Scaled_Box = {.v = 3}
 let module_scales = cast[Scales](module_box)
 func cast_in_function() -> int {
-    let b: Scaled_Box = (v = 5)
+    let b: Scaled_Box = {.v = 5}
     let s = cast[Scales](b)
     return s.scale(2)
 }
@@ -141,7 +141,7 @@ func size(self: Labeled) -> int {
 func describe(x: 'T) -> int where 'T: Named + Sized {
     return cast[int](len(x.name())) + x.size()
 }
-require describe(cast[Labeled]((v = 2))) == 5
+require describe(cast[Labeled]({.v = 2})) == 5
 
 record By_Value {
     v: int
@@ -164,12 +164,12 @@ func __cmp(view a: By_Tag, view b: By_Tag) -> Comparison {
 func __equal(view a: By_Tag, view b: By_Tag) -> bool {
     return a.tag == b.tag
 }
-let value_one: By_Value = (v = 1, tag = 1)
-let value_two: By_Value = (v = 1, tag = 2)
+let value_one: By_Value = {.v = 1, .tag = 1}
+let value_two: By_Value = {.v = 1, .tag = 2}
 require value_one == value_two and !(value_one != value_two)
-let tag_one: By_Tag = (v = 1, tag = 1)
-let tag_two: By_Tag = (v = 1, tag = 2)
-let tag_three: By_Tag = (v = 5, tag = 1)
+let tag_one: By_Tag = {.v = 1, .tag = 1}
+let tag_two: By_Tag = {.v = 1, .tag = 2}
+let tag_three: By_Tag = {.v = 5, .tag = 1}
 require !(tag_one == tag_two) and tag_one == tag_three and tag_one < tag_three
 
 func parsed(x: int) -> int {
@@ -220,7 +220,7 @@ record Spot {
 }
 let spec: typespec = int
 let declared_int: int = 3
-let a_spot: Spot = (x = 1)
+let a_spot: Spot = {.x = 1}
 require option_kind(2) == 4 and option_kind(nil) == 0
 require typeof(declared_int) == spec and typeof(declared_int) != string
 require typeof(a_spot) == Spot
@@ -337,11 +337,11 @@ func closed_plainly(o: 'O) -> int fail: string where 'O: Opener {
     return o.closed(o.opened()!, note = note)!
 }
 
-let calm: Calm = (n = 2)
-let jumpy: Jumpy = (n = 3)
+let calm: Calm = {.n = 2}
+let jumpy: Jumpy = {.n = 3}
 require (try { -> open_and_close(calm)! } fail (e) { -> -1 }) == 22
 require (try { -> open_and_close(jumpy)! } fail (e) { -> -1 }) == 303
-let wild: Jumpy = (n = 9)
+let wild: Jumpy = {.n = 9}
 require (try { -> open_and_close(wild)! } fail (e) { -> -1 }) == -1
 require (try { -> opened_only(jumpy)! } fail (e) { -> -1 }) == 0
 require (try { -> closed_plainly(calm)! } fail (e) { -> -1 }) == 20
@@ -351,7 +351,7 @@ var with_log: string = ""
 record Tag {
     name: string
 }
-func tag_named(name: string) -> Tag { return (name = name) }
+func tag_named(name: string) -> Tag { return {.name = name} }
 func __enter(self: Tag) -> string {
     with_log = with_log + "+" + self.name
     return self.name + "!"
@@ -364,7 +364,7 @@ func __exit(self: Tag, value: string, failure: 'E? = nil) {
 record Eater {
     name: string
 }
-func eater(name: string) -> Eater { return (name = name) }
+func eater(name: string) -> Eater { return {.name = name} }
 func __enter(self: Eater) { with_log = with_log + "+" + self.name }
 func __exit(self: Eater, value: nil, failure: 'E? = nil) -> bool {
     with_log = with_log + "-" + self.name
@@ -376,7 +376,7 @@ record Gate {
     open: bool
 }
 func gate(name: string, open: bool) -> Gate {
-    return (name = name, open = open)
+    return {.name = name, .open = open}
 }
 func __enter(self: Gate) fail: string {
     if not self.open { fail "shut " + self.name }
@@ -390,7 +390,7 @@ func __exit(self: Gate, value: nil, failure: 'E? = nil) fail: string {
 record Held {
     item: 'T
 }
-func held(item: 'T) -> Held['T] { return (item = item) }
+func held(item: 'T) -> Held['T] { return {.item = item} }
 func __enter(self: Held['T]) -> 'T { return self.item }
 func __exit(self: Held['T], value: 'T, failure: 'E? = nil) {
     with_log = with_log + "-box"
@@ -479,9 +479,9 @@ record Countdown {
 record Countdown_Cursor {
     left: int
 }
-func countdown(from: int) -> Countdown { return (from = from) }
+func countdown(from: int) -> Countdown { return {.from = from} }
 func __iterator(self: Countdown) -> Countdown_Cursor {
-    return (left = self.from)
+    return {.left = self.from}
 }
 func __next(modify self: Countdown_Cursor) -> int? {
     if self.left == 0 { return nil }
@@ -580,7 +580,7 @@ func with_value_looped() -> int {
 func with_value_failing() -> int fail: string {
     return with tag_named("f") { -> risky(quiet_four())! }
 }
-func quiet_four() -> Quiet_Four { return (n = 4) }
+func quiet_four() -> Quiet_Four { return {.n = 4} }
 record Quiet_Four {
     n: int
 }
@@ -695,7 +695,7 @@ func tc_bump(v: Any) -> int {
         else { return 0 }
     }
 }
-let tc_box: Tc_Box = (side = 3)
+let tc_box: Tc_Box = {.side = 3}
 let tc_small: f32 = 1.5
 let tc_none: u8? = nil
 let tc_some: bool? = true

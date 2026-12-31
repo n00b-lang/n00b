@@ -58,7 +58,7 @@ func cson_check() {
     names["a"] = nil
     names.put("b", nil)
     names["a"] = nil
-    let c: Cson[nil] = (dict_item = names)
+    let c: Cson[nil] = {.dict_item = names}
     switch c {
         case dict_item {
             let d = c.dict_item
@@ -79,7 +79,7 @@ func cson_check() {
     var units = new[List[nil]]()
     units.append(nil)
     units.append(nil)
-    let l: Cson[nil] = (list_item = units)
+    let l: Cson[nil] = {.list_item = units}
     switch l {
         case list_item {
             require l.list_item.len() == 2

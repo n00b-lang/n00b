@@ -20,10 +20,10 @@ func count_equal(items: List['T], value: 'T) -> int where 'T: Equal {
 }
 
 var points: List[Point] = new[List[Point]]()
-points.append((x = 1, y = 2))
-points.append((x = 1, y = 9))
-points.append((x = 3, y = 2))
-let same_x: int = count_equal(points, (x = 1, y = 0))
+points.append({.x = 1, .y = 2})
+points.append({.x = 1, .y = 9})
+points.append({.x = 3, .y = 2})
+let same_x: int = count_equal(points, {.x = 1, .y = 0})
 assert same_x == 2
 
 var numbers: List[int] = new[List[int]]()
@@ -65,7 +65,7 @@ func run_check(c: Checker, n: int) -> int {
     return out
 }
 
-let even: Even = (bias = 1)
+let even: Even = {.bias = 1}
 assert run_check(even, 4) == 5
 assert run_check(even, 3) == -1
 
@@ -86,7 +86,7 @@ func bump_twice(modify b: Bumps) -> nil {
     b.bump()
 }
 
-var counter: Counter = (n = 0)
+var counter: Counter = {.n = 0}
 bump_twice(counter)
 assert counter.n == 2
 
@@ -106,7 +106,7 @@ func scaled(s: Scales) -> int {
     return s.scale() + s.scale(by = 10)
 }
 
-let box: Holder = (v = 3)
+let box: Holder = {.v = 3}
 assert scaled(box) == 36
 
 trait Sums {
@@ -129,7 +129,7 @@ func summed(s: Sums) -> int {
     return s.total(1, 2, 3) + s.total()
 }
 
-let base: Base = (v = 4)
+let base: Base = {.v = 4}
 assert summed(base) == 14
 assert base.total(1) == 5
 assert base.total() == 4
@@ -186,7 +186,7 @@ func boxed_state_number(value: Any) -> int {
     }
 }
 
-let boxed_state: Boxed_State = (n = 7)
+let boxed_state: Boxed_State = {.n = 7}
 var boxed_value: Box[Boxed_Hook] = boxed_state
 let boxed_saved: Any = save_boxed(boxed_value)
 assert boxed_state_number(boxed_saved) == 8

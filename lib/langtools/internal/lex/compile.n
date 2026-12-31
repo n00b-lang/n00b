@@ -220,13 +220,13 @@ object Lexer {
 
 func __init(self: Lexer, g: internal.grammar.model.Grammar) {
     self.g = g
-    self.layout = (brackets = "", line_continue = "", indent = nil,
-        dedent = nil, newline = nil, newline_each = false, eof = nil,
-        terminator = nil, terminator_class = false,
-        after_ids = new[Dict[u128, bool]](), tab_width = 8,
-        reject_tabs = false, reject_spaces = false, reject_mixed = false,
-        reject_unmatched = false, bracket_newlines = false,
-        dedent_newline = false, values = new[Dict[u128, bool]]())
+    self.layout = {.brackets = "", .line_continue = "", .indent = nil,
+        .dedent = nil, .newline = nil, .newline_each = false, .eof = nil,
+        .terminator = nil, .terminator_class = false,
+        .after_ids = new[Dict[u128, bool]](), .tab_width = 8,
+        .reject_tabs = false, .reject_spaces = false, .reject_mixed = false,
+        .reject_unmatched = false, .bracket_newlines = false,
+        .dedent_newline = false, .values = new[Dict[u128, bool]]()}
     self.space = internal.lex.chars.fixed(" \t" +
         from_char(cast[char] 0x0c) + from_char(cast[char] 0x0b))
     self.newline = internal.lex.chars.fixed("\n\r")
@@ -326,8 +326,8 @@ private func class_named(c: Compiler, text: string, span: internal.diag.Span,
         "` is not a token class of the grammar", span)
     let guess: string? = internal.diag.closest_match(text, names)
     if guess != nil {
-        d.fixes.append((message = "did you mean `" + guess + "`?",
-                        span = span, replacement = guess))
+        d.fixes.append({.message = "did you mean `" + guess + "`?",
+                        .span = span, .replacement = guess})
     }
     c.diags.append(d)
     return nil
@@ -537,8 +537,8 @@ private func on_error(c: Compiler, b: internal.lex.spec.Block,
     if class == nil {
         return
     }
-    var r: Recovery = (sync = [], consume = false,
-                       stop = false, class = class)
+    var r: Recovery = {.sync = [], .consume = false,
+                       .stop = false, .class = class}
     let words: List[internal.lex.spec.Value] = internal.lex.spec.head(b,
                                                                       "on-error")
     if words.len() == 0 or (words.len() == 2 and words[0].text == "keep" and
@@ -581,8 +581,8 @@ private func strip_fill(text: string, fill: string, front: bool) -> string {
 private func comments(c: Compiler, b: internal.lex.spec.Block,
                       class: internal.grammar.model.Token_Id?) {
     for open in texts(b, "line") {
-        c.lexer.comments.append((open = open, close = "", fill = "",
-                                 nested = false, class = class))
+        c.lexer.comments.append({.open = open, .close = "", .fill = "",
+                                 .nested = false, .class = class})
     }
     let nested: bool = internal.lex.spec.is_yes(b, "nested")
     let pair: List[string] = texts(b, "block")
@@ -602,8 +602,8 @@ private func comments(c: Compiler, b: internal.lex.spec.Block,
             open = strip_fill(open, stretch, false)
             close = strip_fill(close, stretch, true)
         }
-        c.lexer.comments.append((open = open, close = close, fill = stretch,
-                                 nested = nested, class = class))
+        c.lexer.comments.append({.open = open, .close = close, .fill = stretch,
+                                 .nested = nested, .class = class})
         i += 2
     }
     let region: List[string] = texts(b, "region")
@@ -618,8 +618,8 @@ private func comments(c: Compiler, b: internal.lex.spec.Block,
                 line = groups[1][1].text
             }
         }
-        c.lexer.regions.append((open = region[0], close = region[1],
-                                line = line))
+        c.lexer.regions.append({.open = region[0], .close = region[1],
+                                .line = line})
     }
 }
 
@@ -628,14 +628,14 @@ private func directives(c: Compiler, b: internal.lex.spec.Block,
     let eol: internal.grammar.model.Token_Id? =
         setting_class(c, b, "end-token")
     for open in texts(b, "line-starts-with") {
-        c.lexer.directives.append((open = open, eol = eol, class = class))
+        c.lexer.directives.append({.open = open, .eol = eol, .class = class})
     }
 }
 
 private func escapes(c: Compiler, b: internal.lex.spec.Block) -> Escapes {
-    var esc: Escapes = (constrained = false,
-        chars = internal.lex.chars.char_set(""),
-        prefixes = [])
+    var esc: Escapes = {.constrained = false,
+        .chars = internal.lex.chars.char_set(""),
+        .prefixes = []}
     var examples: List[internal.lex.spec.Value] = []
     for v in internal.lex.spec.head(b, "escapes") {
         if !v.quoted and byte_len(v.text) > 0 and byte_at(v.text, 0) == 0x5c {
@@ -676,15 +676,15 @@ private func escapes(c: Compiler, b: internal.lex.spec.Block) -> Escapes {
             if last == 0x48 {
                 digits = "0123456789abcdefABCDEF"
             }
-            esc.prefixes.append((prefix = byte_slice(body, 0, cast[int](n)),
-                width = width, digits = internal.lex.chars.char_set(digits)))
+            esc.prefixes.append({.prefix = byte_slice(body, 0, cast[int](n)),
+                .width = width, .digits = internal.lex.chars.char_set(digits)})
         }
         elif internal.scan.char_width(body, 0) == byte_len(body) {
             chars.append(body)
         }
         else {
-            esc.prefixes.append((prefix = body, width = 0,
-                digits = internal.lex.chars.char_set("")))
+            esc.prefixes.append({.prefix = body, .width = 0,
+                .digits = internal.lex.chars.char_set("")})
         }
     }
     esc.chars = internal.lex.chars.char_set(join(chars, ""))
@@ -727,14 +727,14 @@ private func string_form(c: Compiler, b: internal.lex.spec.Block,
         mid = setting_class(c, b, "middle")
         end = setting_class(c, b, "end")
     }
-    let base: Quoted = (open = "", close = "", nest_open = "", escape = escape,
-        escapes = esc, raw = internal.lex.spec.is_yes(b, "raw"),
-        multiline = false,
-        scalar = internal.lex.spec.first(b, "length") == "1",
-        nested = internal.lex.spec.is_yes(b, "nested"), class = start,
-        hole_open = hole_open, hole_close = hole_close,
-        holes = internal.lex.spec.is_yes(b, "braces-are-tokens"),
-        mid_class = mid, end_class = end)
+    let base: Quoted = {.open = "", .close = "", .nest_open = "", .escape = escape,
+        .escapes = esc, .raw = internal.lex.spec.is_yes(b, "raw"),
+        .multiline = false,
+        .scalar = internal.lex.spec.first(b, "length") == "1",
+        .nested = internal.lex.spec.is_yes(b, "nested"), .class = start,
+        .hole_open = hole_open, .hole_close = hole_close,
+        .holes = internal.lex.spec.is_yes(b, "braces-are-tokens"),
+        .mid_class = mid, .end_class = end}
     let pad: string = joined(b, "pad")
     let pad_required: bool = internal.lex.spec.has_modifier(b, "pad",
                                                             "at least one")
@@ -749,9 +749,9 @@ private func string_form(c: Compiler, b: internal.lex.spec.Block,
                 c.lexer.strings.append(form)
             }
             if byte_len(pad) > 0 {
-                c.lexer.fences.append((open = p + pad, close = pad, fill = pad,
-                    body_open = q, body_close = q, minimum = 0, pad = Pad.none,
-                    label = false, class = start))
+                c.lexer.fences.append({.open = p + pad, .close = pad, .fill = pad,
+                    .body_open = q, .body_close = q, .minimum = 0, .pad = Pad.none,
+                    .label = false, .class = start})
             }
         }
         var i: uint = 0
@@ -830,8 +830,8 @@ private func suffixes_of(c: Compiler, b: internal.lex.spec.Block,
                 spellings.append(w)
             }
             for t in spellings {
-                out.append((text = t, class = target, integer = !is_float,
-                            float_only = is_float))
+                out.append({.text = t, .class = target, .integer = !is_float,
+                            .float_only = is_float})
             }
         }
     }
@@ -858,14 +858,14 @@ private func number_side(c: Compiler, b: internal.lex.spec.Block,
         exp = joined(b, "exponent")
     }
     for p in prefixes {
-        c.sides.append((prefix = p, is_float = is_float, class = class,
-            both = is_float and internal.lex.spec.has_modifier(b, "fraction",
+        c.sides.append({.prefix = p, .is_float = is_float, .class = class,
+            .both = is_float and internal.lex.spec.has_modifier(b, "fraction",
                                                                "optional"),
-            sign = joined(b, "sign"), digits = ascii_set(c, b, "digits"),
-            sep = joined(b, "separator"), allow = allow,
-            fraction = has_fraction, exp = exp,
-            needs = internal.lex.spec.has_modifier(b, "exponent", "required"),
-            suffixes = suffixes_of(c, b, class, is_float)))
+            .sign = joined(b, "sign"), .digits = ascii_set(c, b, "digits"),
+            .sep = joined(b, "separator"), .allow = allow,
+            .fraction = has_fraction, .exp = exp,
+            .needs = internal.lex.spec.has_modifier(b, "exponent", "required"),
+            .suffixes = suffixes_of(c, b, class, is_float)})
     }
 }
 
@@ -923,18 +923,18 @@ private func number_forms(c: Compiler) {
             sep = sep + i.sep
         }
         let point: bool = f != nil and f.fraction
-        c.lexer.numbers.append((prefix = prefix,
-            sign = internal.lex.chars.char_set(sign), digits = digits,
-            sep = internal.lex.chars.char_set(sep),
-            after_prefix = allows(i, "0x_1") or allows(f, "0x_1"),
-            sep_repeat = allows(i, "1__0") or allows(f, "1__0"),
-            sep_trailing = allows(i, "1_") or allows(f, "1_"),
-            point = point, leading = point and allows(f, ".5"),
-            trailing = point and allows(f, "5."),
-            needs_exponent = f != nil and f.needs,
-            exp = internal.lex.chars.char_set(exp),
-            suffixes = merged_suffixes(i, f),
-            int_class = int_class, float_class = float_class))
+        c.lexer.numbers.append({.prefix = prefix,
+            .sign = internal.lex.chars.char_set(sign), .digits = digits,
+            .sep = internal.lex.chars.char_set(sep),
+            .after_prefix = allows(i, "0x_1") or allows(f, "0x_1"),
+            .sep_repeat = allows(i, "1__0") or allows(f, "1__0"),
+            .sep_trailing = allows(i, "1_") or allows(f, "1_"),
+            .point = point, .leading = point and allows(f, ".5"),
+            .trailing = point and allows(f, "5."),
+            .needs_exponent = f != nil and f.needs,
+            .exp = internal.lex.chars.char_set(exp),
+            .suffixes = merged_suffixes(i, f),
+            .int_class = int_class, .float_class = float_class})
     }
 }
 
@@ -1025,26 +1025,26 @@ private func identifier(c: Compiler, b: internal.lex.spec.Block,
     }
     let normalize: string = choice(c, b, "normalize",
                                    ["NFC", "NFKC", "none"], "none")
-    let profile: Profile = (normalize = normalize,
-        mixed = policy(c, b, "mixed-scripts", Policy.allow),
-        confusables = policy(c, b, "confusables", Policy.allow),
-        emoji = emoji, scripts = scripts,
-        common = unicode.query.script_by_name("Common").get_or_else(0),
-        inherited = unicode.query.script_by_name("Inherited").get_or_else(0))
-    c.lexer.identifiers.append((
-        start = new[internal.lex.chars.Char_Pred](start),
-        cont = new[internal.lex.chars.Char_Pred](cont),
-        class = class, profile = profile))
+    let profile: Profile = {.normalize = normalize,
+        .mixed = policy(c, b, "mixed-scripts", Policy.allow),
+        .confusables = policy(c, b, "confusables", Policy.allow),
+        .emoji = emoji, .scripts = scripts,
+        .common = unicode.query.script_by_name("Common").get_or_else(0),
+        .inherited = unicode.query.script_by_name("Inherited").get_or_else(0)}
+    c.lexer.identifiers.append({
+        .start = new[internal.lex.chars.Char_Pred](start),
+        .cont = new[internal.lex.chars.Char_Pred](cont),
+        .class = class, .profile = profile})
 }
 
 private func sigil(c: Compiler, b: internal.lex.spec.Block,
                    class: internal.grammar.model.Token_Id?) {
     let closed: bool = internal.lex.spec.is_yes(b, "not-if-closed")
     for prefix in texts(b, "sigil") {
-        c.lexer.sigils.append((prefix = prefix,
-            digits = internal.lex.spec.first(b, "then") == "digits",
-            before_string = closed, unless_closed = closed,
-            attach_after = token_set(c, b, "modifier-after"), class = class))
+        c.lexer.sigils.append({.prefix = prefix,
+            .digits = internal.lex.spec.first(b, "then") == "digits",
+            .before_string = closed, .unless_closed = closed,
+            .attach_after = token_set(c, b, "modifier-after"), .class = class})
     }
 }
 
@@ -1059,9 +1059,9 @@ private func regex(c: Compiler, b: internal.lex.spec.Block,
                b.span)
         return
     }
-    c.lexer.regexes.append((open = delims[0], close = delims[1],
-        flags = internal.lex.chars.char_set(joined(b, "flags")),
-        not_after = token_set(c, b, "not-after"), class = class))
+    c.lexer.regexes.append({.open = delims[0], .close = delims[1],
+        .flags = internal.lex.chars.char_set(joined(b, "flags")),
+        .not_after = token_set(c, b, "not-after"), .class = class})
 }
 
 private func heredoc(c: Compiler, b: internal.lex.spec.Block,
@@ -1076,13 +1076,13 @@ private func heredoc(c: Compiler, b: internal.lex.spec.Block,
         double = double or w == "double-quoted"
     }
     for open in texts(b, "opener") {
-        c.lexer.heredocs.append((open = open, unquoted = unquoted,
-            single = single, double = double,
-            terminator_indent = internal.lex.spec.is_yes(b, "end-may-indent"),
-            terminator_tail = internal.lex.spec.is_yes(b, "end-may-continue"),
-            strip = internal.lex.spec.first(b, "body-indent") == "strip",
-            queue = internal.lex.spec.first(b, "rest-of-line") == "code",
-            class = class))
+        c.lexer.heredocs.append({.open = open, .unquoted = unquoted,
+            .single = single, .double = double,
+            .terminator_indent = internal.lex.spec.is_yes(b, "end-may-indent"),
+            .terminator_tail = internal.lex.spec.is_yes(b, "end-may-continue"),
+            .strip = internal.lex.spec.first(b, "body-indent") == "strip",
+            .queue = internal.lex.spec.first(b, "rest-of-line") == "code",
+            .class = class})
     }
 }
 
@@ -1107,11 +1107,11 @@ private func fence(c: Compiler, b: internal.lex.spec.Block,
     elif padding == "optional" {
         pad = Pad.optional
     }
-    c.lexer.fences.append((open = joined(b, "open"), close = joined(b, "close"),
-        fill = joined(b, "stretch"), body_open = body_open,
-        body_close = body_close, minimum = minimum, pad = pad,
-        label = internal.lex.spec.first(b, "label") == "allowed",
-        class = class))
+    c.lexer.fences.append({.open = joined(b, "open"), .close = joined(b, "close"),
+        .fill = joined(b, "stretch"), .body_open = body_open,
+        .body_close = body_close, .minimum = minimum, .pad = pad,
+        .label = internal.lex.spec.first(b, "label") == "allowed",
+        .class = class})
     if internal.lex.spec.has(b, "bidi") and class != nil {
         c.lexer.bidi_classes[internal.grammar.model.raw_token_id(class)] =
             policy(c, b, "bidi", Policy.allow)
@@ -1125,9 +1125,9 @@ private func embed(c: Compiler, b: internal.lex.spec.Block,
         report(c, "bad-value", "`code` takes an opener and a closer", b.span)
         return
     }
-    c.lexer.embeds.append((open = code[0], close = code[1],
-        open_class = setting_class(c, b, "open-tag"),
-        close_class = setting_class(c, b, "close-tag"), class = class))
+    c.lexer.embeds.append({.open = code[0], .close = code[1],
+        .open_class = setting_class(c, b, "open-tag"),
+        .close_class = setting_class(c, b, "close-tag"), .class = class})
 }
 
 private func layout(c: Compiler, b: internal.lex.spec.Block) {
@@ -1407,9 +1407,9 @@ private func token_block(c: Compiler, b: internal.lex.spec.Block) {
         form.settings = settings
         if kind == "identifier" and texts(form, "prefix").len() > 0 {
             for p in texts(form, "prefix") {
-                c.lexer.sigils.append((prefix = p, digits = false,
-                    before_string = false, unless_closed = false,
-                    attach_after = new[Dict[u128, bool]](), class = class))
+                c.lexer.sigils.append({.prefix = p, .digits = false,
+                    .before_string = false, .unless_closed = false,
+                    .attach_after = new[Dict[u128, bool]](), .class = class})
             }
         }
         elif kind == "identifier" {

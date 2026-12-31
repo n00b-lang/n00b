@@ -5,7 +5,7 @@ bring Json from internal.json
 bring Json_Error from internal.json_source
 
 private func ptr_error(message: string, at: uint) -> Json_Error {
-    return (message = message, offset = at, line = 1, col = at + 1)
+    return {.message = message, .offset = at, .line = 1, .col = at + 1}
 }
 
 private func find_member(obj: List[Tuple[string, Json]],

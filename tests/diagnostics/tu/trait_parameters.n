@@ -11,7 +11,7 @@ func both(c: 'C, i: int?, s: string?) -> bool where 'C: Stopper {
 }
 
 func main() {
-    let q: Q = (n = 1)
+    let q: Q = {.n = 1}
     require both(q, 1, "x")
 }
 

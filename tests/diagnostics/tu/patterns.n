@@ -1,5 +1,5 @@
 let (p_a, p_b, p_c) = (1, 2)
-let (p_e, p_f) = (x = 1, y = 2)
+let (p_e, p_f) = {.x = 1, .y = 2}
 var target_a = 0
 var target_b = ""
 (target_a, target_b) = (1, 2)

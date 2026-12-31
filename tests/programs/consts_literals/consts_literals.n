@@ -123,7 +123,7 @@ record Lanes {
 }
 
 const table: Array[u8] = embed_bytes(source_dir() + "/data_file.bin")
-const lanes: Lanes = (lanes = [table[0], table[1], table[2], table[4]])
+const lanes: Lanes = {.lanes = [table[0], table[1], table[2], table[4]]}
 
 require __array_length(table) == 5
 require table[0] == 0x41
@@ -244,6 +244,6 @@ let left_annotated = narrow_value: i32 + 1
 let negative_byte = -5: i8
 require summed_whole == 5 and summed_part == 5 and left_annotated == 5
 require negative_byte == -5
-let cell: table_consts.Cell = (filled = table_consts.max_items)
+let cell: table_consts.Cell = {.filled = table_consts.max_items}
 require typeof(cell) == table_consts.Cell and cell.filled == 18
 raw_debug("ok")

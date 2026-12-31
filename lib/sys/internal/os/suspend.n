@@ -69,11 +69,11 @@ when target_os() == "linux" {
 
     private func install_stw_handler() -> bool {
         if __atomic_compare_exchange(ref stw_handler_state, 0, 1) {
-            var action: Linux_Sigaction = (
-                handler = cast[u64](n00b_linux_stw_handler_raw()),
-                flags = stw_action_flags,
-                restorer = cast[u64](n00b_linux_stw_restorer_raw()),
-                mask = 0)
+            var action: Linux_Sigaction = {
+                .handler = cast[u64](n00b_linux_stw_handler_raw()),
+                .flags = stw_action_flags,
+                .restorer = cast[u64](n00b_linux_stw_restorer_raw()),
+                .mask = 0}
             var state: u32 = 2
             try {
                 _ = rt_sigaction(stw_signal,
@@ -209,11 +209,11 @@ func thread_suspend(control: uint,
         snapshot.__value.nregs = 0
         __atomic_store(ref snapshot.__value.parked, 0)
         let process: i32 = getpid()
-        var info: Linux_Siginfo = (signal = stw_signal, error = 0,
-            code = signal_queued, padding = 0, process = process, user = 0,
-            value = cast[u64](__abi_ref_address(
+        var info: Linux_Siginfo = {.signal = stw_signal, .error = 0,
+            .code = signal_queued, .padding = 0, .process = process, .user = 0,
+            .value = cast[u64](__abi_ref_address(
                 unsafe_cast[Ref[byte]] snapshot)),
-            rest = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .rest = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
         try {
             _ = rt_tgsigqueueinfo(process, cast[i32](control), stw_signal,
                 unsafe_cast[Ref[byte]] (ref info))!

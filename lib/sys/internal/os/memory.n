@@ -78,11 +78,11 @@ when target_os() == "linux" {
 func physical_memory() -> uint {
     let unknown: uint = ~cast[uint](0)
     when target_os() == "linux" {
-        var info: Linux_Sysinfo = (uptime = 0, load_1 = 0, load_5 = 0,
-            load_15 = 0, total_ram = 0, free_ram = 0, shared_ram = 0,
-            buffer_ram = 0, total_swap = 0, free_swap = 0, processes = 0,
-            padding_1 = 0, padding_2 = 0, total_high = 0, free_high = 0,
-            memory_unit = 0, padding_3 = 0)
+        var info: Linux_Sysinfo = {.uptime = 0, .load_1 = 0, .load_5 = 0,
+            .load_15 = 0, .total_ram = 0, .free_ram = 0, .shared_ram = 0,
+            .buffer_ram = 0, .total_swap = 0, .free_swap = 0, .processes = 0,
+            .padding_1 = 0, .padding_2 = 0, .total_high = 0, .free_high = 0,
+            .memory_unit = 0, .padding_3 = 0}
         try {
             _ = sysinfo(unsafe_cast[Ref[byte]] (ref info))!
         } fail(failure) {
@@ -104,10 +104,10 @@ func physical_memory() -> uint {
         }
         return cast[uint](pages) * cast[uint](size)
     } else when target_os() == "windows" {
-        var status: Windows_Memory_Status = (length = 64, load = 0,
-            total_physical = 0, available_physical = 0, total_page_file = 0,
-            available_page_file = 0, total_virtual = 0,
-            available_virtual = 0, available_extended_virtual = 0)
+        var status: Windows_Memory_Status = {.length = 64, .load = 0,
+            .total_physical = 0, .available_physical = 0, .total_page_file = 0,
+            .available_page_file = 0, .total_virtual = 0,
+            .available_virtual = 0, .available_extended_virtual = 0}
         if memory_status_raw(unsafe_cast[Ref[byte]] (ref status)) == 0 {
             return unknown
         }

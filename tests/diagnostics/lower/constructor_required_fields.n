@@ -50,7 +50,7 @@ record Whole {
 }
 
 func __init(modify self: Whole) {
-    self = (inner = new[Inner]())
+    self = {.inner = new[Inner]()}
 }
 
 func make(flag: bool) -> int {

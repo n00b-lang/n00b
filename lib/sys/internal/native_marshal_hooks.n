@@ -25,7 +25,7 @@ func box_at(address: Ref[byte], type_index: u32,
     var value: Box[Marshal_Hooks] = 0
     let view: Ref[internal.abi.Box_Value] = internal.box.box_view(
         unsafe_cast[Ref[Any]] ref value)
-    view.__value = (extent = 0, stride = 0, type_field = type_index, payload = nil)
+    view.__value = {.extent = 0, .stride = 0, .type_field = type_index, .payload = nil}
     if row.__value.size_bits <= 64 {
         let bytes: uint = cast[uint]((row.__value.size_bits + 7) / 8)
         if bytes != 0 {

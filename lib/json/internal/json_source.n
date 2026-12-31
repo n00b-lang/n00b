@@ -251,28 +251,28 @@ func json_unicode_escape(text: string, modify at: uint, n: uint) -> u32
     let start: uint = at
     let cp: u32? = json_hex4(text, at + 2, n)
     if cp == nil {
-        fail (message = "invalid unicode escape", offset = start, line = 1,
-            col = start + 1)
+        fail {.message = "invalid unicode escape", .offset = start, .line = 1,
+            .col = start + 1}
     }
     var code: u32 = cp
     at += 6
     if code >= 0xd800 and code <= 0xdbff {
         if at + 6 > n or byte_at(text, at) != 0x5c or
             byte_at(text, at + 1) != 0x75 {
-            fail (message = "unpaired surrogate escape", offset = start,
-                line = 1, col = start + 1)
+            fail {.message = "unpaired surrogate escape", .offset = start,
+                .line = 1, .col = start + 1}
         }
         let lo: u32? = json_hex4(text, at + 2, n)
         if lo == nil or lo < 0xdc00 or lo > 0xdfff {
-            fail (message = "unpaired surrogate escape", offset = start,
-                line = 1, col = start + 1)
+            fail {.message = "unpaired surrogate escape", .offset = start,
+                .line = 1, .col = start + 1}
         }
         code = 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00)
         at += 6
     }
     elif code >= 0xdc00 and code <= 0xdfff {
-        fail (message = "unpaired surrogate escape", offset = start,
-            line = 1, col = start + 1)
+        fail {.message = "unpaired surrogate escape", .offset = start,
+            .line = 1, .col = start + 1}
     }
     return code
 }

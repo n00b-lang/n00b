@@ -5,7 +5,7 @@ record Read_Request {
     lock: Ref[sys.locks.Rw_Lock]
 }
 func reading(lock: Ref[sys.locks.Rw_Lock]) -> Read_Request {
-    return (lock = lock)
+    return {.lock = lock}
 }
 func __enter(self: Read_Request) {
     sys.locks.read_lock(self.lock.__value)
@@ -18,7 +18,7 @@ record Write_Request {
     lock: Ref[sys.locks.Rw_Lock]
 }
 func writing(lock: Ref[sys.locks.Rw_Lock]) -> Write_Request {
-    return (lock = lock)
+    return {.lock = lock}
 }
 func __enter(self: Write_Request) {
     sys.locks.write_lock(self.lock.__value)

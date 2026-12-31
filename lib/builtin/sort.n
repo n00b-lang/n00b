@@ -108,11 +108,11 @@ func sort_by(modify items: Array['T], by: Comparator['T]) {
                 }
             }
             if left - low < high - right {
-                pending[top] = (low = right, high = high, depth = depth)
+                pending[top] = {.low = right, .high = high, .depth = depth}
                 top += 1
                 high = left
             } else {
-                pending[top] = (low = low, high = left, depth = depth)
+                pending[top] = {.low = low, .high = left, .depth = depth}
                 top += 1
                 low = right
             }

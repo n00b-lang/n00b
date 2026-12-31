@@ -2,11 +2,11 @@ import sys.locks
 
 func main() {
     var lock: sys.locks.Rw_Lock = (
-        state = 0,
-        owner = 0,
-        parked = 0,
-        nonrecursive = false,
-        collector = false,
+        .state = 0,
+        .owner = 0,
+        .parked = 0,
+        .nonrecursive = false,
+        .collector = false,
     )
     sys.locks.lock_init(lock)
     with sys.locks.locking(lock) { }
@@ -17,11 +17,11 @@ func main() {
     with sys.locks.reading(lock) { }
 
     var mutex: sys.locks.Mutex = (
-        state = 0,
-        should_wake = 0,
-        owner = 0,
-        nesting = 0,
-        collector = false,
+        .state = 0,
+        .should_wake = 0,
+        .owner = 0,
+        .nesting = 0,
+        .collector = false,
     )
     sys.locks.mutex_init(mutex)
     with sys.locks.locking(mutex) { }

@@ -22,28 +22,28 @@ record Resolved_Theme {
     roles:       List[Style_Binding]?
 }
 
-private const classic: Resolved_Theme = (
-    name = "n00b-classic", description = "N00b classic dark",
-    palette = [
+private const classic: Resolved_Theme = {
+    .name = "n00b-classic", .description = "N00b classic dark",
+    .palette = [
         0x0b1221, 0x232937, 0x3c414d, 0x050610, 0xe6e2dc, 0xeeebe8,
         0x6d717a, 0x0b1221, 0xbfff33, 0xcfff66, 0xb3ff00, 0x7561b3,
         0xff59a1, 0xc7ff4c, 0xffbf00, 0xff0800, 0x00bfff, 0xbfff33,
         0x3c414d, 0x232937, 0x232937, 0x3c414d, 0xbfff33, 0x050610,
         0x3c414d, 0xe6e2dc, 0xfcfcfb, 0x232937, 0x3c414d, 0xbfff33,
         0x6d717a
-    ], styles = nil, roles = nil)
+    ], .styles = nil, .roles = nil}
 
 func default_theme() -> View[Resolved_Theme] {
     return ref classic
 }
 
 private func empty_style() -> string.style.Text_Style {
-    return (bold = nil, italic = nil, underline = nil,
-        double_underline = nil, strikethrough = nil, reverse = nil,
-        dim = nil, blink = nil, text_case = string.style.Text_Case.none,
-        font_hint = string.style.Font_Hint.default, font_index = nil,
-        fg_palette_ix = nil, bg_palette_ix = nil, fg_rgb = nil, bg_rgb = nil,
-        font_size = nil)
+    return {.bold = nil, .italic = nil, .underline = nil,
+        .double_underline = nil, .strikethrough = nil, .reverse = nil,
+        .dim = nil, .blink = nil, .text_case = string.style.Text_Case.none,
+        .font_hint = string.style.Font_Hint.default, .font_index = nil,
+        .fg_palette_ix = nil, .bg_palette_ix = nil, .fg_rgb = nil, .bg_rgb = nil,
+        .font_size = nil}
 }
 
 private func style_spec(bold: bool? = nil, italic: bool? = nil,
@@ -286,7 +286,7 @@ private func next_run(modify cascade: Style_Cascade) -> Style_Run? {
         next = next_boundary(body, cascade.pos, cascade.len, next)
         current = body.__value.s
     }
-    let run: Style_Run = (start = cascade.pos, end = next, style = acc)
+    let run: Style_Run = {.start = cascade.pos, .end = next, .style = acc}
     cascade.pos = next
     return run
 }
@@ -369,8 +369,8 @@ private func render_range(w: 'W, state: Style_State,
                           view theme: Resolved_Theme, s: string,
                           start: uint, end: uint) -> nil fail: sys.io.Errno
     where 'W: io.core.Writer {
-    var cascade: Style_Cascade = (s = s, pos = unsafe_cast[u32] start,
-        len = unsafe_cast[u32] end, theme = ref theme)
+    var cascade: Style_Cascade = {.s = s, .pos = unsafe_cast[u32] start,
+        .len = unsafe_cast[u32] end, .theme = ref theme}
     while true {
         let next: Style_Run? = next_run(cascade)
         if next == nil { break }

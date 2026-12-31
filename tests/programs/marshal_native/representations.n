@@ -18,7 +18,7 @@ func row_hash(view row: Ref[sys.abi.Type_Record]?) -> u64 {
 }
 
 func link_hash() -> u64 {
-    var probe: Link = (value = 0, next = nil)
+    var probe: Link = {.value = 0, .next = nil}
     return row_hash(sys.abi.type_for(typeof(probe)))
 }
 
@@ -100,7 +100,7 @@ func array_roundtrip() {
     let next_field: Ref[byte] = __gc_byte_offset(next_at, 56)
     put_word(next_field, child_wire)
 
-    var child: Link = (value = 33, next = nil)
+    var child: Link = {.value = 33, .next = nil}
     require sys.marshal.writer_allocation(writer, link_hash(),
         unsafe_cast[Ref[byte]] ref child, 16) == sys.marshal.Status.ok
     let complete: uint = finish_writer(writer)

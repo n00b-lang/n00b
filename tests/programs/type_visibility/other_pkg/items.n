@@ -11,5 +11,5 @@ var counter: int = 0
 const limit: int = 3
 
 func make_holder() -> Holder {
-    return (open = 1, secret = 2)
+    return {.open = 1, .secret = 2}
 }

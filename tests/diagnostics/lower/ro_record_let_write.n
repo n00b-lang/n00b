@@ -6,5 +6,5 @@ object Counter {
     count: int
 }
 
-let frozen: Point = (x = 0)
+let frozen: Point = {.x = 0}
 frozen.x = 4

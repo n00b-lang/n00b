@@ -73,11 +73,11 @@ private func word(l: Loader) -> Item {
     let text: string = internal.scan.slice(sc, from.byte)
     let span: internal.diag.Span = internal.scan.span_from(sc, from)
     if is_key_text(text) {
-        return (text = byte_slice(text, 0, cast[int](byte_len(text) - 1)),
-                quoted = false, key = true, comma = false, span = span)
+        return {.text = byte_slice(text, 0, cast[int](byte_len(text) - 1)),
+                .quoted = false, .key = true, .comma = false, .span = span}
     }
-    return (text = text, quoted = false, key = false, comma = false,
-            span = span)
+    return {.text = text, .quoted = false, .key = false, .comma = false,
+            .span = span}
 }
 
 private func read_lines(l: Loader) {
@@ -89,7 +89,7 @@ private func read_lines(l: Loader) {
         let c: char = internal.scan.peek(sc)
         if c == '\n' {
             if items.len() > 0 {
-                l.lines.append((items = items, indent = indent))
+                l.lines.append({.items = items, .indent = indent})
                 items = []
             }
             internal.scan.step(sc)
@@ -110,26 +110,26 @@ private func read_lines(l: Loader) {
         }
         if c == ',' {
             internal.scan.step(sc)
-            items.append((text = ",", quoted = false, key = false, comma = true,
-                          span = internal.scan.span_from(sc, from)))
+            items.append({.text = ",", .quoted = false, .key = false, .comma = true,
+                          .span = internal.scan.span_from(sc, from)})
             continue
         }
         if c == '"' or c == '\'' {
             let text: string = internal.scan.literal(sc, from)
-            items.append((text = text, quoted = true, key = false,
-                          comma = false,
-                          span = internal.scan.span_from(sc, from)))
+            items.append({.text = text, .quoted = true, .key = false,
+                          .comma = false,
+                          .span = internal.scan.span_from(sc, from)})
             continue
         }
         items.append(word(l))
     }
     if items.len() > 0 {
-        l.lines.append((items = items, indent = indent))
+        l.lines.append({.items = items, .indent = indent})
     }
 }
 
 private func value_of(it: Item) -> internal.lex.spec.Value {
-    return (text = it.text, quoted = it.quoted, span = it.span)
+    return {.text = it.text, .quoted = it.quoted, .span = it.span}
 }
 
 private func is_word(it: Item, text: string) -> bool {
@@ -183,7 +183,7 @@ private func new_setting(key: string, op: internal.lex.spec.Op,
                          span: internal.diag.Span) -> internal.lex.spec.Setting {
     var groups: List[List[internal.lex.spec.Value]] = []
     groups.append([])
-    return (key = key, op = op, groups = groups, own = true, span = span)
+    return {.key = key, .op = op, .groups = groups, .own = true, .span = span}
 }
 
 private func settings_line(l: Loader, block: internal.lex.spec.Block,
@@ -250,10 +250,10 @@ private func header_of(line: Line, at: uint) -> Header? {
         return nil
     }
     if name.key and items.len() == at + 1 {
-        return (name = name, brace = false, body = at + 1)
+        return {.name = name, .brace = false, .body = at + 1}
     }
     if !name.key and at + 1 < items.len() and is_word(items[at + 1], "{") {
-        return (name = name, brace = true, body = at + 2)
+        return {.name = name, .brace = true, .body = at + 2}
     }
     return nil
 }
@@ -343,10 +343,10 @@ private func definition(l: Loader, i: uint, line: Line,
 }
 
 private func parse(l: Loader) -> Raw {
-    var raw: Raw = (base = "", removes = [],
-        blocks = [],
-        escapes = new[Dict[string, internal.lex.spec.Setting]](),
-        sets = new[Dict[string, internal.lex.spec.Setting]]())
+    var raw: Raw = {.base = "", .removes = [],
+        .blocks = [],
+        .escapes = new[Dict[string, internal.lex.spec.Setting]](),
+        .sets = new[Dict[string, internal.lex.spec.Setting]]()}
     var i: uint = 0
     while i < l.lines.len() {
         let line: Line = l.lines[i]
@@ -400,7 +400,7 @@ private func copy_setting(s: internal.lex.spec.Setting, own: bool)
         }
         groups.append(copy)
     }
-    return (key = s.key, op = s.op, groups = groups, own = own, span = s.span)
+    return {.key = s.key, .op = s.op, .groups = groups, .own = own, .span = s.span}
 }
 
 private func copy_settings(settings: List[internal.lex.spec.Setting],
@@ -516,7 +516,7 @@ private func apply(modify target: internal.lex.spec.Block,
         if s.op == internal.lex.spec.Op.remove {
             op = "-"
         }
-        base.groups[0].append((text = op, quoted = false, span = s.span))
+        base.groups[0].append({.text = op, .quoted = false, .span = s.span})
         for v in first {
             base.groups[0].append(v)
         }
@@ -706,8 +706,8 @@ private func check_settings(l: Loader,
         for k in allowed {
             names.append(k)
         }
-        let it: Item = (text = s.key, quoted = false, key = true,
-                        comma = false, span = s.span)
+        let it: Item = {.text = s.key, .quoted = false, .key = true,
+                        .comma = false, .span = s.span}
         suggest(l, "unknown-key", "`" + kind + "` blocks have no `" + s.key +
                 "` setting", it, names)
     }

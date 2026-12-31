@@ -750,9 +750,9 @@ func mark_quiescent(heap: Ref[internal.gc.core.Heap]) -> bool {
 
 func marker_init(out marker: internal.gc.core.Marker,
                  heap: Ref[internal.gc.core.Heap], worker: bool) {
-    marker = (heap = heap, input = nil, output = nil, holding = false,
-              worker = worker, marked = 0, objects = 0, bytes = 0,
-              stack_words = 0, frame_slots = 0, hits = 0)
+    marker = {.heap = heap, .input = nil, .output = nil, .holding = false,
+              .worker = worker, .marked = 0, .objects = 0, .bytes = 0,
+              .stack_words = 0, .frame_slots = 0, .hits = 0}
 }
 
 func marker_stats(marker: Ref[internal.gc.core.Marker]) {

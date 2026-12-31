@@ -2,7 +2,7 @@ record Counter {
     count: int
 }
 
-func with_default(ref value: Counter = (count = 0)) {
+func with_default(ref value: Counter = {.count = 0}) {
     value.count += 1
 }
 

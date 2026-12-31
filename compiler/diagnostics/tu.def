@@ -279,12 +279,12 @@ N00B_DIAG(ATOMIC_UNSUPPORTED, "N00B-T0577", ERROR,
     "Atomic values must fit the atomic instructions of the target. Use a\n"
     "smaller element type, or protect the value with a lock.")
 N00B_DIAG(TUPLE_FIELD_REPEATED, "N00B-T0578", ERROR,
-    "a field tuple type names a field twice",
-    "Each field of a field tuple has its own name:\n"
+    "a named tuple type names a field twice",
+    "Each field of a named tuple has its own name:\n"
     "    var point: Tuple[x: int, y: int]")
 N00B_DIAG(TUPLE_NAMED_ARGUMENTS, "N00B-T0579", ERROR,
     "a type other than Tuple is given named type arguments",
-    "Only `Tuple` takes named elements, which make a field tuple:\n"
+    "Only `Tuple` takes named elements, which make a named tuple:\n"
     "    var point: Tuple[x: int, y: int]\n"
     "Other generic types take their type arguments by position.")
 N00B_DIAG(TUPLE_ONE_ELEMENT, "N00B-T0580", ERROR,
@@ -301,7 +301,7 @@ N00B_DIAG(VARIABLE_UNTYPED, "N00B-T0586", ERROR,
 N00B_DIAG(LOOP_BINDINGS_MISMATCH, "N00B-T0537", ERROR,
     "the names in a pattern do not match the shape of the value",
     "Pattern names bind the positions of tuple items in order, or the fields\n"
-    "of a field tuple by name. A single name binds the whole value.")
+    "of a named tuple by name. A single name binds the whole value.")
 N00B_DIAG(NOT_ITERABLE, "N00B-T0538", ERROR,
     "a `for` loop iterates over a value that cannot be iterated",
     "A `for` loop needs a value whose type implements the `Iterable` trait,\n"
@@ -336,7 +336,7 @@ N00B_DIAG(TUPLE_IMMUTABLE, "N00B-T0581", ERROR,
     "an element of a tuple is assigned",
     "Tuples are values that cannot change in place. Build a new tuple and\n"
     "assign it instead:\n"
-    "    point = (x = 3, y = point.y)")
+    "    point = {.x = 3, .y = point.y}")
 N00B_DIAG(TUPLE_INDEX_NOT_CONSTANT, "N00B-T0582", ERROR,
     "a tuple is indexed by a value that is not a compile-time constant",
     "The elements of a tuple can have different types, so the index has to\n"
@@ -348,7 +348,7 @@ N00B_DIAG(TUPLE_INDEX_RANGE, "N00B-T0583", ERROR,
     "A tuple with n elements is indexed from 0 to n - 1.")
 N00B_DIAG(TUPLE_CAST, "N00B-T0585", ERROR,
     "a tuple cast between incompatible shapes",
-    "`cast[T]` converts between a field tuple and a record or object whose\n"
+    "`cast[T]` converts between a named tuple and a record or object whose\n"
     "fields have the same names and compatible types, in either direction.\n"
     "A positional tuple never converts to a record or object.")
 N00B_DIAG(REF_ZERO_SIZE, "N00B-T0587", ERROR,
@@ -402,7 +402,7 @@ N00B_DIAG(VARIANT_LITERAL_ARMS, "N00B-T0594", ERROR,
     "a variant literal names more than one arm",
     "A variant holds one arm at a time, so a literal for it names exactly\n"
     "one arm and its value:\n"
-    "    let shape: Shape = (circle = 3)")
+    "    let shape: Shape = {.circle = 3}")
 N00B_DIAG(ENUM_STORAGE_NOT_INTEGER, "N00B-T0595", ERROR,
     "an enum's storage type is not a fixed-width integer type",
     "`enum Name: T` stores the enum's values as `T`, which must be one of\n"

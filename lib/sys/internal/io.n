@@ -174,9 +174,9 @@ record Fd {
     handle: i32
 }
 
-const stdin: Fd = (handle = 0)
-const stdout: Fd = (handle = 1)
-const stderr: Fd = (handle = 2)
+const stdin: Fd = {.handle = 0}
+const stdout: Fd = {.handle = 1}
+const stderr: Fd = {.handle = 2}
 
 func read(fd: Fd, buffer: Array[u8], start: uint, end: uint) -> uint
     fail: internal.errno.Errno {
@@ -208,7 +208,7 @@ func open(path: string, access: internal.os.open.Access, create: bool = false,
     let fd: i32 = internal.os.open.open(path, access, create = create,
         truncate = truncate, append = append, exclusive = exclusive,
         mode = mode)!
-    return (handle = fd)
+    return {.handle = fd}
 }
 
 func open_read(path: string) -> Fd fail: internal.errno.Errno {

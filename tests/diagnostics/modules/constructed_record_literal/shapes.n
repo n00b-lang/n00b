@@ -7,7 +7,7 @@ func __init(modify self: Built, x: int) {
 }
 
 func raw_built(x: int) -> Built {
-    return (x = x)
+    return {.x = x}
 }
 
 record Plain {

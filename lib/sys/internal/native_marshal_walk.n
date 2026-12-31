@@ -654,8 +654,8 @@ func capture_array(ref materializer: Materializer,
     }
     let backing: internal.gc.core.Array_Backing = resolved
     let descriptor_address: uint = __abi_ref_address(shape)
-    let key: Capture_Key = (address = descriptor_address, type_index = type_index,
-        flags = internal.gc.core.obj_array_backing, repeat_count = 1, stride = 0)
+    let key: Capture_Key = {.address = descriptor_address, .type_index = type_index,
+        .flags = internal.gc.core.obj_array_backing, .repeat_count = 1, .stride = 0}
     var node_index: int? = capture.__value.memo[key]
     if node_index == nil {
         var data_bytes: u128 = 0
@@ -693,9 +693,9 @@ func capture_array(ref materializer: Materializer,
         if capture.__value.nodes.len() >= 0x7fffffff {
             return capture_fail(capture.__value, Status.no_space)
         }
-        capture.__value.nodes.append((wire_payload = wire_payload, payload_bytes = payload_bytes,
-            type_index = type_index, flags = internal.gc.core.obj_array_backing,
-            repeat_count = 1, stride = 0))
+        capture.__value.nodes.append({.wire_payload = wire_payload, .payload_bytes = payload_bytes,
+            .type_index = type_index, .flags = internal.gc.core.obj_array_backing,
+            .repeat_count = 1, .stride = 0})
         let new_index: int = cast[int](capture.__value.nodes.len()) - 1
         node_index = new_index
         capture.__value.pending.append(cast[u32]new_index)
@@ -765,8 +765,8 @@ func physical_field_parts(row: Ref[internal.abi.Type_Record],
         }
         stride = cast[uint](field.__value.inline_element_stride_bits / 8)
     }
-    return (field = field, child = internal.abi.type_at(child_index),
-        child_index = child_index, count = count, stride = stride)
+    return {.field = field, .child = internal.abi.type_at(child_index),
+        .child_index = child_index, .count = count, .stride = stride}
 }
 
 func relocate_type_fields(ref materializer: Materializer,
@@ -1124,8 +1124,8 @@ func capture_foreign(ref capture: Graph_Capture, slot: Ref[byte],
         return capture_fail(capture, Status.no_space)
     }
     let payload_bytes: uint = cast[uint](count) * stride
-    let key: Capture_Key = (address = address, type_index = element_index,
-        flags = 0, repeat_count = count, stride = stride)
+    let key: Capture_Key = {.address = address, .type_index = element_index,
+        .flags = 0, .repeat_count = count, .stride = stride}
     var node_index: int? = capture.memo[key]
     if node_index == nil {
         let memory: Ref[byte] = unsafe_cast[Ref[byte]]
@@ -1140,9 +1140,9 @@ func capture_foreign(ref capture: Graph_Capture, slot: Ref[byte],
         if capture.nodes.len() >= 0x7fffffff {
             return capture_fail(capture, Status.no_space)
         }
-        capture.nodes.append((wire_payload = wire_payload,
-            payload_bytes = payload_bytes, type_index = element_index,
-            flags = 0, repeat_count = count, stride = stride))
+        capture.nodes.append({.wire_payload = wire_payload,
+            .payload_bytes = payload_bytes, .type_index = element_index,
+            .flags = 0, .repeat_count = count, .stride = stride})
         let new_index: int = cast[int](capture.nodes.len()) - 1
         node_index = new_index
         capture.pending.append(cast[u32]new_index)
@@ -1197,9 +1197,9 @@ func capture_pointer(ref capture: Graph_Capture, slot: Ref[byte],
     }
     let flags: u32 = cast[u32](header.__value.meta &
         internal.gc.core.obj_array_backing)
-    let key: Capture_Key = (address = source_address,
-        type_index = header.__value.type_index, flags = flags,
-        repeat_count = 1, stride = 0)
+    let key: Capture_Key = {.address = source_address,
+        .type_index = header.__value.type_index, .flags = flags,
+        .repeat_count = 1, .stride = 0}
     var node_index: int? = capture.memo[key]
     if node_index == nil {
         let type_found: Ref[internal.abi.Type_Record]? =
@@ -1218,9 +1218,9 @@ func capture_pointer(ref capture: Graph_Capture, slot: Ref[byte],
         if capture.nodes.len() >= 0x7fffffff {
             return capture_fail(capture, Status.no_space)
         }
-        capture.nodes.append((wire_payload = wire_payload,
-            payload_bytes = payload_bytes, type_index = header.__value.type_index,
-            flags = flags, repeat_count = 1, stride = 0))
+        capture.nodes.append({.wire_payload = wire_payload,
+            .payload_bytes = payload_bytes, .type_index = header.__value.type_index,
+            .flags = flags, .repeat_count = 1, .stride = 0})
         let new_index: int = cast[int](capture.nodes.len()) - 1
         node_index = new_index
         capture.pending.append(cast[u32]new_index)

@@ -19,7 +19,7 @@ func fixed(modify words: Array[u32][3]) -> nil {
 }
 
 func main() -> nil {
-    var slots: Slots = (tag = 1, values = [1, 2, 3])
+    var slots: Slots = {.tag = 1, .values = [1, 2, 3]}
     refill(slots.values)
     four(slots.values)
     let filler: Filler = callback[Filler](fixed)

@@ -34,8 +34,8 @@ func report(probe: string, failed: string?) {
 }
 
 func rich_over(body: Ref[text.Rich_Body]) -> string {
-    var words: String_Words = (data = unsafe_cast[Ref[byte]] body,
-                               selector = str_tag_rich << 62)
+    var words: String_Words = {.data = unsafe_cast[Ref[byte]] body,
+                               .selector = str_tag_rich << 62}
     let view: Ref[string] = unsafe_cast[Ref[string]] ref words
     let s: string = view.__value
     return s
@@ -53,9 +53,9 @@ func is_rich(s: string) -> bool {
 
 func one_record() -> List[text.Style_Record] {
     var records: List[text.Style_Record] = new[List[text.Style_Record]]()
-    let blank: text.Style_Record = (start_ix = nil, end_ix = nil,
-                                    style_tag = nil, format_spec = nil,
-                                    substitution = (none = nil))
+    let blank: text.Style_Record = {.start_ix = nil, .end_ix = nil,
+                                    .style_tag = nil, .format_spec = nil,
+                                    .substitution = {.none = nil}}
     records.append(blank)
     return records
 }
@@ -73,7 +73,7 @@ func open_pipe() -> sys.os.Pipe {
     } fail(failure) {
         require false
     }
-    return (read = -1, write = -1)
+    return {.read = -1, .write = -1}
 }
 
 func close_fd(fd: i32) {
@@ -184,7 +184,7 @@ func run_cstring_checks() {
 }
 
 func raw_long(selector: u64) -> string {
-    var words: String_Words_Opt = (data = nil, selector = selector)
+    var words: String_Words_Opt = {.data = nil, .selector = selector}
     let view: Ref[string] = unsafe_cast[Ref[string]] ref words
     let s: string = view.__value
     return s
@@ -1394,11 +1394,11 @@ func border_probe_main() {
           and cast[u64](text.Border_Set.all) == 0x3f, "border_probe", "7")
 }
 
-var rs_body: text.Rich_Body = (s = "hello world", style_info = one_record(),
-                               base_style = nil, opaque = false)
+var rs_body: text.Rich_Body = {.s = "hello world", .style_info = one_record(),
+                               .base_style = nil, .opaque = false}
 let rs: string = rich_over(ref rs_body)
-var rs_outer_body: text.Rich_Body = (s = rs, style_info = one_record(),
-                                     base_style = nil, opaque = false)
+var rs_outer_body: text.Rich_Body = {.s = rs, .style_info = one_record(),
+                                     .base_style = nil, .opaque = false}
 let rs_outer: string = rich_over(ref rs_outer_body)
 
 func rich_static_checks() {
@@ -1428,7 +1428,7 @@ func record_count(s: string) -> uint {
 
 func push_span(modify spans: List[text.Style_Span], start: u32, end: u32,
                tag: string) {
-    let s: text.Style_Span = (start = start, end = end, tag = tag)
+    let s: text.Style_Span = {.start = start, .end = end, .tag = tag}
     spans.append(s)
 }
 
@@ -1506,12 +1506,12 @@ func yes(v: bool?) -> bool {
 }
 
 func styled(bold: bool?, italic: bool?) -> text.Text_Style {
-    return (bold = bold, italic = italic, underline = nil,
-            double_underline = nil, strikethrough = nil, reverse = nil,
-            dim = nil, blink = nil, text_case = text.Text_Case.none,
-            font_hint = text.Font_Hint.default, font_index = nil,
-            fg_palette_ix = nil, bg_palette_ix = nil, fg_rgb = nil,
-            bg_rgb = nil, font_size = nil)
+    return {.bold = bold, .italic = italic, .underline = nil,
+            .double_underline = nil, .strikethrough = nil, .reverse = nil,
+            .dim = nil, .blink = nil, .text_case = text.Text_Case.none,
+            .font_hint = text.Font_Hint.default, .font_index = nil,
+            .fg_palette_ix = nil, .bg_palette_ix = nil, .fg_rgb = nil,
+            .bg_rgb = nil, .font_size = nil}
 }
 
 func style_at(s: string, pos: u32, inclusive: bool = false)
@@ -1520,13 +1520,13 @@ func style_at(s: string, pos: u32, inclusive: bool = false)
                             inclusive = inclusive)
 }
 
-var outer_body: text.Rich_Body = (s = "",
-                                  style_info = new[List[text.Style_Record]](),
-                                  base_style = nil, opaque = false)
+var outer_body: text.Rich_Body = {.s = "",
+                                  .style_info = new[List[text.Style_Record]](),
+                                  .base_style = nil, .opaque = false}
 let outer: string = rich_over(ref outer_body)
-var mid_body: text.Rich_Body = (s = "hi",
-                                style_info = new[List[text.Style_Record]](),
-                                base_style = nil, opaque = false)
+var mid_body: text.Rich_Body = {.s = "hi",
+                                .style_info = new[List[text.Style_Record]](),
+                                .base_style = nil, .opaque = false}
 let mid: string = rich_over(ref mid_body)
 
 func nested_spans() -> string {
@@ -1536,8 +1536,8 @@ func nested_spans() -> string {
         if k == 39 {
             tag = "b"
         }
-        let span: text.Style_Span = (start = 0, end = cast[u32](40 - k),
-                                     tag = tag)
+        let span: text.Style_Span = {.start = 0, .end = cast[u32](40 - k),
+                                     .tag = tag}
         spans.append(span)
     }
     return text.rich_string(text.repeat("x", 40), spans)
@@ -1588,15 +1588,15 @@ func cascade_checks() {
 func results_for(n: int) -> Array[text.Layout_Result] {
     var r: Array[text.Layout_Result] = new[Array[text.Layout_Result]](n)
     for i from 0 until n {
-        r[i] = (computed_min = 0, computed_max = 0, computed_pref = 0,
-                size = 0, has_max = false)
+        r[i] = {.computed_min = 0, .computed_max = 0, .computed_pref = 0,
+                .size = 0, .has_max = false}
     }
     return r
 }
 
 func blank_item() -> text.Layout {
-    return (min = nil, max = nil, pref = nil, priority = 0,
-            flex_multiple = 0, child_gap = 0)
+    return {.min = nil, .max = nil, .pref = nil, .priority = 0,
+            .flex_multiple = 0, .child_gap = 0}
 }
 
 func total_size(r: Array[text.Layout_Result], n: i64) -> i64 {
@@ -2050,11 +2050,11 @@ func tag_sets_bold(tag: string) -> bool {
 }
 
 func empty_style() -> text.Text_Style {
-    return (bold = nil, italic = nil, underline = nil, double_underline = nil,
-            strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-            text_case = text.Text_Case.none,
-            font_hint = text.Font_Hint.default, font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-            fg_rgb = nil, bg_rgb = nil, font_size = nil)
+    return {.bold = nil, .italic = nil, .underline = nil, .double_underline = nil,
+            .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+            .text_case = text.Text_Case.none,
+            .font_hint = text.Font_Hint.default, .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+            .fg_rgb = nil, .bg_rgb = nil, .font_size = nil}
 }
 
 func style_probe_main() {
@@ -2117,23 +2117,23 @@ func no_records() -> List[text.Style_Record] {
     return new[List[text.Style_Record]]()
 }
 
-var plain_body: text.Rich_Body = (s = "hello", style_info = no_records(),
-                                  base_style = nil, opaque = false)
-var based_body: text.Rich_Body = (s = "hello", style_info = no_records(),
-                                  base_style = nil, opaque = false)
-var opaque_body: text.Rich_Body = (s = "hello", style_info = no_records(),
-                                   base_style = nil, opaque = true)
+var plain_body: text.Rich_Body = {.s = "hello", .style_info = no_records(),
+                                  .base_style = nil, .opaque = false}
+var based_body: text.Rich_Body = {.s = "hello", .style_info = no_records(),
+                                  .base_style = nil, .opaque = false}
+var opaque_body: text.Rich_Body = {.s = "hello", .style_info = no_records(),
+                                   .base_style = nil, .opaque = true}
 
 let plain_s: string = rich_over(ref plain_body)
 let based_s: string = rich_over(ref based_body)
 let opaque_s: string = rich_over(ref opaque_body)
 
-var bold_outer_body: text.Rich_Body = (s = "«b»hello"'r,
-                                       style_info = no_records(),
-                                       base_style = nil, opaque = false)
-var italic_outer_body: text.Rich_Body = (s = "«i»hello"'r,
-                                         style_info = no_records(),
-                                         base_style = nil, opaque = false)
+var bold_outer_body: text.Rich_Body = {.s = "«b»hello"'r,
+                                       .style_info = no_records(),
+                                       .base_style = nil, .opaque = false}
+var italic_outer_body: text.Rich_Body = {.s = "«i»hello"'r,
+                                         .style_info = no_records(),
+                                         .base_style = nil, .opaque = false}
 
 let bold_outer: string = rich_over(ref bold_outer_body)
 let italic_outer: string = rich_over(ref italic_outer_body)
@@ -2142,12 +2142,12 @@ func style_fields_probe_main() {
     check(plain_body.base_style == nil, "style_fields_probe", "1")
     check(!plain_body.opaque, "style_fields_probe", "2")
 
-    let bold: text.Text_Style = (
-        bold = true, italic = nil, underline = nil, double_underline = nil,
-        strikethrough = nil, reverse = nil, dim = nil, blink = nil,
-        text_case = text.Text_Case.none, font_hint = text.Font_Hint.default,
-        font_index = nil, fg_palette_ix = nil, bg_palette_ix = nil,
-        fg_rgb = nil, bg_rgb = nil, font_size = nil)
+    let bold: text.Text_Style = {
+        .bold = true, .italic = nil, .underline = nil, .double_underline = nil,
+        .strikethrough = nil, .reverse = nil, .dim = nil, .blink = nil,
+        .text_case = text.Text_Case.none, .font_hint = text.Font_Hint.default,
+        .font_index = nil, .fg_palette_ix = nil, .bg_palette_ix = nil,
+        .fg_rgb = nil, .bg_rgb = nil, .font_size = nil}
     based_body.base_style = bold
 
     check(plain_s != based_s, "style_fields_probe", "3")
@@ -2162,8 +2162,8 @@ func style_fields_probe_main() {
           bold_outer.hash() != italic_outer.hash(), "style_fields_probe", "900")
 }
 
-var wrap_body: text.Rich_Body = (s = "", style_info = one_record(),
-                                 base_style = nil, opaque = false)
+var wrap_body: text.Rich_Body = {.s = "", .style_info = one_record(),
+                                 .base_style = nil, .opaque = false}
 let wrapped: string = rich_over(ref wrap_body)
 
 func tag_is_b(r: text.Style_Record) -> bool {
@@ -2241,7 +2241,7 @@ func rich_repr_probe_main() {
     check(repr_of(slotted) == "r\"x«#0»y«#name:>4»\"", "rich_repr_probe", "13")
 
     var spans: List[text.Style_Span] = new[List[text.Style_Span]]()
-    let under: text.Style_Span = (start = 0, end = 5, tag = "u")
+    let under: text.Style_Span = {.start = 0, .end = 5, .tag = "u"}
     spans.append(under)
     let layered: string = text.rich_string("«b»alpha«/b»"'r, spans)
     check(repr_of(layered) == "r\"«u»«b»alpha«/b»«/u»\"", "rich_repr_probe", "14")
@@ -2346,11 +2346,11 @@ func theme_is(p: text.Box_Props, want: View[text.Border_Theme]) -> bool {
 }
 
 func zero_props() -> text.Box_Props {
-    return (border_theme = nil, border_style = nil,
-            fill_style = nil, text_style = nil,
-            borders = text.Border_Set.none, pad_top = 0, pad_bottom = 0,
-            pad_left = 0, pad_right = 0, alignment = text.Align.left,
-            valignment = text.Valign.top)
+    return {.border_theme = nil, .border_style = nil,
+            .fill_style = nil, .text_style = nil,
+            .borders = text.Border_Set.none, .pad_top = 0, .pad_bottom = 0,
+            .pad_left = 0, .pad_right = 0, .alignment = text.Align.left,
+            .valignment = text.Valign.top}
 }
 
 func col_sizes_match(a: text.Table, b: text.Table) -> bool {

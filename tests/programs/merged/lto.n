@@ -238,7 +238,7 @@ func string_behaviour_checks() {
     require b.hash() == "x".hash()
     try {
         let ends: sys.os.Pipe = sys.os.pipe()!
-        let wf: sys.io.Fd = (handle = ends.write)
+        let wf: sys.io.Fd = {.handle = ends.write}
         let repr_left: uint = b.raw_repr(wf, Repr_Mode.display, nil, nil)!
         let repr_right: uint = "x".raw_repr(wf, Repr_Mode.display, nil, nil)!
         require repr_left == repr_right

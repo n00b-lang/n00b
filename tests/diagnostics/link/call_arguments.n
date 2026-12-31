@@ -5,7 +5,7 @@ func twice(n: int) -> int {
 require twice("four") == 8
 record Label { s: string }
 func label(s: string) -> Label {
-    return (s = s)
+    return {.s = s}
 }
 func __enter(self: Label) { }
 func __exit(self: Label, value: nil, failure: 'E? = nil) -> bool { return false }

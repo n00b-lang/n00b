@@ -6,8 +6,8 @@ func increment(ref counter: Counter) {
     counter.count += 1
 }
 
-let immutable: Counter = (count = 0)
-var pointed: Counter = (count = 1)
+let immutable: Counter = {.count = 0}
+var pointed: Counter = {.count = 1}
 let pointer: Ref[Counter] = ref pointed
 
 func indirect_immutable(handler: Ref[(ref Counter) -> nil]) {
@@ -19,7 +19,7 @@ func indirect_reference(handler: Ref[(ref Counter) -> nil]) {
 }
 
 func indirect_temporary(handler: Ref[(ref Counter) -> nil]) {
-    handler.call((count = 0))
+    handler.call({.count = 0})
 }
 
 func indirect_explicit_ref(handler: Ref[(ref Counter) -> nil]) {

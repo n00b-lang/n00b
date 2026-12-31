@@ -54,12 +54,12 @@ require opt_items != nil
 var opt_later: Array[u8]? = nil
 opt_later = [3, 4]
 require opt_later != nil
-let opt_point: Point? = (x = 1, y = 2)
+let opt_point: Point? = {.x = 1, .y = 2}
 require opt_point != nil
 let opt_counts: Array[int?] = [1, nil, maybe(3)]
 require opt_counts[1] == nil
 require opt_counts[2] != nil
-let opt_points: Array[Point?] = [(x = 5, y = 6), nil]
+let opt_points: Array[Point?] = [{.x = 5, .y = 6}, nil]
 let opt_first = opt_points[0]
 require opt_first != nil
 require opt_first.y == 6
@@ -177,7 +177,7 @@ record Label {
 }
 
 func label(width: u8, origin: Point) -> Label {
-    return (width = width + cast[u8] origin.x)
+    return {.width = width + cast[u8] origin.x}
 }
 
 func __enter(self: Label) -> u8 { return self.width }
@@ -187,13 +187,13 @@ func __exit(self: Label, value: u8, failure: 'E? = nil) -> bool {
 
 var kw_b: Buffer = buffer_from_string("abc")
 let kw_h: Holder = new[Holder](count = 200)
-var kw_p: Point = (x = 1, y = 2)
+var kw_p: Point = {.x = 1, .y = 2}
 
 require keyword_narrow(value = 250) == 250
 require keyword_narrow(ratio = 2.0, value = 3) == 3
-require sum(point = (x = 3, y = 4)) == 7
+require sum(point = {.x = 3, .y = 4}) == 7
 require keyword_pick(other = "kw_b", chosen = "a") == "a"
-require sum(point = keyword_pick(other = kw_p, chosen = (x = 5, y = 6))) == 11
+require sum(point = keyword_pick(other = kw_p, chosen = {.x = 5, .y = 6})) == 11
 require size(text = kw_b) == 3
 require keyword_maybe(value = 5) == 5
 require keyword_maybe(value = nil) == 7
@@ -202,7 +202,7 @@ require shifted(kw_p) == 3
 require doubled(kw_p) == 2
 require measured(kw_p) == 200
 require kw_h.n == 200
-with width = label(width = 255, origin = (x = 0, y = 0)) {
+with width = label(width = 255, origin = {.x = 0, .y = 0}) {
     require width == 255
 }
 
@@ -300,8 +300,8 @@ func span(c: Mark, d: Mark) -> uint {
 }
 
 func overload_measure() -> uint {
-    let a: Mark = (at = 2)
-    let b: Mark = (at = 9)
+    let a: Mark = {.at = 2}
+    let b: Mark = {.at = 9}
     let gap = span(a, b)
     var text: string = ""
     var wide: string = ""
@@ -428,7 +428,7 @@ while i < sys.env.count() {
 }
 require sys.env.at(sys.env.count()) == nil
 
-var ends: sys.os.Pipe = (read = -1, write = -1)
+var ends: sys.os.Pipe = {.read = -1, .write = -1}
 try {
     ends = sys.os.pipe()!
 } fail(failure) {

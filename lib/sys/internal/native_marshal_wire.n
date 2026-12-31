@@ -195,8 +195,8 @@ func item_at(base: Ref[byte], offset: uint) -> Ref[byte] {
 func item_result(status: Status, kind: Item_Kind, offset: uint,
                          bytes: uint, typehash: u64, payload: Ref[byte]?,
                          payload_bytes: uint) -> Item {
-    return (status = status, kind = kind, offset = offset, bytes = bytes,
-            typehash = typehash, payload = payload, payload_bytes = payload_bytes)
+    return {.status = status, .kind = kind, .offset = offset, .bytes = bytes,
+            .typehash = typehash, .payload = payload, .payload_bytes = payload_bytes}
 }
 
 func parser_error(ref parser: Parser, status: Status) -> Item {
@@ -206,22 +206,22 @@ func parser_error(ref parser: Parser, status: Status) -> Item {
 
 func blank_parser(base: Ref[byte], length: uint, require_stop: bool,
                           validate: bool) -> Parser {
-    return (base = base, length = length, cursor = 0, base_address = 0,
-            root_offset = 0, saw_profile = false, type_records = false,
-            batch_active = false, stopped = false, require_stop = require_stop,
-            validate = validate, allocations = 0, types = 0, roots = 0,
-            status = Status.ok)
+    return {.base = base, .length = length, .cursor = 0, .base_address = 0,
+            .root_offset = 0, .saw_profile = false, .type_records = false,
+            .batch_active = false, .stopped = false, .require_stop = require_stop,
+            .validate = validate, .allocations = 0, .types = 0, .roots = 0,
+            .status = Status.ok}
 }
 
 func blank_writer(base: Ref[byte], capacity: uint,
                           base_address: u32, emit_types: bool) -> Stream_Writer {
-    return (base = base, capacity = capacity, cursor = 0,
-            base_address = base_address, root_seen = false, batch_active = false,
-            stopped = false, allocations = 0, roots = 0,
-            type_records = emit_types, known_types = new[List[Type_Entry]](),
-            pending_types = new[List[Type_Entry]](),
-            type_ids = new[Dict[u64, u32]](),
-            status = Status.ok)
+    return {.base = base, .capacity = capacity, .cursor = 0,
+            .base_address = base_address, .root_seen = false, .batch_active = false,
+            .stopped = false, .allocations = 0, .roots = 0,
+            .type_records = emit_types, .known_types = new[List[Type_Entry]](),
+            .pending_types = new[List[Type_Entry]](),
+            .type_ids = new[Dict[u64, u32]](),
+            .status = Status.ok}
 }
 
 func writer_open(base: Ref[byte], capacity: uint, base_address: u32,
@@ -292,8 +292,8 @@ func writer_intern_type(ref writer: Stream_Writer, typehash: u64) -> u32 {
         return 0
     }
     let stream_type: u32 = cast[u32](writer.known_types.len() + 1)
-    let entry: Type_Entry = (stream_type = stream_type,
-        runtime_type = 0, typehash = typehash)
+    let entry: Type_Entry = {.stream_type = stream_type,
+        .runtime_type = 0, .typehash = typehash}
     writer.known_types.append(entry)
     writer.pending_types.append(entry)
     writer.type_ids[typehash] = stream_type
