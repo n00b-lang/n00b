@@ -389,6 +389,57 @@ n00bb_dispatch_keywords(ir_lower_context_t *context, parse_grammar_t *grammar,
     return ok;
 }
 
+static bool
+format_string_litmus(ir_lower_context_t *context, parse_visit_t *visit,
+                     parse_sym_entry_t *symbol)
+{
+    n00bb_lower_context_t *lower = context->user;
+    if (!lower || !symbol) return true;
+    if (!core_string_eq(symbol->name, CORE_STRING_STATIC("format"))
+        && !core_string_eq(symbol->name, CORE_STRING_STATIC("printf")))
+        return true;
+    core_translation_unit_t *unit = unit_for_symbol(visit->grammar,
+        lower->units, symbol);
+    n00bb_tu_state_t *state = unit ? tu_state(unit) : nullptr;
+    ir_module_t *module = state ? state->ir_module : nullptr;
+    if (!module
+        || !core_string_eq(ir_module_name(module),
+            CORE_STRING_STATIC("builtin.io.raw")))
+        return true;
+    parse_tree_t *args = parse_tree_find_direct_child_by_nt_name(
+        visit->grammar, visit->node, CORE_STRING_STATIC("call-args"));
+    parse_tree_t *positional = args
+        ? parse_tree_find_direct_child_by_nt_name(visit->grammar, args,
+            CORE_STRING_STATIC("positional-args")) : nullptr;
+    parse_tree_t *first = positional && core_tree_num_children(positional)
+        ? core_tree_child(positional, 0) : nullptr;
+    parse_tree_t *lit = first;
+    while (lit && !core_tree_is_leaf(lit)
+           && !nt_is(visit->grammar, lit, CORE_STRING_STATIC("simple-lit"))
+           && core_tree_num_children(lit) == 1)
+        lit = core_tree_child(lit, 0);
+    if (!lit
+        || !nt_is(visit->grammar, lit, CORE_STRING_STATIC("simple-lit")))
+        return true;
+    parse_tree_t *leaf = lit;
+    while (leaf && !core_tree_is_leaf(leaf)
+           && core_tree_num_children(leaf))
+        leaf = core_tree_child(leaf, 0);
+    parse_token_info_t *token = parse_node_token(leaf);
+    int64_t string_tid = parse_terminal_id(visit->grammar,
+        CORE_STRING_STATIC("STRING_LIT"));
+    if (!token || token->fields.tid != (int32_t)string_tid)
+        return true;
+    core_string_t modifier = literal_modifier(visit->grammar, lit);
+    if (core_string_eq(modifier, CORE_STRING_STATIC("r"))
+        || core_string_eq(modifier, CORE_STRING_STATIC("rich")))
+        return true;
+    (void)lower_report(context, N00B_DIAG_FORMAT_STRING_NOT_RICH,
+        lower_span_for_tree(context, first),
+        N00B_TEXT_FORMAT_STRING_NOT_RICH, N00BB_NO_ARGS);
+    return false;
+}
+
 bool
 n00bb_overloaded(parse_grammar_t *grammar, n00bb_tu_state_t *state,
                  parse_tree_t *call_node, parse_sym_entry_t *symbol,
@@ -957,6 +1008,7 @@ n00bb_lower_call(ir_lower_context_t *context, parse_visit_t *visit,
     n00bb_link_use_site_t *call_site = caller_state
         ? link_use_site_for_node(caller_state, call_node) : nullptr;
     parse_sym_entry_t *symbol = index_call ? nullptr : facts->call_function;
+    if (symbol) (void)format_string_litmus(context, visit, symbol);
     bool callback_call = member_call
         && n00bb_builtin_callback_function(symbol);
     bool callback_dispatch = call_site && call_site->callback_dispatch;

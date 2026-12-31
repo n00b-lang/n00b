@@ -1570,3 +1570,4 @@ N00B_TEXT(ADDED_PARAM_NAME_CONFLICTS, "the `+` parameter `{0}` is declared again
 N00B_TEXT(ADDED_PARAM_NEVER_USED, "the `+` parameter `{0}` is never used by its wrapper constructor")
 N00B_TEXT(STATIC_EVALUATION_DETAIL, "{0}")
 N00B_TEXT(STATIC_EVALUATION_REQUEST, "the static value is requested here")
+N00B_TEXT(FORMAT_STRING_NOT_RICH, "a format string must be a rich string")

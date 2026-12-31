@@ -655,3 +655,10 @@ N00B_DIAG(STATIC_EVALUATION_FAILED, "N00B-S0103", ERROR,
     "cycles, traps, and excessive evaluation are rejected. Move effectful\n"
     "precomputation to an explicit generator, or initialize this value when\n"
     "the module runs.")
+N00B_DIAG(FORMAT_STRING_NOT_RICH, "N00B-S0108", ERROR,
+    "a format string must be a rich string",
+    "The format family (format, printf) interprets markup and\n"
+    "substitutions, so its format argument must be a rich string. Spell\n"
+    "the literal with the `r modifier, as in \"[b]hi[/b]\"'r, or convert\n"
+    "a runtime string with string.style.rich(). To print plain text, use\n"
+    "print().")

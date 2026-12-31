@@ -1561,6 +1561,23 @@ eval_string_intrinsic(eval_context_t *context, ir_func_t *function,
     return nullptr;
 }
 
+static bool
+eval_is_failure(const eval_value_t *value)
+{
+    if (!value) return false;
+    if (value->kind == EVAL_INIT && value->init
+        && value->init->kind == IR_GLOBAL_INIT_VARIANT
+        && value->init->aggregate.count == 1)
+        return core_string_eq(value->init->aggregate.items[0].member,
+            CORE_STRING_STATIC("error"));
+    if (value->kind == EVAL_COMPOSITE && value->composite
+        && value->composite->kind == IR_GLOBAL_INIT_VARIANT
+        && value->composite->count == 1)
+        return core_string_eq(value->composite->members[0],
+            CORE_STRING_STATIC("error"));
+    return false;
+}
+
 static eval_value_t *
 eval_variant(eval_context_t *context, core_string_t member, eval_value_t *payload)
 {
@@ -1876,11 +1893,28 @@ eval_intrinsic(eval_context_t *context, ir_func_t *function,
     ir_annot_t *native = ir_annot_get(&function->annots,
         CORE_STRING_STATIC("n00bb.abi.native"));
     if (native && native->kind == IR_ANNOT_STR) {
-        context->failure_detail = function->owner
+        if (function->owner
             && core_string_eq(ir_module_name(function->owner),
-                CORE_STRING_STATIC("builtin.panic"))
-            ? "static evaluation reached a panic or bounds trap"
-            : "static evaluation cannot perform external effects or resolve a host address";
+                CORE_STRING_STATIC("builtin.panic"))) {
+            core_string_t text = {0};
+            eval_value_t *message = count ? arguments[0] : nullptr;
+            if (message && message->kind == EVAL_CELL)
+                message = eval_cell_contents(context, message->cell);
+            if (message && eval_text(message, &text) && text.data) {
+                char *copy = eval_alloc(context, text.u8_bytes + 1);
+                if (copy) {
+                    memcpy(copy, text.data, text.u8_bytes);
+                    copy[text.u8_bytes] = 0;
+                    context->failure_detail = copy;
+                }
+            }
+            if (!context->failure_detail)
+                context->failure_detail =
+                    "static evaluation reached a panic or bounds trap";
+            return nullptr;
+        }
+        context->failure_detail =
+            "static evaluation cannot perform external effects or resolve a host address";
         return nullptr;
     }
     return nullptr;
@@ -2436,6 +2470,9 @@ eval_instruction(eval_context_t *context, eval_frame_t *frame,
     case IR_OP_VARIANT_TAG: {
         eval_value_t *value = eval_read(frame,
             ir_operand_value(&instruction->operands[0]));
+        if (value && value->kind == EVAL_CELL && value->cell
+            && value->cell->content)
+            value = value->cell->content;
         if (!value) return nullptr;
         if (value->kind == EVAL_COMPOSITE && value->composite
             && value->composite->kind == IR_GLOBAL_INIT_VARIANT
@@ -2454,6 +2491,9 @@ eval_instruction(eval_context_t *context, eval_frame_t *frame,
         eval_value_t *value = eval_read(frame,
             ir_operand_value(&instruction->operands[0]));
         core_string_t member = instruction->operands[1].name;
+        if (value && value->kind == EVAL_CELL && value->cell
+            && value->cell->content)
+            value = value->cell->content;
         if (!value) return nullptr;
         if (value->kind == EVAL_COMPOSITE && value->composite
             && value->composite->kind == IR_GLOBAL_INIT_VARIANT
@@ -2463,8 +2503,9 @@ eval_instruction(eval_context_t *context, eval_frame_t *frame,
         if (value->kind != EVAL_INIT || !value->init
             || value->init->kind != IR_GLOBAL_INIT_VARIANT
             || value->init->aggregate.count != 1
-            || !core_string_eq(value->init->aggregate.items[0].member, member))
+            || !core_string_eq(value->init->aggregate.items[0].member, member)) {
             return nullptr;
+        }
         return eval_init_value(context,
             (ir_global_init_value_t *)&value->init->aggregate.items[0]);
     }
@@ -2583,6 +2624,7 @@ eval_instruction(eval_context_t *context, eval_frame_t *frame,
         bool variant = false;
         core_string_t outcome = {0};
         if (result && instruction->dest
+            && !eval_is_failure(result)
             && th_named_info(th_resolve(instruction->dest->type), &outcome,
                              &variant, nullptr) && variant
             && core_string_eq(outcome,
@@ -2699,11 +2741,33 @@ eval_call(eval_context_t *context, ir_func_t *function,
                 eval_fail(context, instruction, "static evaluation step limit exceeded");
                 break;
             }
+            if (instruction->op == IR_OP_TRAP) {
+                eval_value_t *error = instruction->n_operands
+                    ? eval_read(&frame,
+                        ir_operand_value(&instruction->operands[0]))
+                    : nullptr;
+                if (error && error->kind == EVAL_CELL)
+                    error = eval_cell_contents(context, error->cell);
+                core_string_t text = {0};
+                if (error && eval_text(error, &text) && text.data) {
+                    char *copy = eval_alloc(context, text.u8_bytes + 1);
+                    if (copy) {
+                        memcpy(copy, text.data, text.u8_bytes);
+                        copy[text.u8_bytes] = 0;
+                        context->failure_detail = copy;
+                    }
+                }
+                eval_fail(context, instruction, context->failure_detail
+                    ? context->failure_detail
+                    : "static evaluation reached a trap");
+                terminated = true;
+                break;
+            }
             if (instruction->op == IR_OP_FAIL) {
                 eval_value_t *failure = eval_read(&frame,
                     ir_operand_value(&instruction->operands[0]));
                 result = failure
-                    ? eval_variant(context, CORE_STRING_STATIC("fail"), failure)
+                    ? eval_variant(context, CORE_STRING_STATIC("error"), failure)
                     : nullptr;
                 if (!result) eval_fail(context, instruction,
                                        "invalid static failure value");
@@ -2791,11 +2855,54 @@ eval_request(eval_context_t *context, ir_func_t *function)
     return result != nullptr;
 }
 
+static core_string_t
+eval_failure_text(eval_value_t *value)
+{
+    if (!value) return (core_string_t){0};
+    if (value->kind == EVAL_CELL && value->cell)
+        return eval_failure_text(value->cell->content);
+    if (value->kind == EVAL_COMPOSITE && value->composite
+        && value->composite->kind == IR_GLOBAL_INIT_VARIANT
+        && value->composite->count == 1
+        && core_string_eq(value->composite->members[0],
+            CORE_STRING_STATIC("error")))
+        return eval_failure_text(value->composite->items[0]);
+    if (value->kind == EVAL_INIT && value->init
+        && value->init->kind == IR_GLOBAL_INIT_VARIANT
+        && value->init->aggregate.count == 1
+        && core_string_eq(value->init->aggregate.items[0].member,
+            CORE_STRING_STATIC("error"))) {
+        const ir_global_init_value_t *payload =
+            &value->init->aggregate.items[0];
+        return payload->kind == IR_GLOBAL_INIT_STRING
+            ? payload->string : (core_string_t){0};
+    }
+    return (core_string_t){0};
+}
+
 static bool
 eval_publish_global(eval_context_t *context, ir_global_t *global)
 {
     eval_cell_t *cell = core_dict_get(&context->globals, global, nullptr);
     if (!cell || global->is_extern) return true;
+    core_string_t failed = cell && cell->content
+        ? eval_failure_text(cell->content) : (core_string_t){0};
+    if (failed.data) {
+        core_buffer_t detail = {0};
+        core_buffer_printf(&detail, "static evaluation failed: %.*s",
+            (int)failed.u8_bytes, failed.data);
+        core_string_t message = core_buffer_string(&detail);
+        char *copy = eval_alloc(context, message.u8_bytes + 1);
+        if (copy) {
+            memcpy(copy, message.data, message.u8_bytes);
+            copy[message.u8_bytes] = 0;
+        }
+        bool ok = copy
+            ? eval_fail(context, nullptr, copy)
+            : eval_fail(context, nullptr, "static evaluation failed");
+        core_buffer_release(&detail);
+        return ok;
+    }
     if (cell->content && cell->content->kind != EVAL_INIT) {
         core_translation_unit_t *owner = n00bb_unit_named(context->analysis,
             ir_module_name(global->owner));
