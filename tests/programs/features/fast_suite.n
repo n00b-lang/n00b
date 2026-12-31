@@ -82,7 +82,7 @@ require widened_bound() == 1
 
 func spread(n: uint) -> int {
     var sum = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         sum = sum + cast[int](i % 1000)
     }
     return sum

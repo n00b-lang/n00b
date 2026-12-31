@@ -75,12 +75,12 @@ private func edit_distance(a: string, b: string) -> uint {
     var before: Array[uint] = new[Array[uint]](m + 1)
     var previous: Array[uint] = new[Array[uint]](m + 1)
     var current: Array[uint] = new[Array[uint]](m + 1)
-    for j: uint from 0 until m + 1 {
+    for j: uint from 0 .. m + 1 {
         previous[j] = j
     }
-    for i: uint from 1 until n + 1 {
+    for i: uint from 1 .. n + 1 {
         current[0] = i
-        for j: uint from 1 until m + 1 {
+        for j: uint from 1 .. m + 1 {
             let x: u8 = byte_at(a, i - 1)
             let y: u8 = byte_at(b, j - 1)
             var best: uint = previous[j - 1]
@@ -157,7 +157,7 @@ private func caret_row(line: string, span: Span) -> string {
     let n: uint = byte_len(line)
     var col: u32 = 1
     var width: u32 = 0
-    for i: uint from 0 until n {
+    for i: uint from 0 .. n {
         let b: u8 = byte_at(line, i)
         if (b & 0xc0) == 0x80 {
             continue
@@ -235,7 +235,7 @@ func stable_order(starts: List[uint]) -> Array[uint] {
     }
     sort.sort(keys)
     var order: Array[uint] = new[Array[uint]](starts.len())
-    for i: uint from 0 until starts.len() {
+    for i: uint from 0 .. starts.len() {
         order[i] = cast[uint](keys[i] & 0xffffffffffffffff)
     }
     return order

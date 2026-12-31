@@ -30,7 +30,7 @@ func decimal_value(s: string) -> u64? {
         return nil
     }
     var value: u64 = 0
-    for i: uint from 0 until n {
+    for i: uint from 0 .. n {
         let b: u8 = string.core.byte_at(s, i)
         if b < 0x30 or b > 0x39 {
             return nil

@@ -106,7 +106,7 @@ private func item_before(a: Layout_Item, b: Layout_Item, ord: Layout_Order,
 
 private func item_sort(modify items: Array[Layout_Item], n: i64,
                        ord: Layout_Order, results: Array[Layout_Result]) {
-    for i from 1 until n {
+    for i from 1 .. n {
         let key: Layout_Item = items[i]
         var j: i64 = i - 1
         while j >= 0 and item_before(key, items[j], ord, results) {
@@ -176,7 +176,7 @@ private func apply_flex_growth(items: Array[Layout_Item], n: i64,
                                available: i64,
                                modify results: Array[Layout_Result]) -> i64 {
     var total_flex: i64 = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         if items[i].flex_multiple > 0 and
             !results[items[i].result_ix].has_max {
             total_flex += items[i].flex_multiple
@@ -189,7 +189,7 @@ private func apply_flex_growth(items: Array[Layout_Item], n: i64,
     let remainder: i64 = available % total_flex
     var rem_given: i64 = 0
     var distributed: i64 = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         if items[i].flex_multiple > 0 and
             !results[items[i].result_ix].has_max {
             var add: i64 = flex_unit * items[i].flex_multiple
@@ -270,11 +270,11 @@ private func crop_by_priority(sorted: Array[Layout_Item], count: i64,
         }
         let group_count: i64 = i - group_start
         var group_total: i64 = 0
-        for j from group_start until group_start + group_count {
+        for j from group_start .. group_start + group_count {
             group_total += results[sorted[j].result_ix].size
         }
         if group_total <= deficit {
-            for j from group_start until group_start + group_count {
+            for j from group_start .. group_start + group_count {
                 deficit -= results[sorted[j].result_ix].size
                 results[sorted[j].result_ix].size = 0
             }
@@ -282,7 +282,7 @@ private func crop_by_priority(sorted: Array[Layout_Item], count: i64,
         else {
             let per_item: i64 = deficit / group_count
             let rem: i64 = deficit % group_count
-            for j from group_start until group_start + group_count {
+            for j from group_start .. group_start + group_count {
                 var take: i64 = per_item
                 if j - group_start < rem {
                     take += 1
@@ -308,7 +308,7 @@ func layout_calculate(items: Array[Layout], modify results: Array[Layout_Result]
         work = new[Array[Layout_Item]](n)
     }
     var total: i64 = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         results[i].computed_min = resolve_opt_dim(items[i].min, available, 0)
         results[i].has_max = items[i].max != nil
         results[i].computed_max = resolve_opt_dim(items[i].max, available,
@@ -340,7 +340,7 @@ func layout_calculate(items: Array[Layout], modify results: Array[Layout_Result]
         if n > layout_stack_items {
             grow_items = new[Array[Layout_Item]](n)
         }
-        for i from 0 until n {
+        for i from 0 .. n {
             if results[i].has_max and
                 results[i].computed_max > results[i].size {
                 grow_items[grow_count] = work[i]
@@ -364,7 +364,7 @@ func layout_calculate(items: Array[Layout], modify results: Array[Layout_Result]
         if n > layout_stack_items {
             shrink_items = new[Array[Layout_Item]](n)
         }
-        for i from 0 until n {
+        for i from 0 .. n {
             if results[i].size > results[i].computed_min {
                 shrink_items[shrink_count] = work[i]
                 shrink_count += 1

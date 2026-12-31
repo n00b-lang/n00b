@@ -365,7 +365,7 @@ func find(self: string, sub: string, start: uint = 0, end: uint? = nil,
 
 private func ascii_case(s: string, len: u64, up: bool) -> string {
     var out: Array[u8] = new[Array[u8]](cast[int] len)
-    for i from 0 until len {
+    for i from 0 .. len {
         let c: u8 = byte_at(s, i)
         if up {
             if c >= cast[u8]('a') and c <= cast[u8] 'z' {
@@ -391,7 +391,7 @@ private func ascii_case(s: string, len: u64, up: bool) -> string {
 private func ascii_title(s: string, len: u64) -> string {
     var out: Array[u8] = new[Array[u8]](cast[int] len)
     var at_start: bool = true
-    for i from 0 until len {
+    for i from 0 .. len {
         let c: u8 = byte_at(s, i)
         let cp: char = cast[char] c
         let cased: bool = unicode.has_property(cp, unicode.Property.cased)
@@ -475,7 +475,7 @@ private func byte_order(x: string, y: string) -> i32 {
     if lx < ly {
         n = lx
     }
-    for i from 0 until n {
+    for i from 0 .. n {
         let cx: u8 = byte_at(x, i)
         let cy: u8 = byte_at(y, i)
         if cx != cy {
@@ -598,7 +598,7 @@ private func refill_cluster_cache(modify c: Str_Cursor, target: u64) {
     var last: u64 = sp
     while true {
         if c.cache_n == cursor_cache {
-            for k from 1 until cursor_cache {
+            for k from 1 .. cursor_cache {
                 c.cache[k - 1] = c.cache[k]
             }
             c.cache_n -= 1
@@ -745,7 +745,7 @@ func width(self: string) -> i64 {
 }
 
 private func bytes_match(a: string, at: u64, b: string, n: u64) -> bool {
-    for i from 0 until n {
+    for i from 0 .. n {
         if byte_at(a, at + i) != byte_at(b, i) {
             return false
         }
@@ -953,8 +953,8 @@ func repeat(self: string, count: u64) -> string {
     }
     let total: u64 = len * count
     var out: Array[u8] = new[Array[u8]](cast[int] total)
-    for i from 0 until count {
-        for j from 0 until len {
+    for i from 0 .. count {
+        for j from 0 .. len {
             out[i * len + j] = byte_at(base, j)
         }
     }
@@ -970,7 +970,7 @@ func reverse(self: string) -> string {
     }
     var out: Array[u8] = new[Array[u8]](cast[int] len)
     if !is_text(base) or encoding(base) == Str_Encoding.ascii {
-        for i from 0 until len {
+        for i from 0 .. len {
             out[i] = byte_at(base, len - 1 - i)
         }
     }
@@ -985,7 +985,7 @@ func reverse(self: string) -> string {
             }
             let upto: u64 = cast[u64] nxt
             at -= upto - since
-            for j from 0 until upto - since {
+            for j from 0 .. upto - since {
                 out[at + j] = byte_at(base, since + j)
             }
             since = upto
@@ -1030,7 +1030,7 @@ func replace(self: string, old_s: string, new_s: string, max: i64 = -1)
     while at < len {
         if at + nlen <= len and (max < 0 or got < cast[u64] max) and
             bytes_match(base, at, needle, nlen) {
-            for j from 0 until rlen {
+            for j from 0 .. rlen {
                 out[o + j] = byte_at(repl, j)
             }
             o += rlen
@@ -1102,10 +1102,10 @@ func fit(self: string, width: i64, align: Align = Align.left,
     let keep: u64 = cut
     let total: u64 = keep + pad
     var out: Array[u8] = new[Array[u8]](cast[int] total)
-    for i from 0 until total {
+    for i from 0 .. total {
         out[i] = cast[u8] ' '
     }
-    for j from 0 until keep {
+    for j from 0 .. keep {
         out[lead + j] = byte_at(base, j)
     }
     let padded: string = from_raw(ref out, cast[int] total, copy = false,
@@ -1169,7 +1169,7 @@ func wrap(self: string, width: i64, ignore_style: bool = false)
     let ranges: List[Text_Range] = string_wrap_ranges(self, width)
     let n: int = cast[int] ranges.len()
     var out: List[string] = new[List[string]]()
-    for i from 0 until n {
+    for i from 0 .. n {
         let r: Text_Range = ranges[i]
         out.append(text_slice(self, base, r.start, r.end, ignore_style))
     }

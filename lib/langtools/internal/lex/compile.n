@@ -433,7 +433,7 @@ private func add_unique(out: List[string], text: string) {
 private func cases(text: string) -> List[string] {
     var out: List[string] = []
     out.append("")
-    for i: uint from 0 until byte_len(text) {
+    for i: uint from 0 .. byte_len(text) {
         let b: u8 = byte_at(text, i)
         var next: List[string] = []
         for prefix in out {
@@ -553,7 +553,7 @@ private func on_error(c: Compiler, b: internal.lex.spec.Block,
     elif words.len() > 2 and words[0].text == "skip" and
         words[1].text == "to" {
         r.consume = true
-        for i: uint from 2 until words.len() {
+        for i: uint from 2 .. words.len() {
             r.sync.append(internal.lex.chars.decoded(words[i].text))
         }
     }
@@ -816,7 +816,7 @@ private func suffixes_of(c: Compiler, b: internal.lex.spec.Block,
             continue
         }
         var any_case: bool = false
-        for i: uint from 1 until s.groups.len() {
+        for i: uint from 1 .. s.groups.len() {
             if s.groups[i].len() == 2 and s.groups[i][0].text == "any" {
                 any_case = true
             }
@@ -948,7 +948,7 @@ private func merged_suffixes(i: Number_Side?, f: Number_Side?) -> List[Suffix] {
     if f != nil {
         for s in f.suffixes {
             var shared: bool = false
-            for k: uint from 0 until all.len() {
+            for k: uint from 0 .. all.len() {
                 if all[k].text == s.text and all[k].integer and
                     same_class(all[k].class, s.class) {
                     var both: Suffix = all[k]
@@ -1216,7 +1216,7 @@ func longest_first(texts: List[string]) -> Array[uint] {
 private func buckets(texts: List[string], keep: List[bool])
     -> List[List[uint]] {
     var out: List[List[uint]] = []
-    for b: uint from 0 until 256 {
+    for b: uint from 0 .. 256 {
         out.append([])
     }
     for index in longest_first(texts) {

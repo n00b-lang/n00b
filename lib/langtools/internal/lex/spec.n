@@ -153,7 +153,7 @@ func has_modifier(block: Block, key: string, phrase: string) -> bool {
         return false
     }
     let groups: List[List[Value]] = s.groups
-    for i: uint from 1 until groups.len() {
+    for i: uint from 1 .. groups.len() {
         var spelled: List[string] = []
         for v in groups[i] {
             spelled.append(v.text)
@@ -178,7 +178,7 @@ func is_token_block(name: string) -> bool {
     if n == 0 {
         return false
     }
-    for i: uint from 0 until n {
+    for i: uint from 0 .. n {
         let b: u8 = byte_at(name, i)
         if !((b >= 0x41 and b <= 0x5a) or (b >= 0x30 and b <= 0x39) or
              b == 0x5f) {

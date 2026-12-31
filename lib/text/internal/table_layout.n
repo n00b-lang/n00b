@@ -9,7 +9,7 @@ const layout_unbounded = 0x7fffffff
 private func max_width_of(parts: List[string]) -> i64 {
     let n: uint = parts.len()
     var max: i64 = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         let w: i64 = internal.string.width(parts[cast[int] i])
         if w > max {
             max = w
@@ -26,7 +26,7 @@ private func longest_word_width(text: string) -> i64 {
     let lines: List[string] = internal.string.split(text, "\n")
     let n: uint = lines.len()
     var max: i64 = 0
-    for i from 0 until n {
+    for i from 0 .. n {
         let w: i64 =
             max_width_of(internal.string.split(lines[cast[int] i], " "))
         if w > max {
@@ -38,7 +38,7 @@ private func longest_word_width(text: string) -> i64 {
 
 private func has_hard_break(text: string) -> bool {
     let n: u64 = byte_len(text)
-    for i from 0 until n {
+    for i from 0 .. n {
         if byte_at(text, i) == 0x0a {
             return true
         }
@@ -96,7 +96,7 @@ private func scan_column_preferences(table: internal.table.Table, width: i64)
     let n_specs: uint = table.col_specs.len()
     var cloned: Array[internal.table.Table_Col_Spec] =
         new[Array[internal.table.Table_Col_Spec]](cast[int] n_specs)
-    for k from 0 until n_specs {
+    for k from 0 .. n_specs {
         cloned[k] = table.col_specs[cast[int] k]
     }
     var specs: List[internal.table.Table_Col_Spec] =
@@ -105,18 +105,18 @@ private func scan_column_preferences(table: internal.table.Table, width: i64)
         cast[i64] table.default_cell_props.pad_right
     let n_rows: i64 = cast[i64] internal.table.row_count(table)
     let n_cols: i64 = cast[i64] internal.table.col_count(table)
-    for col from 0 until n_cols {
+    for col from 0 .. n_cols {
         var spec: internal.table.Table_Col_Spec = specs[col]
         if spec.mode != internal.table.Col_Mode.fit or spec.pref != nil {
             continue
         }
         var longest_line: i64 = 0
         var longest_word: i64 = 0
-        for r from 0 until n_rows {
+        for r from 0 .. n_rows {
             var cell_col: i64 = 0
             let n_cells: i64 =
                 cast[i64] internal.table.row_cell_count(table, cast[uint] r)
-            for ci from 0 until n_cells {
+            for ci from 0 .. n_cells {
                 var cell: internal.table.Table_Cell
                 try {
                     cell = internal.table.cell_index(table, cast[uint] r,
@@ -194,7 +194,7 @@ private func scan_column_preferences(table: internal.table.Table, width: i64)
 private func build_layout_items(specs: List[internal.table.Table_Col_Spec],
                                 modify items: Array[internal.layout.Layout],
                                 n_cols: i64) {
-    for i from 0 until n_cols {
+    for i from 0 .. n_cols {
         let spec: internal.table.Table_Col_Spec = specs[i]
         items[i] = {.min = spec.min, .max = spec.max, .pref = spec.pref,
                     .priority = spec.priority,
@@ -218,12 +218,12 @@ func cell_width(self: internal.table.Table, col_ix: i64, span: i64) -> i64 {
 
 private func compute_row_heights(modify table: internal.table.Table) {
     let n_rows: i64 = cast[i64] internal.table.row_count(table)
-    for r from 0 until n_rows {
+    for r from 0 .. n_rows {
         var max_h: i64 = 1
         var col_ix: i64 = 0
         let n_cells: i64 =
             cast[i64] internal.table.row_cell_count(table, cast[uint] r)
-        for ci from 0 until n_cells {
+        for ci from 0 .. n_cells {
             var cell: internal.table.Table_Cell
             try {
                 cell = internal.table.cell_index(table, cast[uint] r,
@@ -285,7 +285,7 @@ func natural_width(modify self: internal.table.Table) -> i64 {
     if table_has_interior_v(self) {
         total += n_cols - 1
     }
-    for i from 0 until n_cols {
+    for i from 0 .. n_cols {
         let spec: internal.table.Table_Col_Spec = specs[i]
         let pref: i64 = spec_dim(spec.pref, layout_unbounded)
         let min: i64 = spec_dim(spec.min, layout_unbounded)

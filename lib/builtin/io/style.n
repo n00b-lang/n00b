@@ -64,7 +64,7 @@ private func find_binding(bindings: List[Style_Binding]?, name: string)
     -> string.style.Text_Style? {
     if bindings == nil { return nil }
     let items: List[Style_Binding] = bindings
-    for i from 0 until items.len() {
+    for i from 0 .. items.len() {
         if items[cast[int] i].name == name {
             return items[cast[int] i].style
         }
@@ -176,7 +176,7 @@ private func covers(r: string.style.Style_Record, pos: u32, len: u32,
 
 private func order_cover(modify cover: Array[uint], n: i32,
                          records: List[string.style.Style_Record]) {
-    for i from 1 until n {
+    for i from 1 .. n {
         let key: uint = cover[cast[int] i]
         var j: i32 = i - 1
         while j >= 0 {
@@ -202,14 +202,14 @@ private func level_style(body: Ref[string.style.Rich_Body], pos: u32,
     var cover: Array[uint] = fixed
     var capacity: i32 = 32
     var count: i32 = 0
-    for i from 0 until cast[int] body.__value.style_info.len() {
+    for i from 0 .. cast[int] body.__value.style_info.len() {
         if !covers(body.__value.style_info[i], pos, len, inclusive) {
             continue
         }
         if count == capacity {
             var grown: Array[uint] = new[Array[uint]](
                 cast[int](capacity * 2))
-            for j from 0 until count {
+            for j from 0 .. count {
                 grown[cast[int] j] = cover[cast[int] j]
             }
             cover = grown
@@ -247,7 +247,7 @@ private func level_base(body: Ref[string.style.Rich_Body],
 private func next_boundary(body: Ref[string.style.Rich_Body], pos: u32,
                            len: u32, initial: u32) -> u32 {
     var best: u32 = initial
-    for i from 0 until cast[int] body.__value.style_info.len() {
+    for i from 0 .. cast[int] body.__value.style_info.len() {
         let r: string.style.Style_Record = body.__value.style_info[i]
         if !is_span(r) { continue }
         let start: u32 = r.start_ix.get_or_else(0)
@@ -442,13 +442,13 @@ func set_style_at(state: Style_State?, view theme: Resolved_Theme?,
 
 private func env_value(name: string) -> string? {
     let count: uint = sys.env.count()
-    for i from 0 until count {
+    for i from 0 .. count {
         let entry: string = sys.env.at(i).get_or_else("")
         let n: uint = string.core.byte_len(name)
         if string.core.byte_len(entry) <= n or
             string.core.byte_at(entry, n) != 0x3d { continue }
         var same: bool = true
-        for j from 0 until n {
+        for j from 0 .. n {
             if string.core.byte_at(entry, j) != string.core.byte_at(name, j) {
                 same = false
                 break

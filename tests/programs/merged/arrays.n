@@ -156,18 +156,18 @@ require listed([1, 2]) == 2
 
 func range_sum(n: uint, m: i32, items: Array[u8]) -> uint {
     var total: uint = 0
-    for i from 0 until n step 2 {
+    for i from 0 .. n step 2 {
         total += i
     }
     var k: i32 = 0
     for j from 0 to m {
         k += j
     }
-    for i from 0 until items.len() {
+    for i from 0 .. items.len() {
         total += cast[uint] items[i]
     }
     var best: u8 = 0
-    for i: u8 from 0 until 6 {
+    for i: u8 from 0 .. 6 {
         best = i
     }
     return total + cast[uint](k) + cast[uint] best
@@ -335,7 +335,7 @@ require let_sized(false) == 3 and let_sized(true) == 4
 var sliced: Array[int] = [10, 20, 30, 40, 50]
 let cut = sliced[1:3]
 let through = sliced[1 to 3]
-let upto = sliced[1 until 3]
+let upto = sliced[1 .. 3]
 let front = sliced[:2]
 let back = sliced[3:]
 let last_two = sliced[-2:]
@@ -365,3 +365,36 @@ func list_slices() -> int {
 require list_slices() == 4685 + 3 + 3
 
 raw_debug("ok")
+
+func range_separator_family() -> int {
+    var open_dots = 0
+    for i from 1 .. 4 {
+        open_dots += i
+    }
+    var open_marked = 0
+    for i from 1 ..< 4 {
+        open_marked += i
+    }
+    var closed_dots = 0
+    for i from 1 ..= 4 {
+        closed_dots += i
+    }
+    var closed_word = 0
+    for i from 1 to 4 {
+        closed_word += i
+    }
+    let xs = [10, 20, 30, 40, 50]
+    var case_total = 0
+    for v in xs {
+        switch (v) {
+            case 10 .. 30 { case_total += 1 }
+            case 30 ..= 50 { case_total += 10 }
+            else { }
+        }
+    }
+    return open_dots + open_marked + closed_dots + closed_word +
+        xs[1 .. 3].len() + xs[1 ..< 3].len() + xs[1 ..= 3].len() +
+        xs[1:3].len() + xs[1 to 3].len() + case_total
+}
+
+require range_separator_family() == 6 + 6 + 10 + 10 + 2 + 2 + 3 + 2 + 3 + 32

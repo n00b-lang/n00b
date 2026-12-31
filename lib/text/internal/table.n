@@ -239,7 +239,7 @@ private func add_col_spec(modify table: Table, spec: Table_Col_Spec) -> uint {
 private func current_row_col_count(table: Table) -> i64 {
     var count: i64 = 0
     let n: uint = table.current_row.cells.len()
-    for i from 0 until n {
+    for i from 0 .. n {
         let cell: Table_Cell = table.current_row.cells[cast[int] i]
         if cell.col_span > 0 {
             count += cast[i64] cell.col_span
@@ -313,7 +313,7 @@ func __init(modify self: Table, num_cols: uint = 0, style: Table_Style? = nil,
     self.rows = new[List[Table_Row]]()
     self.col_specs = new[List[Table_Col_Spec]]()
     self.current_row = {.cells = new[List[Table_Cell]]()}
-    for i from 0 until num_cols {
+    for i from 0 .. num_cols {
         let spec: Table_Col_Spec = {.mode = Col_Mode.fit, .min = nil, .max = nil,
                                     .pref = nil, .flex_multiple = 1,
                                     .priority = 0, .col_props = nil}
@@ -358,7 +358,7 @@ func end_row(modify self: Table) {
     }
     var used: i64 = 0
     let n: uint = self.current_row.cells.len()
-    for i from 0 until n {
+    for i from 0 .. n {
         var cell: Table_Cell = self.current_row.cells[cast[int] i]
         if cell.col_span == -1 {
             let remaining: i64 = num_cols - used
@@ -387,7 +387,7 @@ func end_row(modify self: Table) {
 
 func add_row(modify self: Table, cells: List[string]) {
     let n: uint = cells.len()
-    for i from 0 until n {
+    for i from 0 .. n {
         add_cell(self, cells[cast[int] i])
     }
     end_row(self)
@@ -573,7 +573,7 @@ func table_from_string(s: string, row_sep: string = "\n",
     var table: Table = new[Table](style = style)
     let rows: List[string] = internal.string.split(s, row_sep)
     let nr: uint = rows.len()
-    for r from 0 until nr {
+    for r from 0 .. nr {
         let row: string = rows[cast[int] r]
         if byte_len(row) == 0 and r == nr - 1 {
             break
@@ -601,7 +601,7 @@ func table_callout(content: string) -> Table {
 func table_flow(items: List[string]) -> Table {
     var table: Table = new[Table](style = table_style_minimal())
     let n: uint = items.len()
-    for i from 0 until n {
+    for i from 0 .. n {
         col_flex(table, 1)
     }
     add_row(table, items)

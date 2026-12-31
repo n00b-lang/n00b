@@ -8,7 +8,7 @@ func rich_string(text: string, spans: List[Style_Span]) -> string {
     let n: int = cast[int] spans.len()
     var body: Rich_Body = {.s = text, .style_info = new[List[Style_Record]](),
                            .base_style = nil, .opaque = false}
-    for i from 0 until n {
+    for i from 0 .. n {
         let span: Style_Span = spans[i]
         let rec: Style_Record = {.start_ix = span.start, .end_ix = span.end,
                                  .style_tag = span.tag, .format_spec = nil,
@@ -37,7 +37,7 @@ func rich_reslice(s: string, since: u64, upto: u64, text: string,
     let src: Ref[Rich_Body] = __string_rich_body(s)
     var out: Rich_Body = {.s = text, .style_info = new[List[Style_Record]](),
                           .base_style = src.__value.base_style, .opaque = src.__value.opaque}
-    for i from 0 until cast[int] src.__value.style_info.len() {
+    for i from 0 .. cast[int] src.__value.style_info.len() {
         let r: Style_Record = src.__value.style_info[i]
         if r.start_ix == nil {
             continue

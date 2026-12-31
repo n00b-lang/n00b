@@ -32,7 +32,7 @@ func __init(self: Context, g: internal.grammar.model.Grammar, source: string) {
     self.g = g
     self.source = source
     self.policies = []
-    for i : uint from 0 until g.classes.len() {
+    for i : uint from 0 .. g.classes.len() {
         self.policies.append(internal.grammar.model.Token_Policy.normal)
     }
     for class in g.classes {

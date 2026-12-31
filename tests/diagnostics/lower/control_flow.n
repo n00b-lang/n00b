@@ -16,7 +16,7 @@ func f_1() -> int {
 require f_1() == 3
 func f_2() -> int {
     let a: int
-    for i from 0 until 3 {
+    for i from 0 .. 3 {
         a = i
     }
     return 0

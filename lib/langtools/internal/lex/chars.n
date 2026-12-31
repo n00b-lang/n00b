@@ -70,7 +70,7 @@ func __init(self: Char_Pred, steps: List[Step]) {
     self.steps = steps
     self.low = 0
     self.high = 0
-    for code: u32 from 0 until 128 {
+    for code: u32 from 0 .. 128 {
         if evaluate(self, cast[char] code) {
             if code < 64 {
                 self.low |= cast[u64](1) << cast[u64](code)
@@ -294,7 +294,7 @@ func char_of(word: string) -> char? {
     }
     if n > 2 and byte_at(word, 0) == 0x55 and byte_at(word, 1) == 0x2b {
         var value: u32 = 0
-        for i: uint from 2 until n {
+        for i: uint from 2 .. n {
             let digit: u32? = hex_digit_value(cast[char] byte_at(word, i))
             if digit == nil {
                 return nil
